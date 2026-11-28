@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.195)
+## Version history (v0.1.0 → v0.1.196)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.196 — The scheduled-publish loop's test budget covers its dispatch retries.**
+[#1141](https://github.com/Adam-S-Daniel/cms-platform/pull/1141) ([#1130](https://github.com/Adam-S-Daniel/cms-platform/issues/1130)). v0.1.195's dispatch retries add up to about two minutes per leg, which put the sum of `cms-scheduled-publish-loop.spec.js`'s worst-case waits at about 150.2 minutes, just past its 150-minute `TEST_TIMEOUT_MS`. It is now 155 minutes (the job allows 165), and the stale "40 min" deadline-window comments say about 42.
 
 **v0.1.195 — A publish loop that times out on an unmerged PR says so, and the scheduled loop's dispatch rides out a longer GitHub 5xx burst.**
 [#1139](https://github.com/Adam-S-Daniel/cms-platform/pull/1139) ([#1130](https://github.com/Adam-S-Daniel/cms-platform/issues/1130) items 3 and 4). adamdaniel.ai run [45494556461](https://github.com/Adam-S-Daniel/adamdaniel.ai/actions/runs/45494556461) failed with "NO deploy-production run fired for your merge" for a PR that never merged. The deploy-queue extender's `no-deploy-fired` verdict now carries `mergeConfirmed`, and without a confirmed merge `e2e/deploy-pill.js` names both possible legs (the merge or the deploy trigger) instead of asserting a merge. `cms-unpublish-republish.spec.js` passes each leg's own PR (found by the new `getLatestPrForBranch`) so it gets the #215 "PR #N has not merged" verdicts. Run [45642923359](https://github.com/Adam-S-Daniel/adamdaniel.ai/actions/runs/45642923359) lost a workflow dispatch to three 500s under a retry budget of about 3s; the new `dispatchWorkflow` retries four times on a 5s base capped at 30s, and `cms-scheduled-publish-loop.spec.js` budgets its worst case (`DISPATCH_WORST_CASE_MS`) into the deadline window.
