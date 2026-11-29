@@ -102,6 +102,10 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-11-29 — cms-platform/browser-testing — edit
+- Change: `playwright.config.js` now names its real path `e2e/playwright.config.js` (four places), and "Running tests" says to run from `e2e/` with spec paths unprefixed (prompt-audit sweep findings on issue #989)
+- Eval: wording-only: corrects a broken path and a command that did not resolve; no rule or trigger changed
+
 ## 2026-11-24 — cms-platform/cms-stuck-pr-triage — edit
 
 - Change: the two mentions of `cms-automerge-nudge.yml`'s `*/5` cron now say the cron lives in each site's thin caller, since the platform file is `workflow_call` only (Adam-S-Daniel/cms-platform#989)
