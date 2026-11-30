@@ -88,14 +88,17 @@ test("whenCMS defaults to 30 s, polling every 100 ms", () => {
   expect(timers).toHaveLength(0);
 });
 
-test("toast appends a marked role=status pill that removes itself after ms", () => {
+test("toast appends a marked role=status pill in the shared look that removes itself after ms", () => {
   const { kit, timers, appended } = load("complete");
   kit.toast("Saved.", "data-x-toast", "position:fixed;", 7000);
   expect(appended).toHaveLength(1);
   const t = appended[0];
   expect(t.textContent).toBe("Saved.");
   expect(t.attrs).toEqual({ role: "status", "data-x-toast": "" });
-  expect(t.style.cssText).toBe("position:fixed;");
+  // The shared look first, so the caller's placement (and any override) wins.
+  expect(t.style.cssText).toBe(kit.TOAST_CSS + "position:fixed;");
+  expect(kit.TOAST_CSS).toContain("background:var(--cms-ui-toast-bg,#1f2937)");
+  expect(kit.TOAST_CSS).toContain("color:var(--cms-ui-toast-text,#fff)");
   expect(timers[0].ms).toBe(7000);
   timers[0].fn();
   expect(t.removed).toBe(true);

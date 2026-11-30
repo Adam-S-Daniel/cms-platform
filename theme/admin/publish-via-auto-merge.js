@@ -377,10 +377,7 @@
       kit.toast(
         msg,
         "data-publish-via-auto-merge-toast",
-        "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);" +
-          "background:#1f2937;color:#fff;padding:14px 20px;border-radius:8px;" +
-          "font:14px/1.4 system-ui,sans-serif;max-width:560px;z-index:2147483647;" +
-          "box-shadow:0 8px 24px rgba(0,0,0,.3);",
+        "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;",
         14000,
       );
     }

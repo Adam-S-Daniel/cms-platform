@@ -253,7 +253,7 @@ test.describe("publish-via-auto-merge.js — browser context", () => {
     const toast = page.locator("[data-publish-via-auto-merge-toast]");
     await expect(toast).toBeVisible();
     await expect(toast).toHaveAttribute("role", "status");
-    await expect(toast).toContainText(/auto-merge|automatically/i);
+    await expect(toast).toContainText(/automatic/i);
   });
 
   test("recovery POST failure surfaces the original 422 (does not lie)", async ({ page }) => {

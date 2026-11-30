@@ -30,6 +30,8 @@
  *   --cms-ui-error-bg/-text/-line  #fdecea #7a1c12 #e8a49b  error notice
  *   --cms-ui-toast-bg      #1f2937    dark toast / snackbar fill
  *   --cms-ui-scrim         rgba(0,0,0,.3)  shadow under a toast or dialog
+ *   --cms-ui-toast-text    #fff       text on a toast fill (toast-bg, danger-solid)
+ *   --cms-ui-danger-solid  #7f1d1d    solid error toast fill
  *   --cms-ui-shadow        0 1px 3px rgba(0,0,0,.08)  resting elevation
  *   --cms-ui-font          system UI stack (no web fonts: the admin CSP)
  *   --cms-ui-font-mono     ui-monospace stack
@@ -72,6 +74,8 @@
   --cms-ui-error-line: #e8a49b;
   --cms-ui-toast-bg: #1f2937;
   --cms-ui-scrim: rgba(0, 0, 0, 0.3);
+  --cms-ui-toast-text: #fff;
+  --cms-ui-danger-solid: #7f1d1d;
   --cms-ui-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 
   --cms-ui-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -123,6 +127,8 @@
     --cms-ui-error-line: #7a2e26;
     --cms-ui-toast-bg: #30363d;
     --cms-ui-scrim: rgba(0, 0, 0, 0.6);
+    --cms-ui-toast-text: #fff;
+    --cms-ui-danger-solid: #8e1b1b;
     --cms-ui-shadow: none;
   }
 }
