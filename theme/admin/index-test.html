@@ -126,6 +126,9 @@
     if (!window.repoFilesUnpublished) window.repoFilesUnpublished = [];
   </script>
 
+  <!-- admin-kit: shared helpers (window.CMSAdminKit). Non-deferred and first,
+       before every script that uses it. -->
+  <script src="admin-kit.js"></script>
   <!--
     confirm-wrap-local-backup shim (#161) — see admin/index.html. Non-deferred
     + BEFORE decap-cms.js so window.confirm is wrapped before Decap captures

@@ -25,9 +25,6 @@
 (function () {
   "use strict";
 
-  var REGISTER_TIMEOUT_MS = 30_000;
-  var POLL_INTERVAL_MS = 100;
-
   var component = {
     id: "htmlEmbed",
     label: "HTML Embed",
@@ -73,22 +70,5 @@
     return false;
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    var tick = function () {
-      if (tryRegister()) return;
-      if (Date.now() - start > REGISTER_TIMEOUT_MS) {
-        // Give up silently — the admin still works without this button.
-        return;
-      }
-      setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(tryRegister);
 })();

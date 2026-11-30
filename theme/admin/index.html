@@ -185,6 +185,9 @@
     })();
   </script>
 
+  <!-- admin-kit: shared helpers (window.CMSAdminKit). Non-deferred and first,
+       before every script that uses it. -->
+  <script src="admin-kit.js"></script>
   <!--
     sign-in-renewal shim (#516 row 11). Non-deferred and BEFORE
     publish-via-auto-merge.js, whose fetch wrap calls it: when the GitHub

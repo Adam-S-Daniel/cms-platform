@@ -18,6 +18,8 @@ const { test, expect } = require("./base");
 
 const ADMIN = path.resolve(__dirname, "../theme/admin");
 const SRC = fs.readFileSync(path.join(ADMIN, "preview-pane.js"), "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 function boot({ hash = "", lookup = true } = {}) {
   const styles = [];
@@ -38,6 +40,7 @@ function boot({ hash = "", lookup = true } = {}) {
   const document = { readyState: "complete", addEventListener: listen("document") };
   const sandbox = { window, document, URL, Date, setTimeout };
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(SRC, sandbox);
   // A press on a link: what Decap's collection list and "+ New" button are.
   const press = (href) =>

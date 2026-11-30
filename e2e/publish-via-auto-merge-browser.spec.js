@@ -23,6 +23,8 @@ const SHIM_SRC = fs.readFileSync(
   path.resolve(__dirname, "../theme/admin/publish-via-auto-merge.js"),
   "utf8",
 );
+// The shells load admin-kit.js (the toast helper) before the shim.
+const KIT_SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 /**
  * Self-contained HTML fixture: the shim plus a minimal harness that
@@ -35,6 +37,7 @@ const FIXTURE_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>publish-via-auto-merge fixture</title></head>
 <body>
   <h1>shim fixture (no Decap)</h1>
+  <script>${KIT_SRC}</script>
   <script>${SHIM_SRC}</script>
   <script>
     // Use the same shape Decap would use — Authorization + the GitHub

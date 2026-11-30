@@ -11,9 +11,6 @@
 (function () {
   "use strict";
 
-  var REGISTER_TIMEOUT_MS = 30_000;
-  var POLL_INTERVAL_MS = 100;
-
   function tryRegister() {
     var cms = window.CMS;
     if (!cms || typeof cms.getWidget !== "function" || typeof cms.registerWidget !== "function") return false;
@@ -52,19 +49,5 @@
     return true;
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    function tick() {
-      if (tryRegister()) return;
-      if (Date.now() - start > REGISTER_TIMEOUT_MS) return;
-      setTimeout(tick, POLL_INTERVAL_MS);
-    }
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(tryRegister);
 })();

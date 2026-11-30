@@ -312,33 +312,23 @@
     }
   }
 
+  // The kit check keeps a cached shell without admin-kit.js from breaking the
+  // wrap; the console line is the record either way (specs assert on it).
   function toast(msg) {
-    try {
-      var t = document.createElement("div");
-      t.textContent = msg;
-      t.setAttribute("role", "status");
-      t.setAttribute("data-confirm-wrap-local-backup-toast", "");
-      // Inline style.cssText (NOT a .css file) so admin-css-banned-patterns
-      // — which only scans theme/admin/*.css + <style> blocks — is untouched.
-      t.style.cssText =
-        // Bottom-right and narrow, for a few seconds: a centred 560px toast
+    var kit = window.CMSAdminKit;
+    if (kit) {
+      kit.toast(
+        msg,
+        "data-confirm-wrap-local-backup-toast",
+        // Bottom-right and narrow, for a few seconds: a centered 560px toast
         // for 14s sat over the form fields the owner had just come back to.
         "position:fixed;bottom:16px;right:16px;" +
-        "background:#1f2937;color:#fff;padding:12px 16px;border-radius:8px;" +
-        "font:14px/1.4 system-ui,sans-serif;max-width:min(340px,calc(100vw - 32px));z-index:2147483647;" +
-        "box-shadow:0 8px 24px rgba(0,0,0,.3);";
-      document.body.appendChild(t);
-      setTimeout(function () {
-        try {
-          t.remove();
-        } catch {
-          /* ignore */
-        }
-      }, TOAST_MS);
-    } catch {
-      /* DOM not ready — log only */
+          "background:#1f2937;color:#fff;padding:12px 16px;border-radius:8px;" +
+          "font:14px/1.4 system-ui,sans-serif;max-width:min(340px,calc(100vw - 32px));z-index:2147483647;" +
+          "box-shadow:0 8px 24px rgba(0,0,0,.3);",
+        TOAST_MS,
+      );
     }
-    // Always log; useful for the playwright spec to assert via console.
     console.warn("[confirm-wrap-local-backup]", msg);
   }
 

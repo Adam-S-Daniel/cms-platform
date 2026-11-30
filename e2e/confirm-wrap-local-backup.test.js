@@ -24,6 +24,8 @@ const { test, expect } = require("./base");
 
 const SHIM_PATH = path.resolve(__dirname, "../theme/admin/confirm-wrap-local-backup.js");
 const SHIM_SOURCE = fs.readFileSync(SHIM_PATH, "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 const BACKUP_STRING = "A local backup was recovered for this entry, would you like to use it?";
 
@@ -31,7 +33,7 @@ const BACKUP_STRING = "A local backup was recovered for this entry, would you li
  * Boot a fresh sandbox + load the shim into it.
  * @param {*} nativeReturn value the fake NATIVE confirm returns for delegated messages.
  */
-function bootShim(nativeReturn, hostname, titleValue) {
+function bootShim(nativeReturn, hostname, titleValue, withoutKit) {
   const nativeCalls = [];
   const appended = [];
   const timers = [];
@@ -71,6 +73,7 @@ function bootShim(nativeReturn, hostname, titleValue) {
   sandbox.window.window = sandbox.window;
 
   vm.createContext(sandbox);
+  if (!withoutKit) vm.runInContext(KIT, sandbox);
   vm.runInContext(SHIM_SOURCE, sandbox);
 
   return {
@@ -89,6 +92,15 @@ test.describe("confirm-wrap-local-backup.js (unit)", () => {
     expect(sandbox.window.__confirmWrapLocalBackupInstalled).toBe(true);
     expect(sandbox.window.__confirmWrapLocalBackup.installed).toBe(true);
     expect(sandbox.window.__confirmWrapLocalBackup.backupString).toBe(BACKUP_STRING);
+  });
+
+  // A cached shell can serve this script without admin-kit.js: the wrap must
+  // still suppress the dialog, and only the toast degrades (to its console line).
+  test("without admin-kit.js the backup prompt is still suppressed, with no toast", () => {
+    const { confirm, nativeCalls, appended } = bootShim(true, undefined, undefined, true);
+    expect(confirm(BACKUP_STRING)).toBe(false);
+    expect(nativeCalls).toHaveLength(0);
+    expect(appended).toHaveLength(0);
   });
 
   test("the backup-restore prompt returns false WITHOUT calling native confirm, and appends a toast", () => {
@@ -260,6 +272,7 @@ function bootMediaShim(nativeReturn, hostname, names) {
   };
   sandbox.window.window = sandbox.window;
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(SHIM_SOURCE, sandbox);
   const click = (i) => listeners.filter((l) => l.type === "click").forEach((l) => l.fn({ target: cards[i].label }));
   return { nativeCalls, click, confirm: (m) => sandbox.window.confirm(m) };
@@ -354,6 +367,7 @@ function bootRouter({ answer, decap, canWrapGo = true }) {
   };
   sandbox.window.window = sandbox.window;
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(SHIM_SOURCE, sandbox);
 
   return {

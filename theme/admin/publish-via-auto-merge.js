@@ -372,29 +372,21 @@
 
   installFalseFailureSuppressor();
 
+  // The kit check keeps a cached shell without admin-kit.js from breaking the
+  // publish path; the console line is the record either way (specs assert on it).
   function toast(msg) {
-    try {
-      var t = document.createElement("div");
-      t.textContent = msg;
-      t.setAttribute("role", "status");
-      t.setAttribute("data-publish-via-auto-merge-toast", "");
-      t.style.cssText =
+    var kit = window.CMSAdminKit;
+    if (kit) {
+      kit.toast(
+        msg,
+        "data-publish-via-auto-merge-toast",
         "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);" +
-        "background:#1f2937;color:#fff;padding:14px 20px;border-radius:8px;" +
-        "font:14px/1.4 system-ui,sans-serif;max-width:560px;z-index:2147483647;" +
-        "box-shadow:0 8px 24px rgba(0,0,0,.3);";
-      document.body.appendChild(t);
-      setTimeout(function () {
-        try {
-          t.remove();
-        } catch {
-          /* ignore */
-        }
-      }, 14000);
-    } catch {
-      /* DOM not ready — log only */
+          "background:#1f2937;color:#fff;padding:14px 20px;border-radius:8px;" +
+          "font:14px/1.4 system-ui,sans-serif;max-width:560px;z-index:2147483647;" +
+          "box-shadow:0 8px 24px rgba(0,0,0,.3);",
+        14000,
+      );
     }
-    // Always log; useful for the playwright spec to assert via console.
     console.warn("[publish-via-auto-merge]", msg);
   }
 

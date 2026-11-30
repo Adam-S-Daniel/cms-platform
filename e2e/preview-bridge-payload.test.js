@@ -20,6 +20,8 @@ const vm = require("node:vm");
 const { test, expect } = require("./base");
 
 const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/preview-bridge.js"), "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 function boot() {
   const posted = [];
@@ -52,6 +54,7 @@ function boot() {
     setTimeout,
   };
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");
   function route(hash) {

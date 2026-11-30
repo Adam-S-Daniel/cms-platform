@@ -100,6 +100,9 @@
   <!-- Tell Decap CMS to use the local config file -->
   <link rel="cms-config-url" type="text/yaml" href="config-local.yml">
 
+  <!-- admin-kit: shared helpers (window.CMSAdminKit). Non-deferred and first,
+       before every script that uses it. -->
+  <script src="admin-kit.js"></script>
   <!--
     confirm-wrap-local-backup shim (#161) — see admin/index.html. Non-deferred
     + BEFORE decap-cms.js so window.confirm is wrapped before Decap loads,

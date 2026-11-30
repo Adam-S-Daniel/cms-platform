@@ -19,6 +19,8 @@ const { test, expect } = require("./base");
 
 const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-via-auto-merge.js");
 const SHIM_SOURCE = fs.readFileSync(SHIM_PATH, "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 // The shim builds its recovery API base from `window.CMS_REPO` — the
 // platform is parameterized, so a site injects `window.CMS_REPO` (mirrors
@@ -28,8 +30,9 @@ const TEST_REPO = "TestOwner/test-repo";
 const API_BASE = `https://api.github.com/repos/${TEST_REPO}`;
 
 /** Build a fresh sandbox + load the shim into it; returns helpers. */
-function bootShim(hostname) {
+function bootShim(hostname, opts = {}) {
   const appended = [];
+  const warns = [];
   const calls = [];
   let nextResponses = [];
 
@@ -76,7 +79,7 @@ function bootShim(hostname) {
   const sandbox = {
     console: {
       info: () => {},
-      warn: () => {},
+      warn: (...args) => warns.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -115,12 +118,14 @@ function bootShim(hostname) {
   // sandbox via vm's default global proxy. No more setup needed.
 
   vm.createContext(sandbox);
+  if (!opts.withoutKit) vm.runInContext(KIT, sandbox);
   vm.runInContext(SHIM_SOURCE, sandbox);
 
   return {
     sandbox,
     calls,
     appended,
+    warns,
     queueResponse: (body, init) => nextResponses.push(makeResponse(body, init)),
     fetch: (url, init) => sandbox.window.fetch(url, init),
   };
@@ -551,3 +556,15 @@ for (const [access, destination] of [
     expect(appended[0].textContent).toContain(`the entry appears on ${destination} automatically.`);
   });
 }
+
+// A cached shell can serve this script without admin-kit.js: the recovery must
+// still run, and the toast degrades to its console line.
+test("without admin-kit.js the 422 recovery still runs and the toast only logs", async () => {
+  const { fetch, queueResponse, calls, appended, warns } = bootShim(undefined, { withoutKit: true });
+  queueResponse({ message: "Repository rule violations found" }, { status: 422 });
+  queueResponse({ id: 1 }, { status: 200 });
+  await fetch(`${API_BASE}/pulls/42/merge`, { method: "PUT", headers: { Authorization: "Bearer fixture" } });
+  expect(calls).toHaveLength(2);
+  expect(appended).toHaveLength(0);
+  expect(warns.some((w) => w.startsWith("[publish-via-auto-merge]"))).toBe(true);
+});

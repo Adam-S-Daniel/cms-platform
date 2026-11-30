@@ -11,6 +11,8 @@ const vm = require("node:vm");
 const { test, expect } = require("./base");
 
 const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/editor-component-image.js"), "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 
 function load() {
   const registered = [];
@@ -21,6 +23,7 @@ function load() {
     Date,
   };
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(SRC, sandbox);
   return registered;
 }

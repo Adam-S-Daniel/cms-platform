@@ -125,6 +125,12 @@ suite can exercise a slow real-time behaviour without waiting on the clock.
 |---|---|---|---|
 | `__AUTOSAVE_IDLE_MS` | `autosave-on-hide.js` | `120000` (2 min) | Idle threshold (ms) after which a dirty entry autosaves. The `@admin-write` e2e spec sets it low via `addInitScript` to drive the idle path. Autosave (idle, tab-hide, pagehide) is skipped while a required text field is empty, so Decap's Save never paints "… IS REQUIRED." errors on an entry the owner has not tried to save (#625 item 3). |
 
+`admin-kit.js` holds helpers the scripts used to copy, as `window.CMSAdminKit`:
+`whenCMS(tryFn)` (wait for the DOM, then poll until Decap is ready, giving up
+after 30 s) and `toast(msg, attr, css, ms)`. It loads non-deferred and first in
+every shell (`e2e/admin-shim-load-order.test.js`); a publish or save script
+checks for it, so a cached shell without it loses only an advisory toast.
+
 `sign-in-renewal.js` (#516) keeps typed work when the GitHub sign-in ends
 mid-edit: it shows a "Sign in again" notice, renews the sign-in in the same tab
 and swaps the dead token on later GitHub API requests. A second open tab takes
