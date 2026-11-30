@@ -20,66 +20,22 @@
       document.title = window.CMS_SITE_TITLE + ' — Content Manager';
     }
   </script>
+  <!-- Shared design tokens, then the floating-link chrome (one copy for
+       index.html and index-local.html). Only this shell's link positions
+       stay inline. -->
+  <link rel="stylesheet" href="admin-tokens.css" />
+  <link rel="stylesheet" href="admin-chrome.css" />
   <style>
-    /* Decap CMS ships its own UI styling — we only carry the minimum
-     * here for the floating-link affordances and the deployed-commit
-     * pill. The cobalt-thermal theme that used to live in admin/custom.css
-     * was retired; the live preview at /preview/?collection=<n> is the
-     * editor's WYSIWYG, so styling the form itself isn't useful.
-     */
-    .floating-link {
-      position: fixed;
-      right: 1.5rem;
-      z-index: 10000;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.6rem 1rem;
-      background: #ffffff;
-      border: 1px solid #d0d7de;
-      border-radius: 6px;
-      color: #24292f;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      font-size: 0.85rem;
-      text-decoration: none;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-    }
-    .floating-link:hover {
-      border-color: #0969da;
-      color: #0969da;
-    }
-    .floating-link svg {
-      width: 16px;
-      height: 16px;
-      fill: currentColor;
-    }
     /* Stack Live Preview above Reviews, leaving room below for the
      * commit + platform-release pill stack (bottom-right corner; see
      * the pill script's positioning comments near the end of <body>). */
     #live-preview-link { bottom: 6rem; }
     #reviews-link      { bottom: 3.25rem; }
-    /* Reviews opens a developer dashboard (visual-regression gate, QA
-     * health), not something the site's owner needs on every screen (#625.9).
-     * Keep it reachable but low-key: smaller, borderless and faded until
-     * hovered/focused. admin-mobile.css hides it outright at phone/tablet
-     * widths, where it only ever covered content (#625.10); there
-     * reviews-nav-link.js puts Reviews in Decap's header nav instead. */
-    #reviews-link {
-      padding: 0.25rem 0.6rem;
-      font-size: 0.72rem;
-      border-color: transparent;
-      box-shadow: none;
-      background: rgba(255, 255, 255, 0.7);
-      opacity: 0.6;
-    }
-    #reviews-link:hover,
-    #reviews-link:focus-visible { opacity: 1; }
-    #reviews-link svg { width: 12px; height: 12px; }
   </style>
 
   <!-- This admin shell is intentionally minimal: the cobalt theme was
        removed in #81 and /preview/?collection=<n> is the editor's WYSIWYG,
-       so we only carry the floating-link chrome above plus the responsive
+       so we only carry the floating-link chrome (admin-chrome.css) plus the responsive
        layer below. admin-mobile.css makes the Decap shell usable on phones
        / small screens (iPhone 16 is the primary target); it's the single
        source of truth shared by all three admin shells and supersedes the
@@ -185,6 +141,9 @@
     })();
   </script>
 
+  <!-- admin-kit: shared helpers (window.CMSAdminKit). Non-deferred and first,
+       before every script that uses it. -->
+  <script src="admin-kit.js"></script>
   <!--
     sign-in-renewal shim (#516 row 11). Non-deferred and BEFORE
     publish-via-auto-merge.js, whose fetch wrap calls it: when the GitHub
@@ -545,9 +504,9 @@
             'padding:0.15rem 0.45rem',
             'background:rgba(255,255,255,0.75)',
             'border:1px solid rgba(208,215,222,0.6)',
-            'border-radius:3px',
-            'color:#8c959f',
-            'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
+            'border-radius:var(--cms-ui-radius-sm)',
+            'color:var(--cms-ui-subtle)',
+            'font-family:var(--cms-ui-font-mono)',
             'font-size:0.65rem',
             'letter-spacing:0.03em',
             'text-decoration:none',
@@ -555,13 +514,13 @@
             'transition:opacity 0.15s,border-color 0.15s,color 0.15s'
           ].join(';') + ';';
           a.onmouseenter = function () {
-            a.style.borderColor = '#0969da';
-            a.style.color = '#24292f';
+            a.style.borderColor = 'var(--cms-ui-accent)';
+            a.style.color = 'var(--cms-ui-text)';
             a.style.opacity = '1';
           };
           a.onmouseleave = function () {
             a.style.borderColor = 'rgba(208,215,222,0.6)';
-            a.style.color = '#8c959f';
+            a.style.color = 'var(--cms-ui-subtle)';
             a.style.opacity = '0.7';
           };
           document.body.appendChild(a);
@@ -592,9 +551,9 @@
               'padding:0.15rem 0.45rem',
               'background:rgba(255,255,255,0.75)',
               'border:1px solid rgba(208,215,222,0.6)',
-              'border-radius:3px',
-              'color:#8c959f',
-              'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
+              'border-radius:var(--cms-ui-radius-sm)',
+              'color:var(--cms-ui-subtle)',
+              'font-family:var(--cms-ui-font-mono)',
               'font-size:0.65rem',
               'letter-spacing:0.03em',
               'text-decoration:none',
@@ -602,13 +561,13 @@
               'transition:opacity 0.15s,border-color 0.15s,color 0.15s'
             ].join(';') + ';';
             p.onmouseenter = function () {
-              p.style.borderColor = '#0969da';
-              p.style.color = '#24292f';
+              p.style.borderColor = 'var(--cms-ui-accent)';
+              p.style.color = 'var(--cms-ui-text)';
               p.style.opacity = '1';
             };
             p.onmouseleave = function () {
               p.style.borderColor = 'rgba(208,215,222,0.6)';
-              p.style.color = '#8c959f';
+              p.style.color = 'var(--cms-ui-subtle)';
               p.style.opacity = '0.7';
             };
             document.body.appendChild(p);

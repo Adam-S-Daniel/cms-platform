@@ -17,7 +17,7 @@
  *   - the post's date, parsed from its file name's `YYYY-MM-DD-` prefix
  *     (the summary template can no longer safely carry it on WebKit —
  *     see config.base.yml's summary comment);
- *   - a one-click "published ↗" link to the live post URL (computed
+ *   - a one-click "View ↗" link to the live post URL (computed
  *     from the slug, mirroring admin/live-url-derive.js's math);
  *   - "edited <ago>" — the last commit that touched the post's file
  *     on `main`, plus the PR that commit was merged in (one batched
@@ -151,7 +151,7 @@
   // created through Decap arrive pre-slugified, but a post committed outside
   // Decap (e.g. the `2026-05-28-quoting-anthropic-opus-4-8-safety-"somewhat-
   // less-robust".md` content post, #1815) keeps its raw punctuation in the
-  // filename; date-stripping alone produced a `published ↗` link with the
+  // filename; date-stripping alone produced a `View ↗` link with the
   // curly quotes that 404s, because the live URL drops them. Reuse the SINGLE
   // slugify owned by admin/live-url-derive.js (loaded first, `defer`, so
   // `window.LiveURL` is always defined here — same load-order contract
@@ -221,9 +221,9 @@
     var t = String(text || "");
     var scheduled = /—\s*Scheduled\b/.test(t);
     var draft = /—\s*DRAFT\b/.test(t);
-    if (scheduled) return { label: "Scheduled", color: "#9a6700", live: false };
-    if (draft) return { label: "Draft", color: "#57606a", live: false };
-    return { label: "Published", color: "#1a7f37", live: true };
+    if (scheduled) return { label: "Scheduled", color: "var(--cms-ui-warning, #9a6700)", live: false };
+    if (draft) return { label: "Draft", color: "var(--cms-ui-muted, #57606a)", live: false };
+    return { label: "Published", color: "var(--cms-ui-success, #1a7f37)", live: true };
   }
 
   // The summary template's " — DRAFT" / " — Scheduled" clauses are a DATA
@@ -747,38 +747,53 @@
     var s = document.createElement("style");
     s.id = "cms-ple-style";
     s.textContent = [
-      ".cms-ple-meta{display:flex;flex-wrap:wrap;gap:0.5rem 0.9rem;",
-      "align-items:center;margin:0.35rem 0 0;font-size:0.72rem;",
-      "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;",
-      "color:#57606a;}",
-      ".cms-ple-pill{display:inline-block;padding:0.05rem 0.45rem;",
-      "border-radius:999px;font-weight:600;font-size:0.66rem;",
-      "letter-spacing:0.02em;color:#fff;}",
+      // The meta row sits under Decap's card link, outside that link's
+      // 16px 20px padding, so it takes the same 20px inset (the badge was
+      // flush with the card edge, clipped by its rounded corner); the
+      // negative top margin tucks it under the title.
+      ".cms-ple-meta{display:flex;flex-wrap:wrap;gap:var(--cms-ui-space-1) var(--cms-ui-space-3);",
+      "align-items:center;margin:calc(-1 * var(--cms-ui-space-2)) 0 0;",
+      "padding:0 20px var(--cms-ui-space-3);font-size:var(--cms-ui-text-sm);",
+      "font-family:var(--cms-ui-font);color:var(--cms-ui-muted);}",
+      ".cms-ple-pill{display:inline-block;padding:0.125rem var(--cms-ui-space-2);",
+      "border-radius:999px;font-weight:600;font-size:var(--cms-ui-text-xs);",
+      "letter-spacing:0.02em;color:var(--cms-ui-on-accent, #fff);}",
       // A modifier is the editor's OWN choice, not the system's state, so it
       // reads as an outlined chip rather than a second filled pill — one
       // filled pill per row keeps "which one is the status" unambiguous.
-      ".cms-ple-modifier{display:inline-block;padding:0.05rem 0.45rem;",
-      "border-radius:999px;font-weight:600;font-size:0.66rem;",
-      "letter-spacing:0.02em;color:#57606a;border:1px solid #d0d7de;}",
-      ".cms-ple-meta a{color:#0969da;text-decoration:none;}",
+      ".cms-ple-modifier{display:inline-block;padding:0.0625rem var(--cms-ui-space-2);",
+      "border-radius:999px;font-weight:600;font-size:var(--cms-ui-text-xs);",
+      "letter-spacing:0.02em;color:var(--cms-ui-muted);border:1px solid var(--cms-ui-line);}",
+      ".cms-ple-meta a{color:var(--cms-ui-accent);text-decoration:none;}",
       ".cms-ple-meta a:hover{text-decoration:underline;}",
       ".cms-ple-fixture-tag{color:#8250df;font-weight:600;}",
       // The "Advanced" disclosure keeps developer-facing links (GitHub diffs,
       // build logs) out of the owner's way (#649).
       ".cms-ple-advanced{display:inline-block;}",
-      ".cms-ple-advanced>summary{cursor:pointer;color:#57606a;}",
-      ".cms-ple-advanced>span{display:inline-flex;flex-wrap:wrap;gap:0.3rem 0.9rem;margin-left:0.5rem;}",
+      ".cms-ple-advanced>summary{cursor:pointer;color:var(--cms-ui-muted);}",
+      ".cms-ple-advanced>span{display:inline-flex;flex-wrap:wrap;",
+      "gap:var(--cms-ui-space-1) var(--cms-ui-space-3);margin-left:var(--cms-ui-space-2);}",
+      // Decap's list cards are `calc(100% - 12px)` wide, up to its 682px
+      // top-card width; the bar takes the same box so its edges line up
+      // with the cards on a desktop and on a phone.
       "#cms-ple-bar{display:flex;flex-wrap:wrap;align-items:center;",
-      "gap:0.75rem;margin:0 0 0.6rem;padding:0.5rem 0.7rem;",
-      "border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;",
-      "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;",
-      "font-size:0.74rem;color:#57606a;}",
-      "#cms-ple-bar button{font:inherit;cursor:pointer;color:#0969da;",
-      "background:none;border:1px solid #d0d7de;border-radius:5px;",
-      "padding:0.2rem 0.55rem;}",
-      "#cms-ple-bar button:hover{border-color:#0969da;}",
-      "#cms-ple-bar label{display:flex;align-items:center;gap:0.3rem;",
+      "gap:var(--cms-ui-space-2) var(--cms-ui-space-4);box-sizing:border-box;",
+      "width:calc(100% - 12px);max-width:682px;margin:0 0 var(--cms-ui-space-2);",
+      "padding:var(--cms-ui-space-2) var(--cms-ui-space-3);",
+      "border:1px solid var(--cms-ui-line);border-radius:var(--cms-ui-radius);",
+      "background:var(--cms-ui-bg);font-family:var(--cms-ui-font);",
+      "font-size:var(--cms-ui-text-sm);color:var(--cms-ui-muted);}",
+      "#cms-ple-bar button{font:inherit;cursor:pointer;color:var(--cms-ui-accent);",
+      "background:var(--cms-ui-surface);border:1px solid var(--cms-ui-line);",
+      "border-radius:var(--cms-ui-radius);padding:var(--cms-ui-space-1) var(--cms-ui-space-3);}",
+      "#cms-ple-bar button:hover{border-color:var(--cms-ui-accent);}",
+      "#cms-ple-bar label{display:flex;align-items:center;gap:var(--cms-ui-space-2);",
       "cursor:pointer;}",
+      // A finger needs a 44px target; a mouse keeps the compact row.
+      "@media (pointer:coarse){#cms-ple-bar button,#cms-ple-bar label,",
+      ".cms-ple-meta a{min-height:var(--cms-ui-tap);}",
+      ".cms-ple-meta a{display:inline-flex;align-items:center;}",
+      ".cms-ple-advanced>summary{line-height:var(--cms-ui-tap);}}",
       "body.cms-ple-hide-fixtures li[data-cms-ple-fixture='1']",
       "{display:none !important;}",
     ].join("");
@@ -855,7 +870,7 @@
 
   function publishingSummaryHTML(deploy, destination) {
     var copy = publishingBarCopy();
-    if (!deploy) return '<span style="color:#8c959f">' + copy.signedOut + "</span>";
+    if (!deploy) return '<span style="color:var(--cms-ui-subtle)">' + copy.signedOut + "</span>";
     var word = publishingStateWord(deploy.state);
     var stateWord = word;
     var advanced = "";
@@ -886,7 +901,7 @@
   function publishingBarHTML(remote, signedIn) {
     var copy = publishingBarCopy();
     if (!signedIn) return publishingSummaryHTML(null);
-    if (!remote) return '<span style="color:#8c959f">' + copy.loading + "</span>";
+    if (!remote) return '<span style="color:var(--cms-ui-subtle)">' + copy.loading + "</span>";
     var names = window.CMSHostname;
     var host = names ? (remote.onPreview ? names.destination() : names.canonical()) : "Published destination";
     if (!remote.siteDeploy) return esc(host) + " " + UNKNOWN_STATE_WORD;
@@ -909,7 +924,7 @@
     var deployHtml = publishingBarHTML(memCache || (cached && cached.data) || null, Boolean(getToken()));
     var copy = publishingBarCopy();
     var nextHTML =
-      '<strong style="color:#24292f">Posts</strong>' +
+      '<strong style="color:var(--cms-ui-text)">Posts</strong>' +
       '<label title="Test posts the site uses to check itself. ' +
       'They are hidden unless you tick this box.">' +
       '<input type="checkbox" id="cms-ple-show-fixtures"' +
@@ -1093,13 +1108,13 @@
           '" target="_blank" rel="noopener" ' +
           'title="Open the post on ' +
           esc(destinationName()) +
-          '">published ↗</a>',
+          '">View ↗</a>',
       );
     } else if (pub) {
       bits.push(
         '<span title="Available on ' +
           esc(destinationName()) +
-          ' once published" style="color:#8c959f">' +
+          ' once published" style="color:var(--cms-ui-subtle)">' +
           esc(urlPath(card)) +
           "</span>",
       );
@@ -1153,14 +1168,14 @@
       // env. `card.state.live` is exactly "published: true" for THIS PR's
       // content (the summary is rendered from the entry as Decap has it
       // open), so it's the correct gate for whether preview-pr<N> actually
-      // serves this slug — unlike the "published ↗" gate above (which needs
+      // serves this slug — unlike the "View ↗" gate above (which needs
       // the separate on-main confirmation), there's no unmerged-PR ambiguity
       // here: `pr` IS that PR. A preview-only PR has no preview-pr<N> at all
       // (#642), so it points at Live Preview, which renders it on Save.
       if (pr.previewOnly) {
         bits.push(
-          '<span style="color:#8c959f" title="Drafts saved here get no preview address of their own. ' +
-            "Open the post and use Live Preview to see it; publishing puts it on " +
+          '<span style="color:var(--cms-ui-subtle)" title="Drafts saved here have no preview link. ' +
+            "Open the post and use Live Preview; publishing puts it on " +
             esc(destinationName()) +
             '">draft — open to preview</span>',
         );
@@ -1180,10 +1195,10 @@
         }
       } else {
         bits.push(
-          '<span style="color:#8c959f" title="Turn Show on site on to preview this draft. ' +
+          '<span style="color:var(--cms-ui-subtle)" title="Turn on “Show on site” to preview this draft. ' +
             "A preview follows the same rules as " +
-            esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") + ", so an entry " +
-            'with Show on site off is not shown anywhere">draft — Show on site off</span>',
+            esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") + ", so " +
+            'with it off the entry shows nowhere">draft — Show on site off</span>',
         );
       }
       advancedLinks.push(
@@ -1241,7 +1256,7 @@
       el.id = "cms-ple-empty";
       el.setAttribute("data-testid", "posts-list-empty");
       el.setAttribute("role", "status");
-      el.setAttribute("style", "margin:0 0 0.6rem;padding:0.6rem 0.7rem;color:#57606a;font-size:0.8rem;");
+      el.setAttribute("style", "margin:0 0 var(--cms-ui-space-2);padding:var(--cms-ui-space-2) var(--cms-ui-space-3);color:var(--cms-ui-muted);font-size:var(--cms-ui-text-sm);");
       ul.parentNode.insertBefore(el, ul);
     }
     if (el.textContent !== text) el.textContent = text;

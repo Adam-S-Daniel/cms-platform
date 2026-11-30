@@ -18,6 +18,8 @@ const { test, expect } = require("./base");
 const { readAdmin, runInSandbox } = require("./test-support");
 
 const SRC = readAdmin("preview-bridge.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 function boot() {
   const posted = [];
@@ -49,6 +51,7 @@ function boot() {
     Date,
     setTimeout,
   };
+  runInSandbox(KIT, sandbox);
   runInSandbox(SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");
   function route(hash) {

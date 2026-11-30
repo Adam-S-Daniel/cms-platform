@@ -46,21 +46,22 @@
  * off at both sides and showed only as top and bottom lines (jd-kbd F11b).
  *
  * Two tones so one of them contrasts with ANY fill or page color: a white
- * 2 px outline with a #1d4ed8 ring outside it. `:focus-visible` only, so a
+ * 2 px outline with a --cms-ui-focus (#1d4ed8, admin-tokens.css) ring
+ * outside it. `:focus-visible` only, so a
  * mouse click looks exactly as before. Scoped to Decap's root so it cannot
  * leak into a consumer's public pages; no `!important`, Decap's Emotion
  * rules are a single class and lose to the id. */
 #nc-root :is(button, a, [role="button"], [role="menuitem"], summary):focus-visible {
   outline: 2px solid #fff;
   outline-offset: 0;
-  box-shadow: 0 0 0 4px #1d4ed8;
+  box-shadow: 0 0 0 4px var(--cms-ui-focus);
 }
 /* Sidebar collection links sit flush in an `overflow: auto` list, so any
  * ring drawn outside the link's box is clipped. Draw the whole ring inside
  * it instead: a #1d4ed8 outline pulled in by its own width, with the white
  * tone as an inset shadow. */
 #nc-root [class*="SidebarNavList"] a:focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid var(--cms-ui-focus);
   outline-offset: -2px;
   box-shadow: inset 0 0 0 4px #fff;
 }
@@ -72,7 +73,7 @@
  * has the same specificity as the general ring rule and comes after it, so
  * it wins for menu items only; keep it below that rule. */
 #nc-root [role="menuitem"]:focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid var(--cms-ui-focus);
   outline-offset: -2px;
   box-shadow: inset 0 0 0 4px #fff;
 }
@@ -244,22 +245,53 @@
   }
 
   /* Collection nav sidebar: was an inline rule in admin/index*.html.
-   * Stack it above the entries with a bounded height instead of letting
-   * it overlap the content as a side rail. `overflow-y: auto` already
-   * makes it touch-scrollable once there are more collections than fit in
-   * 35vh, but a hard-clipped 5th item gave no visual cue that scrolling
-   * reveals more — it just looked cut off, with no scroll affordance
-   * (cms-platform#329.6). An inset shadow at the bottom edge is the
-   * standard "more content below" cue; it costs nothing when the list
-   * already fits (no visible clipped edge, so nothing to shadow). */
+   * Stacked above the entries, a vertical list capped at 35vh took about
+   * half of a 393x852 phone's first screen and still cut its fifth row in
+   * half (cms-platform#329.6 added an inset shadow so the cut read as "more
+   * below"). The links are a single row of chips that scrolls sideways
+   * instead: one 44px row whatever the collection count, and the chip the
+   * edge cuts, plus the inset shadow at the right edge, says "more this
+   * way". Decap's own DOM and links are untouched; only their box changes. */
   aside[class*="SidebarContainer"] {
     position: static !important;
     width: 100% !important;
     height: auto !important;
-    max-height: 35vh;
-    overflow-y: auto;
-    border-bottom: 1px solid #d0d7de;
-    box-shadow: inset 0 -10px 8px -8px rgba(0, 0, 0, 0.25);
+    border-bottom: 1px solid var(--cms-ui-line);
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] {
+    display: flex;
+    gap: var(--cms-ui-space-2);
+    margin-top: var(--cms-ui-space-3);
+    padding: 0 var(--cms-ui-space-4) var(--cms-ui-space-1);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    box-shadow: inset -12px 0 10px -10px rgba(0, 0, 0, 0.25);
+  }
+  /* Room after the last chip, so it can scroll fully clear of the shadow
+   * (inline-end padding of a scroller is not honored everywhere). */
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"]::after {
+    content: "";
+    flex: 0 0 1px;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] > li {
+    flex: 0 0 auto;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a {
+    min-height: var(--cms-ui-tap);
+    padding: 0 var(--cms-ui-space-4);
+    border: 1px solid var(--cms-ui-line);
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a[aria-current="page"] {
+    border-color: currentColor;
+  }
+  /* Every folder collection gets the same icon, so on a chip it only costs
+   * width: without it about one more collection fits on the first screen. */
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a > [class*="IconWrapper"] {
+    display: none;
   }
 
   /* ── 7. Media library modal ─────────────────────────────────────────
@@ -348,7 +380,7 @@
   /* ── 8. Keep the floating Live Preview / Reviews buttons off form
    * controls (cms-platform#328.4) ─────────────────────────────────────
    * #live-preview-link / #reviews-link are position:fixed at bottom-right
-   * (see the .floating-link rule in admin/index*.html) and stay on top
+   * (see the .floating-link rule in admin-chrome.css) and stay on top
    * (z-index:10000) of whatever scrolls beneath them. On a phone the LAST
    * field in a short form — e.g. a file-upload widget's own buttons in a
    * Media Items entry — can land directly under them, half-covered and
@@ -439,8 +471,8 @@
    * raise a keyboard, so they leave it alone. `:has()` is unsupported before
    * Safari 15.4 / Chrome 105; there the rule is dropped and the button just
    * stays visible. Scoped to #live-preview-link: #reviews-link is already
-   * hidden by rule 9. Source order beats the shells' inline `#live-preview-
-   * link { bottom }` / `.floating-link` rules, which come first in <head>. */
+   * hidden by rule 9. Source order beats admin-chrome.css and the shells'
+   * inline `#live-preview-link { bottom }`, which come first in <head>. */
   #live-preview-link {
     box-sizing: border-box;
     width: 44px;
@@ -501,6 +533,12 @@
     min-height: 0 !important;
     height: auto !important;
   }
+  /* Decap's round eye / sync-scroll buttons are 40px; the phone minimum is
+   * 44px (admin-tokens.css --cms-ui-tap). */
+  [class*="ViewControls"] button[class*="EditorToggle"] {
+    width: var(--cms-ui-tap);
+    height: var(--cms-ui-tap);
+  }
   /* The eye sits at the top-right of the editor (Decap's ViewControls), so
    * the bar keeps its right edge clear and the two never overlap. */
   html.cms-mobile-preview #cms-mobile-preview-back {
@@ -509,17 +547,18 @@
     padding: 0.5rem 4.5rem 0.5rem 1rem;
     min-height: 3.5rem;
     box-sizing: border-box;
-    border-bottom: 1px solid #d0d7de;
-    background: #fff;
+    border-bottom: 1px solid var(--cms-ui-line);
+    background: var(--cms-ui-surface);
   }
   #cms-mobile-preview-back button {
     font: inherit;
     font-size: 16px;
+    min-height: var(--cms-ui-tap);
     padding: 0.5rem 0.9rem;
-    border: 1px solid #d0d7de;
-    border-radius: 6px;
-    background: #f6f8fa;
-    color: #1f2328;
+    border: 1px solid var(--cms-ui-line);
+    border-radius: var(--cms-ui-radius);
+    background: var(--cms-ui-bg);
+    color: var(--cms-ui-text);
     cursor: pointer;
   }
 }

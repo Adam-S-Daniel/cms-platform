@@ -2,9 +2,12 @@
 <!--
   The admin host's answer to a miss (cms-platform#517, AdminDistribution's
   CustomErrorResponses). It shares an origin with the editor's GitHub tokens,
-  so it must stay inert: no script, no event-handler attribute, no style, no
-  external resource, nothing rendered by Jekyll or the admin render hooks.
-  theme/spec/admin_not_found_page_test.rb parses it and enforces that.
+  so it must stay inert: no script, no event-handler attribute, no style
+  attribute, no external resource, nothing rendered by Jekyll or the admin
+  render hooks. Its one inline <style> loads nothing (no url(), no @import);
+  the colors are admin-tokens.css's palette copied literally, since linking
+  that file would be an external resource.
+  theme/spec/admin_not_found_page_test.rb parses it and enforces all of that.
 -->
 <html lang="en">
 <head>
@@ -12,10 +15,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>Not found</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f8fa; --text: #24292f; --muted: #57606a; --accent: #0969da; --on-accent: #fff; --focus: #1d4ed8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --text: #e6edf3; --muted: #9198a1; --accent: #4493f8; --on-accent: #0d1117; --focus: #79c0ff; }
+}
+body {
+  margin: 0; min-height: 100vh; display: grid; place-items: center;
+  padding: 2rem 1rem; box-sizing: border-box; text-align: center;
+  background: var(--bg); color: var(--text);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+h1 { margin: 0 0 0.5rem; font-size: 1.5rem; line-height: 1.25; font-weight: 600; }
+p { margin: 0 0 1.5rem; color: var(--muted); }
+p:last-child { margin: 0; }
+a {
+  display: inline-block; min-height: 44px; box-sizing: border-box; padding: 0.6rem 1.25rem;
+  border-radius: 6px; background: var(--accent); color: var(--on-accent);
+  font-weight: 600; text-decoration: none;
+}
+a:hover { filter: brightness(1.1); }
+a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+</style>
 </head>
 <body>
-<h1>Not found</h1>
-<p>There is nothing at this address in the editor.</p>
-<p><a href="/admin/">Open the editor</a></p>
+<main>
+<h1>Page not found</h1>
+<p>There is nothing at this address.</p>
+<p><a href="/admin/">Go to the editor</a></p>
+</main>
 </body>
 </html>

@@ -17,6 +17,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const { HOST_PAIRS, readAdmin, runInSandbox } = require("./test-support");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const LIVE_URL_DERIVE_PATH = path.join(REPO_ROOT, "theme", "admin", "live-url-derive.js");
@@ -211,6 +213,7 @@ for (const [access, destinationOrigin] of HOST_PAIRS) {
       document: { readyState: "loading", addEventListener() {} },
       BroadcastChannel: class {},
     };
+    runInSandbox(KIT, sandbox);
     runInSandbox(readAdmin("preview-bridge.js"), sandbox);
     expect(sandbox.window.adamdaniel_cms_preview_url("posts")).toBe(access + "/preview/?collection=posts");
   });

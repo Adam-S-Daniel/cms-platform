@@ -184,7 +184,7 @@ test.describe("entry-status-model — the ETA counts to LIVE, from measured dura
     const m = loadEntryStatusModel();
     const got = m.derive(armed({}), { now: NOW });
     expect(got.minutesLeft).toBeNull();
-    expect(got.label).toBe("Going live… (usually about 5 minutes)");
+    expect(got.label).toBe("Going live… (about 5 minutes)");
   });
 });
 

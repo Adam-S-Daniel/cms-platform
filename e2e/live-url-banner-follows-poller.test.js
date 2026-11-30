@@ -156,11 +156,11 @@ test("a fresh banner element gets the markup even when it is identical to the la
   let current = { style: {}, innerHTML: "" };
   const { render, hashchange } = load({ banner: () => current, data: { published: false, url: null } });
   render();
-  expect(current.innerHTML).toContain("Not yet published.");
+  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
   current = { style: {}, innerHTML: "" };
   hashchange();
   render();
-  expect(current.innerHTML).toContain("Not yet published.");
+  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
 });
 
 // #642: a draft saved on a preview admin opens a PR whose base is the

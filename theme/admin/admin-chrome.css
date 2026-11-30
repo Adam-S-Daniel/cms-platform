@@ -1,0 +1,67 @@
+/*
+ * admin-chrome.css — the floating links the Decap shells add over the
+ * editor (Live Preview on every shell, Reviews on the production one).
+ * One copy for index.html and index-local.html, which each carried it
+ * inline. Colors and sizes come from admin-tokens.css, linked first.
+ *
+ * Decap's own UI stays unthemed (the cobalt theme was removed in #81; the
+ * live preview at /preview/?collection=<n> is the editor's WYSIWYG, so
+ * styling the form isn't useful). Link this BEFORE admin-mobile.css: its
+ * phone rules for #live-preview-link / #reviews-link win on source order.
+ *
+ * Position: bottom-right, above the commit + platform pill stack. A shell
+ * with more than one link sets each link's `bottom` itself.
+ */
+.floating-link {
+  position: fixed;
+  right: var(--cms-ui-space-5);
+  bottom: var(--cms-ui-space-5);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: var(--cms-ui-space-2);
+  padding: 0.6rem var(--cms-ui-space-4);
+  background: var(--cms-ui-surface);
+  border: 1px solid var(--cms-ui-line);
+  border-radius: var(--cms-ui-radius);
+  color: var(--cms-ui-text);
+  font-family: var(--cms-ui-font);
+  font-size: var(--cms-ui-text-sm);
+  text-decoration: none;
+  box-shadow: var(--cms-ui-shadow);
+}
+.floating-link:hover {
+  border-color: var(--cms-ui-accent);
+  color: var(--cms-ui-accent);
+}
+/* The links sit outside #nc-root, so admin-mobile.css's two-tone Decap
+ * focus ring does not reach them; same ring here. */
+.floating-link:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+  box-shadow: 0 0 0 4px var(--cms-ui-focus);
+}
+.floating-link svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+/* Reviews opens a developer dashboard (visual-regression gate, QA health),
+ * not something the site's owner needs on every screen (#625.9). Keep it
+ * reachable but low-key: smaller, borderless and faded until hovered or
+ * focused. admin-mobile.css hides it outright at phone/tablet widths, where
+ * it only ever covered content (#625.10); there reviews-nav-link.js puts
+ * Reviews in Decap's header nav instead. */
+#reviews-link {
+  padding: var(--cms-ui-space-1) 0.6rem;
+  font-size: var(--cms-ui-text-xs);
+  border-color: transparent;
+  box-shadow: none;
+  background: rgba(255, 255, 255, 0.7);
+  opacity: 0.6;
+}
+#reviews-link:hover,
+#reviews-link:focus-visible { opacity: 1; }
+#reviews-link:focus-visible { box-shadow: 0 0 0 4px var(--cms-ui-focus); }
+#reviews-link svg { width: 12px; height: 12px; }

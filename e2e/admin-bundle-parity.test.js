@@ -267,6 +267,12 @@ test.describe("#17 isInjectedShell classifies the window.CMS_*-injected admin sh
   test("admin-root index*.html + reviews/*.html are injected shells", () => {
     for (const rel of ["index.html", "reviews/index.html", "reviews/health.html"]) expect(isInjectedShell(rel)).toBe(true);
   });
+  test("media-search.html is an injected shell too (both render paths glob it)", () => {
+    // Hashed raw, its injected identity would read as preview-vs-source drift.
+    expect(isInjectedShell("media-search.html")).toBe(true);
+    expect(isInjectedShell("reviews/media-search.html")).toBe(true);
+    expect(isInjectedShell("sub/media-search.html")).toBe(false);
+  });
   test("non-injected machinery files are NOT injected shells", () => {
     // a nested non-html or a non-reviews html sub-path is not an injected shell
     for (const rel of ["posts-list-enhance.js", "preview-bridge.js", "admin-mobile.css", "reviews/app.js"]) {
@@ -471,7 +477,7 @@ test.describe("served-file exclusion mirrors the deploy copy hook", () => {
 
   test("genuinely-served bundle files are NOT excluded (still parity-checked)", () => {
     expectExcluded(
-      ["index.html", "field_library.yml", "posts-list-enhance.js", "admin-mobile.css", "oauth-app-restriction-detector.js", "reviews/health.html"],
+      ["index.html", "field_library.yml", "posts-list-enhance.js", "admin-mobile.css", "admin-tokens.css", "admin-chrome.css", "admin-pages.css", "oauth-app-restriction-detector.js", "reviews/health.html"],
       false,
       "must be served/walked",
     );

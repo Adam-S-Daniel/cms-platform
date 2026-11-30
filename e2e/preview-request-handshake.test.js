@@ -27,6 +27,8 @@ const { readAdmin, runInSandbox } = require("./test-support");
 const ROOT = path.resolve(__dirname, "..");
 const PANE_SRC = readAdmin("preview-pane.js");
 const BRIDGE_SRC = readAdmin("preview-bridge.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 const LAYOUT = fs.readFileSync(path.join(ROOT, "theme", "_layouts", "preview.html"), "utf8");
 
 const ORIGIN = "https://site.example.com";
@@ -112,6 +114,7 @@ function bootEditor(bus, { hash, origin = ORIGIN } = {}) {
     Date,
     setTimeout,
   };
+  runInSandbox(KIT, sandbox);
   runInSandbox(PANE_SRC, sandbox);
   runInSandbox(BRIDGE_SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");

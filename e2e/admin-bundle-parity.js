@@ -149,15 +149,18 @@ function normalizeInjectedIdentity(text) {
 }
 
 // Does this admin-relative path name an INJECTED shell — one the render hook
-// splices window.CMS_* into? Mirrors the hook's globs EXACTLY:
-//   Dir.glob("index*.html") + Dir.glob("reviews/*.html")
-// i.e. an `index*.html` at the admin ROOT, or any `*.html` directly under
-// `reviews/`. Path separators are normalized to "/" so a Windows rel works.
+// splices window.CMS_* into? Mirrors the `shells =` globs EXACTLY in BOTH
+// scripts/render-decap-config.rb and theme/lib/cms-platform-theme/decap_config_hook.rb
+// (change all three together):
+//   Dir.glob("index*.html") + Dir.glob("reviews/*.html") + Dir.glob("media-search.html")
+// i.e. an `index*.html` or `media-search.html` at the admin ROOT, or any `*.html`
+// directly under `reviews/`. Path separators are normalized to "/" so a Windows rel works.
 function isInjectedShell(rel) {
   if (typeof rel !== "string") return false;
   const p = rel.split("\\").join("/");
   if (/^index[^/]*\.html$/.test(p)) return true;
   if (/^reviews\/[^/]+\.html$/.test(p)) return true;
+  if (p === "media-search.html") return true;
   return false;
 }
 

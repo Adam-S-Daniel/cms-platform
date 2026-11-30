@@ -1,0 +1,134 @@
+/*
+ * admin-tokens.css — the one palette, type scale and spacing for the
+ * platform's own admin chrome: the floating links, pills, banners and
+ * toasts the shims add over Decap, and the three standalone pages
+ * (media-search.html, reviews/index.html, reviews/health.html).
+ *
+ * Decap itself is NOT themed (e2e/admin-theme-removed.test.js); these
+ * values match the GitHub-style grays and blue Decap's own chrome sits
+ * beside, so the shims read as part of the same app.
+ *
+ * Scripts that still paint inline hex values should move to
+ * `var(--cms-ui-…)`; the table names each token's role.
+ *
+ *   Token                  Light      Role
+ *   --cms-ui-bg            #f6f8fa    page background, quiet button fill
+ *   --cms-ui-surface       #fff       cards, floating links, opaque bars
+ *   --cms-ui-text          #24292f    body text (also replaces #1f2328)
+ *   --cms-ui-muted         #57606a    secondary text, hints, meta lines
+ *   --cms-ui-subtle        #8c959f    de-emphasized stamps (commit pill)
+ *   --cms-ui-line          #d0d7de    borders, dividers
+ *   --cms-ui-accent        #0969da    links, primary action, hover border
+ *   --cms-ui-on-accent     #fff       text on an accent fill
+ *   --cms-ui-focus         #1d4ed8    keyboard focus ring
+ *   --cms-ui-success       #1a7f37    success text / status dot
+ *   --cms-ui-warning       #9a6700    warning text / status dot
+ *   --cms-ui-danger        #cf222e    error text / status dot
+ *   --cms-ui-ok-bg/-text/-line     #e6f4ea #14532d #8fcfa4  "done" notice
+ *   --cms-ui-info-bg/-text/-line   #e7f0fb #10345f #8fb8e8  info notice
+ *   --cms-ui-warn-bg/-text/-line   #fdf3d8 #5c4813 #e8c766  caution notice
+ *   --cms-ui-error-bg/-text/-line  #fdecea #7a1c12 #e8a49b  error notice
+ *   --cms-ui-toast-bg      #1f2937    dark toast / snackbar fill
+ *   --cms-ui-scrim         rgba(0,0,0,.3)  shadow under a toast or dialog
+ *   --cms-ui-toast-text    #fff       text on a toast fill (toast-bg, danger-solid)
+ *   --cms-ui-danger-solid  #7f1d1d    solid error toast fill
+ *   --cms-ui-shadow        0 1px 3px rgba(0,0,0,.08)  resting elevation
+ *   --cms-ui-font          system UI stack (no web fonts: the admin CSP)
+ *   --cms-ui-font-mono     ui-monospace stack
+ *   --cms-ui-text-xs/sm/md/lg/xl   0.75 / 0.875 / 1 / 1.25 / 1.5rem
+ *   --cms-ui-space-1…6     0.25 / 0.5 / 0.75 / 1 / 1.5 / 2rem
+ *   --cms-ui-radius-sm     4px    badges, stamps
+ *   --cms-ui-radius        6px    buttons, inputs, floating links
+ *   --cms-ui-radius-lg     12px   cards, notices
+ *   --cms-ui-tap           44px   minimum touch target
+ *
+ * Dark values exist for the standalone pages only: they apply under
+ * `html.cms-ui-page`, a class only those pages carry. The Decap shells
+ * (index*.html) are light-only, as Decap is, so a dark OS never darkens
+ * a shim's pill over Decap's light toolbar.
+ */
+:root {
+  --cms-ui-bg: #f6f8fa;
+  --cms-ui-surface: #fff;
+  --cms-ui-text: #24292f;
+  --cms-ui-muted: #57606a;
+  --cms-ui-subtle: #8c959f;
+  --cms-ui-line: #d0d7de;
+  --cms-ui-accent: #0969da;
+  --cms-ui-on-accent: #fff;
+  --cms-ui-focus: #1d4ed8;
+  --cms-ui-success: #1a7f37;
+  --cms-ui-warning: #9a6700;
+  --cms-ui-danger: #cf222e;
+  --cms-ui-ok-bg: #e6f4ea;
+  --cms-ui-ok-text: #14532d;
+  --cms-ui-ok-line: #8fcfa4;
+  --cms-ui-info-bg: #e7f0fb;
+  --cms-ui-info-text: #10345f;
+  --cms-ui-info-line: #8fb8e8;
+  --cms-ui-warn-bg: #fdf3d8;
+  --cms-ui-warn-text: #5c4813;
+  --cms-ui-warn-line: #e8c766;
+  --cms-ui-error-bg: #fdecea;
+  --cms-ui-error-text: #7a1c12;
+  --cms-ui-error-line: #e8a49b;
+  --cms-ui-toast-bg: #1f2937;
+  --cms-ui-scrim: rgba(0, 0, 0, 0.3);
+  --cms-ui-toast-text: #fff;
+  --cms-ui-danger-solid: #7f1d1d;
+  --cms-ui-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+
+  --cms-ui-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --cms-ui-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --cms-ui-text-xs: 0.75rem;
+  --cms-ui-text-sm: 0.875rem;
+  --cms-ui-text-md: 1rem;
+  --cms-ui-text-lg: 1.25rem;
+  --cms-ui-text-xl: 1.5rem;
+
+  --cms-ui-space-1: 0.25rem;
+  --cms-ui-space-2: 0.5rem;
+  --cms-ui-space-3: 0.75rem;
+  --cms-ui-space-4: 1rem;
+  --cms-ui-space-5: 1.5rem;
+  --cms-ui-space-6: 2rem;
+
+  --cms-ui-radius-sm: 4px;
+  --cms-ui-radius: 6px;
+  --cms-ui-radius-lg: 12px;
+  --cms-ui-tap: 44px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root.cms-ui-page {
+    --cms-ui-bg: #0d1117;
+    --cms-ui-surface: #161b22;
+    --cms-ui-text: #e6edf3;
+    --cms-ui-muted: #9198a1;
+    --cms-ui-subtle: #6e7681;
+    --cms-ui-line: #30363d;
+    --cms-ui-accent: #4493f8;
+    --cms-ui-on-accent: #0d1117;
+    --cms-ui-focus: #79c0ff;
+    --cms-ui-success: #3fb950;
+    --cms-ui-warning: #d29922;
+    --cms-ui-danger: #f85149;
+    --cms-ui-ok-bg: #0f2a1b;
+    --cms-ui-ok-text: #8fdca8;
+    --cms-ui-ok-line: #2e6b45;
+    --cms-ui-info-bg: #0f2238;
+    --cms-ui-info-text: #a9cdfb;
+    --cms-ui-info-line: #284e7a;
+    --cms-ui-warn-bg: #2e2410;
+    --cms-ui-warn-text: #f2cf8a;
+    --cms-ui-warn-line: #6b5420;
+    --cms-ui-error-bg: #3a1512;
+    --cms-ui-error-text: #ffb4ab;
+    --cms-ui-error-line: #7a2e26;
+    --cms-ui-toast-bg: #30363d;
+    --cms-ui-scrim: rgba(0, 0, 0, 0.6);
+    --cms-ui-toast-text: #fff;
+    --cms-ui-danger-solid: #8e1b1b;
+    --cms-ui-shadow: none;
+  }
+}

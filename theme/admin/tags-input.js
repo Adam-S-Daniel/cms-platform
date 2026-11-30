@@ -221,7 +221,7 @@
     b.title = title;
     b.className = "cms-tags-chip";
     b.style.cssText =
-      "margin:0 6px 4px 0;padding:1px 8px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer;";
+      "margin:0 var(--cms-ui-space-2) var(--cms-ui-space-1) 0;padding:1px var(--cms-ui-space-2);border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer;";
     ensureChipStyle();
     // Keep focus in the Tags box so the click does not blur it first.
     b.addEventListener("mousedown", function (e) {
@@ -272,7 +272,7 @@
       panel.id = "cms-tags-suggest";
       panel.setAttribute("role", "status");
       panel.setAttribute("aria-live", "polite");
-      panel.style.cssText = "font-size:13px;line-height:1.5;";
+      panel.style.cssText = "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.5;";
     }
     if (panel.previousSibling !== el) el.parentNode.insertBefore(panel, el.nextSibling);
     if (fresh) {
@@ -289,7 +289,7 @@
     var active = document.activeElement;
     var refocus = active && active.tagName === "BUTTON" && panel.contains(active) ? active.title : null;
     clearPanel();
-    panel.style.marginTop = "6px";
+    panel.style.marginTop = "var(--cms-ui-space-2)";
     function pick(index, name) {
       return function () {
         setValue(el, replaceTag(el.value, index, name));

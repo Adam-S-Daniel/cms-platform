@@ -15,6 +15,8 @@ const { test, expect } = require("./base");
 const { readAdmin, runInSandbox } = require("./test-support");
 
 const SRC = readAdmin("preview-pane.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 function boot({ hash = "", lookup = true } = {}) {
   const styles = [];
@@ -34,6 +36,7 @@ function boot({ hash = "", lookup = true } = {}) {
   };
   const document = { readyState: "complete", addEventListener: listen("document") };
   const sandbox = { window, document, URL, Date, setTimeout };
+  runInSandbox(KIT, sandbox);
   runInSandbox(SRC, sandbox);
   // A press on a link: what Decap's collection list and "+ New" button are.
   const press = (href) =>
@@ -287,8 +290,8 @@ test.describe("preview-pane.js", () => {
         expect(find(tree, (n) => n.props.className === "post-content").map(textOf)).toEqual([body]);
         const [note] = find(tree, (n) => n.props.className === "cms-preview-limitation");
         expect(note.type).toBe("p");
-        expect(textOf(note)).toContain("This browser pane previews Markdown. Liquid requires a site build.");
-        expect(textOf(note)).toContain("Save, then open the PR's deployed preview when available");
+        expect(textOf(note)).toContain("This pane cannot show the site's template code ({{ … }} or {% … %}).");
+        expect(textOf(note)).toContain("Save, then open your draft's preview when it is ready");
         expect(textOf(note)).toContain("final page and site layout");
         expect(find(note, (n) => n.type === "a")).toHaveLength(0);
       });

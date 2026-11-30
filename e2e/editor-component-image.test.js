@@ -9,6 +9,8 @@ const { test, expect } = require("./base");
 const { readAdmin, runInSandbox } = require("./test-support");
 
 const SRC = readAdmin("editor-component-image.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 function load() {
   const registered = [];
@@ -18,6 +20,7 @@ function load() {
     setTimeout() {},
     Date,
   };
+  runInSandbox(KIT, sandbox);
   runInSandbox(SRC, sandbox);
   return registered;
 }

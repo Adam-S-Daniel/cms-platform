@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="cms-ui-page">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -17,246 +17,74 @@
       document.title = 'Visual Regression Reviews — ' + window.CMS_SITE_TITLE;
     }
   </script>
+  <link rel="stylesheet" href="../admin-tokens.css" />
+  <link rel="stylesheet" href="../admin-pages.css" />
   <style>
-    :root {
-      color-scheme: dark;
-      --primary: #285aff;
-      --bg-page: #04060f;
-      --bg-surface: #060d1f;
-      --bg-elevated: #0a1530;
-      --bg-overlay: #111e40;
-      --text-primary: #d8e4ff;
-      --text-secondary: #c8d4f0;
-      --text-muted: #8ab0e8;
-      --border-subtle: #1a2a5e;
-      --border-default: #2a3a7e;
-      --success: #22c27a;
-      --error: #ff4d6d;
-    }
-
-    *, *::before, *::after { box-sizing: border-box; }
-
-    html, body {
-      height: 100%; margin: 0; padding: 0;
-      background: var(--bg-page);
-      color: var(--text-primary);
-      font-family: 'Helvetica Neue', Arial, sans-serif;
-    }
-
-    body::before {
-      content: '';
-      position: fixed; inset: 0;
-      background: radial-gradient(ellipse 70% 50% at 50% 20%, rgba(40,90,255,0.12), transparent 70%);
-      pointer-events: none; z-index: 0;
-    }
-    /* Print drops the decorative glow: print rendering painted it as a solid,
-       hard-edged bright-blue oval over the header and first card
-       (2026-10-06). */
-    @media print {
-      body::before { display: none; }
-    }
-
-    .container {
-      position: relative; z-index: 1;
-      max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem;
-    }
-
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 2rem; padding-bottom: 1rem;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    header h1 {
-      font-size: 1.4rem; font-weight: 300;
-      letter-spacing: 0.04em; margin: 0;
-    }
-    .header-actions { display: flex; gap: 0.75rem; align-items: center; }
-    /* Phone width: the buttons get their own row under the title instead of
-       squeezing it ("Back to CMS" broke onto three lines at 393px). */
-    @media (max-width: 600px) {
-      header { flex-wrap: wrap; gap: 0.75rem; }
-      .header-actions { width: 100%; flex-wrap: wrap; }
-    }
-
-    .btn {
-      display: inline-flex; align-items: center; gap: 0.4rem;
-      padding: 0.5rem 1rem; border: 1px solid var(--border-default);
-      border-radius: 6px; background: var(--bg-elevated);
-      color: var(--text-secondary); font-size: 0.8rem;
-      cursor: pointer; text-decoration: none; white-space: nowrap;
-      transition: border-color 0.2s, background 0.2s;
-    }
-    .btn:hover { border-color: var(--primary); background: var(--bg-overlay); }
-    .btn-approve {
-      background: rgba(34,194,122,0.12); border-color: rgba(34,194,122,0.3);
-      color: var(--success);
-    }
-    .btn-approve:hover { background: rgba(34,194,122,0.22); border-color: var(--success); }
-    .btn-reject {
-      background: rgba(255,77,109,0.1); border-color: rgba(255,77,109,0.25);
-      color: var(--error);
-    }
-    .btn-reject:hover { background: rgba(255,77,109,0.2); border-color: var(--error); }
-
-    .user-info {
-      font-size: 0.75rem; color: var(--text-muted);
-    }
-
-    #auth-screen {
-      display: flex; flex-direction: column; align-items: center;
-      justify-content: center; min-height: 60vh; gap: 1.5rem;
-      text-align: center;
-    }
-    #auth-screen h2 { font-weight: 200; font-size: 1.6rem; margin: 0; }
-    #auth-screen p { color: var(--text-muted); margin: 0; font-size: 0.9rem; }
-    #login-btn {
-      padding: 0.7rem 2rem; border-radius: 8px;
-      background: var(--primary); border: none;
-      color: white; font-size: 0.9rem; cursor: pointer;
-      transition: opacity 0.2s;
-    }
-    #login-btn:hover { opacity: 0.85; }
-
-    .review-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px; padding: 1.5rem;
-      margin-bottom: 1.5rem;
-      transition: border-color 0.2s;
-    }
-    .review-card:hover { border-color: var(--border-default); }
-
+    /* This page's own layout; the shared frame, buttons, cards, pills,
+     * spinner and toast are in ../admin-pages.css. */
+    .review-card { padding: var(--cms-ui-space-5); margin-bottom: var(--cms-ui-space-5); }
     .review-header {
-      display: flex; justify-content: space-between;
-      align-items: flex-start; margin-bottom: 1rem;
+      display: flex; justify-content: space-between; flex-wrap: wrap;
+      align-items: flex-start; gap: var(--cms-ui-space-3); margin-bottom: var(--cms-ui-space-4);
     }
-    .review-title {
-      font-size: 1.1rem; font-weight: 400; margin: 0 0 0.3rem;
-    }
-    .review-title a {
-      color: var(--text-primary); text-decoration: none;
-    }
-    .review-title a:hover { color: var(--primary); }
-    .review-meta {
-      font-size: 0.75rem; color: var(--text-muted);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .review-meta span { margin-right: 1rem; }
+    .review-title { font-size: var(--cms-ui-text-md); font-weight: 600; margin: 0 0 var(--cms-ui-space-1); overflow-wrap: anywhere; }
+    .review-title a { color: var(--cms-ui-text); text-decoration: none; }
+    .review-title a:hover { color: var(--cms-ui-accent); }
+    .review-meta { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); font-family: var(--cms-ui-font-mono); }
+    .review-meta span { margin-right: var(--cms-ui-space-4); }
 
     .review-video {
-      margin: 1rem 0; border-radius: 8px; overflow: hidden;
-      border: 1px solid var(--border-subtle);
-      background: #000;
+      margin: var(--cms-ui-space-4) 0; border-radius: var(--cms-ui-radius); overflow: hidden;
+      border: 1px solid var(--cms-ui-line); background: #000;
     }
-    .review-video video {
-      width: 100%; display: block;
-    }
+    .review-video video { width: 100%; display: block; }
 
-    .review-actions {
-      display: flex; gap: 0.75rem; align-items: center;
-      flex-wrap: wrap;
-    }
+    .review-actions { display: flex; gap: var(--cms-ui-space-2); align-items: center; flex-wrap: wrap; }
+    .btn-approve { background: var(--cms-ui-ok-bg); border-color: var(--cms-ui-ok-line); color: var(--cms-ui-ok-text); }
+    .btn-reject { background: var(--cms-ui-error-bg); border-color: var(--cms-ui-error-line); color: var(--cms-ui-error-text); }
+    .btn-approve:hover { border-color: var(--cms-ui-success); }
+    .btn-reject:hover { border-color: var(--cms-ui-danger); }
 
-    .reject-form {
-      display: none; width: 100%; margin-top: 0.75rem;
-    }
+    .reject-form { display: none; width: 100%; margin-top: var(--cms-ui-space-3); }
     .reject-form textarea {
-      width: 100%; min-height: 60px; padding: 0.6rem;
-      background: var(--bg-elevated); border: 1px solid var(--border-default);
-      border-radius: 6px; color: var(--text-primary);
-      font-family: inherit; font-size: 0.85rem; resize: vertical;
+      width: 100%; min-height: 60px; padding: var(--cms-ui-space-2);
+      background: var(--cms-ui-surface); border: 1px solid var(--cms-ui-line);
+      border-radius: var(--cms-ui-radius); color: var(--cms-ui-text);
+      font: inherit; font-size: var(--cms-ui-text-sm); resize: vertical;
     }
-    .reject-form textarea::placeholder { color: var(--text-muted); }
-    .reject-form-actions {
-      display: flex; gap: 0.5rem; margin-top: 0.5rem;
-    }
+    .reject-form textarea::placeholder { color: var(--cms-ui-muted); }
+    .reject-form-actions { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); margin-top: var(--cms-ui-space-2); }
 
-    .empty-state {
-      text-align: center; padding: 4rem 1rem;
-      color: var(--text-muted); font-size: 0.95rem;
-    }
-    .empty-state p:first-child {
-      font-size: 2rem; margin-bottom: 0.5rem; opacity: 0.3;
-    }
-
-    .status-badge {
-      display: inline-block; padding: 0.15rem 0.5rem;
-      border-radius: 4px; font-size: 0.7rem;
-      text-transform: uppercase; letter-spacing: 0.06em;
-    }
-    .status-waiting {
-      background: rgba(40,90,255,0.15); color: var(--primary);
-    }
-    .status-decided {
-      background: rgba(34,194,122,0.15); color: var(--success);
-    }
-    .btn:disabled { opacity: 0.5; cursor: default; }
+    .empty-state p:first-child { font-size: 2rem; line-height: 1; opacity: 0.4; }
 
     .stat-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 0.75rem;
-      margin: 1rem 0;
+      grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+      gap: var(--cms-ui-space-3);
+      margin: var(--cms-ui-space-4) 0;
     }
     .stat-card {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      padding: 0.75rem 1rem;
+      background: var(--cms-ui-bg);
+      border: 1px solid var(--cms-ui-line);
+      border-radius: var(--cms-ui-radius);
+      padding: var(--cms-ui-space-3) var(--cms-ui-space-4);
     }
-    .stat-card .stat-label {
-      font-size: 0.7rem; text-transform: uppercase;
-      letter-spacing: 0.06em; color: var(--text-muted);
-      margin: 0 0 0.3rem;
-    }
-    .stat-card .stat-value {
-      font-size: 1.5rem; font-weight: 200;
-      color: var(--text-primary); margin: 0;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .stat-card.stat-different .stat-value { color: var(--error); }
-    .stat-card.stat-identical .stat-value { color: var(--success); }
-    .stat-card.stat-affected .stat-value { color: var(--text-secondary); }
+    .stat-card .stat-label { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); margin: 0 0 var(--cms-ui-space-1); }
+    .stat-card .stat-value { font-size: var(--cms-ui-text-xl); color: var(--cms-ui-text); margin: 0; font-family: var(--cms-ui-font-mono); }
+    .stat-card.stat-different .stat-value { color: var(--cms-ui-danger); }
+    .stat-card.stat-identical .stat-value { color: var(--cms-ui-success); }
+    .stat-card.stat-affected .stat-value { color: var(--cms-ui-muted); }
 
-    .stat-pages {
-      margin: 0.5rem 0 0;
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      word-break: break-all;
-    }
-    .stat-pages-loading {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-style: italic;
-      margin: 0.5rem 0 0;
-    }
+    .stat-pages, .stat-pages-loading { margin: var(--cms-ui-space-2) 0 0; font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
+    .stat-pages { font-family: var(--cms-ui-font-mono); overflow-wrap: anywhere; }
+    .stat-pages-loading { font-style: italic; }
 
-    .spinner {
-      display: inline-block; width: 14px; height: 14px;
-      border: 2px solid transparent; border-top-color: currentColor;
-      border-radius: 50%; animation: spin 0.6s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .superseded-note {
-      margin: 0 0 1rem; font-size: 0.75rem; color: var(--text-muted);
-    }
-    .superseded-note a { color: var(--primary); }
-
-    .toast {
-      position: fixed; bottom: 2rem; left: 50%;
-      transform: translateX(-50%); padding: 0.7rem 1.5rem;
-      background: var(--bg-overlay); border: 1px solid var(--border-default);
-      border-radius: 8px; color: var(--text-primary);
-      font-size: 0.85rem; z-index: 9999;
-      opacity: 0; transition: opacity 0.3s;
-    }
-    .toast.visible { opacity: 1; }
+    .superseded-note { margin: 0 0 var(--cms-ui-space-4); font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
   </style>
 </head>
 <body>
   <div class="container">
+    <a id="back-to-cms" href="/admin/" class="page-back">&larr; Back to the website editor</a>
     <div id="auth-screen" style="display:none">
       <h2>Visual Regression Reviews</h2>
       <p>Sign in with GitHub to review pending visual regressions.</p>
@@ -271,16 +99,15 @@
         </div>
         <div class="header-actions">
           <a id="sibling-dashboard" href="/admin/reviews/health.html" class="btn">QA health</a>
-          <a id="back-to-cms" href="/admin/" class="btn">Back to CMS</a>
           <button class="btn" id="refresh-btn">Refresh</button>
         </div>
       </header>
       <div id="reviews-list"></div>
     </div>
 
-    <div id="loading" style="text-align:center;padding:4rem;">
-      <div class="spinner" style="width:24px;height:24px;border-width:3px;color:var(--primary);margin:0 auto 1rem;"></div>
-      <p style="color:var(--text-muted);font-size:0.85rem;">Loading...</p>
+    <div id="loading" class="page-loading">
+      <div class="spinner"></div>
+      <p>Loading…</p>
     </div>
   </div>
 
