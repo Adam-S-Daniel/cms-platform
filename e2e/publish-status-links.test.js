@@ -340,7 +340,8 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
     getElementById: (id) => findAll(root, (n) => n.id === id)[0] || null,
     querySelector: (selector) => {
       if (options.liveDerive && selector.includes('id^="title-field"')) return { value: "Hello" };
-      if (selector === 'button[class*="SaveButton"]') return save;
+      if (selector === 'button[class*="SaveButton"]') return options.noSave ? null : save;
+      if (options.unsavedStatus && selector === '[class*="BackStatusChanged"]') return new FakeNode("div");
       if (selector === '[class*="oolbar"]') return toolbar;
       if (options.nativePublish && selector.includes("PublishButton")) return new FakeNode("button");
       if (options.deploy && selector === 'script[src*="deploy-status-pill"]') return {};
@@ -938,4 +939,15 @@ test.describe("publish-button — no retry offered where it cannot help", () => 
       expect(btn.textContent).toBe("Publish");
     });
   }
+});
+
+// Simple mode (the local shell) has no Save button and keeps its Publish menu
+// up while a new entry is unsaved; the bar once told that entry "This is saved".
+test("publish-step-hint makes no saved claim for unsaved edits in simple mode", () => {
+  const options = { model: true, publish: false, nativePublish: true, noSave: true };
+  const saved = loadBar(null, {}, options);
+  expect(saved.doc.getElementById("cms-publish-state-text").textContent).toContain("saved");
+  const unsaved = loadBar(null, {}, { ...options, unsavedStatus: true });
+  const text = unsaved.doc.getElementById("cms-publish-state-text");
+  expect(text ? text.textContent : "").not.toContain("saved");
 });

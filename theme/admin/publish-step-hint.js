@@ -296,6 +296,9 @@
   function domState() {
     var save = q(SAVE_BUTTON);
     if (save && !save.disabled) return "unsaved";
+    // Simple mode (no editorial workflow) has no Save button and keeps its
+    // Publish menu on screen while edits are unsaved: nothing is saved yet.
+    if (!save && q('[class*="BackStatusChanged"]')) return null;
     if (q(PUBLISH_TRIGGER)) return "draft";
     return null;
   }
