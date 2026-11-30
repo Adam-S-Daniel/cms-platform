@@ -324,6 +324,23 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
     ).toBe(false);
   });
 
+  test("clears Decap's saved sort, so a hidden Sort control cannot pin an old order", () => {
+    // Decap restores `decap-cms.entries.sort` ahead of the config's
+    // default_sort (newest first); with the control hidden nobody could undo it.
+    const removed = [];
+    const sandbox = {
+      window: {
+        addEventListener() {},
+        localStorage: { removeItem: (k) => removed.push(k) },
+      },
+      document: { readyState: "complete", documentElement: {}, addEventListener() {}, querySelectorAll: () => [] },
+      setTimeout: () => 0,
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ADMIN_DIR, SHIM), "utf8"), sandbox);
+    expect(removed).toEqual(["decap-cms.entries.sort"]);
+  });
+
   test("the sort label matcher accepts only the sort control's own label", () => {
     const { isSortControlLabel } = loadShim();
 

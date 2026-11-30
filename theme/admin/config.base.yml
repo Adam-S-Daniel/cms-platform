@@ -200,12 +200,14 @@ collections:
         required: true
         hint: "The post headline — make it compelling"
 
-      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
-      - name: slug
-        label: URL Slug
-        widget: string
-        required: false
-        hint: "URL path on {{CMS_CURRENT_HOST}}. Filled in for you the first time you save, so changing the title later does not move the page. Changing this moves the page to a new address and breaks links people have saved."
+      - name: body
+        label: Body
+        widget: markdown
+        required: true
+        hint: "Full post content. Supports Markdown, images, code blocks, and embedded content such as a video or form (use the 'HTML Embed' button in the toolbar)."
+        modes:
+          - rich_text
+          - raw
 
       - name: date
         label: Date
@@ -258,6 +260,13 @@ collections:
         format: "YYYY-MM-DD HH:mm:ss ZZ"
         hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
 
+      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
+      - name: slug
+        label: URL Slug
+        widget: string
+        required: false
+        hint: "URL path on {{CMS_CURRENT_HOST}}. Filled in for you the first time you save, so changing the title later does not move the page. Changing this moves the page to a new address and breaks links people have saved."
+
       # Hidden, non-editor-facing marker for E2E canary / automated-test
       # fixtures (issue #1042). `widget: hidden` keeps it out of the edit
       # form; `default: false` so real posts created in the editor are
@@ -268,15 +277,6 @@ collections:
         label: Automated test fixture
         widget: hidden
         default: false
-
-      - name: body
-        label: Body
-        widget: markdown
-        required: true
-        hint: "Full post content. Supports Markdown, images, code blocks, and embedded content such as a video or form (use the 'HTML Embed' button in the toolbar)."
-        modes:
-          - rich_text
-          - raw
 
   # ── Tags ──────────────────────────────────────────────────
   - name: tags

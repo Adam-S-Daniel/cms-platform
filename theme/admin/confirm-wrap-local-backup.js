@@ -112,6 +112,8 @@
   // Decap's `mediaLibrary.mediaLibrary.onDelete` (English), byte-identical in
   // the 3.15.1 bundle. Same English-locale assumption as BACKUP_STRING.
   var MEDIA_DELETE_STRING = "Are you sure you want to delete selected media?";
+  // The same prompt as media-library-labels.js relabels it (production shell).
+  var MEDIA_DELETE_RELABELED = "Are you sure you want to delete the selected files?";
 
   // Emotion appends the styled component's label to the class list, so the
   // trailing "-CardText" / "-Card" survive hash churn (the substring
@@ -293,7 +295,7 @@
     // unpublish / …) is passed through untouched — the e2e delete flows
     // depend on the native confirm surviving.
     var text = msg;
-    if (msg === MEDIA_DELETE_STRING) text = mediaDeleteMessage();
+    if (msg === MEDIA_DELETE_STRING || msg === MEDIA_DELETE_RELABELED) text = mediaDeleteMessage();
     else if (Object.prototype.hasOwnProperty.call(REWRITES, msg)) text = REWRITES[msg]();
     var answer = origConfirm(text);
     if (!answer && msg === LEAVE_STRING && inPop) inPop.cancelled = true;

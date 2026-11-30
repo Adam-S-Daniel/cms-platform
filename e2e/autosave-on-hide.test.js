@@ -29,21 +29,41 @@ const SHIM_SOURCE = fs.readFileSync(
  * LabelComponent does: <label for=id>Label[ (optional)]</label> + a control
  * element with that id.
  */
-function boot({ hash = "#/collections/media/new", fields = [] }) {
+function boot({ hash = "#/collections/media/new", fields = [], saveText = " Save " }) {
   const listeners = {};
   const timers = [];
   const clicks = [];
+  const flags = [];
 
   const saveButton = {
-    textContent: " Save ",
-    click: () => clicks.push("save"),
+    textContent: saveText,
+    click: () => {
+      clicks.push("save");
+      flags.push(win.__cmsSaveByKey);
+    },
   };
-  const labels = fields.map((f) => ({
-    textContent: f.label + (f.optional ? " (optional)" : ""),
-    getAttribute: (n) => (n === "for" ? f.id : null),
-  }));
+  // A rich-text field (`richText` set) is a Slate contenteditable beside its
+  // label in the field's own box, with no element under the label's id.
+  const labels = fields.map((f) => {
+    const label = {
+      textContent: f.label + (f.optional ? " (optional)" : ""),
+      getAttribute: (n) => (n === "for" ? f.id : null),
+    };
+    if (f.richText !== undefined) {
+      const ce = {
+        textContent: f.richText,
+        querySelectorAll: (sel) => (sel === "[data-slate-placeholder]" && f.placeholder ? [{ textContent: f.placeholder }] : []),
+      };
+      label.parentElement = {
+        querySelectorAll: (sel) => (sel === "label[for]" ? [label] : []),
+        querySelector: (sel) => (sel === '[contenteditable="true"]' ? ce : null),
+      };
+    }
+    return label;
+  });
   const controls = {};
   for (const f of fields) {
+    if (f.richText !== undefined) continue;
     controls[f.id] = {
       tagName: (f.tag || "INPUT").toUpperCase(),
       value: f.value || "",
@@ -82,7 +102,17 @@ function boot({ hash = "#/collections/media/new", fields = [] }) {
 
   return {
     clicks,
+    flags,
     controls,
+    // Ctrl/Cmd+S as the capture-phase keydown listeners see it.
+    pressSave: (extra = {}) => {
+      const ev = { key: "s", ctrlKey: true, isTrusted: true, prevented: false, ...extra };
+      ev.preventDefault = () => {
+        ev.prevented = true;
+      };
+      (listeners.keydown || []).forEach((fn) => fn(ev));
+      return ev;
+    },
     // user input arms the idle timer; then the idle period "elapses"
     idleElapses: () => {
       (listeners.keydown || []).forEach((fn) => fn({}));
@@ -154,10 +184,59 @@ test.describe("autosave-on-hide.js (unit)", () => {
     expect(h.clicks).toEqual(["save"]);
   });
 
-  test("a form with no checkable fields (rich-text/select only) still autosaves", () => {
+  test("a form with no checkable fields (select only) still autosaves", () => {
     const h = boot({ fields: [{ id: "c1", label: "Category", role: "combobox" }] });
     h.idleElapses();
     expect(h.clicks).toEqual(["save"]);
+  });
+
+  test("an empty required rich-text Body holds idle and tab-hide autosave back", () => {
+    // Slate pads an empty line with a zero-width character; a placeholder is not text either.
+    for (const empty of [{ richText: "" }, { richText: "\ufeff" }, { richText: "Write here\ufeff", placeholder: "Write here" }]) {
+      const fields = [{ id: "t1", label: "Title", value: "Hello" }, { id: "b1", label: "Body", ...empty }];
+      const h = boot({ fields });
+      h.idleElapses();
+      h.tabHide();
+      expect(h.clicks, JSON.stringify(empty)).toEqual([]);
+    }
+  });
+
+  test("a filled required rich-text Body, or an empty optional one, still autosaves", () => {
+    const filled = boot({ fields: [{ id: "t1", label: "Title", value: "Hello" }, { id: "b1", label: "Body", richText: "Hi" }] });
+    filled.idleElapses();
+    expect(filled.clicks).toEqual(["save"]);
+    const optional = boot({ fields: [{ id: "b1", label: "Notes", richText: "", optional: true }] });
+    optional.idleElapses();
+    expect(optional.clicks).toEqual(["save"]);
+  });
+
+  test("Ctrl+S / Cmd+S clicks Save, even with an empty required field, and flags it as the editor's", () => {
+    const h = boot({ fields: NEW_MEDIA });
+    const ev = h.pressSave();
+    expect(ev.prevented, "the browser's own save-page dialog is stopped").toBe(true);
+    expect(h.clicks).toEqual(["save"]);
+    expect(h.flags, "validation-feedback.js sees an editor attempt during the click").toEqual([true]);
+    const mac = boot({ fields: [] });
+    mac.pressSave({ ctrlKey: false, metaKey: true, key: "S" });
+    expect(mac.clicks).toEqual(["save"]);
+  });
+
+  test("Ctrl+S with no Save button (Publish-only toolbar) only stops the browser dialog", () => {
+    const h = boot({ fields: [], saveText: "Publish" });
+    const ev = h.pressSave();
+    expect(ev.prevented).toBe(true);
+    expect(h.clicks).toEqual([]);
+  });
+
+  test("Ctrl+S off an entry route, Ctrl+Alt+S, a held key and plain S do nothing", () => {
+    const off = boot({ hash: "#/collections/media", fields: [] });
+    expect(off.pressSave().prevented).toBe(false);
+    expect(off.clicks).toEqual([]);
+    const h = boot({ fields: [] });
+    h.pressSave({ altKey: true });
+    h.pressSave({ repeat: true });
+    h.pressSave({ ctrlKey: false });
+    expect(h.clicks).toEqual([]);
   });
 
   test("off an entry-editor route nothing is clicked", () => {
