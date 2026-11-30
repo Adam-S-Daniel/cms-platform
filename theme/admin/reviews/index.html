@@ -474,7 +474,11 @@
             <p>&#10003;</p>
             <p>No pending regression reviews.</p>
           </div>`) + notes;
-        if (!force && markup === renderedList) return;
+        if (!force && markup === renderedList) {
+          // Nothing to redraw; only retry the stats reads that failed.
+          list.querySelectorAll('.review-stats[data-failed]').forEach(renderStats);
+          return;
+        }
         renderedList = markup;
         // eslint-disable-next-line no-unsanitized/property -- `html` and `notes` are built above from static markup, validated integers (run.id, prNum, envId) and escapeHtml()'d API strings.
         list.innerHTML = markup;
@@ -503,7 +507,7 @@
       const runId = Number(card.dataset.runId);
       if (!compareState.has(runId)) compareState.set(runId, {});
       const mounted = Boolean(diffs) &&
-        window.CmsReviewCompare.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId));
+        window.CmsReviewCompare?.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId));
       if (!mounted) card.querySelector('.review-video').open = true;
     }
 
@@ -539,12 +543,13 @@
 
         // eslint-disable-next-line no-unsanitized/property -- `grid` and `pagesLine` hold static markup plus escapeHtml()'d values from regression.json; every class name is a literal above.
         node.innerHTML = `<div class="stat-grid">${grid}</div>${pagesLine}`;
+        delete node.dataset.failed;
       } catch {
         // Don't make the dashboard scary just because the JSON 404s — older
-        // PRs won't have one. Fall back to a quiet placeholder, and let the
-        // next refresh draw the list again so the read is retried.
+        // PRs won't have one. Fall back to a quiet placeholder; the mark has
+        // the next refresh retry this read without redrawing the list.
         node.innerHTML = `<p class="stat-pages-loading">Visual-diff stats not available for this run.</p>`;
-        renderedList = '';
+        node.dataset.failed = '';
         diffs = null;
       }
       renderCompare(card, diffs);
