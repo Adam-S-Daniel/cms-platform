@@ -52,7 +52,9 @@ function fakeCard(name) {
 function boot(names) {
   const cards = names.map(fakeCard);
   const observers = [];
+  const frames = [];
   const sandbox = {
+    requestAnimationFrame: (fn) => frames.push(fn),
     MutationObserver: class {
       constructor(cb) {
         observers.push(cb);
@@ -69,7 +71,12 @@ function boot(names) {
   };
   vm.createContext(sandbox);
   vm.runInContext(SHIM_SOURCE, sandbox);
-  return { cards, observers };
+  // A mutation queues one pass per frame; `pass` is a mutation plus that frame.
+  const pass = () => {
+    observers[0]();
+    frames.splice(0).forEach((fn) => fn());
+  };
+  return { cards, observers, frames, pass };
 }
 
 test.describe("hide-fixture-media.js (unit, #652)", () => {
@@ -86,26 +93,29 @@ test.describe("hide-fixture-media.js (unit, #652)", () => {
   });
 
   test("re-hides a card Decap re-creates on the next observer pass, idempotently", () => {
-    const { cards, observers } = boot(["hero.jpg"]);
+    const { cards, observers, frames, pass } = boot(["hero.jpg"]);
     expect(observers).toHaveLength(1);
     const fresh = fakeCard("e2e-preview-media-probe.png");
     cards.push(fresh);
     observers[0]();
     observers[0]();
+    expect(frames, "two mutations, one coalesced pass").toHaveLength(1);
+    expect(fresh.card.styles.display, "nothing runs before the frame").toBeUndefined();
+    pass();
     expect(fresh.card.styles.display).toEqual(["none", "important"]);
     expect(fresh.card.attrs["data-fixture-media-hidden"]).toBe("1");
   });
 
   test("a card hidden for a fixture is shown again when the virtualized grid reuses it for a real file", () => {
-    const { cards, observers } = boot(["e2e-preview-media-probe.png"]);
+    const { cards, pass } = boot(["e2e-preview-media-probe.png"]);
     expect(cards[0].card.styles.display).toEqual(["none", "important"]);
     cards[0].label.textContent = "hero.jpg";
-    observers[0]();
+    pass();
     expect(cards[0].card.styles.display).toBeUndefined();
     expect(cards[0].card.attrs["data-fixture-media-hidden"]).toBeUndefined();
     // And it hides again if the node is reused for a fixture once more.
     cards[0].label.textContent = "e2e-preview-media-probe.png";
-    observers[0]();
+    pass();
     expect(cards[0].card.styles.display).toEqual(["none", "important"]);
   });
 

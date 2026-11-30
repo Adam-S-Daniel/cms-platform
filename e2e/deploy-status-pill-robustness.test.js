@@ -58,10 +58,13 @@ async function renderDestinationPills() {
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
+      CMS_PRODUCTION_BRANCH: "main",
       CMSHostname: {
         canonical: () => "example.com",
         current: () => "preview-pr42.example.com",
         destination: () => "preview-pr42.example.com",
+        // A preview admin: the preview pill exists only there.
+        binding: () => Promise.resolve({ branch: "claude/feature" }),
       },
     },
     document: {

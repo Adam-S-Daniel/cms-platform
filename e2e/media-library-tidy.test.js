@@ -114,12 +114,19 @@ test.describe("tidyUploadName", () => {
 test.describe("listing filters", () => {
   const { api } = load();
 
-  test("isHiddenMediaName hides dotfiles only", () => {
+  test("isHiddenMediaName hides dotfiles", () => {
     expect(api.isHiddenMediaName(".gitkeep")).toBe(true);
     expect(api.isHiddenMediaName(".DS_Store")).toBe(true);
     expect(api.isHiddenMediaName("photo.jpg")).toBe(false);
     expect(api.isHiddenMediaName("a.b.jpg")).toBe(false);
     expect(api.isHiddenMediaName(undefined)).toBe(false);
+  });
+
+  test("isHiddenMediaName also drops the e2e-preview- sentinel, so the grid keeps no blank cell (#652)", () => {
+    expect(api.isHiddenMediaName("e2e-preview-media-probe.png")).toBe(true);
+    expect(api.isHiddenMediaName("E2E-PREVIEW-other.png")).toBe(true);
+    expect(api.isHiddenMediaName("e2e-media-roundtrip-123.png")).toBe(false);
+    expect(api.isHiddenMediaName("hero-e2e-preview-.png")).toBe(false);
   });
 
   test("filterTree drops dotfile blobs and keeps everything else", () => {

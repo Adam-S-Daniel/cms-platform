@@ -101,6 +101,21 @@
   }
 
   function servedBranch() {
+    // site-hostname.js (loaded first) already reads the same config, at the
+    // same anchor and with the same ref-name rule; reuse its one read rather
+    // than fetching config.yml again. Without it, read the file here.
+    var names = window.CMSHostname;
+    if (names && typeof names.binding === "function") {
+      return Promise.resolve(names.binding()).then(
+        function (bound) {
+          return bound && bound.branch ? bound.branch : null;
+        },
+        function (err) {
+          console.warn("[branch-binding-banner] config read failed: " + (err && err.message ? err.message : err));
+          return null;
+        },
+      );
+    }
     var url = new URL(CONFIG_FILE, document.baseURI).href;
     return fetch(url, { cache: "no-cache" })
       .then(function (res) {

@@ -249,6 +249,9 @@ const RAF_SHIMS = [
   "collection-controls-trim.js",
   "reviews-nav-link.js",
   "media-search-nav-link.js",
+  "list-row-affordance.js",
+  "notice-toast-clearance.js",
+  "hide-fixture-media.js",
 ];
 
 /**

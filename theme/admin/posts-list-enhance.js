@@ -694,47 +694,74 @@
       seen[pr.sha] = true;
       return true;
     });
-    for (var i = 0; i < slugs.length && i < CHECK_FETCH_CAP; i++) {
-      var pr = prBySlug[slugs[i]];
-      try {
-        var res = await fetch(REST + "/commits/" + pr.sha + "/check-runs?per_page=100", {
-          cache: "no-cache",
-          headers: {
-            Authorization: "token " + token,
-            Accept: "application/vnd.github+json",
-          },
-        });
-        var body = await safeJson(res);
-        var runs = body && Array.isArray(body.check_runs) ? body.check_runs : [];
-        out[pr.sha] = runs.some(function (r) {
-          return (
-            r.status === "completed" &&
-            ["failure", "timed_out", "cancelled", "action_required", "stale"].indexOf(
-              r.conclusion,
-            ) !== -1
-          );
-        });
-      } catch {
-        /* degrade — no check facts for this PR */
-      }
-    }
+    // In parallel: each read is independent, and one after another they held
+    // the whole refresh for up to ten round trips.
+    await Promise.all(
+      slugs.slice(0, CHECK_FETCH_CAP).map(async function (slug) {
+        var pr = prBySlug[slug];
+        try {
+          var res = await fetch(REST + "/commits/" + pr.sha + "/check-runs?per_page=100", {
+            cache: "no-cache",
+            headers: {
+              Authorization: "token " + token,
+              Accept: "application/vnd.github+json",
+            },
+          });
+          var body = await safeJson(res);
+          var runs = body && Array.isArray(body.check_runs) ? body.check_runs : [];
+          out[pr.sha] = runs.some(function (r) {
+            return (
+              r.status === "completed" &&
+              ["failure", "timed_out", "cancelled", "action_required", "stale"].indexOf(
+                r.conclusion,
+              ) !== -1
+            );
+          });
+        } catch {
+          /* degrade — no check facts for this PR */
+        }
+      }),
+    );
     return out;
   }
 
+  // The three groups of reads run at once, and the list repaints as each one
+  // lands. A partial result is shown only once the open-PR map is known
+  // (fresh, or from the previous refresh): without it badgeFor would call an
+  // unpublished draft Live. The final result is the same as before.
   async function refreshRemote(cards) {
     var token = getToken();
     if (!token) return null;
-    var lastEdited = await fetchLastEdited(token, cards);
-    var target = await deployTarget(token);
-    var siteDeploy = await fetchSiteDeploy(token, target.environment);
-    var prBySlug = await fetchOpenPrBySlug(token);
-    var checksFailedBySha = await fetchChecksForPrs(token, prBySlug);
-    var data = {
-      lastEdited: lastEdited,
-      siteDeploy: siteDeploy,
-      onPreview: target.onPreview,
-      prBySlug: prBySlug,
-      checksFailedBySha: checksFailedBySha,
+    var data = Object.assign({}, memCache || (readCache() ? readCache().data : null) || {});
+    function land(fields) {
+      Object.assign(data, fields);
+      if (data.prBySlug) {
+        memCache = Object.assign({}, data);
+        scheduleAugment();
+      }
+    }
+    await Promise.all([
+      fetchOpenPrBySlug(token).then(function (prBySlug) {
+        land({ prBySlug: prBySlug });
+        return fetchChecksForPrs(token, prBySlug).then(function (checksFailedBySha) {
+          land({ checksFailedBySha: checksFailedBySha });
+        });
+      }),
+      fetchLastEdited(token, cards).then(function (lastEdited) {
+        land({ lastEdited: lastEdited });
+      }),
+      deployTarget(token).then(function (target) {
+        return fetchSiteDeploy(token, target.environment).then(function (siteDeploy) {
+          land({ siteDeploy: siteDeploy, onPreview: target.onPreview });
+        });
+      }),
+    ]);
+    data = {
+      lastEdited: data.lastEdited,
+      siteDeploy: data.siteDeploy,
+      onPreview: data.onPreview,
+      prBySlug: data.prBySlug,
+      checksFailedBySha: data.checksFailedBySha,
     };
     memCache = data;
     writeCache(data);
@@ -1293,6 +1320,43 @@
     for (var j = 0; j < fixtureLis.length; j++) ul.appendChild(fixtureLis[j]);
   }
 
+  // Global search (`#/search/<q>`) lists the same automated-test posts, plus
+  // the E2E collection's entries, that the posts list hides. Tag their rows
+  // with the list's own marker so the same rule, and the same "Show
+  // automated-test posts" choice, hides them there too.
+  function tagSearchFixtures() {
+    var anchors = document.querySelectorAll('a[href*="#/collections/"]');
+    var found = false;
+    for (var i = 0; i < anchors.length; i++) {
+      var a = anchors[i];
+      var m = /#\/collections\/([^/?#]+)\/entries\/([^?#]+)/.exec(a.getAttribute("href") || "");
+      if (!m) continue;
+      var slug;
+      try {
+        slug = decodeURIComponent(m[2]);
+      } catch {
+        slug = m[2];
+      }
+      var node = summaryNode(titleHeading(a));
+      var fixture =
+        m[1] === "e2e" ||
+        (m[1] === "posts" &&
+          (FIXTURE_SLUG_RE.test(slug) || FIXTURE_TITLE_RE.test(node ? node.nodeValue : "")));
+      var li = a.closest("li") || a.parentElement;
+      if (!li) continue;
+      if (fixture) {
+        found = true;
+        if (li.getAttribute("data-cms-ple-fixture") !== "1") li.setAttribute("data-cms-ple-fixture", "1");
+      } else if (li.getAttribute("data-cms-ple-fixture") === "1") {
+        li.removeAttribute("data-cms-ple-fixture");
+      }
+    }
+    if (found) {
+      ensureStyle();
+      applyHideClass();
+    }
+  }
+
   // ── Quick-add: hide the E2E item only ────────────────────────────
   function hideE2EQuickAdd() {
     var items = document.querySelectorAll('[role="menuitem"]');
@@ -1340,10 +1404,12 @@
     hideE2EQuickAdd();
     if (!isPostsListRoute()) {
       hideCarrierOutsideList();
+      if (/^#\/search\//.test(window.location.hash || "")) tagSearchFixtures();
       return;
     }
     var cards = collectCards();
     if (!cards.length) return;
+    if (refreshArmed) refreshWhenCards();
     ensureStyle();
     applyHideClass();
 
@@ -1363,14 +1429,30 @@
   // refresh the batched remote data, per issue #1042 ("Update when
   // returning to post list from edit post").
   var lastWasList = false;
+  // A cold load reaches the list before Decap has rendered a card. A refresh
+  // then would read no post history and cache that empty answer for
+  // CACHE_TTL_MS, so it waits for the first pass that finds cards.
+  var refreshArmed = false;
+  function refreshWhenCards() {
+    var cards = collectCards();
+    if (!cards.length) {
+      refreshArmed = true;
+      return;
+    }
+    refreshArmed = false;
+    refreshRemote(cards)
+      .catch(function (e) {
+        console.warn("[posts-list-enhance] refresh failed: " + (e && e.message ? e.message : e));
+      })
+      .then(scheduleAugment);
+  }
   function onRoute() {
     var nowList = isPostsListRoute();
     if (nowList && !lastWasList) {
       // entered the list — kick a remote refresh, then re-render.
-      refreshRemote(collectCards())
-        .catch(function () {})
-        .then(scheduleAugment);
+      refreshWhenCards();
     }
+    if (!nowList) refreshArmed = false;
     lastWasList = nowList;
     scheduleAugment();
   }
