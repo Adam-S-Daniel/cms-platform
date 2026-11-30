@@ -315,7 +315,7 @@ The stack parameter `DeployRoleTrust` (env `DEPLOY_ROLE_TRUST` for
 
 Moving a site from `shared` to `split`:
 
-1. Redeploy the bootstrap stack (any `DEPLOY_ROLE_TRUST`; `shared` is kept) so
+1. Redeploy the bootstrap stack with `DEPLOY_ROLE_TRUST` unset (`deploy.sh` resolves `shared` for a live stack; `split` here would cut previews off until step 2) so
    the preview role exists.
 2. Set the `AWS_PREVIEW_ROLE_ARN` secret to the `PreviewRoleArn` output.
 3. Confirm the site's preview callers pass it (the release with this change,

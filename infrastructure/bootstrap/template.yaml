@@ -103,8 +103,10 @@ Parameters:
       and the preview role (output PreviewRoleArn) only pull_request runs.
       `shared`: the transition for a site whose callers still pass
       AWS_ROLE_ARN to the preview workflows; the production role also trusts
-      pull_request runs and can write the preview bucket. See
-      docs/CONSUMER-PROVISIONING.md.
+      pull_request runs and can write the preview bucket. The default suits a
+      new stack only: update a live stack through deploy.sh, which keeps the
+      deployed value. Production trust names refs/heads/main, the default
+      branch every site uses. See docs/CONSUMER-PROVISIONING.md.
 
   CreateApexDnsRecords:
     Type: String
