@@ -1,200 +1,169 @@
 # Admin delivery: the gem-shipped Decap config
 
-What this is: how the `/admin` Decap config is built — the gem-shipped
-machinery under `theme/admin/`, the `:post_write` render hook that copies it
-into `_site/admin` and renders `config.yml`, the site-owned collections seam,
-the `base_collections` keep-list opt-out, and the `field_library` + `$ref`
-reuse mechanism. Read this before touching `theme/admin/`, either render path
-(`theme/lib/cms-platform-theme/decap_config_hook.rb` or
+How `/admin` is built: the gem-shipped machinery under `theme/admin/`, the
+render paths that copy it into `_site/admin` and render `config.yml`, the
+site-owned collections seam, the `base_collections` opt-out and
+`field_library` `$ref` reuse. Read this before touching `theme/admin/`, either
+render path (`theme/lib/cms-platform-theme/decap_config_hook.rb`,
 `scripts/render-decap-config.rb`), `theme/admin/field_library.yml`, or a
-site's `admin/collections.site.yml` seam. See also the `admin-config-render`
-skill.
+site's `admin/collections.site.yml`. See also the `admin-config-render` skill.
 
-This is also the doc that carries the two other gem-shipped-asset patterns
-below — the favicon (#325) and the seeded 404 page (#326) — because it's the
-one doc a change to `theme/**` is scoped to edit; neither is `/admin`
-machinery, but both extend the same "gem ships a neutral, site-shadowable
-default" pattern this file already documents for the logo.
+It also holds the other "gem ships a neutral, site-shadowable default"
+patterns: the logo (#25), the favicon (#325) and the seeded 404 page (#326).
+
+Contents:
+
+- [Admin delivery (gem-shipped, v0.1.4+)](#admin-delivery-gem-shipped-v014--the-render-hook-the-seam-base_collections)
+- [Form-control ownership](#form-control-ownership-decap-3151-source-audit)
+- [Draft media fallback](#draft-media-fallback-an-unpublished-upload-still-renders)
+- [Media library tidy (#736)](#media-library-tidy-736-upload-names-gitkeep-and-the-image-a-deleted-entry-leaves)
+- [Admin focus after a route change](#admin-focus-after-a-route-change-a-save-or-a-delete-and-the-skip-link)
+- [Admin keyboard focus ring](#admin-keyboard-focus-ring-ux-round-3-ad-kbd-k14-jd-kbd-f11b)
+- [Decap's toasts let taps through](#decaps-toasts-let-taps-through-at-1100px-and-below-ux-round-4-triage-package-6-ad-a4-jd-f13)
+- [Notices stay clear of Decap toasts (#658)](#notices-stay-clear-of-decap-toasts-658)
+- [The /admin logo (#25)](#the-admin-logo-is-site-owned-the-gem-ships-a-neutral-placeholder-25)
+- [Site favicon (#325)](#site-favicon-gem-shipped-brand-free--issue-325)
+- [The scaffolder seeds `preview.md` + `404.html` (#23)](#the-scaffolder-seeds-previewmd--404html-issue-23)
+- [The admin host's own not-found page (#517)](#the-admin-hosts-own-not-found-page-517)
+- [Seeded 404 page (#326)](#seeded-404-page-self-contained-and-neutral-not-gem-styled-issue-326)
+- [Words we use](#words-we-use)
+- [New mentions page](#new-mentions-page-adminmedia-searchhtml)
 
 ## Admin delivery (gem-shipped, v0.1.4+) — the render hook, the seam, base_collections
 
-The Decap admin (`/admin`) is the ~400-line invariant-heavy CMS config plus a
-set of JS/HTML/CSS shells and the `reviews/` dashboards. Two facts drive the
-whole design:
+`/admin` is the invariant-heavy Decap config plus JS/HTML/CSS shells and the
+`reviews/` dashboards.
 
-1. **The gem root is `theme/`** (the gemspec lives there). For the gem to ship
-   the admin machinery, `admin/` had to live **under** the gem root, so it was
-   relocated from the repo root to `theme/admin/` in **v0.1.4**. (RubyGems drops
-   `..` paths and won't follow symlinks, so a sibling `admin/` couldn't be
-   packaged.) The gemspec packages `admin/**/*` **minus** the site-owned seam and
-   the build-generated files (`collections.site.yml`, `config.yml`,
-   `config-local.yml`, `commit.json`) — via `Dir[] - Dir[]` array subtraction,
-   because `Dir[]` has no `!` negation.
+- **The gem root is `theme/`**, so `admin/` lives at `theme/admin/` (RubyGems
+  drops `..` paths and won't follow symlinks). The gemspec packages
+  `admin/**/*` minus the seam and the build outputs (`collections.site.yml`,
+  `config.yml`, `config-local.yml`, `commit.json`) by `Dir[] - Dir[]`
+  subtraction, since `Dir[]` has no `!` negation.
+- **Consumers do not vendor `admin/`.** A site keeps only
+  `admin/collections.site.yml` (+ `.example`). Updates arrive as a gem bump
+  through `platform-bump`; Dependabot `ignore`s the `cms-platform-theme` gem
+  (#242, `docs/SYNC.md`). Nothing byte-compares a consumer's tree.
 
-2. **Consumers stop vendoring `admin/`.** A consuming site deletes its vendored
-   `admin/` and keeps **only** the seam `admin/collections.site.yml` (+
-   `.example`). The down-sync path is a gem bump via `platform-bump` — since
-   #242, Dependabot's `bundler` ecosystem carries an explicit `ignore` for the
-   `cms-platform-theme` gem and never touches it (see `docs/SYNC.md`).
-   `platform-drift-guard` was narrowed to **skills-only** when admin stopped
-   being byte-guarded, and was deleted outright in v0.1.83 along with the skills
-   mirror it was left guarding — nothing byte-compares a consumer's tree today.
+**The render hook** (`decap_config_hook.rb`, a `:site, :post_write` Jekyll
+hook) does, after every build:
 
-**The render hook** (`theme/lib/cms-platform-theme/decap_config_hook.rb`, a
-`:site, :post_write` Jekyll hook) does, at the end of every build:
+- **Resolve inputs from the gem** (`site.theme.root/admin`), falling back to a
+  vendored `site.source/admin` (the platform's own e2e fixture). No-op if
+  neither has a `config.base.yml`.
+- **Copy the machinery into `_site/admin`**: depth-1 files plus the `reviews/`
+  subdir only, skipping `*.base.yml`, the seam, its `.example` and
+  `README.md`. **A new subdirectory under `theme/admin/` must be added to this
+  copy AND to `scripts/render-decap-config.rb`.**
+- **Render `config.yml` and `config-local.yml` from their `.base.yml`
+  templates** by token substitution (`{{CMS_REPO}}`, `{{CMS_OAUTH_BASE_URL}}`,
+  `{{CMS_SITE_URL}}`, `{{CMS_DISPLAY_URL}}`, `{{CMS_LOGO_URL}}`), splicing the
+  site's seam at each template's `# __SITE_COLLECTIONS__` marker (both
+  templates carry one, so site collections reach local dev too). The seam is
+  read from the SITE source, never the gem; its `$ref`s are expanded first
+  (see [field_library + `$ref` reuse](#field_library--ref-reuse-5-goal-2)).
+  The base config stays text, spliced byte-for-byte.
+- **Inject `window.CMS_*` globals** into `index*.html`, `reviews/*.html` and
+  `media-search.html`, skipping a file only if it already *defines*
+  `CMS_REPO` (not merely uses it):
+  - Strings, via `.inspect`: `CMS_REPO`, `CMS_SITE_ORIGIN`,
+    `CMS_ADMIN_ORIGIN` (#517, `""` unless `cms.admin_origin` is set),
+    `CMS_APEX`, `CMS_OAUTH_BASE_URL`, `CMS_SITE_TITLE`.
+  - **`CMS_SITE_GATE`** (v0.1.96): the `cms.site_gate` object or `null`, read
+    by `site-gate-banner.js`. **Serialize with `JSON.generate`, never
+    `.inspect`**: `Hash#inspect` emits `{"a"=>1}`, a JavaScript syntax error
+    inside the shell's `<script>`, which takes the whole admin down.
+  - **`CMS_CROSS_POST`**: a JSON array of the keys of the site's top-level
+    `cross_post.profiles` (`[]` when unset), read by
+    `branch-binding-banner.js`.
+  - **`CMS_PRODUCTION_BRANCH`** (v0.1.107): `backend.branch` read back, with a
+    real YAML parse, from the `config.yml` just written, i.e. the branch
+    production binds to. `deploy-preview.yml` patches the served copy to the
+    PR head, and `branch-binding-banner.js` compares the two (#412).
+    Unreadable gives `""` and an inert banner. Both paths `require "date"`
+    explicitly for the parse's `permitted_classes`: Psych loads it lazily, and
+    without it the first call NameErrors into the rescue and injects `""`.
+- **Delete `*.base.yml`** from the output.
 
-- **Resolve machinery inputs from the gem** (`site.theme.root/admin`), falling
-  back to a vendored `site.source/admin` (migration window + the platform's own
-  e2e fixture). No-op if neither has a `config.base.yml`.
-- **Copy the gem-resident machinery into `_site/admin`** — Jekyll won't, since
-  the site tree no longer contains `admin/`. It copies depth-1 files + the
-  `reviews/` subdir only (skipping `*.base.yml`, the seam, `README.md`). **If you
-  add another subdirectory under `theme/admin/`, extend this copy AND its parity
-  sibling `scripts/render-decap-config.rb`.**
-- **Render `config.yml` AND `config-local.yml` from their `.base.yml`
-  templates** by token-substituting the `window.CMS_*` identity
-  (`{{CMS_REPO}}`, `{{CMS_OAUTH_BASE_URL}}`, `{{CMS_SITE_URL}}`,
-  `{{CMS_DISPLAY_URL}}`, `{{CMS_LOGO_URL}}`) and **splicing the SITE-OWNED
-  seam** `admin/collections.site.yml` at each template's own
-  `# __SITE_COLLECTIONS__` marker — both `config.base.yml` and
-  `config-local.base.yml` carry one, so a site's own collections reach LOCAL
-  dev too, not just prod. The seam is read from the **SITE source**, never
-  the gem. Before the splice, the seam's `$ref`s are expanded against the
-  platform `field_library` (see "field_library + `$ref` reuse" below) — the
-  base config itself stays TEXT and is spliced byte-for-byte as today.
-- **Inject `window.CMS_*` globals** into the admin shells (`index*.html`) AND the
-  reviews dashboards (`reviews/*.html`) AND the New mentions page
-  (`media-search.html`, which reads `CMS_REPO`) — skipping a file only if it already
-  *defines* the identity, not merely uses it.
-  `CMS_REPO` / `CMS_SITE_ORIGIN` / `CMS_ADMIN_ORIGIN` (#517, `""` unless
-  `cms.admin_origin` is set) / `CMS_APEX` / `CMS_OAUTH_BASE_URL` /
-  `CMS_SITE_TITLE` are strings; **`CMS_SITE_GATE` (v0.1.96) is an OBJECT or
-  `null`** — the site-level publish gate a site optionally declares as
-  `cms.site_gate`, read by `admin/site-gate-banner.js`. It is the one global
-  that must be serialised with `JSON.generate` rather than the `.inspect` the
-  others use: Ruby's `Hash#inspect` emits `{"a"=>1}`, which is a JavaScript
-  syntax error, and it lands *inside* the shell's `<script>` block — so
-  getting it wrong takes the whole admin down rather than degrading. A site
-  with no gate injects `null` and the banner is inert.
-  **`CMS_PRODUCTION_BRANCH` (v0.1.107)** is a string again, but it is not
-  read from `_config.yml`: it is `backend.branch` of the `config.yml` the
-  render path has *just written*, read back with a real YAML parse — the
-  branch the admin binds to when that file is served unpatched, i.e. from
-  production. `deploy-preview.yml` later patches the SERVED copy to the PR
-  head, and `admin/branch-binding-banner.js` compares the two to say, on a
-  preview admin, which branch it is bound to (#412). Unreadable → `""`, and
-  the banner stays inert rather than the build failing over an advisory
-  value. Both paths `require "date"` explicitly for the parse's
-  `permitted_classes` — Psych loads it lazily, and without the require the
-  first call NameErrors into the rescue and injects `""` (measured on the
-  CLI mirror while it was written).
-- **Delete `*.base.yml`** from the output (the templates aren't published).
-
-`scripts/render-decap-config.rb` is the **deploy-time CLI mirror** of the hook
-(same copy + render + inject + cleanup; resolves the gem via
-`Gem.loaded_specs['cms-platform-theme']`). The two are **parity-locked** by
-`e2e/decap-config-render-parity.test.js` — keep the injected globals and the
-`index*` / `reviews/*` / `media-search.html` globs **identical** in both, or the lint fails.
+`scripts/render-decap-config.rb` is the **deploy-time CLI mirror** (same copy,
+render, inject and cleanup; finds the gem via
+`Gem.loaded_specs['cms-platform-theme']`). `e2e/decap-config-render-parity.test.js`
+fails unless the injected globals and the `index*` / `reviews/*` /
+`media-search.html` globs are **identical** in both.
 
 ### In-editor content previews and Liquid (#726)
 
 [preview-pane.js](../theme/admin/preview-pane.js) renders declared Markdown
 fields through Decap's widget and safely renders allowed iframe blocks. It
-does not evaluate Liquid or build the site. For a selected Markdown field
-containing `{{` or `{%`, an in-flow note explains this limitation and directs
-the editor to save and open the PR's deployed preview **when available** to
-check the final page and site layout. Delimiters inside code examples also
-show the note; this is a lexical reminder, not a Liquid parser.
+does not evaluate Liquid or build the site: a selected Markdown field
+containing `{{` or `{%` (code examples included; a lexical check, not a
+parser) shows a note sending the editor to the PR's deployed preview, **when
+available**. The generic site-collection template calls itself a **content
+preview**; neither it nor **Live Preview** reproduces a consumer's layout.
 
-The generic template for site-owned collections identifies itself as a
-**content preview**: shared styling does not reproduce a consumer's actual
-layout. The browser pane and the **Live Preview** button are not build-backed
-Liquid previews. The existing build-backed route is the saved PR's deployed
-preview, exposed through Decap's **Check for Preview** when a successful
-`deploy/preview` status is available. The
+The build-backed route is the saved PR's deployed preview, via Decap's
+**Check for Preview** once a successful `deploy/preview` status exists. The
 [thin deploy-preview caller](../examples/site/.github/workflows/deploy-preview.yml)
-builds PRs targeting `main`; a draft saved from a feature-branch preview admin
-targets that feature branch and receives no separate deployment status (see
-[Publishing UX, preview-only edits](PUBLISHING-UX.md#35-on-a-preview-the-website-is-the-wrong-noun)).
-The note supplies no invented URL and promises no deployment for those drafts.
+builds PRs targeting `main` only, so a draft saved from a feature-branch
+preview admin gets no deployment (see
+[Publishing UX, preview-only edits](PUBLISHING-UX.md#35-on-a-preview-the-website-is-the-wrong-noun));
+the note invents no URL for it.
 
-**Owner decision (2026-11-17):** this content preview is enough for Tools and
-other site-owned collections; no build-backed in-editor preview is planned
-([issue #726](https://github.com/Adam-S-Daniel/cms-platform/issues/726), closed).
-The platform mitigation documents the boundary without executing Liquid in
-the browser. [preview-pane.test.js](../e2e/preview-pane.test.js) covers neutral
-Liquid variables and tags, renamed Markdown fields, unchanged widget input,
-iframe rendering, and the generic-layout disclaimer in the required
-`node-unit-lints` lane of [Self CI](../.github/workflows/self-ci.yml).
+**Owner decision (2026-11-17):** no build-backed in-editor preview is planned
+([#726](https://github.com/Adam-S-Daniel/cms-platform/issues/726), closed).
+[preview-pane.test.js](../e2e/preview-pane.test.js) covers Liquid variables
+and tags, renamed Markdown fields, unchanged widget input, iframe rendering
+and the disclaimer, in the required `node-unit-lints` lane of
+[Self CI](../.github/workflows/self-ci.yml).
 
 ### Code block language initialization (#732)
 
-The shipped Decap 3.15.1 bundle reproduces [the lost-language bug](https://github.com/Adam-S-Daniel/cms-platform/issues/732)
-without platform scripts: a new Code Block starts with no language, choosing
-Python colors the editor, but a Rich Text → Markdown → Rich Text round trip
-writes a bare fence and restores Mode to `none`. The test-repo backend saves
-the same bare fence. The upstream
-[CodeControl initialization path](https://github.com/decaporg/decap-cms/blob/bc76c05a80ab70d6b5c7cdaafc7d10cf56939c02/packages/decap-cms-widget-code/src/CodeControl.js)
-leaves `isLangInitialized` false when the initial language is empty; it then
-mistakes the first user selection for initialization and suppresses `onChange`.
+Stock Decap 3.15.1 loses a new Code Block's first language choice
+([#732](https://github.com/Adam-S-Daniel/cms-platform/issues/732)): a
+Rich Text → Markdown → Rich Text round trip writes a bare fence and resets
+Mode to `none`. Upstream
+[CodeControl](https://github.com/decaporg/decap-cms/blob/bc76c05a80ab70d6b5c7cdaafc7d10cf56939c02/packages/decap-cms-widget-code/src/CodeControl.js)
+leaves `isLangInitialized` false for an empty language, then mistakes the
+first user selection for initialization and suppresses `onChange`.
 
-[code-block-language.js](../theme/admin/code-block-language.js), loaded after Decap in all three shells,
-extends the stock code widget through `CMS.getWidget` / `CMS.registerWidget`.
-It marks an empty-language editor component initialized after stock mounting,
-so the first user selection reaches the unchanged Markdown serializer.
-Standalone code fields and existing languages retain stock initialization;
-preview, schema, map support and CodeMirror options remain intact. Registry
-output keys `control` / `preview` must be removed before object registration,
-because Decap spreads extra options over the derived component keys.
-The platform-only [code-block-language.test.js](../e2e/code-block-language.test.js) runs in required
-[Self CI](../.github/workflows/self-ci.yml)'s `node-unit-lints` lane. A pinned, offline test-repo browser
-reproduction also verifies `python` survives both toggles and the saved file.
-Recheck the stock reproduction when upgrading Decap before removing the shim.
+[code-block-language.js](../theme/admin/code-block-language.js), loaded after
+Decap in all three shells, re-registers the stock code widget
+(`CMS.getWidget` / `CMS.registerWidget`) and marks an empty-language editor
+component initialized after mounting, so the first selection reaches the
+serializer. Standalone code fields and existing languages keep stock
+behavior. Strip the registry's `control` / `preview` keys before object
+registration: Decap spreads extra options over the derived component keys.
+**Re-check the stock reproduction when upgrading Decap before removing the
+shim.**
 
-The 34 pure-Node regressions can be rerun from `e2e/` without a site build or
-server. The lifecycle model queues state updates as the pinned stock widget
-does: mounting an existing language suppresses its initial notification, while
-the fixed empty block emits its first user selection. A stock baseline test
-reproduces the lost first selection. The tests also cover standalone fields and
-widget metadata. An HTML parser checks active executable scripts and their
-load order in every shell, with negative cases for comments, templates,
-noscript, non-JavaScript types, disabled scripts, asynchronous loading and
-unsafe deferred ordering. The offline pinned-bundle browser reproduction
-separately checks the serializer and saved fence.
-
-Before running the command, put the blocking sentinel executable first on
-`PATH`; verify it recorded zero calls afterward:
+[code-block-language.test.js](../e2e/code-block-language.test.js)
+(platform-only, required `node-unit-lints`) is pure Node: a lifecycle model
+of the stock widget (including a baseline that reproduces the bug),
+standalone fields, widget metadata, and an HTML-parser check of script load
+order in every shell. Run it from `e2e/` with a blocking sentinel first on
+`PATH`, and confirm the sentinel recorded zero calls:
 
 ```sh
 unshare --user --map-current-user --pid --fork --mount-proc -- npx playwright test --config=playwright.unit.config.js code-block-language.test.js
 ```
 
-**`write-commit-json.sh`** writes `_site/admin/commit.json` (the commit pill's
-`fetch('commit.json')` resolves under `_site/admin/` now that admin is served
-from there; CI deploys do this automatically — the script is for local dev).
+**`scripts/write-commit-json.sh`** writes `_site/admin/commit.json`, which the
+commit pill fetches. CI deploys do this; the script is for local dev.
 
 ### base_collections opt-out (v0.1.7)
 
-`_config.yml` `cms.base_collections` is a **KEEP-LIST** of the platform's
-built-in collections (`posts tags projects pages e2e`):
+`_config.yml` `cms.base_collections` is a **KEEP-LIST** of the built-in
+collections (`posts tags projects pages e2e`): unset keeps all; `[]` hides
+all (only site collections show; jodidaniel.com); a subset keeps those.
 
-- **UNSET** → keep all (default, back-compat).
-- `[]` → hide them all, so `/admin` shows ONLY the site's own collections.
-- a subset → keep only those.
-
-The renderers delete each unwanted top-level collection block by regex —
-matched at **2-space indent**, through to the next top-level `- name:` or EOF;
-nested fields are deeper-indented so they survive. **Spec-locked** by
-`theme/spec/base_collections_filter_test.rb` (asserts nil keeps all, `[]` hides
-all base collections but keeps site collections, partial keep works, survivors'
-nested fields and a field literally named like a base collection are untouched,
-output stays valid YAML). Used by single-page sites (jodidaniel.com).
+Both renderers delete each unwanted block by regex at **2-space indent**,
+through to the next top-level `- name:` or EOF; deeper-indented nested fields
+survive. Locked by `theme/spec/base_collections_filter_test.rb` (unset, `[]`,
+partial, nested fields and a field named like a base collection untouched,
+valid YAML out).
 
 ### field_library + `$ref` reuse (#5 GOAL 2)
 
-A site's seam `admin/collections.site.yml` can **reuse** platform-defined
-field/widget defs instead of re-authoring them, by writing a `$ref` where a
-field (or fields) would go:
+A seam can reuse platform field defs by writing a `$ref` where a field goes:
 
 ```yaml
   - name: articles
@@ -206,399 +175,297 @@ field (or fields) would go:
       - $ref: "#/field_library/published_pair"           # → TWO fields (spliced)
 ```
 
-- **The platform OWNS the library:** `theme/admin/field_library.yml` (ships in
-  the gem next to `config.base.yml`, packaged by the `admin/**/*` glob). It
-  defines `body_markdown` (markdown body, modes rich_text+raw), `published_pair`
-  (the published + publish_date pair — a **list** of 2 fields), `date_widget`,
-  `image_widget` (flat-public_folder contract), and `archived_pdf_fields`
-  (private-archive file name + permission toggle + optional button label). The
-  datetime `format:` token
-  (`"YYYY-MM-DD HH:mm:ss ZZ"`) is copied **verbatim** from `config.base.yml`
-  (the dayjs/INVALID-DATE cross-engine contract) — keep them in lockstep.
-- **Resolved at RENDER time, in BOTH paths.** The shared resolver
-  `theme/lib/cms-platform-theme/field_library.rb`
-  (`CmsPlatformTheme::FieldLibrary`) is `require`d by **both** render paths and
-  invoked identically — `expand_seam_text(raw, field_library_path)` — so they
-  stay byte-in-lockstep. It parses the seam, replaces each
-  `{"$ref" => "#/field_library/<name>"}` with a **deep copy** of the lib entry
-  (single field → one item; list → spliced in place, 2-space list indent
-  preserved), then re-emits YAML and splices at the marker. **Decap never sees a
-  `$ref`** — it loads only fully-resolved field defs. An unknown / malformed
-  `$ref` **fails HARD** (the render aborts; a `$ref` must never leak).
-- **The base config stays TEXT.** This is a LOW-RISK increment: only the
-  **seam** is YAML-round-tripped (and only when it actually contains a `$ref`).
-  `config.base.yml` is byte-unchanged and still spliced verbatim, so every
-  load-bearing comment + verbatim-asserted base line (posts.summary, the format
-  token, media_folder/public_folder, preview_context) is preserved.
-- **Backward-compatible.** A seam with **no** `$ref` (inline fields — the status
-  quo, e.g. adamdaniel's notes, jodidaniel's collections) is returned UNCHANGED
-  by `expand_seam_text` and spliced exactly as before — **byte-identical**
-  renders. Proven by diffing the new vs origin/main render of jodidaniel's real
-  inline `collections.site.yml`.
-- **Spec-locked** by `theme/spec/field_library_resolution_test.rb` (the resolver:
-  single + multi-field refs, deep-copy isolation, hard-fail on unknown/malformed)
-  + `e2e/field-library-ref-render.test.js` (drives `render-decap-config.rb` on a
-  `$ref` fixture → resolved output, no `$ref` leak, base unchanged, hard-fail,
-  no-ref backward-compat). The `$ref`-render spec reads platform `scripts/` +
-  `theme/` source, so it's registered in `PLATFORM_META_SPECS` (playwright.config.js).
-- **OUT OF SCOPE / future work:** the full base-collection-override **deep-merge**
-  (a site overriding/reordering a base collection's fields) is deferred. Today
-  the seam is still **append-only** (collections are spliced after the base);
-  `$ref` only delivers shared-field REUSE, not base override.
+- **The platform owns the library**, `theme/admin/field_library.yml`:
+  `body_markdown` (modes rich_text+raw), `published_pair` (published +
+  publish_date, a list of 2), `date_widget`, `image_widget` (flat
+  `public_folder` contract) and `archived_pdf_fields`. The datetime `format:`
+  (`"YYYY-MM-DD HH:mm:ss ZZ"`) is copied verbatim from `config.base.yml` (the
+  dayjs/INVALID-DATE cross-engine contract); keep them in lockstep.
+- **Resolved at render time, identically in both paths**:
+  `CmsPlatformTheme::FieldLibrary.expand_seam_text(raw, field_library_path)`
+  (`theme/lib/cms-platform-theme/field_library.rb`) replaces each `$ref` with
+  a deep copy (a single def becomes one item, a list is spliced in place) and
+  re-emits YAML. **Decap never sees a `$ref`**; an unknown or malformed one
+  **fails the render**.
+- **Only the seam is round-tripped**, and only when it contains a `$ref`. A
+  seam without one is spliced byte-identically; `config.base.yml` is never
+  parsed, so its load-bearing comments and verbatim-asserted lines survive.
+- **Locked by** `theme/spec/field_library_resolution_test.rb` (the resolver)
+  and `e2e/field-library-ref-render.test.js` (drives
+  `render-decap-config.rb`: resolved output, no leak, base unchanged,
+  hard-fail, no-ref compat; in `PLATFORM_META_SPECS` because it reads
+  platform `scripts/` and `theme/`).
+- **Not supported:** overriding or reordering a base collection's fields. The
+  seam is append-only.
 
-`archived_pdf_fields` is a list-valued ref, so a site opts in with one field
-list item and receives `pdf_archive_file`, `pdf_public`, then `pdf_label` in
-that order. The archive name stays optional and accepts only a `.pdf` suffix;
-the publishing toggle stays optional and defaults to `false`. Its reusable copy
-is deliberately site-neutral. The suffix pattern is written `[.]pdf$`,
-equivalent to `\.pdf$` without carrying a backslash through the resolved seam's
-replacement-string splice. `{{CMS_CURRENT_HOST}}` survives both render paths
-inside labels and hints, then `site-hostname.js` replaces it with the
-publishing destination (the host of the served config's `site_url`: the
-canonical host on production from any access host, the preview host on a
-preview, #533; see `theme/admin/README.md`) only inside Decap's own
-`FieldLabel` and `ControlHint` nodes.
-Authored content is outside that narrow mutation surface.
+`archived_pdf_fields` is list-valued: one item yields `pdf_archive_file`,
+`pdf_public`, `pdf_label`, in that order. The archive name is optional and
+accepts only a `.pdf` suffix, written `[.]pdf$` so no backslash passes
+through the splice's replacement string; the toggle is optional, default
+`false`. `{{CMS_CURRENT_HOST}}` survives both render paths in labels and
+hints; `site-hostname.js` replaces it with the host of the served config's
+`site_url` (#533; `theme/admin/README.md`), only inside Decap's `FieldLabel`
+and `ControlHint` nodes, never in authored content.
 
 ## Form-control ownership (Decap 3.15.1 source audit)
 
-The three platform admin shells load Decap 3.15.1. Its
-[published source map](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map)
-establishes these upstream owners:
+From Decap 3.15.1's
+[published source map](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map):
 
-- [`decap-cms-core/dist/esm/components/Editor/EditorControlPane/EditorControl.js`](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map)
-  generates the field ID and label's `htmlFor`; adjacent
-  [`Widget.js`](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map) passes
-  `forID` to the widget.
-- The posts `body` field uses `markdown` in
-  [`theme/admin/config.base.yml`](../theme/admin/config.base.yml).
-  [`decap-cms-widget-markdown/dist/esm/MarkdownControl/index.js`](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map) renders
-  `div.cms-editor-visual` without forwarding `forID`; its
-  [`VisualEditor.js`](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map)
-  renders Slate's `Editable` without an ID or `aria-labelledby`. This explains
-  the selected body label's missing target.
-- [`node_modules/react-textarea-autosize/dist/react-textarea-autosize.browser.esm.js`](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map)
-  appends a hidden measurement textarea to `document.body`, with
-  `tabindex="-1"` and `aria-hidden="true"`. It is a sizing helper, not an
-  editor field.
+- `decap-cms-core/.../EditorControlPane/EditorControl.js` generates the field
+  ID and the label's `htmlFor`; `Widget.js` passes `forID` to the widget.
+- The posts `body` field
+  ([`config.base.yml`](../theme/admin/config.base.yml)) uses `markdown`, whose
+  `MarkdownControl/index.js` renders `div.cms-editor-visual` without `forID`,
+  and `VisualEditor.js` renders Slate's `Editable` with no ID or
+  `aria-labelledby`: the body label has no target.
+- `react-textarea-autosize` appends a hidden sizing textarea to
+  `document.body` (`tabindex="-1"`, `aria-hidden="true"`), not an editor field.
 
-This source audit does not reconstruct the owner's reported ten unmatched
-labels or five anonymous textareas. The other nine label mappings and exact
-helper count require the original DOM snapshot. Keep upstream fixes upstream;
-do not patch the vendored bundle or add a generic label-repair observer.
+The audit does not account for all ten unmatched labels or five anonymous
+textareas the owner reported; that needs the original DOM snapshot. **Keep
+upstream fixes upstream**: do not patch the vendored bundle or add a generic
+label-repair observer.
 
-The platform owns the rejection textarea in
-[`theme/admin/reviews/index.html`](../theme/admin/reviews/index.html):
-its visible label targets a unique per-run ID, it has `name="comment"`, and
-only positive safe-integer run IDs enter the markup. The existing
-[`e2e/reviews-dashboard-lint.test.js`](../e2e/reviews-dashboard-lint.test.js)
-checks two simultaneous cards and malformed
-IDs offline. The posts-list fixture checkbox in
-[`theme/admin/posts-list-enhance.js`](../theme/admin/posts-list-enhance.js)
-already has a native enclosing label.
+Platform-owned controls: the rejection textarea in
+[`theme/admin/reviews/index.html`](../theme/admin/reviews/index.html) has a
+label targeting a unique per-run ID, `name="comment"`, and admits only
+positive safe-integer run IDs
+([`e2e/reviews-dashboard-lint.test.js`](../e2e/reviews-dashboard-lint.test.js));
+the fixture checkbox in
+[`theme/admin/posts-list-enhance.js`](../theme/admin/posts-list-enhance.js) has
+a native enclosing label.
 
 ## Draft media fallback: an unpublished upload still renders
 
-`public_folder: /assets/images/uploads` is absolute, and Decap's
-`isAbsolutePath` (`/^(?:[a-z]+:)?\/\/|^\//i`) hands an absolute value back
-untouched, so right after an upload Decap renders
-`<img src="/assets/images/uploads/<name>">` against the admin's own origin
-instead of the draft blob it holds. Production does not have the file until the
-post publishes: the Featured Image thumbnail, the preview pane and Live Preview
-(`/preview/`, which renders the raw field and marked's raw body srcs) all showed
-a broken image, while the preview-pr host, which serves the branch, did not.
-The flat absolute path stays: it is the content contract above
-`public_folder` in `config.base.yml`, locked by `e2e/cms-config.spec.js`.
+`public_folder: /assets/images/uploads` is absolute (the content contract,
+locked by `e2e/cms-config.spec.js`; keep it), and Decap's `isAbsolutePath`
+returns absolute values untouched, so a fresh upload renders as
+`<img src="/assets/images/uploads/<name>">` against the admin origin. Until the
+post publishes, production has no such file: the Featured Image thumbnail,
+preview pane and Live Preview (`/preview/`) showed a broken image.
 
-`theme/admin/draft-media-fallback.js` repairs the image after it fails, never
-before, so a published image costs nothing:
+`theme/admin/draft-media-fallback.js` repairs an image only after it fails, so
+a published image costs nothing:
 
-- **Detection.** A capture-phase `error` listener on `document`, and on each
-  same-origin iframe's document (Decap's preview pane), attached from a
-  capture-phase `load` listener. There is no DOM-walking MutationObserver (the
-  Safari postmortem in `preview-bridge.js`). Only a same-origin `<img>` directly
-  under the served config's `public_folder` is touched, once per original src
-  (`data-draft-media-fallback`).
-- **Source 1: the File this tab uploaded.** The script loads non-deferred
-  before `decap-cms.js` in `index.html` and `index-local.html` and wraps
-  `URL.createObjectURL`, which Decap's `AssetProxy` calls for every upload. A
-  File matches when Decap's upload-name transform (`persistMedia`:
-  `sanitizeSlug(file.name.toLowerCase(), config.slug)`, mirrored by
-  `normalizeUploadName`) equals the image's basename. This covers an entry that
-  was never saved.
+- **Detection.** Capture-phase `error` listeners on `document` and on each
+  same-origin iframe document (attached from a capture-phase `load`). No
+  DOM-walking MutationObserver (the Safari postmortem in `preview-bridge.js`).
+  Only a same-origin `<img>` directly under the served `public_folder` is
+  touched, once per original src (`data-draft-media-fallback`).
+- **Source 1: the File this tab uploaded.** Loaded non-deferred before
+  `decap-cms.js` in `index.html` and `index-local.html`, it wraps
+  `URL.createObjectURL` (Decap's `AssetProxy` calls it per upload). A File
+  matches when Decap's upload-name transform
+  (`sanitizeSlug(file.name.toLowerCase(), config.slug)`, mirrored by
+  `normalizeUploadName`) equals the image's basename. Covers never-saved
+  entries.
 - **Source 2: the entry's editorial branch.** `GET
   /repos/<repo>/contents/<media_folder>/<name>?ref=cms/<collection>/<slug>`
-  (Decap's `branchFromContentKey`), `Accept: application/vnd.github.raw`, with
-  the token Decap stores in `localStorage["decap-cms-user"]`; on a 404, the
-  config's `backend.branch`. Collection and slug come from the editor route,
-  or on `/preview/` from the bridge, whose payload now carries `slug` (re-sent
-  once when a new entry's route gains it, because a new entry's `postSave`
-  carries an empty slug). Skipped for `local_backend` and non-GitHub configs.
-  The admin CSP already allows `connect-src https://api.github.com` and
-  `img-src blob:`; `connect-src blob:` covers Decap's fetch of an uploaded image (#627).
+  (`Accept: application/vnd.github.raw`, the token in
+  `localStorage["decap-cms-user"]`), then `backend.branch` on a 404.
+  Collection and slug come from the editor route, or on `/preview/` from the
+  bridge payload's `slug` (re-sent once a new entry's route gains one).
+  Skipped for `local_backend` and non-GitHub configs. Needs the admin CSP's
+  `connect-src https://api.github.com`, `img-src blob:` and `connect-src
+  blob:` (#627).
 
-Residual gap: with `slug.clean_accents: true` the name match strips accents with
-Unicode NFD, where Decap uses the `diacritics` map, so letters NFD does not
-decompose (ø, ß, ł) miss source 1 and fall through to source 2. Unit tests:
-`e2e/draft-media-fallback.test.js` and `e2e/preview-bridge-payload.test.js`;
-live: the pre-Save step in `e2e/cms-media-roundtrip.spec.js`. The other half of
-the incident, a cached 404 outliving the publish, is in `docs/OPERATIONS.md`
-§ "The production 404 page is never cacheable".
+Known gap: with `slug.clean_accents: true`, NFD-based matching misses letters
+NFD does not decompose (ø, ß, ł); those fall through to source 2. Tests:
+`e2e/draft-media-fallback.test.js`, `e2e/preview-bridge-payload.test.js`, and
+the pre-Save step of `e2e/cms-media-roundtrip.spec.js`. The cached-404 half of
+the incident: `docs/OPERATIONS.md` § "The production 404 page is never
+cacheable".
 
 ### The image picker is empty when the editor is the first route (#647)
 
-Inside the editor, Decap's picker lists the DRAFT's copy of the media library
-(`selectMediaFiles` reads `entryDraft.entry.mediaFiles`), filled from
-`state.mediaLibrary.files` when the draft is built. On a tab whose first route
-is `#/collections/<c>/new` or an entry with an open editorial draft, Decap
-builds the draft before the library has loaded (`createEmptyDraft` reads state
-before its own wait; `loadUnpublishedEntry` never waits), so the picker says
-"No images found" until the tab visits the collection list. Re-loading the
-library when the picker opens would not help: the picker never reads it.
+Decap's picker lists the draft's copy of the library
+(`entryDraft.entry.mediaFiles`), filled from `state.mediaLibrary.files` when
+the draft is built. When a tab opens straight onto `#/collections/<c>/new` or
+an entry with an open editorial draft, the draft is built before the library
+loads, so the picker says "No images found". Reloading the library on open
+would not help: the picker never reads it.
 
-`theme/admin/media-library-draft-sync.js` loads non-deferred before
-`decap-cms.js` in all three shells and defines the Redux DevTools compose hook
-Decap's store reads at bundle load. It holds a draft-creating action while the
-library loads and adds the library's files to it, the way Decap's own
-`loadEntry` waits. Unit tests: `e2e/media-library-draft-sync.test.js`; browser:
-the #647 describe in `e2e/cms-editorial-workflow.spec.js`, which opens the
-editor route directly.
+`theme/admin/media-library-draft-sync.js` (non-deferred, before
+`decap-cms.js`, all three shells) defines the Redux DevTools compose hook
+Decap's store reads at load, holds a draft-creating action until the library
+loads, and adds its files, as Decap's own `loadEntry` does. Tests:
+`e2e/media-library-draft-sync.test.js`; the #647 describe in
+`e2e/cms-editorial-workflow.spec.js`.
 
 ## Media library tidy (#736): upload names, `.gitkeep`, and the image a deleted entry leaves
 
-Three rough edges in Decap's media library, all in Decap core with no config
-lever (decap-cms 3.15.1). Two are fixed by `theme/admin/media-library-tidy.js`
-(non-deferred, before `decap-cms.js`, in `index.html` and `index-local.html`;
-not in the stock-Decap rehearsal shell `index-test.html`); the third is a
-decision, recorded here.
+Three Decap 3.15.1 core issues with no config lever.
+`theme/admin/media-library-tidy.js` (non-deferred, before `decap-cms.js`, in
+`index.html` and `index-local.html`; not in `index-test.html`, the stock-Decap
+rehearsal shell) fixes two; the third is a decision.
 
 - **Trailing hyphen in an upload's name.** `Workshop Diagram (final).jpg` was
-  stored as `workshop-diagram-final-.jpg`. `persistMedia` names the file
-  `sanitizeSlug(file.name.toLowerCase(), config.slug)`; sanitizeSlug trims a
-  leading or trailing replacement off the WHOLE string, which still ends in
-  `.jpg`, so the `-` that `)` became is never seen. No `slug:` option helps
-  (`sanitize_replacement: ""` also deletes the hyphens between words, and the
-  options also name every post file). The shim trims leading and trailing
-  non-letter/mark/digit characters off the part of the name before its last
-  dot, on the File itself, in capture-phase `change` and `drop` listeners that
-  run before Decap's `handlePersist`. It renames the File in place (an own
-  `name` property), so `draft-media-fallback.js`, which matches uploads by File
-  and Decap's name transform, sees the stored name. Existing files are not
+  stored as `workshop-diagram-final-.jpg`: `sanitizeSlug` trims replacements
+  only at the ends of the whole string, which ends in `.jpg`. No `slug:`
+  option helps (`sanitize_replacement: ""` also removes hyphens between words,
+  and the options name every post file too). The shim trims leading and
+  trailing non-letter/mark/digit characters off the name before its last dot,
+  in capture-phase `change` and `drop` listeners that run before Decap's
+  `handlePersist`, renaming the File in place (an own `name` property) so
+  `draft-media-fallback.js` sees the stored name. Existing files are not
   renamed.
-- **`.gitkeep` as a tile.** Decap lists every blob in the media folder. The
-  library is a virtualized grid, so hiding the tile in the DOM would leave a
-  blank cell; the shim instead filters the listing in a `window.fetch` wrap: the
-  GitHub `git/trees/<ref>:<dir>` answer (production) and decap-server's
-  `getMedia` answer (`index-local.html`). Dotfiles are dropped; everything else
-  passes through with the caller's own arguments.
+- **`.gitkeep` as a tile.** The library is a virtualized grid, so hiding a
+  tile would leave a blank cell. The shim wraps `window.fetch` and drops
+  dotfiles from the GitHub `git/trees/<ref>:<dir>` answer (production) and
+  decap-server's `getMedia` answer (`index-local.html`); everything else
+  passes through untouched.
 - **A deleted entry's image stays in Media. Not fixed, on purpose.** An upload
-  is not owned by an entry: the same file can be a featured image on two posts,
-  an inline body image, a site hero or a Site Settings value, and Decap keeps no
-  reference index. Deleting "the entry's images" with the entry would break any
-  other page that uses one, with no undo short of a git revert. So there is no
-  automatic delete. What the issue proposed as safe options are both feature
-  work for the owner to schedule: a delete-time prompt that lists only images
-  no other entry or data file references (needs a scan of every collection's
-  content, not just the one entry), or an "unused" flag in the library built
-  from the same scan. Until then an orphan costs repository bytes and a tile,
-  and is removed by hand from the Media library (or by a PR). The delete-success
-  toast is #649.
+  can be used by several posts, a body, a hero or Site Settings, and Decap
+  keeps no reference index, so deleting it with an entry could break other
+  pages with no undo short of a git revert. Safe options (a delete-time prompt
+  listing only unreferenced images, or an "unused" flag) need a scan of all
+  content and are feature work for the owner to schedule. Until then remove
+  orphans by hand in the Media library or by PR. The delete-success toast is
+  #649.
 
 Tests: `e2e/media-library-tidy.test.js` (name trim through Decap's transform,
-listing filters, the fetch wrap's pass-through, load order). The browser
-behavior of the two listeners was also checked in Chromium (real `<input
-type=file>` change and a synthetic drop); Firefox and WebKit were not.
+listing filters, fetch pass-through, load order). The listeners were checked
+by hand in Chromium only.
 
 ## Admin focus after a route change, a Save or a Delete, and the skip link
 
-Decap is hash-routed React: Enter on a list entry, Back, Save, Delete and a list
-row's remove "x" unmount the element that had focus, so `document.activeElement`
-becomes `<body>`. The next Tab then restarts near the top (after Back it landed on
-"Search all"), and there was no skip link (UX round 3, ad-kbd K8 / jd-kbd F5; the
-"Live Preview is last in Tab order" note, K10, is the same cause). `theme/admin/route-focus.js`
-(all three shells, deferred, after `decap-cms.js`) adds a "Skip to content" link as the
-first child of `<body>` and restores focus. Rules that keep it safe:
+Enter on a list entry, Back, Save, Delete and a row's remove "x" unmount the
+focused element, dropping focus to `<body>`, so the next Tab restarted near
+the top (UX round 3, ad-kbd K8 / jd-kbd F5 / K10). `theme/admin/route-focus.js`
+(all three shells, deferred, after `decap-cms.js`) adds a "Skip to content"
+link as `<body>`'s first child and restores focus:
 
-- **It acts only while focus is on `<body>` or null**, checked on every animation
-  frame it polls and again right before it moves focus, so it never takes focus from
-  another shim (the tags box refocuses its input; `validation-feedback.js` focuses the first
-  invalid field three frames after a blocked Save, and route-focus waits six frames after a click).
-  A key or pointer press cancels a pending move (the person took over); a click from script
-  (`autosave-on-hide.js`) is ignored; a `#/search` route is left alone; nothing moves on page load.
-- **Where focus goes** (verified on Decap 3.15.1): a list or other page, `main h1` (else `main`);
-  a new entry, the first field in a `ControlContainer`; an existing entry, the toolbar's
-  `ToolbarSectionBackLink` (the editor has no `main` or heading). The skip link goes to the
-  first field of an existing entry instead. Emotion class-name substrings, same convention as
-  `list-row-affordance.js`: a missing class means a silent no-op.
-- **The skip link never follows its `href`** (a `#fragment` would change the route).
+- **It acts only while focus is on `<body>` or null**, checked every polled
+  frame and again just before moving, so it never steals focus from another
+  shim (`validation-feedback.js` focuses the first invalid field three frames
+  after a blocked Save; route-focus waits six frames after a click). A key or
+  pointer press cancels a pending move; a scripted click
+  (`autosave-on-hide.js`) is ignored; `#/search` is left alone; nothing moves
+  on page load.
+- **Targets** (Decap 3.15.1): a list or other page, `main h1` (else `main`);
+  a new entry, the first field in a `ControlContainer`; an existing entry, the
+  toolbar's `ToolbarSectionBackLink`. The skip link goes to an existing
+  entry's first field. Emotion class-name substrings, as in
+  `list-row-affordance.js`: a missing class is a silent no-op.
+- **The skip link never follows its `href`** (a `#fragment` would change the
+  route).
 
-Tests: `e2e/route-focus.test.js` (vm sandbox, stubbed frames, in `PLATFORM_META_SPECS`),
-`e2e/cms-route-focus.spec.js` (real Decap: Enter on an entry then Tab stays in the editor, Back
-returns to the heading, the skip link, a keyboard Save), load order in `e2e/admin-shim-load-order.test.js`.
+Tests: `e2e/route-focus.test.js` (vm sandbox, in `PLATFORM_META_SPECS`),
+`e2e/cms-route-focus.spec.js` (real Decap), load order in
+`e2e/admin-shim-load-order.test.js`.
 
 ## Admin keyboard focus ring (UX round 3: ad-kbd K14, jd-kbd F11b)
 
-Decap leaves buttons and links on the browser's default focus ring (computed
-`outline: rgb(16,16,16) auto`), which vanishes on a dark fill such as "＋ Post",
-and the collection sidebar's links are exactly as wide as their `overflow: auto`
-`SidebarNavList`, so the ring was cut off at both sides. Section 0 of
-`theme/admin/admin-mobile.css` (outside the `@media` block, so every width, and
-already linked from all three shells and shipped in the gem to both consumers)
-draws a two-tone `:focus-visible` ring under `#nc-root`: a white 2px outline with
-a `#1d4ed8` shadow outside it, and for `SidebarNavList a` the same two tones kept
-inside the link (outline offset -2px, inset shadow), since anything outside it is
-clipped. Decap's dropdown menus (Publish now, Status, Account, Quick add) are
-`overflow: hidden` with flush items, so `#nc-root [role="menuitem"]` gets the same
-inside ring (UX round 4 triage package 2); it must stay after the general rule.
-`:focus-visible` only, so a mouse click is unchanged. Not covered: inputs
-(Decap styles its own), the standalone `reviews/` pages, and Decap's modal portals
-outside `#nc-root`. Test: `e2e/cms-admin-focus-ring.spec.js` (computed styles after
-real Tab presses on a dark button, a sidebar link and the keyboard-opened Publish
-menu's first item; a mouse click stays plain). It runs in CI on `chromium-desktop-3k`
-(an `@admin-write` spec, selected by `self-fixture-e2e.yml`); no admin project uses
-Firefox, so the Firefox pass is local only.
+The browser's default ring vanished on dark fills ("＋ Post") and was clipped
+on sidebar links (as wide as their `overflow: auto` `SidebarNavList`).
+Section 0 of `theme/admin/admin-mobile.css` (outside the `@media` block, so
+all widths) draws a two-tone `:focus-visible` ring under `#nc-root`: white 2px
+outline plus a `#1d4ed8` shadow outside it; for `SidebarNavList a`, the same
+tones inside the link (offset -2px, inset shadow). Decap's `overflow: hidden`
+dropdowns get the inside ring via `#nc-root [role="menuitem"]` (UX round 4
+package 2), **which must stay after the general rule**. Mouse clicks are
+unchanged. Not covered: inputs, the standalone `reviews/` pages, modal
+portals outside `#nc-root`.
+
+Test: `e2e/cms-admin-focus-ring.spec.js` (`@admin-write`, run in CI on
+`chromium-desktop-3k` by `self-fixture-e2e.yml`; Firefox is checked locally
+only, since no admin project uses it).
 
 ## Decap's toasts let taps through at 1100px and below (UX round 4 triage package 6: ad A4, jd F13)
 
-Decap raises its toasts ("missed a required field", "Entry saved") in a react-toastify
-container at `top-right`, fixed to the viewport, for 8 s. Since #766 pinned the phone
-toolbar to the top, that container sat exactly on Publish and the avatar, so the retry
-tap after a failed Publish landed on the toast. In the shipped 3.15.1 bundle no node sets
-`pointer-events` (the container, toast, body and close button all compute `auto`), so
-the last rule of `theme/admin/admin-mobile.css` sets `pointer-events: none` on
-`[class*="Toastify__toast-container"]` at `max-width: 1100px` (inherited by the whole
-subtree) and `auto` on its `[class*="Toastify__close-button"]`. A toast can then only be
-dismissed by its close button or its timer; click-to-close and swipe-to-dismiss no longer
-fire. Desktop is untouched. `validation-feedback.js` reads these nodes with
-`querySelector` and closes a stale one with a script `.click()`, neither of which is
-hit-tested. Not covered: Decap stacks a second identical toast on a second failure.
-Test: `e2e/cms-admin-toast-passthrough.spec.js` (390x844: a hit test and a real click on
-Publish and the avatar under a live toast, the close button still closes it, and the
-rule is off above 1100px).
+Decap's react-toastify container is fixed `top-right` for 8 s; since #766
+pinned the phone toolbar to the top, it covered Publish and the avatar, so a
+retry tap hit the toast. The last rule of `theme/admin/admin-mobile.css` sets
+`pointer-events: none` on `[class*="Toastify__toast-container"]` at
+`max-width: 1100px` and `auto` on `[class*="Toastify__close-button"]`. A toast
+then closes only by its button or timer (no click-to-close or swipe); desktop
+is untouched. `validation-feedback.js`'s `querySelector` and scripted
+`.click()` are not hit-tested, so still work. Not covered: a second identical
+toast on a second failure.
+
+Test: `e2e/cms-admin-toast-passthrough.spec.js` (390x844 hit tests and real
+clicks under a live toast; the rule is off above 1100px).
 
 ## Notices stay clear of Decap toasts ([#658](https://github.com/Adam-S-Daniel/cms-platform/issues/658))
 
-On a page with a branch or coming-soon notice,
-[notice-toast-clearance.js](../theme/admin/notice-toast-clearance.js)
-measures the bottom of both in-flow notices as they appear, wrap, scroll, or
-disappear. [admin-notice-band.css](../theme/admin/admin-notice-band.css) places Decap's
-top-right toasts below that edge, with the existing halfway-down phone
-position as a minimum; its 44px Dismiss target stays clear of the sticky
-toolbar. The rule uses react-toastify names,
-so an upstream rename leaves Decap's default layout in place.
+[notice-toast-clearance.js](../theme/admin/notice-toast-clearance.js) tracks
+the bottom edge of the branch and coming-soon notices as they appear, wrap,
+scroll or disappear, and
+[admin-notice-band.css](../theme/admin/admin-notice-band.css) places Decap's
+top-right toasts below it (the halfway-down phone position is the minimum),
+keeping the 44px Dismiss target clear of the sticky toolbar. It keys on
+react-toastify class names, so an upstream rename falls back to Decap's
+layout.
 
-Decap interpolates arbitrary save errors into one `ui.toast.onFailToPersist`
-locale phrase. [validation-feedback.js](../theme/admin/validation-feedback.js)
-therefore changes only the exact
-English `Failed to persist entry: TypeError: Failed to fetch` toast body to
-plain words. The message says the unsaved changes are still in the current
-editor and asks for a connection check and retry before leaving; the fetch
-error alone does not establish an image as the cause or promise recovery after
-navigation. Other failures and locales retain Decap's copy. The change edits
-only the body's text node, preserving its Dismiss button.
+[validation-feedback.js](../theme/admin/validation-feedback.js) rewrites only
+the exact English `Failed to persist entry: TypeError: Failed to fetch` toast
+text (Decap's `ui.toast.onFailToPersist` interpolates any error) into plain
+words: the unsaved changes are still in this editor; check the connection and
+retry before leaving. It names no cause and promises no recovery after
+navigation. Other failures and locales keep Decap's copy; only the text node
+changes, so Dismiss survives.
 
 ## The /admin logo is SITE-owned; the gem ships a neutral placeholder (#25)
 
-The rule (issue #25): the /admin logo is SITE-OWNED and the gem ships only a
-NEUTRAL placeholder. `theme/assets/images/logo.svg` is a wordless, brand-free
-generic glyph — NEVER a specific site's mark (no "AD"/initials/wordmark). The
-render hooks default `cms.logo_url` to `<url>/assets/images/logo.svg`, and a site
-brands `/admin` by **shadowing** that gem asset with its own
-`assets/images/logo.svg` (Jekyll site files win over same-path gem files) or by
-setting `cms.logo_url`. The scaffolder seeds a "replace me" copy into every new
-site. Locked by `theme/spec/neutral_logo_test.rb` (gem asset is wordless +
-carries the override comment) and `e2e/scaffold-seeds-neutral-logo.test.js`
-(scaffold output). Don't reintroduce a brand into the gem asset.
+`theme/assets/images/logo.svg` is a wordless, brand-free glyph, **never** a
+site's mark (no initials or wordmark). The render paths default
+`cms.logo_url` to `<url>/assets/images/logo.svg`; a site brands `/admin` by
+shadowing that file with its own `assets/images/logo.svg` (site files win over
+gem files) or by setting `cms.logo_url`. The scaffolder seeds a "replace me"
+copy. Locked by `theme/spec/neutral_logo_test.rb` (wordless, carries the
+override comment) and `e2e/scaffold-seeds-neutral-logo.test.js`.
 
 ## Site favicon (gem-shipped, brand-free — issue #325)
 
-The gem ships zero favicon references (no `<link rel="icon">` anywhere in
-`theme/_layouts/`, no icon asset), so every consumer page carries no
-declared icon and the browser falls back to an automatic same-origin
-`GET /favicon.ico` — which 404s, on both consumers, on every page view.
+Without a declared icon, browsers request `/favicon.ico`, which 404'd on every
+page of both consumers. Same shadowing pattern as the logo:
 
-**Same shadowing pattern as the `/admin` logo above**, applied to a page-level
-asset instead of an admin-only one:
+- **The gem ships** `theme/assets/favicon.svg`: wordless, with an override
+  comment.
+- **`theme/_includes/favicon.html` emits the `<link>`.** It reads only
+  `site.cms.favicon_url` (an explicit value wins verbatim, as `cms.logo_url`
+  does) else `<baseurl>/assets/favicon.svg` via `relative_url`, so it works in
+  a site-owned layout with its own `<head>` (jodidaniel.com's
+  `_layouts/home.html`): add `{% include favicon.html %}` there.
+- **`theme/_layouts/default.html` includes it once**; every other gem layout
+  declares `layout: default`, which `e2e/scaffold-seeds-favicon.test.js`
+  verifies by parsing their front matter.
+- **A site brands it** by shadowing `assets/favicon.svg` or setting
+  `cms.favicon_url`. The scaffolder seeds a copy derived from the gem asset
+  (`seedFavicon()` in `scaffold/create-site.js`, like `seedLogo()`).
+- **SVG only, deliberately.** A declared icon stops the `/favicon.ico` probe in
+  every supported browser (Chromium/Firefox since ~2021, Safari 16.4+), and an
+  `.ico`/`.png` would be the gem's only raster asset. A site needing older
+  browsers or `apple-touch-icon` adds those tags itself.
 
-- **The gem ships a neutral, brand-free favicon**: `theme/assets/favicon.svg`
-  — wordless, no initials/wordmark, carrying an override comment (mirrors
-  `theme/assets/images/logo.svg`; locked by `theme/spec/neutral_favicon_test.rb`
-  the same way `neutral_logo_test.rb` locks the logo).
-- **A gem-owned, standalone include emits the `<link>` tag**:
-  `theme/_includes/favicon.html`. It reads only `site.cms.favicon_url` (falls
-  back to `<baseurl>/assets/favicon.svg` via `relative_url`, honoring an
-  explicit override verbatim — same own-value-wins semantics as `cms.logo_url`
-  in `decap_config_hook.rb`) and `site.baseurl`. Because it depends on nothing
-  else `default.html` provides, it also works from a **site-owned layout with
-  its own `<head>`** — just add:
-
-  ```liquid
-  {% include favicon.html %}
-  ```
-
-  inside that layout's `<head>`. This is the piece a single-page,
-  custom-design consumer (jodidaniel.com's `home.html`) needs, since its
-  layout never extends the gem's `default.html`.
-- **`theme/_layouts/default.html`'s `<head>` includes it once**, which is
-  sufficient coverage for every gem layout: `post.html`, `page.html`,
-  `project.html`, `tag.html`, `canary.html`, and `preview.html` all declare
-  `layout: default` in their own front matter, so they inherit it —
-  `e2e/scaffold-seeds-favicon.test.js` asserts this is actually true (parses
-  every non-`default.html` layout's front matter) rather than assuming it.
-- **A site brands it by shadowing `assets/favicon.svg`** (Jekyll site files
-  win over same-path gem files) or by setting `cms.favicon_url`. The
-  scaffolder seeds a "replace me" copy at `assets/favicon.svg`, byte-derived
-  from the gem asset so the two can't drift (`seedFavicon()` in
-  `scaffold/create-site.js`, mirroring `seedLogo()`).
-- **Fallback strategy, deliberately SVG-only**: once the `<link rel="icon">`
-  tag is present, on-spec browsers stop the automatic `/favicon.ico` probe
-  that was 404ing (that request only fires when the page declares no icon at
-  all) — so the SVG-only asset already closes the reported gap for every
-  currently-supported browser (Chromium/Firefox since ~2021, Safari 16.4+).
-  We do NOT also ship an `.ico`/`.png` fallback, for the same reason the logo
-  placeholder is SVG-only: it would be the only raster asset type the gem
-  ships. A site that needs pre-2021-browser or platform-icon (e.g.
-  `apple-touch-icon`) support can add those tags itself alongside the include.
-
-**Locked by**: `theme/spec/neutral_favicon_test.rb` (gem asset is wordless,
-square viewBox, carries the override comment) and
-`e2e/scaffold-seeds-favicon.test.js` (scaffold output + neutrality + the
-actual `<head>` emission — both the include's own content and its real
-presence in `default.html`'s `<head>`, not just documented intent). Existing
-consumers (adamdaniel.ai, jodidaniel.com) will not retroactively pick this
-up — a `platform_ref` bump gets them the gem's `favicon.html` include and
-`assets/favicon.svg` default automatically (nothing to change on their end for
-the default to work), but the fix for jodidaniel.com's own `<head>`
-(`_layouts/home.html`) is the one-line `{% include favicon.html %}` add above,
-made in that repo.
+Locked by `theme/spec/neutral_favicon_test.rb` (wordless, square viewBox,
+override comment) and `e2e/scaffold-seeds-favicon.test.js` (scaffold output,
+neutrality, the include's content and its presence in `default.html`). A
+`platform_ref` bump brings the default to existing consumers; a site-owned
+layout still needs the one-line include.
 
 ## The scaffolder seeds `preview.md` + `404.html` (issue #23)
 
-The scaffolder seeds both files, and it has to (issue #23). A consuming
-site MUST expose `/preview/` (the admin "Live Preview" target) and a graceful
-`404.html`, or the admin button dead-ends on a raw S3 404 and unknown URLs 404
-ungracefully. The gem ships `theme/_layouts/preview.html` (the preview SHELL,
-with the hidden post/page/project variants the admin `preview-bridge` streams
-into; on load it posts `cms-preview-request` and the editor tab answers with
-the entry it has open, so Live Preview renders a saved entry without another
-Save, #646) + the admin scripts, but the consuming site must provide the `/preview/`
-PAGE. `scaffold/create-site.js` seeds both (`SEED_PREVIEW` / `SEED_404`):
-`preview.md` is **front-matter only** (`layout: preview`, `permalink: /preview/`,
-`sitemap: false`) and carries **no front-matter `robots`** — the gem preview
-layout HARDCODES `<meta name="robots" content="noindex, nofollow">`, so a
-front-matter one would duplicate it (mirrors `adamdaniel.ai/preview.md`).
-`404.html` rides the gem `default` layout (which DOES render `page.robots`), so
-it carries `robots: "noindex,nofollow"` + `sitemap: false` + a home/blog link;
-copy is generic (no site identity). The `e2e/fixture-site` carries both (it
-represents a scaffolded site) and the platform lint
-`e2e/scaffold-preview-and-404.test.js` asserts the contract: (a) scaffold
-output, (b) fixture parity, (c) optional post-build proof that
-`_site/preview/index.html` renders the `data-preview-root` shell +
-`_site/404.html` exists (skips when no Jekyll toolchain — pure-fs self-CI
-lanes). **Single-page-site caveat:** per-item *live* preview is limited for a
-single-page bio (jodidaniel.com — no per-section route to drive the bridge);
-the seeded `preview.md` still gives a working `/preview/` shell + the seeded
-`404.html` a friendly not-found page.
+A site MUST expose `/preview/` (the admin "Live Preview" target) and a graceful
+`404.html`, or the admin button dead-ends on a raw S3 404. The gem ships the
+preview shell, `theme/_layouts/preview.html` (hidden post/page/project variants
+that `preview-bridge` streams into; on load it posts `cms-preview-request` and
+the editor tab answers with the open entry, so Live Preview renders without
+another Save, #646), but the site must provide the page.
+`scaffold/create-site.js` seeds both (`SEED_PREVIEW`, `SEED_404`):
+
+- `preview.md` is front matter only (`layout: preview`, `permalink: /preview/`,
+  `sitemap: false`) with **no `robots` key**: the preview layout hardcodes
+  `<meta name="robots" content="noindex, nofollow">`.
+- `404.html`: see [Seeded 404 page](#seeded-404-page-self-contained-and-neutral-not-gem-styled-issue-326).
+
+`e2e/fixture-site` carries both, and `e2e/scaffold-preview-and-404.test.js`
+asserts (a) scaffold output, (b) fixture parity, (c) when Jekyll is available,
+that `_site/preview/index.html` has the `data-preview-root` shell and
+`_site/404.html` exists. A single-page site (jodidaniel.com) has no
+per-section route for live preview, but still gets a working `/preview/`
+shell.
 
 ## The admin host's own not-found page (#517)
 
@@ -612,70 +479,31 @@ render paths only touch `index*.html`, `reviews/*.html` and `media-search.html`)
 
 ## Seeded 404 page: self-contained and neutral, not gem-styled (issue #326)
 
-`404.html` is, and always was, **site-owned** — the scaffolder seeds it
-(`SEED_404` in `scaffold/create-site.js`), but a consuming site's own repo
-commits and can freely edit its own copy. What changed in #326 is the LOOK the
-*seed* ships with.
+`404.html` is **site-owned**: the scaffolder seeds it once (`SEED_404`) and the
+site edits its own copy. The old seed used `layout: default`, so every
+custom-design consumer's 404 showed adamdaniel.ai's look. The seed now has
+**no `layout:`**: it is a complete `<!DOCTYPE html>` document with a neutral,
+system-font inline `<style>`, no `default.html`, no header/footer includes and
+no `assets/css/main.css`. A site retunes it through the
+`:root { --nf-bg; --nf-fg; --nf-muted; --nf-accent; --nf-font; }` block in its
+own copy (there is no gem asset to shadow). It has no blog link, which
+dead-ended on single-page sites.
 
-**The problem the redesign fixes**: the old seed carried `layout: default`, so
-its look came from the gem's `default` layout + `assets/css/main.css` — the
-"Cobalt Thermal" dark, monospace-accented design that IS adamdaniel.ai's whole
-site. That's invisible on adamdaniel.ai (it's the same look everywhere) and
-jarring on a consumer with its own design system (jodidaniel.com's light
-blue-gradient, Raleway/Source-Sans bio) whose 404 page was the ONLY gem-styled
-surface left in a visitor's path — two independent testers flagged it
-unprompted as reading like a different project. This is a **platform pattern
-problem**: every future design-custom consumer inherits the same brand break
-from the seed, not just this one site.
+**Locked by `e2e/scaffold-preview-and-404.test.js`**, whatever the styling:
 
-**The fix**: the seeded `404.html` now carries **no `layout:` field at all**.
-It is its own complete, self-contained `<!DOCTYPE html>` document — no
-dependence on `default.html`, no `{% include header.html %}` /
-`{% include footer.html %}`, no `assets/css/main.css` — with its own minimal,
-neutral, system-font inline `<style>`. Brandability is a SMALL, explicit
-surface: a `:root { --nf-bg; --nf-fg; --nf-muted; --nf-accent; --nf-font; }`
-block at the top of that `<style>` a site can retune (in its own committed
-copy — there's no gem asset to shadow here, since 404.html was never
-gem-owned) without needing to redesign the whole page. The defaults are
-neutral enough to sit acceptably next to either the gem's own look or a fully
-custom one.
+- `permalink: /404.html`;
+- `robots: "noindex,nofollow"` + `sitemap: false`, with the page emitting
+  `<meta name="robots" content="{{ page.robots }}">` itself (no layout does);
+- a link home (`{{ '/' | relative_url }}`);
+- generic copy with no site identity;
+- the shape: no `layout:`, a full `<!DOCTYPE html>…</html>`, no `main.css` or
+  gem header/footer, at least a few `--*` custom properties;
+- `e2e/fixture-site/404.html` byte-identical to the scaffold output.
 
-**LOCKED regardless of any future restyle** (`e2e/scaffold-preview-and-404.test.js`
-enforces every one of these):
-
-- `permalink: /404.html` (the correct-HTTP-404 contract — unchanged),
-- `robots: "noindex,nofollow"` + `sitemap: false` — and since no layout
-  renders `page.robots` for this page anymore, it emits its own
-  `<meta name="robots" content="{{ page.robots }}">` directly,
-- a working link home (`{{ '/' | relative_url }}`),
-- generic, site-agnostic copy (no site identity baked into the seed).
-
-The lint also now asserts the *shape* of the redesign itself, not just the
-locked bits: the seed has NO `layout:` field (self-contained), is a full
-`<!DOCTYPE html>…</html>` document, does not reference
-`assets/css/main.css` or the gem header/footer includes, and exposes at least
-a few `--*` CSS custom properties. `e2e/fixture-site/404.html` is kept
-byte-identical to the scaffolder's own output (assertion (b) in that spec).
-
-As a byproduct, the redesign also dropped a dead "browse the blog" link the
-old seed carried unconditionally — a single-page-bio consumer with no `_posts/`
-had a 404 page linking to a blog index that itself 404s (the same class of bug
-`header.html`'s conditional Blog nav link exists to avoid — see the comment
-there).
-
-**Existing consumers do not retroactively pick this up.** `404.html` is
-site-owned and already committed in both adamdaniel.ai and jodidaniel.com; a
-`platform_ref` bump changes nothing about it, because the scaffolder only runs
-once, at site creation. A site that wants the new neutral shape has to copy
-the new `SEED_404` template (or hand-author an equivalent) into its own
-`404.html` itself. For jodidaniel.com specifically, this is a low-risk,
-high-value adopt: replace its `404.html` body with the new self-contained
-template (adjusting `--nf-*` to its own palette if desired) in a normal PR —
-nothing else in the seeding contract changes, and the render-neutral check in
-"Approving `regression-review` on a render-neutral PR" above does not apply
-here (`404.html` is not under `theme/`, so that specific gate is irrelevant;
-the PR will still go through the ordinary visual-regression lane like any
-other content change).
+Existing consumers keep their committed `404.html`; a `platform_ref` bump does
+not change it. To adopt the new shape, copy the `SEED_404` template into the
+site's `404.html` in a normal PR (it goes through ordinary visual regression;
+it is not under `theme/`).
 
 ## Words we use
 
@@ -704,16 +532,16 @@ expect(bad, bad.join("\n")).toEqual([]);
 
 ## New mentions page (`/admin/media-search.html`)
 
-The site owner's page for deciding which finds from the weekly search for new mentions go
-on the site. `media-search.html` is the shell; `media-search.js` holds the logic
-(pure functions on `window.MediaSearch`, unit-tested by
+Where the site owner decides which finds from the weekly new-mentions search go
+on the site. `media-search.html` is the shell; `media-search.js` holds the
+logic (pure functions on `window.MediaSearch`, tested by
 `e2e/media-search.test.js`); `media-search-nav-link.js` adds the header link
-(production shell only). Results are read, and decisions written, through the
-GitHub REST API with the editor's session token (`decap-cms-user`). Where they
-live is the `DATA_SOURCE` block at the top of `media-search.js`: today
-`findings.json` and `decisions.json` on the `persistent/media-search` branch of
-`CMS_REPO`. "Add to site" opens the same draft `scripts/media_discovery/github_api.py`
-`open_entry_pr` does (branch `cms/<collection>/<slug>`, `Create Media “slug”` pull
-request, labels `decap-cms/pending_review` + `media-discovery`, the dedupe marker
-first in the body), so it appears in the editor's Workflow list. Keep
+(production shell only). Results are read and decisions written through the
+GitHub REST API with the editor's session token (`decap-cms-user`). The
+`DATA_SOURCE` block atop `media-search.js` says where: today `findings.json`
+and `decisions.json` on the `persistent/media-search` branch of `CMS_REPO`.
+"Add to site" opens the same draft as `scripts/media_discovery/github_api.py`
+`open_entry_pr` (branch `cms/<collection>/<slug>`, a `Create Media “slug”` pull
+request, labels `decap-cms/pending_review` + `media-discovery`, the dedupe
+marker first in the body), so it shows in the editor's Workflow list. Keep
 `normalizeUrl` and `safeMd` in step with `domains.py` and `render.py`.
