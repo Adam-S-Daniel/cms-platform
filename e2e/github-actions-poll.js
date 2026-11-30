@@ -7,10 +7,8 @@
  * for the publish dance — which already has `pull-requests: r/w` and
  * `contents: r/w` permissions on the host repo.
  *
- * Each poll function:
- *   - returns the resolved object on success
- *   - throws with a clear `Timed out waiting for …` message on timeout
- *   - sleeps with simple polynomial backoff so the API isn't hammered
+ * Each poll function returns the resolved object on success and throws a
+ * clear `Timed out waiting for …` message on timeout.
  */
 const { HOST_REPO, getPat } = require("./decap-pat");
 const { augmentTimeoutError } = require("./with-stuck-pr-diagnostic");
@@ -30,45 +28,54 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// Epoch ms from an epoch-ms number or an ISO string (NaN when unparseable).
+const toMs = (v) => (typeof v === "number" ? v : Date.parse(v || ""));
+const labelNames = (labels) => (Array.isArray(labels) ? labels.map((l) => (l && l.name) || l) : []);
+const isGreen = (c) => c === "SUCCESS" || c === "NEUTRAL" || c === "SKIPPED";
+
+// Poll `step` every `pollMs` until it returns something other than
+// undefined; after `timeoutMs`, throw `onTimeout()`'s [message, hint]
+// through the stuck-PR diagnostic.
+async function pollUntil(timeoutMs, pollMs, step, onTimeout) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const done = await step();
+    if (done !== undefined) return done;
+    await sleep(pollMs);
+  }
+  const [message, hint] = onTimeout();
+  throw await augmentTimeoutError(new Error(message), hint);
+}
+
 // Is this a TRANSIENT failure worth retrying? (#1771 step 1 / Plan A
-// Lever 1.) GitHub returns these for server-side blips and rate
-// limiting; the request itself is well-formed, so a bounded retry can
-// recover. Everything else (404 missing, 401 auth, 409 optimistic-
+// Lever 1.) Everything else (404 missing, 401 auth, 409 optimistic-
 // concurrency conflict, other 4xx) is a real, caller-meaningful error
 // that MUST surface immediately — the 409 retry stays in the writer's
 // own re-fetch-SHA loop, not here.
 function isTransientStatus(status, body) {
-  if (status >= 500) return true;
-  if (status === 429) return true;
+  if (status >= 500 || status === 429) return true;
   // A 403 is normally permission-denied (do not retry), EXCEPT GitHub's
-  // secondary-rate-limit / abuse-detection responses, which are 403 with
-  // a distinctive body and ARE transient.
-  if (status === 403 && /secondary rate limit|abuse/i.test(body || "")) return true;
-  return false;
+  // secondary-rate-limit / abuse-detection responses, which ARE transient.
+  return status === 403 && /secondary rate limit|abuse/i.test(body || "");
 }
 
-// Parse a `Retry-After` header (RFC 7231: either delta-seconds or an
-// HTTP-date) into a millisecond delay, or null when absent/unparseable.
+// `Retry-After` (RFC 7231: delta-seconds or an HTTP-date) → ms, or null.
 function parseRetryAfterMs(headerValue) {
   if (headerValue == null) return null;
   const raw = String(headerValue).trim();
   if (/^\d+$/.test(raw)) return Number(raw) * 1000;
   const when = Date.parse(raw);
-  if (Number.isFinite(when)) return Math.max(0, when - Date.now());
-  return null;
+  return Number.isFinite(when) ? Math.max(0, when - Date.now()) : null;
 }
 
-// Exponential backoff with full jitter, capped per-attempt. For
-// retries:5 the per-attempt caps are 1,2,4,8,16s → ~31s worst-case
-// total of pure backoff (before jitter pulls each sample down), which
+// Exponential backoff with full jitter (a uniform sample in [0, ceiling]
+// de-synchronizes concurrent retriers), capped per-attempt. For retries:5
+// the caps are 1,2,4,8,16s → ~31s worst-case total of pure backoff, which
 // matches the budget the issue calls out.
 const RETRY_BASE_MS = 1000;
 const RETRY_MAX_PER_ATTEMPT_MS = 16_000;
 function backoffDelayMs(attempt, baseMs = RETRY_BASE_MS, maxMs = RETRY_MAX_PER_ATTEMPT_MS) {
-  const ceiling = Math.min(baseMs * 2 ** attempt, maxMs);
-  // Full jitter: a uniform sample in [0, ceiling] de-synchronises
-  // concurrent retriers so they don't re-collide on the same tick.
-  return Math.round(Math.random() * ceiling);
+  return Math.round(Math.random() * Math.min(baseMs * 2 ** attempt, maxMs));
 }
 
 // The only form in which a caught error may be logged, warned, put in a
@@ -84,9 +91,7 @@ function describeError(e) {
 
 async function gh(pathname, init = {}) {
   const url = pathname.startsWith("http") ? pathname : `${API_ROOT}${pathname}`;
-  // Pull our own options out of `init` BEFORE spreading the rest into
-  // fetch — `retries` and `_sleep` are not valid fetch options and must
-  // not leak through.
+  // Our own options are not valid fetch options and must not leak through.
   // `retryBaseMs` / `retryMaxMs` stretch the backoff for a call where a
   // longer GitHub outage is worth riding out (a workflow dispatch, #1130).
   const {
@@ -98,11 +103,9 @@ async function gh(pathname, init = {}) {
   } = init;
   const maxRetries = Number.isInteger(retries) && retries > 0 ? retries : 0;
 
-  let attempt = 0;
-  // The loop runs at most maxRetries+1 times. With the default
-  // retries:0 it executes exactly once and is byte-for-byte equivalent
-  // to the pre-#1771 single-fetch behaviour: no sleep, no extra reads.
-  for (;;) {
+  // At most maxRetries+1 passes; the default retries:0 is exactly the
+  // pre-#1771 single fetch: no sleep, no extra reads.
+  for (let attempt = 0; ; ) {
     const res = await fetch(url, {
       ...fetchInit,
       headers: { ...authHeaders(), ...(fetchInit.headers || {}) },
@@ -122,9 +125,7 @@ async function gh(pathname, init = {}) {
     }
 
     const body = await res.text();
-    // Attach the HTTP status as a numeric `status` property so
-    // callers can branch on it without parsing the message string
-    // (e.g. retry on 409 conflicts in optimistic-concurrency PUTs).
+    // The numeric `status` lets callers branch without parsing the message.
     // The message carries NO response body: this harness runs in the
     // public CI of consumer repos, and an uncaught error's message lands
     // in the job log (the `list` reporter), the live-failure PR comment
@@ -133,14 +134,11 @@ async function gh(pathname, init = {}) {
     const err = new Error(`GitHub API ${res.status} ${res.statusText} on ${url}`);
     err.status = res.status;
     err.responseBody = body;
+    if (!(attempt < maxRetries && isTransientStatus(res.status, body))) throw err;
 
-    const retryable = attempt < maxRetries && isTransientStatus(res.status, body);
-    if (!retryable) throw err;
-
-    // Honour Retry-After when the server sent one (rate limits do);
-    // otherwise fall back to jittered exponential backoff. Cap the
-    // honoured value to the per-attempt ceiling so a pathological header
-    // can't park us indefinitely.
+    // Honor Retry-After when sent (rate limits do), capped to the
+    // per-attempt ceiling so a pathological header can't park us
+    // indefinitely; otherwise jittered exponential backoff.
     const retryAfterMs = parseRetryAfterMs(res.headers && res.headers.get("retry-after"));
     const delayMs =
       retryAfterMs != null
@@ -157,40 +155,31 @@ async function gh(pathname, init = {}) {
 /**
  * Poll until a PR is opened (or updated) by Decap on the configured branch.
  *
- * Decap's editorial_workflow always sets the same fixed PR body
- * ("Automatically generated by Decap CMS") and a title derived from the
- * collection + slug — neither carries our run-unique marker. So matching
- * has to look at the *diff*: ask the pulls/{N}/files endpoint for the
- * patch on `filePath` and confirm it contains `canaryMarker`. This is
- * also how we tell a stale orphan PR apart from one Decap just refreshed
- * for THIS run (Decap reuses the same `cms/<collection>/<slug>` branch
- * across runs, force-pushing on each save).
+ * Decap's editorial_workflow sets a fixed PR body and a title derived from
+ * the collection + slug — neither carries our run-unique marker — so
+ * matching looks at the *diff*: the pulls/{N}/files patch on `filePath`
+ * must contain `canaryMarker`. That is also how a stale orphan PR is told
+ * apart from one Decap just refreshed for THIS run (Decap reuses the same
+ * `cms/<collection>/<slug>` branch across runs, force-pushing on each save).
  */
 async function waitForCmsPullRequest({
   repo = HOST_REPO,
   base,
   headBranchPrefix = "cms/",
-  // The path of the file the test expects Decap to commit changes to,
-  // relative to the repo root (e.g. "_posts/2099-12-31-e2e-prod-mutate-<runId>.md").
-  // Required: without it we can't tell the right cms/ PR from any other.
+  // Repo-relative path Decap should commit (e.g.
+  // "_posts/2099-12-31-e2e-prod-mutate-<runId>.md"). Required.
   filePath,
-  // A unique-per-run string the test embedded in the file content. The
-  // PR's diff for `filePath` MUST contain this marker — guards against
-  // matching a stale PR Decap hasn't refreshed with this run's commit yet.
+  // A unique-per-run string embedded in the file content. Required.
   canaryMarker,
   timeoutMs = 180_000,
   pollMs = 4_000,
-  // Auto-label the matched PR `automated-test` so
-  // sweep-stale-cms-prs.yml can safely close it if the test that
-  // opened it crashes before auto-merge fires. The label is the
-  // signal "definitely automation-opened, sweeping is safe
-  // regardless of branch prefix" — without it the sweep has to be
-  // conservative about cms/posts/*, cms/tags/*, etc. where real
-  // editor drafts can live (run #25473398494 / PR #305 was exactly
-  // this case: prod-mutate spec opened a cms/posts/2099-… PR,
-  // auto-merge couldn't fire because of unrelated check failures,
-  // PR sat 30+ min). Failure to label is non-fatal — the spec's
-  // primary contract is finding the PR, not labelling it.
+  // Auto-label the matched PR `automated-test` so sweep-stale-cms-prs.yml
+  // can safely close it if the test that opened it crashes before
+  // auto-merge fires: without it the sweep has to be conservative about
+  // cms/posts/*, cms/tags/*, etc. where real editor drafts can live (run
+  // #25473398494 / PR #305 was exactly this case: prod-mutate spec opened a
+  // cms/posts/2099-… PR, auto-merge couldn't fire because of unrelated
+  // check failures, PR sat 30+ min). Failure to label is non-fatal.
   autoLabelTest = true,
 } = {}) {
   if (!canaryMarker) {
@@ -199,36 +188,29 @@ async function waitForCmsPullRequest({
   if (!filePath) {
     throw new Error("waitForCmsPullRequest needs a filePath to identify the right cms/... PR.");
   }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const prs = await gh(
-      `/repos/${repo}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=50`,
-    );
-    const candidates = prs.filter(
-      (pr) =>
-        pr.head && typeof pr.head.ref === "string" && pr.head.ref.startsWith(headBranchPrefix),
-    );
-    for (const pr of candidates) {
-      const files = await gh(`/repos/${repo}/pulls/${pr.number}/files?per_page=100`);
-      const hit = files.find(
-        (f) =>
-          f.filename === filePath && typeof f.patch === "string" && f.patch.includes(canaryMarker),
+  return pollUntil(
+    timeoutMs,
+    pollMs,
+    async () => {
+      const prs = await gh(
+        `/repos/${repo}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=50`,
       );
-      if (hit) {
+      const candidates = prs.filter(
+        (pr) => pr.head && typeof pr.head.ref === "string" && pr.head.ref.startsWith(headBranchPrefix),
+      );
+      for (const pr of candidates) {
+        const files = await gh(`/repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+        const hit = files.find(
+          (f) => f.filename === filePath && typeof f.patch === "string" && f.patch.includes(canaryMarker),
+        );
+        if (!hit) continue;
         if (autoLabelTest) {
           try {
-            await addLabel({
-              repo,
-              prNumber: pr.number,
-              label: "automated-test",
-              // Marker semantics, not event semantics: `automated-test` is a
-              // sweep-safety flag no workflow `on: labeled`-triggers off, and
-              // this helper routinely re-matches an ALREADY-labelled PR
-              // (Decap reuses the same cms/<collection>/<slug> branch across
-              // runs). A remove+re-add here would only burn extra editorial-
-              // workflow runs for nothing.
-              refireIfPresent: false,
-            });
+            // Marker semantics, not event semantics: no workflow
+            // `on: labeled`-triggers off `automated-test`, and this routinely
+            // re-matches an ALREADY-labeled PR, so a remove+re-add would only
+            // burn extra editorial-workflow runs.
+            await addLabel({ repo, prNumber: pr.number, label: "automated-test", refireIfPresent: false });
           } catch (e) {
             console.warn(
               `[waitForCmsPullRequest] could not label PR #${pr.number} automated-test: ${describeError(e)}`,
@@ -237,17 +219,15 @@ async function waitForCmsPullRequest({
         }
         return pr;
       }
-    }
-    await sleep(pollMs);
-  }
-  throw await augmentTimeoutError(
-    new Error(
-      `Timed out waiting for Decap to open a ${headBranchPrefix}* PR with a ${filePath} change containing marker ${canaryMarker}`,
-    ),
-    {
-      waitingFor: `Decap to open ${headBranchPrefix}* PR (marker ${canaryMarker} on ${filePath})`,
-      kind: "pr-open",
+      return undefined;
     },
+    () => [
+      `Timed out waiting for Decap to open a ${headBranchPrefix}* PR with a ${filePath} change containing marker ${canaryMarker}`,
+      {
+        waitingFor: `Decap to open ${headBranchPrefix}* PR (marker ${canaryMarker} on ${filePath})`,
+        kind: "pr-open",
+      },
+    ],
   );
 }
 
@@ -256,19 +236,14 @@ async function addLabel({
   prNumber,
   label,
   // Verify-and-retry (run 28761772021 / PR #2469 investigation): every
-  // label writer in this repo — this POST, the shim in
-  // theme/admin/publish-via-auto-merge.js, cms-editorial-workflow.yml's
-  // "Apply draft label" step — is additive, and a repo-wide grep finds
-  // zero unlabel/setLabels/replace calls, so a genuine clobber of
-  // `cms/ready` has never been observed. What #2469's investigation DID
-  // turn up was a diagnostic (scripts/diagnose-stuck-pr.js) that claimed
-  // the label was missing without ever checking (fixed alongside this).
-  // Close the loop here too: don't just trust the POST's 2xx — re-read
-  // the issue and confirm `label` actually stuck before returning, so a
-  // genuine application failure (a future racing writer, or a GitHub read
-  // replica that's slow to catch up) surfaces here immediately with a
-  // clear error, instead of silently, 25 minutes later, as a mystifying
-  // waitForMerge timeout.
+  // label writer in this repo is additive and a genuine clobber of
+  // `cms/ready` has never been observed; what #2469 DID turn up was a
+  // diagnostic (scripts/diagnose-stuck-pr.js) that claimed the label was
+  // missing without ever checking. So don't just trust the POST's 2xx —
+  // re-read the issue and confirm `label` stuck, so a genuine application
+  // failure (a future racing writer, or a slow GitHub read replica)
+  // surfaces here immediately with a clear error, instead of silently,
+  // 25 minutes later, as a mystifying waitForMerge timeout.
   verifyRetries = 3,
   verifyDelayMs = 2_000,
   // Event re-fire (adamdaniel PR #2484): POSTing a label that is ALREADY on
@@ -277,18 +252,15 @@ async function addLabel({
   // force-push a NEW head into the already-open, already-cms/ready PR
   // (#2484's timeline: `cms/ready` labeled 04:29:39, `head_ref_force_pushed`
   // 05:16:08 with NO subsequent labeled event), so the new head got no
-  // auto-merge evaluation at all and waitForMerge timed out at 05:42. Every
-  // caller of this helper labels precisely to TRIGGER that label-driven
-  // automation for the PR's CURRENT head, so the default contract is now
-  // "guarantee a fresh labeled event": if `label` is already present, remove
-  // it and re-add it. Callers that want pure marker semantics (the
-  // `automated-test` sweep flag) opt out via refireIfPresent:false.
+  // auto-merge evaluation at all and waitForMerge timed out at 05:42. So
+  // the default contract is "guarantee a fresh labeled event": if `label`
+  // is already present, remove it and re-add it. Callers that want pure
+  // marker semantics (the `automated-test` sweep flag) pass false.
   refireIfPresent = true,
   _gh = gh,
 } = {}) {
   // Mutating POST — opt into the bounded transient-retry (#1771 step 1).
-  // The read-pollers keep the default retries:0 because they already
-  // loop on their own deadlines.
+  // The read-pollers keep retries:0 because they loop on their own deadlines.
   const post = () =>
     _gh(`/repos/${repo}/issues/${prNumber}/labels`, {
       method: "POST",
@@ -296,15 +268,14 @@ async function addLabel({
       body: JSON.stringify({ labels: [label] }),
       retries: 5,
     });
+  const readNames = async () => labelNames((await _gh(`/repos/${repo}/issues/${prNumber}`)).labels);
 
   if (refireIfPresent) {
     let names = [];
     try {
-      const issue = await _gh(`/repos/${repo}/issues/${prNumber}`);
-      names = Array.isArray(issue.labels) ? issue.labels.map((l) => (l && l.name) || l) : [];
+      names = await readNames();
     } catch (e) {
-      // Pre-read is best-effort: if it fails, fall through to the plain
-      // POST — worst case we reproduce the old no-event behaviour once,
+      // Best-effort: worst case we reproduce the old no-event behavior once,
       // and the verify loop below still guarantees the label itself.
       console.warn(
         `[addLabel] pre-read of #${prNumber} labels failed (${describeError(e)}); POSTing without re-fire check.`,
@@ -323,8 +294,7 @@ async function addLabel({
         });
       } catch (e) {
         // 404 = someone removed it between our read and this DELETE — the
-        // POST below then fires a fresh labeled event anyway, which is the
-        // end state we want. Anything else is a real failure.
+        // POST below then fires a fresh labeled event anyway.
         if (!e || e.status !== 404) throw e;
       }
     }
@@ -332,9 +302,7 @@ async function addLabel({
 
   const result = await post();
   for (let attempt = 1; attempt <= verifyRetries; attempt++) {
-    const issue = await _gh(`/repos/${repo}/issues/${prNumber}`);
-    const names = Array.isArray(issue.labels) ? issue.labels.map((l) => (l && l.name) || l) : [];
-    if (names.includes(label)) return result;
+    if ((await readNames()).includes(label)) return result;
     if (attempt === verifyRetries) break;
     console.warn(
       `[addLabel] "${label}" not yet visible on #${prNumber} after POST ` +
@@ -375,20 +343,18 @@ const DISPATCH_WORST_CASE_MS =
   60_000;
 async function dispatchWorkflow({ repo = HOST_REPO, workflow, ref = "main", inputs, _sleep } = {}) {
   if (!workflow) throw new Error("dispatchWorkflow needs a workflow file name.");
-  const body = inputs ? { ref, inputs } : { ref };
   try {
     await gh(`/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(inputs ? { ref, inputs } : { ref }),
       retries: DISPATCH_RETRIES,
       retryBaseMs: DISPATCH_RETRY_BASE_MS,
       retryMaxMs: DISPATCH_RETRY_MAX_MS,
       ...(_sleep ? { _sleep } : {}),
     });
   } catch (err) {
-    if (err instanceof SyntaxError) return;
-    throw err;
+    if (!(err instanceof SyntaxError)) throw err;
   }
 }
 
@@ -405,16 +371,15 @@ async function getLatestPrForBranch({ repo = HOST_REPO, branch, createdAfter, _g
   const prs = await _gh(
     `/repos/${repo}/pulls?head=${encodeURIComponent(`${owner}:${branch}`)}&state=all&sort=created&direction=desc&per_page=10`,
   );
-  const since = typeof createdAfter === "number" ? createdAfter : Date.parse(createdAfter || "");
+  const since = toMs(createdAfter);
   const match = (Array.isArray(prs) ? prs : []).find((pr) => {
     if (!Number.isFinite(since)) return true;
     const created = Date.parse((pr && pr.created_at) || "");
     return Number.isFinite(created) && created >= since;
   });
-  if (!match) return null;
   // The list response lacks `merged`; the single-PR GET carries it (and
   // merged_at, labels, auto_merge, head.sha), which is what the extender reads.
-  return _gh(`/repos/${repo}/pulls/${match.number}`);
+  return match ? _gh(`/repos/${repo}/pulls/${match.number}`) : null;
 }
 
 // A file's text as it exists at `ref` (a branch, or the head sha of a PR),
@@ -434,56 +399,52 @@ async function getFileTextAtRef({ repo = HOST_REPO, filePath, ref }) {
 async function waitForMerge({
   repo = HOST_REPO,
   prNumber,
-  // 5 minutes — happy-path auto-merges fire in <1 min once required
-  // checks settle. The previous 8 min default was set for a CI shape
-  // that no longer exists; when something IS broken (e.g. the shim's
-  // dispatch path), a faster failure surface beats a longer wait that
-  // still ends in the same error. Callers that need more headroom
-  // (cms-fixture-pr.js helpers, which go through the full editorial-
-  // workflow chain) pass their own value.
+  // 5 minutes — happy-path auto-merges fire in <1 min once required checks
+  // settle; when something IS broken, a faster failure beats a longer wait
+  // that ends in the same error. Callers that go through the full
+  // editorial-workflow chain (cms-fixture-pr.js helpers) pass their own.
   timeoutMs = 300_000,
   pollMs = 8_000,
 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const pr = await getPullRequest({ repo, prNumber });
-    if (pr.merged) return pr;
-    if (pr.state === "closed" && !pr.merged) {
-      throw new Error(`PR #${prNumber} was closed without merging.`);
-    }
-    await sleep(pollMs);
-  }
-  throw await augmentTimeoutError(new Error(`Timed out waiting for PR #${prNumber} to merge.`), {
-    waitingFor: `PR #${prNumber} to merge`,
-    kind: "merge",
-    waitPrNumber: prNumber,
-  });
+  return pollUntil(
+    timeoutMs,
+    pollMs,
+    async () => {
+      const pr = await getPullRequest({ repo, prNumber });
+      if (pr.merged) return pr;
+      if (pr.state === "closed") throw new Error(`PR #${prNumber} was closed without merging.`);
+      return undefined;
+    },
+    () => [
+      `Timed out waiting for PR #${prNumber} to merge.`,
+      { waitingFor: `PR #${prNumber} to merge`, kind: "merge", waitPrNumber: prNumber },
+    ],
+  );
 }
 
 async function waitForAutoMergeEnabled({
   repo = HOST_REPO,
   prNumber,
-  // The cms-editorial-workflow.yml `auto-merge-when-ready` job runs in
-  // response to the `labeled` event we fire via addLabel. Cold-start
-  // (runner allocation + checkout + npm install for the
-  // `enablePullRequestAutoMerge` step) regularly exceeds 90s, so give
-  // it 3 minutes before declaring the label-driven path broken.
+  // The cms-editorial-workflow.yml `auto-merge-when-ready` job runs on the
+  // `labeled` event addLabel fires; its cold start regularly exceeds 90s.
   timeoutMs = 180_000,
   pollMs = 4_000,
 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const pr = await getPullRequest({ repo, prNumber });
-    if (pr.auto_merge && pr.auto_merge.enabled_by) return pr;
-    await sleep(pollMs);
-  }
-  throw await augmentTimeoutError(
-    new Error(`Timed out waiting for auto-merge to be enabled on PR #${prNumber}.`),
-    {
-      waitingFor: `auto-merge to be enabled on PR #${prNumber}`,
-      kind: "auto-merge-enabled",
-      waitPrNumber: prNumber,
+  return pollUntil(
+    timeoutMs,
+    pollMs,
+    async () => {
+      const pr = await getPullRequest({ repo, prNumber });
+      return pr.auto_merge && pr.auto_merge.enabled_by ? pr : undefined;
     },
+    () => [
+      `Timed out waiting for auto-merge to be enabled on PR #${prNumber}.`,
+      {
+        waitingFor: `auto-merge to be enabled on PR #${prNumber}`,
+        kind: "auto-merge-enabled",
+        waitPrNumber: prNumber,
+      },
+    ],
   );
 }
 
@@ -496,102 +457,78 @@ async function waitForWorkflowRun({
   pollMs = 12_000,
   expectedConclusion = "success",
 } = {}) {
-  // `cms-editorial-workflow.yml` has `cancel-in-progress: true` keyed
-  // on PR number, so any push to a `cms/...` PR — including the
-  // multiple force-pushes Decap fires while saving an entry — cancels
-  // the in-flight validate-content run and starts a new one. Treating
-  // the first `cancelled` we see as a hard failure makes the publish-
-  // loop spec a coin flip: when this poller's first read of `runs[0]`
-  // catches the cancelled run before the replacement has been queued,
-  // the spec dies even though a successful run is moments away. To
-  // dodge that, remember which run IDs we've already seen as cancelled
-  // and keep polling for a NEWER run that resolves. Only treat
-  // `failure` / `timed_out` as hard failures; `cancelled` is transient.
-  const deadline = Date.now() + timeoutMs;
+  // `cms-editorial-workflow.yml` has `cancel-in-progress: true` keyed on PR
+  // number, so every Decap force-push while saving cancels the in-flight
+  // validate-content run and starts a new one. Treating the first
+  // `cancelled` as a hard failure made the publish-loop spec a coin flip,
+  // so remember cancelled run IDs and keep polling for a NEWER run. Only
+  // other terminal conclusions are hard failures.
   let lastSeen = null;
   const cancelledSeen = new Set();
-  while (Date.now() < deadline) {
-    const params = new URLSearchParams();
-    if (branch) params.set("branch", branch);
-    if (headSha) params.set("head_sha", headSha);
-    params.set("per_page", "20");
-    const data = await gh(`/repos/${repo}/actions/workflows/${workflow}/runs?${params}`);
-    const runs = data.workflow_runs || [];
-    if (runs.length > 0) {
-      // Don't just look at runs[0]. When two runs have the same
-      // created_at (the typical opened+labeled webhook race against
-      // a fresh PR), the API consistently returns one ordering of
-      // them — and if it returns the cancelled one first, polling
-      // runs[0] forever sees only the cancelled run even though a
-      // success-conclusion sibling sits at runs[1]. Search the
-      // whole returned page for the expected conclusion before
-      // falling back to the runs[0] cancellation/failure handling.
-      const success = runs.find(
-        (r) => r.status === "completed" && r.conclusion === expectedConclusion,
-      );
+  const on = branch || headSha;
+  return pollUntil(
+    timeoutMs,
+    pollMs,
+    async () => {
+      const params = new URLSearchParams();
+      if (branch) params.set("branch", branch);
+      if (headSha) params.set("head_sha", headSha);
+      params.set("per_page", "20");
+      const data = await gh(`/repos/${repo}/actions/workflows/${workflow}/runs?${params}`);
+      const runs = data.workflow_runs || [];
+      if (runs.length === 0) return undefined;
+      // Search the whole page, not runs[0]: when two runs share a created_at
+      // (the opened+labeled webhook race), the API consistently returns one
+      // ordering, and if the cancelled one is first, polling runs[0] would
+      // never see the success sibling at runs[1].
+      const success = runs.find((r) => r.status === "completed" && r.conclusion === expectedConclusion);
       if (success) return success;
-
       lastSeen = runs[0];
-      if (lastSeen.status === "completed") {
-        if (lastSeen.conclusion === "cancelled") {
-          // Newer run hopefully on the way. Record the ID so we don't
-          // spin on the same cancelled run forever, then keep polling.
-          cancelledSeen.add(lastSeen.id);
-          console.info(
-            `[waitForWorkflowRun] ${workflow} run ${lastSeen.id} on ${branch || headSha} was cancelled — waiting for a newer run to land.`,
-          );
-        } else {
-          // Any other terminal conclusion (failure, timed_out,
-          // action_required, etc.) IS a real failure. Surface it
-          // immediately rather than waiting for a successor that
-          // may never come.
-          throw new Error(
-            `Workflow ${workflow} on ${branch || headSha} completed with conclusion=${lastSeen.conclusion} (expected ${expectedConclusion}).`,
-          );
-        }
+      if (lastSeen.status !== "completed") return undefined;
+      if (lastSeen.conclusion !== "cancelled") {
+        throw new Error(
+          `Workflow ${workflow} on ${on} completed with conclusion=${lastSeen.conclusion} (expected ${expectedConclusion}).`,
+        );
       }
-    }
-    await sleep(pollMs);
-  }
-  throw await augmentTimeoutError(
-    new Error(
-      `Timed out waiting for ${workflow} on ${branch || headSha}; last seen ${
+      cancelledSeen.add(lastSeen.id);
+      console.info(
+        `[waitForWorkflowRun] ${workflow} run ${lastSeen.id} on ${on} was cancelled — waiting for a newer run to land.`,
+      );
+      return undefined;
+    },
+    () => [
+      `Timed out waiting for ${workflow} on ${on}; last seen ${
         lastSeen ? `${lastSeen.status}/${lastSeen.conclusion}` : "no runs"
       }${
         cancelledSeen.size > 0
           ? ` (also saw ${cancelledSeen.size} cancelled run(s) before timeout)`
           : ""
       }.`,
-    ),
-    {
-      waitingFor: `${workflow} on ${branch || headSha} (expected ${expectedConclusion})`,
-      kind: "workflow",
-    },
+      { waitingFor: `${workflow} on ${on} (expected ${expectedConclusion})`, kind: "workflow" },
+    ],
   );
 }
 
 async function fetchPublicUrl(url, { timeoutMs = 240_000, pollMs = 6_000, expectContent } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (res.ok) {
-        const body = await res.text();
-        if (!expectContent || body.includes(expectContent)) return body;
+  return pollUntil(
+    timeoutMs,
+    pollMs,
+    async () => {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (res.ok) {
+          const body = await res.text();
+          if (!expectContent || body.includes(expectContent)) return body;
+        }
+      } catch (_) {
+        /* network blip — keep polling */
       }
-    } catch (_) {
-      /* network blip — keep polling */
-    }
-    await sleep(pollMs);
-  }
-  throw await augmentTimeoutError(
-    new Error(
-      `Timed out waiting for ${url} to expose ${expectContent ? JSON.stringify(expectContent) : "200 OK"}.`,
-    ),
-    {
-      waitingFor: `URL ${url} to serve ${expectContent ? "expected content" : "200 OK"}`,
-      kind: "url",
+      return undefined;
     },
+    () => [
+      `Timed out waiting for ${url} to expose ${expectContent ? JSON.stringify(expectContent) : "200 OK"}.`,
+      { waitingFor: `URL ${url} to serve ${expectContent ? "expected content" : "200 OK"}`, kind: "url" },
+    ],
   );
 }
 
@@ -600,77 +537,51 @@ async function getDefaultBranchHeadSha({ repo = HOST_REPO, branch = "main" } = {
   return ref.object && ref.object.sha;
 }
 
-// #1723 Cat 1: how many deploys currently occupy a deploy lane
-// (in_progress + queued). The `production` lane (deploy-production.yml,
-// `cancel-in-progress: false`) serializes EVERY deploy repo-wide, so a
-// loop spec's own canary deploy can sit queued behind a backlog far
-// longer than the per-spec URL-reflect budget sized for one deploy —
-// the dominant in-spec timeout flake. Used by makeDeployQueueExtender
-// to tell "still draining a backlog" (extend the wait) from "lane idle,
-// the chain never fired" (fail fast as a real miss).
-async function countActiveDeployRuns({
-  repo = HOST_REPO,
-  workflow = "deploy-production.yml",
-} = {}) {
-  let total = 0;
-  for (const status of ["in_progress", "queued"]) {
-    const data = await gh(
-      `/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=${status}&per_page=50`,
-    );
-    total += (data.workflow_runs || []).length;
-  }
-  return total;
-}
-
-// #1723 Cat 1 (refined): a SINGLE-INSTANT in_progress+queued count is too
-// blunt. This repo deploys every few minutes, so the lane is often
-// momentarily IDLE between deploys — and a budget-exhaustion probe that
-// lands in such a gap wrongly concludes "the chain never fired" and fails
-// the spec, even though the lane is actively cycling and the spec's own
-// deploy is imminent/just-finished (observed: prod-mutate run 26487434047
-// — deploys ran at :41/:47/:56 but the probe at :56:19 caught a gap).
+// #1723 Cat 1: lane ACTIVITY for makeDeployQueueExtender. The `production`
+// lane (deploy-production.yml, `cancel-in-progress: false`) serializes
+// EVERY deploy repo-wide, so a loop spec's own canary deploy can sit queued
+// behind a backlog far longer than the per-spec URL-reflect budget — the
+// dominant in-spec timeout flake.
 //
-// So measure lane ACTIVITY over a short window, not one instant:
+// A SINGLE-INSTANT in_progress+queued count is too blunt: this repo deploys
+// every few minutes, so a probe landing in a gap between deploys wrongly
+// concludes "the chain never fired" (observed: prod-mutate run 26487434047
+// — deploys ran at :41/:47/:56 but the probe at :56:19 caught a gap). So:
 //   inFlight = in_progress + queued right now
-//   recent   = runs created/updated within `recentWindowMs` (a deploy
-//              that just completed ⇒ the lane is cycling, not quiescent)
+//   recent   = runs created/updated within `recentWindowMs`
 // "Genuinely idle" = inFlight 0 AND recent 0.
 //
-// #21: the `recent` window is anchored to "now", so once the per-spec
-// URL-reflect budget elapses >recentWindowMs AFTER the spec's OWN deploy
-// completed, the lane reads quiescent and the extender mis-diagnoses a
-// real URL-not-served failure as "chain never fired" (false negative —
-// adamdaniel.ai run 26926552300). To judge against the spec's OWN deploy
-// instead, pass `mergedAt` (epoch ms or ISO string = the create PR's
-// merged_at): the result then also carries
-//   runsSinceMerge            = deploy-production runs with created_at >= mergedAt
+// #21: `recent` is anchored to "now", so once the budget elapses
+// >recentWindowMs AFTER the spec's OWN deploy completed, the lane reads
+// quiescent and a real URL-not-served failure is mis-diagnosed as "chain
+// never fired" (adamdaniel.ai run 26926552300). Pass `mergedAt` (epoch ms
+// or ISO = the create PR's merged_at) and the result also carries
+//   runsSinceMerge            = runs with created_at >= mergedAt
 //   deployCompletedSinceMerge = at least one of those has COMPLETED
-// A completed run for THIS merge is conclusive (the deploy fired +
-// finished — the failure is URL-not-served, an S3/CloudFront problem),
-// regardless of how long ago "now" minus recentWindowMs is.
+// which is conclusive (the deploy fired + finished — the failure is an
+// S3/CloudFront problem) regardless of the window. An unparseable
+// mergedAt falls back to the window-only signal (runsSinceMerge 0).
 async function deployLaneActivity({
   repo = HOST_REPO,
   workflow = "deploy-production.yml",
   recentWindowMs = 5 * 60 * 1000,
   mergedAt,
 } = {}) {
-  const inFlight = await countActiveDeployRuns({ repo, workflow });
+  const runsUrl = `/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs`;
+  let inFlight = 0;
+  for (const status of ["in_progress", "queued"]) {
+    inFlight += ((await gh(`${runsUrl}?status=${status}&per_page=50`)).workflow_runs || []).length;
+  }
   const since = Date.now() - recentWindowMs;
-  const data = await gh(
-    `/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=20`,
-  );
-  const runs = data.workflow_runs || [];
+  const runs = (await gh(`${runsUrl}?per_page=20`)).workflow_runs || [];
   const recent = runs.filter((r) => {
     const t = Date.parse(r.updated_at || r.created_at || "");
     return Number.isFinite(t) && t >= since;
   }).length;
 
-  // Anchor on the spec's own deploy when mergedAt is supplied. A
-  // numeric epoch-ms or an ISO string are both accepted; an unparseable
-  // value falls back to the legacy window-only signal (runsSinceMerge 0).
   let runsSinceMerge = 0;
   let deployCompletedSinceMerge = false;
-  const mergedAtMs = typeof mergedAt === "number" ? mergedAt : Date.parse(mergedAt || "");
+  const mergedAtMs = toMs(mergedAt);
   if (Number.isFinite(mergedAtMs)) {
     for (const r of runs) {
       const created = Date.parse(r.created_at || "");
@@ -689,45 +600,37 @@ async function deployLaneActivity({
 //
 // #21 — judge against the SPEC'S OWN deploy, not a sliding wall-clock
 // window. Pass `mergedAt` (the create PR's merged_at — epoch ms or ISO
-// string) or `getMergedAt` (an async getter, used when the merge lands
-// DURING the reflect wait so the timestamp isn't known up front). The
-// extender then resolves the verdict in priority order:
+// string) or `getMergedAt` (an async getter, for a merge that lands
+// DURING the reflect wait). Verdicts, in priority order:
 //   1. a deploy-production run created_at>=mergedAt that COMPLETED
-//      → CONCLUSIVE: the deploy fired + finished, so the chain is healthy
-//        and the failure is URL-not-served (S3 sync / CloudFront). Stop
-//        extending and record verdict { kind: 'deploy-completed-url-
-//        missing', realMiss: false }. (The pre-#21 false negative: this
-//        used to read "lane QUIESCENT" once >recentWindowMs had elapsed
-//        and wrongly declared a real miss.)
+//      → CONCLUSIVE: the chain is healthy and the failure is URL-not-served
+//        (S3 sync / CloudFront): { kind: 'deploy-completed-url-missing',
+//        realMiss: false }, stop extending. (The pre-#21 false negative:
+//        this used to read "lane QUIESCENT" once >recentWindowMs had
+//        elapsed and wrongly declared a real miss.)
 //   2. a deploy for this merge still in-flight/queued (or, without a
-//      mergedAt, a lane that's in-flight OR recently-active) → return a
-//      proportional extension: the backlog is draining / the deploy is
-//      imminent; waiting longer is correct, not flaky.
-//   3. NO deploy run created_at>=mergedAt AND the lane idle → genuine
-//      real miss: the chain never fired. Stop extending and record
-//      verdict { kind: 'no-deploy-fired', realMiss: true }.
+//      mergedAt, a lane that's in-flight OR recently-active) → a
+//      proportional extension: waiting longer is correct, not flaky.
+//   3. NO deploy run created_at>=mergedAt AND the lane idle → the chain
+//      never fired: { kind: 'no-deploy-fired', realMiss: true }, stop.
 //   - probe error → grant ONE conservative extension rather than
 //     false-failing on a transient API blip.
-// The latest verdict is exposed on the returned function as
-// `extender.verdict` so deploy-pill.js's timeout message can self-report
-// the true failure leg. Bounded by `maxTotalExtendMs` (and by
-// waitForChangeReflected's own `maxExtensions` round cap). `activity` is
-// injectable for unit tests.
+// The latest verdict is `extender.verdict`, so deploy-pill.js's timeout
+// message can self-report the true failure leg. Bounded by
+// `maxTotalExtendMs` (and by waitForChangeReflected's own `maxExtensions`
+// round cap). `activity` is injectable for unit tests.
 //
-// #215 — DON'T BLAME THE DEPLOY CHAIN WHILE THE PR IS STILL UNMERGED.
-// Verdict (3) reads "the chain never fired" on an idle lane, but the lane
-// is LEGITIMATELY idle for as long as the cms PR hasn't merged: nothing
-// can deploy before a merge. That's the live #1815 media-roundtrip
-// failure (~907s, "NO deploy-production run fired") when the canary
-// auto-merge was merely slow. Pass `getPr` (an async getter for the PR
-// object) and the extender asks the weaker, LIST-FREE question "has it
+// #215 — DON'T BLAME THE DEPLOY CHAIN WHILE THE PR IS STILL UNMERGED: the
+// lane is LEGITIMATELY idle until the cms PR merges. That's the live #1815
+// media-roundtrip failure (~907s, "NO deploy-production run fired") when
+// the canary auto-merge was merely slow. Pass `getPr` (an async getter for
+// the PR object) and the extender asks the LIST-FREE question "has it
 // merged?" before recording a real miss:
 //   - unmerged + a not-completed check-run → 'pr-awaiting-required-check'
 //   - unmerged + a completed non-green check-run → 'pr-required-check-red'
 //   - unmerged + everything green → 'pr-awaiting-required-check' (the
 //     merge mechanism itself hasn't landed it yet)
-// all `realMiss: false`, each with a bounded extension so the loop keeps
-// waiting through a slow auto-merge.
+// all `realMiss: false`, each with a bounded extension.
 //
 // Deliberately NOT the `requiredContexts` list #215 proposed: there is no
 // single source of that list in this repo (the harness default is the bare
@@ -741,12 +644,10 @@ async function deployLaneActivity({
 // BACK-COMPAT: with `getPr` ABSENT the extender behaves EXACTLY as before
 // — every one of the 13 bare call sites keeps today's verdicts.
 //
-// DISPATCH GRACE — a merge anchor that is younger than `dispatchGraceMs`
-// with no deploy run for it yet is 'merged-awaiting-deploy-dispatch'
-// (realMiss false, bounded extension), not 'no-deploy-fired': GitHub
-// creates the push-triggered deploy run asynchronously, and a budget that
-// expires seconds after the merge would otherwise blame a chain that is
-// about to fire. Unanchored (no mergedAt / getPr) calls are unaffected.
+// DISPATCH GRACE — a merge anchor younger than `dispatchGraceMs` with no
+// deploy run for it yet is 'merged-awaiting-deploy-dispatch' (realMiss
+// false, bounded extension), not 'no-deploy-fired': GitHub creates the
+// push-triggered deploy run asynchronously. Unanchored calls are unaffected.
 function makeDeployQueueExtender({
   repo = HOST_REPO,
   workflow = "deploy-production.yml",
@@ -754,12 +655,9 @@ function makeDeployQueueExtender({
   minExtendMs = 3 * 60 * 1000,
   maxTotalExtendMs = 30 * 60 * 1000,
   recentWindowMs = 5 * 60 * 1000,
-  // How long after the merge an idle lane with no deploy run for it still
-  // reads "the push-triggered deploy run has not been created yet" rather
-  // than "the chain never fired". GitHub creates the `push` run for a merge
-  // commit asynchronously: adamdaniel.ai run 39299445166 merged its delete
-  // PR at 18:24:58 and deploy-production's run appeared at 18:27:02 (124s
-  // later), after the spec's budget had already expired at 18:26:10.
+  // adamdaniel.ai run 39299445166 merged its delete PR at 18:24:58 and
+  // deploy-production's run appeared at 18:27:02 (124s later), after the
+  // spec's budget had already expired at 18:26:10.
   dispatchGraceMs = 5 * 60 * 1000,
   mergedAt,
   getMergedAt,
@@ -772,13 +670,11 @@ function makeDeployQueueExtender({
   _now = Date.now,
 } = {}) {
   let extendedTotal = 0;
-  const resolvePr = async () => {
-    if (typeof getPr !== "function") return undefined;
+  // A failed getter means "no info", never a louder verdict.
+  const quietly = async (fn) => {
     try {
-      return await getPr();
+      return await fn();
     } catch (_) {
-      // Same defensive posture as resolveMergedAt: a failed getter means
-      // "no PR info", never a louder verdict.
       return undefined;
     }
   };
@@ -787,14 +683,7 @@ function makeDeployQueueExtender({
     // exactly the unanchored state the #215 verdicts then explain.
     if (typeof getPr === "function") return (pr && pr.merged_at) || undefined;
     if (mergedAt != null && mergedAt !== "") return mergedAt;
-    if (typeof getMergedAt === "function") {
-      try {
-        return await getMergedAt();
-      } catch (_) {
-        return undefined;
-      }
-    }
-    return undefined;
+    return typeof getMergedAt === "function" ? quietly(getMergedAt) : undefined;
   };
   // Same paginated check-runs read headChecksTrulyGreen uses (NOT that
   // helper itself — it throws on an empty requiredContexts, and #215 is
@@ -808,39 +697,33 @@ function makeDeployQueueExtender({
       );
       const runs = (data && data.check_runs) || [];
       out.push(...runs);
-      if (runs.length < 100) break;
+      if (runs.length < 100) return out;
     }
-    return out;
   };
   // #215: the PR-state verdict, or null when there is no PR info or the PR
   // HAS merged — in which case the caller keeps today's 'no-deploy-fired'.
   //
-  // #386: "all checks green, awaiting the merge mechanism" is exactly the
-  // shape a publish that armed correctly but is stuck on GitHub's own merge
-  // queue produces — and it is ALSO exactly what a `doPublish()` that never
-  // armed at all (the toolbar's two silent failure outcomes, see
-  // e2e/cms-editor-ui.js's PUBLISH_NOT_READY_TEXT/PUBLISH_REJECTED_TEXT)
-  // looks like from here: an open PR with green checks and no `cms/ready`.
-  // Carrying the PR's own LABELS and `auto_merge` state on the verdict lets
-  // the caller's failure message say which one it was, instead of the two
-  // reading as one 34-minute mystery (adamdaniel.ai run 33573287045).
-  // Already fetched — `pr` is the single-PR GET response, which carries both
-  // fields for free — so this costs no extra request.
-  const labelNames = (p) =>
-    Array.isArray(p && p.labels) ? p.labels.map((l) => (l && l.name) || l) : [];
+  // #386: "all checks green, awaiting the merge mechanism" is what a publish
+  // stuck on GitHub's own merge queue produces — and ALSO what a
+  // `doPublish()` that never armed at all (the toolbar's two silent failure
+  // outcomes, see e2e/cms-editor-ui.js's
+  // PUBLISH_NOT_READY_TEXT/PUBLISH_REJECTED_TEXT) looks like: an open PR
+  // with green checks and no `cms/ready`. Carrying the PR's own LABELS and
+  // `auto_merge` state (free on the single-PR GET) lets the failure message
+  // tell them apart instead of one 34-minute mystery (adamdaniel.ai run
+  // 33573287045).
   const unmergedPrVerdict = async (pr) => {
     if (!pr || pr.merged || pr.merged_at) return null;
     const prNumber = pr.number;
-    const labels = labelNames(pr);
-    const autoMerge = Boolean(pr.auto_merge);
-    const awaiting = (why) => ({
-      kind: "pr-awaiting-required-check",
+    const verdict = (kind, why) => ({
+      kind,
       realMiss: false,
       prNumber,
       why,
-      labels,
-      autoMerge,
+      labels: labelNames(pr.labels),
+      autoMerge: Boolean(pr.auto_merge),
     });
+    const awaiting = (why) => verdict("pr-awaiting-required-check", why);
     let runs;
     try {
       runs = await fetchCheckRuns(pr.head && pr.head.sha);
@@ -855,25 +738,27 @@ function makeDeployQueueExtender({
     if (pending) {
       return awaiting(`PR #${prNumber} has not merged: check "${pending.name}" is ${pending.status}`);
     }
-    const GREEN = (c) => c === "SUCCESS" || c === "NEUTRAL" || c === "SKIPPED";
-    const red = runs.find((r) => !GREEN(String(r.conclusion || "").toUpperCase()));
+    const red = runs.find((r) => !isGreen(String(r.conclusion || "").toUpperCase()));
     if (red) {
-      return {
-        kind: "pr-required-check-red",
-        realMiss: false,
-        prNumber,
-        why: `PR #${prNumber} cannot merge: check "${red.name}" concluded ${red.conclusion}`,
-        labels,
-        autoMerge,
-      };
+      return verdict(
+        "pr-required-check-red",
+        `PR #${prNumber} cannot merge: check "${red.name}" concluded ${red.conclusion}`,
+      );
     }
     return awaiting(
       `PR #${prNumber} has not merged although all ${runs.length} check-run(s) on its head sha are green — it is awaiting the merge mechanism (auto-merge / nudge)`,
     );
   };
+  const secs = (ms) => Math.round(ms / 1000);
   const extender = async ({ elapsedMs = 0, extensionCount = 0 } = {}) => {
     const remaining = maxTotalExtendMs - extendedTotal;
-    const pr = await resolvePr();
+    const extend = (ms) => {
+      const grant = Math.min(ms, remaining);
+      extendedTotal += grant;
+      return grant;
+    };
+    const ext = `ext #${extensionCount + 1}`;
+    const pr = typeof getPr === "function" ? await quietly(getPr) : undefined;
     // Resolved before the ceiling check so a 'no-deploy-fired' verdict on
     // either path can say whether a merge was actually seen (#1130 item 3).
     const ma = await resolveMergedAt(pr);
@@ -885,97 +770,76 @@ function makeDeployQueueExtender({
     const noDeployFired = () => ({ kind: "no-deploy-fired", realMiss: true, mergeConfirmed: anchored });
     if (remaining <= 0) {
       console.warn(
-        `[deploy-queue] hit the ${Math.round(maxTotalExtendMs / 1000)}s extension ceiling for the ${workflow} lane; failing as a real miss.`,
+        `[deploy-queue] hit the ${secs(maxTotalExtendMs)}s extension ceiling for the ${workflow} lane; failing as a real miss.`,
       );
-      // Preserve any deploy-completed verdict already recorded; otherwise
-      // a stuck lane that never fired is a real miss — unless the PR is
-      // still unmerged, in which case only the verdict TEXT improves (the
-      // budget is spent either way, so we still return 0). #215.
-      if (!extender.verdict) {
-        extender.verdict =
-          (await unmergedPrVerdict(pr)) || noDeployFired();
-      }
+      // Preserve any verdict already recorded; otherwise a stuck lane is a
+      // real miss — unless the PR is still unmerged, in which case only the
+      // verdict TEXT improves (the budget is spent either way). #215.
+      if (!extender.verdict) extender.verdict = (await unmergedPrVerdict(pr)) || noDeployFired();
       return 0;
     }
     let act;
     try {
       act = activity ? await activity() : await deployLaneActivity({ repo, workflow, recentWindowMs, mergedAt: ma });
     } catch (e) {
-      const grant = Math.min(minExtendMs, remaining);
-      extendedTotal += grant;
+      const grant = extend(minExtendMs);
       console.warn(
-        `[deploy-queue] could not probe the ${workflow} lane (${describeError(e)}); granting a conservative ${Math.round(grant / 1000)}s extension (ext #${extensionCount + 1}).`,
+        `[deploy-queue] could not probe the ${workflow} lane (${describeError(e)}); granting a conservative ${secs(grant)}s extension (${ext}).`,
       );
       return grant;
     }
-    const inFlight = (act && Number.isFinite(act.inFlight) && act.inFlight) || 0;
-    const recent = (act && Number.isFinite(act.recent) && act.recent) || 0;
-    const runsSinceMerge = (act && Number.isFinite(act.runsSinceMerge) && act.runsSinceMerge) || 0;
-    const deployCompletedSinceMerge = Boolean(act && act.deployCompletedSinceMerge);
+    const count = (k) => (act && Number.isFinite(act[k]) && act[k]) || 0;
+    const inFlight = count("inFlight");
+    const recent = count("recent");
+    const runsSinceMerge = count("runsSinceMerge");
 
-    // (1) CONCLUSIVE — the spec's own deploy fired + finished. The failure
-    // is URL-not-served, NOT a chain miss. This is the #21 self-diagnosis.
-    if (anchored && deployCompletedSinceMerge) {
-      extender.verdict = {
-        kind: "deploy-completed-url-missing",
-        realMiss: false,
-        runsSinceMerge,
-      };
+    // (1) CONCLUSIVE — the spec's own deploy fired + finished (#21).
+    if (anchored && act && act.deployCompletedSinceMerge) {
+      extender.verdict = { kind: "deploy-completed-url-missing", realMiss: false, runsSinceMerge };
       console.warn(
-        `[deploy-queue] URL still not reflected after ${Math.round(elapsedMs / 1000)}s, but a ${workflow} run created after the merge has COMPLETED — the deploy fired + finished; this is URL-not-served (S3 sync / CloudFront), NOT a chain miss. Failing fast with the right diagnosis (#21).`,
+        `[deploy-queue] URL still not reflected after ${secs(elapsedMs)}s, but a ${workflow} run created after the merge has COMPLETED — the deploy fired + finished; this is URL-not-served (S3 sync / CloudFront), NOT a chain miss. Failing fast with the right diagnosis (#21).`,
       );
       return 0;
     }
 
-    // (3) Genuine real miss — nothing deploying. When anchored, "nothing
-    // for THIS merge" is the precise signal (a PRIOR unrelated deploy in
-    // the window does not count); unanchored, fall back to the legacy
-    // inFlight/recent quiescence test.
-    const idleForMerge = anchored
-      ? inFlight <= 0 && runsSinceMerge <= 0
-      : inFlight <= 0 && recent <= 0;
-    if (idleForMerge) {
-      // #215: an idle lane is EXPECTED while the cms PR is still unmerged —
-      // nothing can deploy before a merge — so ask "has it merged?" before
-      // blaming the deploy chain. When it hasn't, grant a bounded extension
-      // (double-bounded: by maxTotalExtendMs here and by
-      // waitForChangeReflected's maxExtensions round cap, so it CANNOT
-      // extend indefinitely) and report which check the PR is waiting on.
+    // (3) Nothing deploying. Anchored, "nothing for THIS merge" is the
+    // precise signal (a PRIOR unrelated deploy in the window does not
+    // count); unanchored, the legacy inFlight/recent quiescence test.
+    if (inFlight <= 0 && (anchored ? runsSinceMerge : recent) <= 0) {
+      // #215: an idle lane is EXPECTED while the cms PR is unmerged, so ask
+      // before blaming the chain. The extension is double-bounded (here and
+      // by waitForChangeReflected's maxExtensions), so it CANNOT be endless.
       const pending = await unmergedPrVerdict(pr);
       if (pending) {
         extender.verdict = pending;
-        const grant = Math.min(minExtendMs, remaining);
-        extendedTotal += grant;
+        const grant = extend(minExtendMs);
         console.warn(
-          `[deploy-queue] URL still not reflected after ${Math.round(elapsedMs / 1000)}s and the ${workflow} lane is idle, but ${pending.why} — an unmerged PR cannot have a deploy, so this is NOT a chain miss; extending ${Math.round(grant / 1000)}s (ext #${extensionCount + 1}, ${Math.round(extendedTotal / 1000)}s total) (#215).`,
+          `[deploy-queue] URL still not reflected after ${secs(elapsedMs)}s and the ${workflow} lane is idle, but ${pending.why} — an unmerged PR cannot have a deploy, so this is NOT a chain miss; extending ${secs(grant)}s (${ext}, ${secs(extendedTotal)}s total) (#215).`,
         );
         return grant;
       }
-      // The PR merged only moments ago: GitHub may simply not have created
-      // the push-triggered deploy run yet (observed lag: 124s). Grant a
-      // bounded extension while the merge is younger than dispatchGraceMs;
-      // past that, fall through to the real-miss verdict below.
-      const mergedAtMs = typeof ma === "number" ? ma : Date.parse(ma || "");
+      // The PR merged only moments ago: GitHub may not have created the
+      // push-triggered deploy run yet (observed lag: 124s).
+      const mergedAtMs = toMs(ma);
       const sinceMergeMs = _now() - mergedAtMs;
-      if (anchored && Number.isFinite(mergedAtMs) && sinceMergeMs >= 0 && sinceMergeMs < dispatchGraceMs) {
+      if (anchored && Number.isFinite(mergedAtMs) &&sinceMergeMs >= 0 && sinceMergeMs < dispatchGraceMs) {
         extender.verdict = { kind: "merged-awaiting-deploy-dispatch", realMiss: false, sinceMergeMs };
-        const grant = Math.min(minExtendMs, remaining);
-        extendedTotal += grant;
+        const grant = extend(minExtendMs);
         console.warn(
-          `[deploy-queue] URL still not reflected after ${Math.round(elapsedMs / 1000)}s and no ${workflow} run exists for this merge yet, but the merge landed only ${Math.round(sinceMergeMs / 1000)}s ago — the push-triggered run may not be created yet; extending ${Math.round(grant / 1000)}s (ext #${extensionCount + 1}, ${Math.round(extendedTotal / 1000)}s total).`,
+          `[deploy-queue] URL still not reflected after ${secs(elapsedMs)}s and no ${workflow} run exists for this merge yet, but the merge landed only ${secs(sinceMergeMs)}s ago — the push-triggered run may not be created yet; extending ${secs(grant)}s (${ext}, ${secs(extendedTotal)}s total).`,
         );
         return grant;
       }
-      // The PR HAS merged (or no getPr was supplied): a merged PR with an
-      // idle lane and no deploy for it IS the genuine chain miss. This path
-      // MUST stay reachable — if 'no-deploy-fired' became unreachable a
-      // real miss would turn into silence, the opposite of #215's intent.
+      // A merged PR (or no getPr) with an idle lane and no deploy for it IS
+      // the genuine chain miss. This path MUST stay reachable — if
+      // 'no-deploy-fired' became unreachable a real miss would turn into
+      // silence, the opposite of #215's intent.
       extender.verdict = noDeployFired();
       console.warn(
-        `[deploy-queue] URL still not reflected after ${Math.round(elapsedMs / 1000)}s and ${
+        `[deploy-queue] URL still not reflected after ${secs(elapsedMs)}s and ${
           anchored
             ? `NO ${workflow} run fired for this merge`
-            : `the ${workflow} lane is QUIESCENT (0 in flight, 0 in the last ${Math.round(recentWindowMs / 1000)}s)`
+            : `the ${workflow} lane is QUIESCENT (0 in flight, 0 in the last ${secs(recentWindowMs)}s)`
         } — the deploy-triggering chain never fired; failing as a real miss.`,
       );
       return 0;
@@ -984,16 +848,13 @@ function makeDeployQueueExtender({
     // (2) Active or recently-cycling / deploy queued for the merge: extend.
     extender.verdict = { kind: "deploy-in-flight", realMiss: false, runsSinceMerge };
     const units = Math.max(inFlight, anchored ? runsSinceMerge : 0, 1);
-    const grant = Math.min(Math.max(perDeployMs * units, minExtendMs), remaining);
-    extendedTotal += grant;
+    const grant = extend(Math.max(perDeployMs * units, minExtendMs));
     console.warn(
-      `[deploy-queue] URL not yet reflected after ${Math.round(elapsedMs / 1000)}s, but the ${workflow} lane is active (${inFlight} in flight, ${recent} recent, ${runsSinceMerge} for this merge) — extending ${Math.round(grant / 1000)}s (ext #${extensionCount + 1}, ${Math.round(extendedTotal / 1000)}s total).`,
+      `[deploy-queue] URL not yet reflected after ${secs(elapsedMs)}s, but the ${workflow} lane is active (${inFlight} in flight, ${recent} recent, ${runsSinceMerge} for this merge) — extending ${secs(grant)}s (${ext}, ${secs(extendedTotal)}s total).`,
     );
     return grant;
   };
-  // The latest verdict the extender reached — consumed by deploy-pill.js
-  // to self-report the true failure leg. null until the extender runs.
-  extender.verdict = null;
+  extender.verdict = null; // until the extender first runs
   return extender;
 }
 
@@ -1008,27 +869,16 @@ function makeDeployQueueExtender({
 // permanent "missing on head sha".
 //
 // CORRECTION #1 — suffix-tolerant context matching. The ruleset stores the
-// required check as the bare context `validate-content`, but the actual
-// check-RUN posted on a cms/* PR head sha is named `editorial /
-// validate-content` (workflow / job). An EXACT name match would find
-// nothing → "missing on head sha" → recovery never fires. So a required
-// context `ctx` matches a check-run (or legacy status) whose name EITHER
-// === ctx OR whose last ` / `-separated segment === ctx (e.g.
-// 'editorial / validate-content'.split(' / ').pop().trim() ===
-// 'validate-content'). requiredContexts stays the bare ['validate-content']
-// (aligns with the stored context); the tolerant match finds the prefixed
-// check-run.
+// bare context `validate-content`, but the check-RUN posted on a cms/* PR
+// head sha is named `editorial / validate-content` (workflow / job), so an
+// EXACT match would find nothing and recovery would never fire. A required
+// context `ctx` matches a check-run (or legacy status) whose name === ctx
+// OR whose last ` / `-separated segment === ctx.
 async function headChecksTrulyGreen({ repo = HOST_REPO, sha, requiredContexts, _gh = gh } = {}) {
   const required = (requiredContexts || []).filter(Boolean);
   if (!sha) return { ok: false, why: "no head sha" };
   if (required.length === 0) throw new Error("headChecksTrulyGreen needs a non-empty requiredContexts.");
-  const GREEN = (c) => c === "SUCCESS" || c === "NEUTRAL" || c === "SKIPPED";
-  // A required context matches a check-run/status name exactly, OR matches
-  // its last ` / `-separated segment (so the bare ruleset context
-  // `validate-content` matches the `editorial / validate-content`
-  // check-run). See CORRECTION #1 above.
-  const matchesCtx = (name, ctx) =>
-    name === ctx || String(name).split(" / ").pop().trim() === ctx;
+  const matchesCtx = (name, ctx) => name === ctx || String(name).split(" / ").pop().trim() === ctx;
 
   const byName = new Map();
   for (let page = 1; ; page++) {
@@ -1049,8 +899,6 @@ async function headChecksTrulyGreen({ repo = HOST_REPO, sha, requiredContexts, _
   } catch (_) { /* no legacy statuses */ }
 
   for (const ctx of required) {
-    // Gather every check-run whose name matches this required context
-    // (tolerant of the `workflow / job` prefix — CORRECTION #1).
     const runs = [];
     for (const [name, list] of byName) {
       if (matchesCtx(name, ctx)) runs.push(...list);
@@ -1065,20 +913,13 @@ async function headChecksTrulyGreen({ repo = HOST_REPO, sha, requiredContexts, _
         .sort((a, b) => new Date(a.started_at || 0) - new Date(b.started_at || 0))
         .pop();
       if (!decisive) return { ok: false, why: `${ctx}: all runs cancelled` };
-      if (!GREEN((decisive.conclusion || "").toUpperCase())) return { ok: false, why: `${ctx}=${decisive.conclusion}` };
+      if (!isGreen((decisive.conclusion || "").toUpperCase())) return { ok: false, why: `${ctx}=${decisive.conclusion}` };
       continue;
     }
-    // No check-run matched — fall back to the legacy commit-status API,
-    // also tolerant of the prefixed context name.
-    let st;
-    for (const [context, state] of legacy) {
-      if (matchesCtx(context, ctx)) {
-        st = state;
-        break;
-      }
-    }
+    // No check-run matched — fall back to the legacy commit-status API.
+    const st = [...legacy].find(([context]) => matchesCtx(context, ctx))?.[1];
     if (st === undefined) return { ok: false, why: `${ctx} missing on head sha` };
-    if (!GREEN(st)) return { ok: false, why: `${ctx}=${st}` };
+    if (!isGreen(st)) return { ok: false, why: `${ctx}=${st}` };
   }
   return { ok: true };
 }
@@ -1103,14 +944,15 @@ function makePreviewCanaryRecoverer({
   if (!base) throw new Error("makePreviewCanaryRecoverer requires base (the preview head branch).");
   if (getPrNumber == null) throw new Error("makePreviewCanaryRecoverer requires getPrNumber.");
   let extendedTotal = 0;
-  const resolvePr = async () => (typeof getPrNumber === "function" ? await getPrNumber() : getPrNumber);
   const recoverer = async () => {
     const remaining = maxTotalExtendMs - extendedTotal;
     if (remaining <= 0) {
       recoverer.verdict = { kind: "no-deploy-fired", realMiss: true };
       return 0;
     }
-    const grant = (ms) => {
+    // Record the verdict and grant at least minExtendMs of what remains.
+    const extend = (verdict, ms) => {
+      recoverer.verdict = verdict;
       const g = Math.min(Math.max(ms, minExtendMs), remaining);
       extendedTotal += g;
       return g;
@@ -1118,28 +960,21 @@ function makePreviewCanaryRecoverer({
 
     let prNumber;
     try {
-      prNumber = await resolvePr();
+      prNumber = typeof getPrNumber === "function" ? await getPrNumber() : getPrNumber;
     } catch (_) {
       prNumber = null;
     }
-    if (!prNumber) {
-      recoverer.verdict = { kind: "no-pr-yet", realMiss: false };
-      return grant(minExtendMs);
-    }
+    if (!prNumber) return extend({ kind: "no-pr-yet", realMiss: false }, minExtendMs);
 
     let pr;
     try {
       pr = await _gh(`/repos/${repo}/pulls/${prNumber}`);
     } catch (_) {
-      recoverer.verdict = { kind: "probe-error", realMiss: false };
-      return grant(minExtendMs);
+      return extend({ kind: "probe-error", realMiss: false }, minExtendMs);
     }
 
     // (B) idempotency — already landed: ride out deploy-preview + CDN, never re-merge.
-    if (pr.merged || pr.merged_at) {
-      recoverer.verdict = { kind: "merged-awaiting-deploy", realMiss: false };
-      return grant(perDeployMs);
-    }
+    if (pr.merged || pr.merged_at) return extend({ kind: "merged-awaiting-deploy", realMiss: false }, perDeployMs);
     if (pr.state === "closed") {
       recoverer.verdict = { kind: "canary-closed", realMiss: true };
       return 0;
@@ -1148,11 +983,8 @@ function makePreviewCanaryRecoverer({
     // (D) OUR canary only: cms/* head, base === preview branch, automated-test label.
     const head = (pr.head && pr.head.ref) || "";
     const baseRef = (pr.base && pr.base.ref) || "";
-    const isAutomated =
-      Array.isArray(pr.labels) && pr.labels.some((l) => (l && (l.name || l)) === "automated-test");
-    if (!head.startsWith("cms/") || baseRef !== base || !isAutomated) {
-      recoverer.verdict = { kind: "not-our-canary", realMiss: false };
-      return grant(minExtendMs);
+    if (!head.startsWith("cms/") || baseRef !== base || !labelNames(pr.labels).includes("automated-test")) {
+      return extend({ kind: "not-our-canary", realMiss: false }, minExtendMs);
     }
 
     // (A) fresh authority gate — every required preview context COMPLETED+green, none pending.
@@ -1160,16 +992,13 @@ function makePreviewCanaryRecoverer({
     try {
       fresh = await _headChecksTrulyGreen({ repo, sha: pr.head && pr.head.sha, requiredContexts });
     } catch (_) {
-      recoverer.verdict = { kind: "probe-error", realMiss: false };
-      return grant(minExtendMs);
+      return extend({ kind: "probe-error", realMiss: false }, minExtendMs);
     }
-    if (!fresh.ok) {
-      recoverer.verdict = { kind: "checks-not-green", why: fresh.why, realMiss: false };
-      return grant(perDeployMs);
-    }
+    if (!fresh.ok) return extend({ kind: "checks-not-green", why: fresh.why, realMiss: false }, perDeployMs);
 
     // Green-but-open ⇒ the #82 stuck-BLOCKED canary. Explicit SQUASH merge
     // into its own base (the preview branch) re-evaluates mergeability fresh.
+    let verdict;
     try {
       await _gh(`/repos/${repo}/pulls/${prNumber}/merge`, {
         method: "PUT",
@@ -1177,15 +1006,16 @@ function makePreviewCanaryRecoverer({
         body: JSON.stringify({ merge_method: "squash" }),
         retries: 3,
       });
-      recoverer.verdict = { kind: "recovery-merged", realMiss: false };
+      verdict = { kind: "recovery-merged", realMiss: false };
     } catch (err) {
       // gh() keeps the response body ("Pull Request is already merged")
       // out of the message, in err.responseBody.
       const text = `${(err && err.message) || ""} ${(err && err.responseBody) || ""}`;
-      if (/already merged/i.test(text)) recoverer.verdict = { kind: "merged-awaiting-deploy", realMiss: false };
-      else recoverer.verdict = { kind: "merge-retry", why: describeError(err), realMiss: false }; // transient 405/409 → next round retries
+      verdict = /already merged/i.test(text)
+        ? { kind: "merged-awaiting-deploy", realMiss: false }
+        : { kind: "merge-retry", why: describeError(err), realMiss: false }; // transient 405/409 → next round retries
     }
-    return grant(perDeployMs); // await deploy-preview + URL reflect
+    return extend(verdict, perDeployMs); // await deploy-preview + URL reflect
   };
   recoverer.verdict = null;
   return recoverer;
