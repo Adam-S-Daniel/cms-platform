@@ -135,7 +135,9 @@ jobs:
           TOKEN_JODIDANIEL_COM: ${{ secrets.BUMP_DISPATCH_JODIDANIEL_COM }}
           CANDIDATE_REPORT: ${{ runner.temp }}/release-candidate-wait-results.json
           POLL_SECONDS: "5400"
-          POLL_INTERVAL: "60"
+          # Each poll is six reads; at 60 s the wait noticed the last consumer
+          # check 30-63 s late. The full gate still runs only once all settle.
+          POLL_INTERVAL: "20"
         run: node scripts/release-candidate-wait.js
 
       # A different name from the release job's artifact, which stays the record

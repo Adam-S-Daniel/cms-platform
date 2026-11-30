@@ -187,7 +187,7 @@ With both candidate PR inputs empty and `prerelease` off, `release.yml`:
    drafts at the dispatched commit;
 3. runs `wait-for-candidates`
    ([`scripts/release-candidate-wait.js`](../scripts/release-candidate-wait.js)): it polls
-   each draft's head checks and runs the gate once they have completed or one failed. It
+   each draft's head checks every 20 seconds and runs the gate once they have completed or one failed. It
    stops at the first refusal waiting cannot change (a failed, cancelled, skipped or
    neutral result, or a pin/revision problem), naming each context with its PR and job
    link; it keeps waiting only on missing or running results, for up to 90 minutes, then
