@@ -52,7 +52,7 @@ read; only in replies to the user.
 Reusable CMS machinery extracted from **adamdaniel.ai**, so new sites get the
 same Jekyll + Decap + AWS stack and improvements sync **both ways**. Design:
 `docs/ARCHITECTURE.md`; sync model: `docs/SYNC.md`. Consumers: **adamdaniel.ai**
-(consumer 1, the dogfood) and **jodidaniel.com** (consumer 2, a single-page
+(consumer 1) and **jodidaniel.com** (consumer 2, a single-page
 bio).
 
 **Current release: `v0.1.196`** (`v0.1.0`–`v0.1.196` are tagged; cut one with
@@ -98,7 +98,7 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 
 | Doc | Read it when… |
 |---|---|
-| `docs/ARCHITECTURE.md` | the two-repo design, end to end; what was deliberately never ported. |
+| `docs/ARCHITECTURE.md` | the two-repo design; what was deliberately never ported. |
 | `docs/SYNC.md` | what syncs to a consumer, or drift. |
 | `docs/ADMIN-DELIVERY.md` | `theme/admin/`, a render path, `base_collections`, `field_library` `$ref`, the logo / `preview.md` / 404 seeds. |
 | `docs/ADMIN-AUTH-SECURITY.md` | sign-in, `oauth-proxy/` (a release does NOT deploy it; each site's daily `oauth-proxy-build` probe goes red until someone does), a `message` listener, the Decap SRI hash. |
@@ -112,6 +112,9 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 | `docs/PUBLISHING-UX.md` | what an editor sees of publish/status, or a spec that publishes. |
 | `docs/CROSS-POSTING.md` | `cross-post.yml`, `scripts/cross_post/cross_post.py`, Mastodon dedupe, the LinkedIn leg and its 60-day token, the Substack paste-by-hand leg. |
 | `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`: checks, config, secrets. |
+| `docs/MEDIA-ARCHIVE.md` | the private PDF archive, the `pdf_public` gate. |
+| `docs/HEALTH-AUDIT-CLOSE-RULE.md` | when the health audit closes. |
+| `docs/DECAP-CARET-SELECTION.md` | the editor caret jumping. |
 | `docs/CONTRIBUTING.md` | the definition of done, self-CI lanes, porting a workflow, the AST-lint rule. |
 | `docs/OPERATIONS.md` | approving a gate, dispatching a loop, reading a failed run, verifying and linting locally. |
 | `docs/VERSION-HISTORY.md` | whether something was already fixed. |
@@ -381,13 +384,10 @@ the bump commit, or pin-consistency fails (`workflow-set: EXTRA`/`MISSING`). →
 `.github/workflows/self-ci.yml` is this repo's merge gate. Six lanes, all
 REQUIRED: **actionlint**, **ruby-theme-specs**, **node-unit-lints** (pure-fs
 `e2e/*.test.js`, DENY list), **plugin-validate** (NON-STRICT deliberately),
-**python-unit-tests** and **cfn-lint** (no `continue-on-error` since #525). Three
-more required contexts come from siblings: `scan / scan`, **`fixture-e2e`**
-(#527: the `@lane: local` specs on the two admin projects against
-`e2e/fixture-site`, each as three `--shard` legs since 2026-10-22; #702 added
-`chromium-desktop-1080` against both fixtures, one `/` on the theme layout and
-one on a site-owned layout; #755's separate offline caret diagnostic runs once,
-on the full fixture's unsharded `chromium-desktop-1080` leg) and
+**python-unit-tests** and **cfn-lint** (no `continue-on-error` since #525). Four
+more required contexts come from siblings: `agent-checks`, `scan / scan`, **`fixture-e2e`**
+(#527: the `@lane: local` specs against the two
+`e2e/fixture-site*` fixtures; legs in `docs/CONTRIBUTING.md`) and
 **`release-review-gate`** (#526: the review stamp above; the one PR workflow
 that fires on `edited`, because the stamp is a body edit).
 `self-dependabot-auto-merge.yml` also triggers on every PR, but its job is a
