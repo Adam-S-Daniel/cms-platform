@@ -432,6 +432,10 @@ test.describe("release.yml — one-dispatch mode (#898)", () => {
     // was waiting on instead of being cut off.
     expect(Number(step.env.POLL_SECONDS)).toBeGreaterThan(0);
     expect(Number(step.env.POLL_SECONDS) / 60).toBeLessThan(job["timeout-minutes"] - 10);
+    // At 60 s the last consumer check finished 30-63 s before the wait noticed
+    // (v0.1.191-v0.1.196). A poll is six cheap reads, so 10-20 s stays polite.
+    expect(Number(step.env.POLL_INTERVAL)).toBeGreaterThanOrEqual(10);
+    expect(Number(step.env.POLL_INTERVAL)).toBeLessThanOrEqual(20);
     // Node and Ruby are set up before the gate runs, as in the release job.
     const names = job.steps.map((s) => s.name);
     expect(names.indexOf("Set up Ruby for candidate Gemfile parsing")).toBeLessThan(names.indexOf(step.name));
