@@ -27,9 +27,9 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("./base");
+const { runInSandbox, flush } = require("./test-support");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const ADMIN = path.join(REPO_ROOT, "theme", "admin");
@@ -150,8 +150,6 @@ function findAnchor(node) {
   return null;
 }
 
-const flush = () => new Promise((r) => setImmediate(r));
-
 /**
  * A sandbox carrying the injected identity the render paths write, a fake
  * document, and a fetch that answers the served config.yml (and, for the
@@ -212,12 +210,11 @@ function sandboxFor({ production, config, status = 200, gate = null, siteLive = 
     },
   };
   if (production !== undefined) sandbox.window.CMS_PRODUCTION_BRANCH = production;
-  vm.createContext(sandbox);
   return { sandbox, document, fetchCalls };
 }
 
 function run(sandbox, file) {
-  vm.runInContext(fs.readFileSync(file, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(file, "utf8"), sandbox);
 }
 
 async function loadShim(opts) {

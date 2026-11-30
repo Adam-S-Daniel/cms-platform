@@ -14,12 +14,10 @@
  * Loaded in a vm sandbox with a fake BroadcastChannel and a stub window.CMS;
  * the browser-level bridge spec (preview-bridge.spec.js) needs a served site.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/preview-bridge.js"), "utf8");
+const SRC = readAdmin("preview-bridge.js");
 
 function boot() {
   const posted = [];
@@ -51,8 +49,7 @@ function boot() {
     Date,
     setTimeout,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");
   function route(hash) {
     window.location.hash = hash;

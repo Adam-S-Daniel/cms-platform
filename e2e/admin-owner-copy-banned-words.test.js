@@ -19,15 +19,13 @@
  * Parsed with acorn / yaml, never a regex over the source, so a comment that
  * explains the old wording is not a string and does not trip it.
  */
-const fs = require("node:fs");
-const path = require("node:path");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const read = (f) => fs.readFileSync(path.join(ADMIN, f), "utf8");
+const read = (f) => readAdmin(f);
 
 // Case-sensitive for the acronyms ("pr" is part of "preview-pr<N>" URLs and
 // ordinary words), case-insensitive for the rest.

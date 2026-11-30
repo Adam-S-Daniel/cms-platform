@@ -302,11 +302,15 @@ function guardVerdict(workflows) {
 function siteVerdict(workflows) {
   const platform = mkPlatform(workflows);
   const site = mkScaffoldedConsumer(workflows);
-  const res = spawnSync("bash", [VERIFIER, "--platform-dir", platform], {
-    cwd: site,
-    encoding: "utf8",
-  });
-  return { exit: res.status, out: `${res.stdout}${res.stderr}` };
+  try {
+    const res = spawnSync("bash", [VERIFIER, "--platform-dir", platform], {
+      cwd: site,
+      encoding: "utf8",
+    });
+    return { exit: res.status, out: `${res.stdout}${res.stderr}` };
+  } finally {
+    for (const dir of [platform, site]) fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 test.describe("scaffold-template guard AGREES with the scaffolded site's own pin gate", () => {

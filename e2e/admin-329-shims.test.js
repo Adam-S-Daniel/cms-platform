@@ -55,6 +55,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { readAdmin, scriptTag } = require("./test-support");
 
 const REPO_ROOT = path.join(__dirname, "..");
 const ADMIN_DIR = path.join(REPO_ROOT, "theme", "admin");
@@ -83,18 +84,6 @@ const SHIMS = [
 
 const ADMIN_SHELLS = ["index.html", "index-local.html", "index-test.html"];
 
-// The <script src="..."> tag (self-closing) for a given basename, returning
-// { index, defer } or null when absent. `index` is the byte offset of the
-// tag — mirrors admin-shim-load-order.test.js's scriptTag() helper.
-function scriptTag(html, basename) {
-  const re = new RegExp(
-    `<script\\s+src="${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"([^>]*)>\\s*</script>`,
-  );
-  const m = re.exec(html);
-  if (!m) return null;
-  return { index: m.index, defer: /\bdefer\b/.test(m[1]) };
-}
-
 test.describe("issue #329 owner-persona fix set", () => {
   test("all five shim files exist under theme/admin/", () => {
     const missing = SHIMS.filter((name) => !fs.existsSync(path.join(ADMIN_DIR, name)));
@@ -103,7 +92,7 @@ test.describe("issue #329 owner-persona fix set", () => {
 
   for (const shell of ADMIN_SHELLS) {
     test(`${shell} references all five shims, each deferred`, () => {
-      const html = fs.readFileSync(path.join(ADMIN_DIR, shell), "utf8");
+      const html = readAdmin(shell);
       for (const name of SHIMS) {
         const tag = scriptTag(html, name);
         expect(tag, `${shell} must load <script src="${name}">`).not.toBeNull();
@@ -130,7 +119,7 @@ test.describe("issue #329 owner-persona fix set", () => {
   });
 
   test("publish-step-hint.js still carries both a MutationObserver and a setInterval re-sync", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, "publish-step-hint.js"), "utf8");
+    const src = readAdmin("publish-step-hint.js");
     expect(
       /MutationObserver/.test(src),
       "publish-step-hint.js must observe DOM mutations to re-sync the hint",
@@ -160,7 +149,7 @@ test.describe("issue #329 owner-persona fix set", () => {
   // GEOMETRIC case in a browser; this is the pure-fs half that runs in the
   // required node-unit-lints lane.
   test("publish-step-hint.js renders in flow — no position:fixed overlay", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, "publish-step-hint.js"), "utf8");
+    const src = readAdmin("publish-step-hint.js");
     expect(
       fixedPositionEvidence(src),
       "publish-step-hint.js must render its state bar in normal document flow. A " +
@@ -180,7 +169,7 @@ test.describe("issue #329 owner-persona fix set", () => {
   // callbacks are microtasks, so the loop never yields. A lexical check on a
   // leaf token, not a claim about code structure.
   test("publish-step-hint.js compares before it writes textContent", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, "publish-step-hint.js"), "utf8");
+    const src = readAdmin("publish-step-hint.js");
     expect(
       /textContent\s*!==/.test(src),
       "publish-step-hint.js must compare textContent before assigning it — an " +
@@ -191,7 +180,7 @@ test.describe("issue #329 owner-persona fix set", () => {
   });
 
   test("publish-baseline-refresh.js registers postPublish and touches no Decap internal store", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, "publish-baseline-refresh.js"), "utf8");
+    const src = readAdmin("publish-baseline-refresh.js");
     expect(
       /postPublish/.test(src),
       "publish-baseline-refresh.js must register a postPublish event listener",
@@ -215,7 +204,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   });
 
   test("index-local.html references local-save-indicator.js, deferred", () => {
-    const html = fs.readFileSync(path.join(ADMIN_DIR, "index-local.html"), "utf8");
+    const html = readAdmin("index-local.html");
     const tag = scriptTag(html, LOCAL_SAVE_INDICATOR);
     expect(tag, `index-local.html must load <script src="${LOCAL_SAVE_INDICATOR}">`).not.toBeNull();
     expect(
@@ -230,7 +219,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   // the other two shells.
   test("index.html and index-test.html do NOT reference local-save-indicator.js", () => {
     for (const shell of ["index.html", "index-test.html"]) {
-      const html = fs.readFileSync(path.join(ADMIN_DIR, shell), "utf8");
+      const html = readAdmin(shell);
       expect(
         scriptTag(html, LOCAL_SAVE_INDICATOR),
         `${shell} must NOT load ${LOCAL_SAVE_INDICATOR} — it is scoped to the local ` +
@@ -241,7 +230,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   });
 
   test("local-save-indicator.js registers both postSave and postPublish", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, LOCAL_SAVE_INDICATOR), "utf8");
+    const src = readAdmin(LOCAL_SAVE_INDICATOR);
     expect(
       /postSave/.test(src),
       "local-save-indicator.js must register a postSave event listener — Decap's local " +
@@ -255,7 +244,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   });
 
   test("local-save-indicator.js touches no Decap internal store", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, LOCAL_SAVE_INDICATOR), "utf8");
+    const src = readAdmin(LOCAL_SAVE_INDICATOR);
     expect(
       /\b(store|getState|dispatch)\b/i.test(src),
       "local-save-indicator.js must touch only the public window.CMS API and the DOM — " +
@@ -264,7 +253,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   });
 
   test("local-save-indicator.js does not use position:fixed", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, LOCAL_SAVE_INDICATOR), "utf8");
+    const src = readAdmin(LOCAL_SAVE_INDICATOR);
     expect(
       fixedPositionEvidence(src),
       "local-save-indicator.js must live in the toolbar row (no position:fixed) — no " +
@@ -293,7 +282,7 @@ test.describe("issue #329 item 8 — local-mode save/status indicator", () => {
   // it does not need the AST treatment the house rule reserves for
   // structural lints.
   test("local-save-indicator.js writes textContent only when it changed", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, LOCAL_SAVE_INDICATOR), "utf8");
+    const src = readAdmin(LOCAL_SAVE_INDICATOR);
     const guarded = /if\s*\(\s*el\.textContent\s*!==/.test(src);
     expect(
       guarded,

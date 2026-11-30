@@ -1,12 +1,10 @@
 // @lane: local — runtime copy checks plus parsed Decap config contracts.
-const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
 const ROOT = path.resolve(__dirname, "..");
-const ADMIN = path.join(ROOT, "theme", "admin");
 const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 
 // #636: the toggle is "Show on site", and a publish with it off saves the
@@ -193,9 +191,8 @@ function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled =
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ADMIN, "publish-step-hint.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ADMIN, "publish-button.js"), "utf8"), sandbox);
+  runInSandbox(readAdmin("publish-step-hint.js"), sandbox);
+  runInSandbox(readAdmin("publish-button.js"), sandbox);
   return {
     doc,
     intervals,
@@ -325,7 +322,7 @@ test.describe("editor publishing copy", () => {
 test.describe("Decap publishing fields", () => {
   for (const configName of CONFIGS) {
     test(`${configName} keeps the post slug editable and carries hostname-aware hints`, () => {
-      const config = YAML.parse(fs.readFileSync(path.join(ADMIN, configName), "utf8"));
+      const config = YAML.parse(readAdmin(configName));
       const posts = collection(config, "posts");
       const slug = field(posts, "slug");
       expect(slug.widget).toBe("string");
@@ -342,7 +339,7 @@ test.describe("Decap publishing fields", () => {
   }
 
   test("field_library.yml uses the same plain-language contract for reusable content", () => {
-    const library = YAML.parse(fs.readFileSync(path.join(ADMIN, "field_library.yml"), "utf8"));
+    const library = YAML.parse(readAdmin("field_library.yml"));
     const pair = library.field_library.published_pair;
     expect(field({ fields: pair }, "published").hint).toBe(CONTENT_PUBLISHED_HINT);
     expect(field({ fields: pair }, "published").label).toBe(TOGGLE_LABEL);

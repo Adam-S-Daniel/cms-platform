@@ -68,6 +68,10 @@ function contrast(a, b) {
 
 const SCOPE = "chromium-light";
 
+// The config's video recording and every-test screenshot cost more than the
+// measuring itself; a failure still gets its screenshot.
+test.use({ video: "off", screenshot: "only-on-failure" });
+
 const LONG_TITLE = "A Considerably Longer Featured Tool Title For Narrow Cards";
 const LONG_WORD = "Supercalifragilisticexpialidocious".repeat(2);
 
@@ -104,6 +108,9 @@ async function pillMarkup(page, layoutHtml) {
 }
 
 test.describe("theme: FEATURED badge and small accent text", () => {
+  // One worker, so one browser launch serves the file rather than one per
+  // worker the lane's fullyParallel would spread these across.
+  test.describe.configure({ mode: "default" });
   test.beforeEach(({}, testInfo) => {
     test.skip(testInfo.project.name !== SCOPE, "Sets its own viewport; one project is enough");
   });

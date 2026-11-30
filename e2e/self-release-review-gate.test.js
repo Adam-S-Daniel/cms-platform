@@ -20,7 +20,7 @@ const { test, expect } = require("./base");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { parseYaml, readWorkflow, events } = require("./workflow-yaml-utils");
+const { parseYaml, loadWorkflow, events } = require("./workflow-yaml-utils");
 const { runStep, writeStubs } = require("./workflow-step-harness");
 const gate = require("../scripts/release-review-gate");
 
@@ -35,9 +35,7 @@ const BASE = "fedcba9876543210fedcba9876543210fedcba98";
 const MB = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STAMP = `Independent review: CLEAN at ${HEAD}`;
 
-function workflow() {
-  return parseYaml(readWorkflow(FILE));
-}
+const workflow = () => loadWorkflow(FILE);
 
 function job() {
   const j = (workflow().jobs || {})[JOB];

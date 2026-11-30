@@ -91,26 +91,18 @@ const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // script can reason about at all — see the not-a-release-tag status below.
 const RELEASE_TAG = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 
-/**
- * Parse a tag into { tag, major, minor, patch, prerelease }, or null when it
- * is not `vX.Y.Z` (optionally `-identifiers`) shaped. `prerelease` is an
- * array of dot-separated identifiers (`[]` for a plain release).
- * @param {unknown} tag
- * @returns {{tag: string, major: number, minor: number, patch: number, prerelease: string[]} | null}
- */
+// { tag, major, minor, patch, prerelease } (prerelease: the dot-separated
+// identifiers, `[]` for a plain release), or null when not `vX.Y.Z`-shaped.
 function parseVersion(tag) {
   if (typeof tag !== "string") return null;
   const trimmed = tag.trim();
   const m = RELEASE_TAG.exec(trimmed);
   if (!m) return null;
-  return {
-    tag: trimmed,
-    major: Number(m[1]),
-    minor: Number(m[2]),
-    patch: Number(m[3]),
-    prerelease: m[4] ? m[4].split(".") : [],
-  };
+  const [major, minor, patch] = m.slice(1, 4).map(Number);
+  return { tag: trimmed, major, minor, patch, prerelease: m[4] ? m[4].split(".") : [] };
 }
+
+const cmp = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
 
 // One SemVer prerelease identifier pair: numeric identifiers compare
 // numerically (so "10" > "9" — a plain string compare would get this
@@ -119,88 +111,51 @@ function parseVersion(tag) {
 function compareIdentifier(a, b) {
   const aNumeric = /^\d+$/.test(a);
   const bNumeric = /^\d+$/.test(b);
-  if (aNumeric && bNumeric) {
-    const an = Number(a);
-    const bn = Number(b);
-    return an === bn ? 0 : an < bn ? -1 : 1;
-  }
-  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1; // numeric < non-numeric
-  return a === b ? 0 : a < b ? -1 : 1;
+  if (aNumeric && bNumeric) return cmp(Number(a), Number(b));
+  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+  return cmp(a, b);
 }
 
-/**
- * SemVer precedence between two parseVersion() results: -1, 0, or 1. A
- * release outranks every prerelease of the SAME major.minor.patch; between
- * two prereleases, identifiers compare left-to-right by compareIdentifier(),
- * and if one identifier list is a strict prefix of the other, the SHORTER
- * list is lower precedence (real SemVer's own rule, not this file's
- * invention).
- * @param {{major:number,minor:number,patch:number,prerelease:string[]}} a
- * @param {{major:number,minor:number,patch:number,prerelease:string[]}} b
- */
+// SemVer precedence between two parseVersion() results: -1, 0, or 1. A
+// release outranks every prerelease of the SAME major.minor.patch; between two
+// prereleases, identifiers compare left-to-right, and when one list is a strict
+// prefix of the other the SHORTER is lower (real SemVer's own rule).
 function compareVersions(a, b) {
-  if (a.major !== b.major) return a.major < b.major ? -1 : 1;
-  if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;
-  if (a.patch !== b.patch) return a.patch < b.patch ? -1 : 1;
-
+  for (const k of ["major", "minor", "patch"]) if (a[k] !== b[k]) return cmp(a[k], b[k]);
   const ap = a.prerelease;
   const bp = b.prerelease;
-  if (ap.length === 0 && bp.length === 0) return 0;
-  if (ap.length === 0) return 1; // a is a release, b is a prerelease of it
-  if (bp.length === 0) return -1; // a is a prerelease of release b
-
-  const len = Math.min(ap.length, bp.length);
-  for (let i = 0; i < len; i++) {
+  if (!ap.length || !bp.length) return cmp(!ap.length, !bp.length);
+  for (let i = 0; i < Math.min(ap.length, bp.length); i++) {
     const c = compareIdentifier(ap[i], bp[i]);
     if (c !== 0) return c;
   }
-  if (ap.length !== bp.length) return ap.length < bp.length ? -1 : 1;
-  return 0;
+  return cmp(ap.length, bp.length);
 }
 
-/**
- * Keep only the release objects this script trusts enough to reason about —
- * the TRUST BOUNDARY between whatever `fetchReleases`/`--releases-file`
- * handed back (an external API response, or a file this script did not
- * write) and everything downstream. A malformed entry is dropped, never
- * thrown on: one bad object in a page of a hundred real releases should not
- * sink the whole check.
- * @param {unknown} rawReleases
- * @returns {object[]}
- */
+// Keep only the release objects this script trusts enough to reason about —
+// the TRUST BOUNDARY between whatever `fetchReleases`/`--releases-file` handed
+// back and everything downstream. A malformed entry is dropped, never thrown
+// on: one bad object in a page of a hundred real releases should not sink the
+// whole check.
 function validateReleases(rawReleases) {
-  const out = [];
-  for (const r of Array.isArray(rawReleases) ? rawReleases : []) {
-    if (!r || typeof r !== "object") continue;
-    if (typeof r.tag_name !== "string" || r.tag_name.trim() === "") continue;
-    if (typeof r.published_at !== "string" || Number.isNaN(Date.parse(r.published_at))) continue;
-    if (typeof r.draft !== "boolean") continue;
-    if (typeof r.prerelease !== "boolean") continue;
-    out.push(r);
-  }
-  return out;
+  return (Array.isArray(rawReleases) ? rawReleases : []).filter((r) =>
+    r && typeof r === "object" &&
+    typeof r.tag_name === "string" && r.tag_name.trim() !== "" &&
+    typeof r.published_at === "string" && !Number.isNaN(Date.parse(r.published_at)) &&
+    typeof r.draft === "boolean" && typeof r.prerelease === "boolean");
 }
 
 /**
  * The currency assessment, pure. `releases` should already be
  * validateReleases()-clean; this does not re-validate them.
- * @param {{ref: string, releases: object[], behindDays: number, nowMs: number}} args
  * @returns {{status: "not-a-release-tag"|"current"|"within-window"|"behind",
  *            pinned: object|null, latest: object|null, newer: object[],
  *            firstNewer: object|null, daysSinceFirstNewer: number|null}}
  */
 function assessCurrency({ ref, releases, behindDays, nowMs }) {
   const pinned = parseVersion(ref);
-  if (!pinned) {
-    return {
-      status: "not-a-release-tag",
-      pinned: null,
-      latest: null,
-      newer: [],
-      firstNewer: null,
-      daysSinceFirstNewer: null,
-    };
-  }
+  const none = { newer: [], firstNewer: null, daysSinceFirstNewer: null };
+  if (!pinned) return { status: "not-a-release-tag", pinned: null, latest: null, ...none };
 
   // Candidates: not a draft, not GitHub-flagged prerelease, AND the tag
   // ITSELF carries no SemVer prerelease suffix — three independent signals
@@ -223,28 +178,18 @@ function assessCurrency({ ref, releases, behindDays, nowMs }) {
     .filter((c) => compareVersions(c.version, pinned) > 0)
     .sort((a, b) => compareVersions(a.version, b.version));
 
-  if (newer.length === 0) {
-    return {
-      status: "current",
-      pinned,
-      latest: latest ? latest.release : null,
-      newer: [],
-      firstNewer: null,
-      daysSinceFirstNewer: null,
-    };
-  }
+  const latestRelease = latest ? latest.release : null;
+  if (newer.length === 0) return { status: "current", pinned, latest: latestRelease, ...none };
 
-  const firstNewer = newer[0];
-  const daysSinceFirstNewer = (nowMs - Date.parse(firstNewer.release.published_at)) / 86400000;
-  // Strictly greater: a pin exactly AT the window boundary is not yet behind.
-  const status = daysSinceFirstNewer > behindDays ? "behind" : "within-window";
-
+  const firstNewer = newer[0].release;
+  const daysSinceFirstNewer = (nowMs - Date.parse(firstNewer.published_at)) / 86400000;
   return {
-    status,
+    // Strictly greater: a pin exactly AT the window boundary is not yet behind.
+    status: daysSinceFirstNewer > behindDays ? "behind" : "within-window",
     pinned,
-    latest: latest ? latest.release : null,
+    latest: latestRelease,
     newer: newer.map((c) => c.release),
-    firstNewer: firstNewer.release,
+    firstNewer,
     daysSinceFirstNewer,
   };
 }
@@ -255,11 +200,8 @@ function assessCurrency({ ref, releases, behindDays, nowMs }) {
 // `/releases` endpoint returns an array), so the result is flattened one
 // level to a single flat list regardless of how many pages existed.
 function defaultFetchReleases(repo) {
-  const raw = execFileSync(
-    "gh",
-    ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  );
+  const raw = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const pages = JSON.parse(raw);
   return [].concat(...(Array.isArray(pages) ? pages : []));
 }
@@ -269,12 +211,6 @@ function argFrom(argv, name) {
   return i !== -1 && argv[i + 1] !== undefined ? argv[i + 1] : undefined;
 }
 
-/**
- * @param {string[]} argv
- * @param {{fetchReleases?: (repo: string) => object[], now?: number,
- *           env?: object, out?: (s: string) => void, err?: (s: string) => void}} deps
- * @returns {number} exit code
- */
 function main(argv, deps = {}) {
   const env = deps.env || process.env;
   const out = deps.out || ((s) => process.stdout.write(s));
@@ -295,30 +231,19 @@ function main(argv, deps = {}) {
   const nowArg = argFrom(argv, "now");
 
   if (!platformRepo) return cannotRun("--platform-repo OWNER/REPO is required");
-  if (!REPO_SLUG.test(platformRepo)) {
-    return cannotRun(`--platform-repo "${platformRepo}" must look like OWNER/REPO`);
-  }
+  if (!REPO_SLUG.test(platformRepo)) return cannotRun(`--platform-repo "${platformRepo}" must look like OWNER/REPO`);
   if (!ref) return cannotRun("--ref REF is required and must be non-empty");
 
   let behindDays = 14;
   if (behindDaysRaw !== undefined) {
-    if (!/^\d+$/.test(behindDaysRaw)) {
-      return cannotRun(`--behind-days "${behindDaysRaw}" must match ^\\d+$`);
-    }
+    if (!/^\d+$/.test(behindDaysRaw)) return cannotRun(`--behind-days "${behindDaysRaw}" must match ^\\d+$`);
     behindDays = Number(behindDaysRaw);
   }
 
-  let nowMs;
+  let nowMs = typeof deps.now === "number" ? deps.now : Date.now();
   if (nowArg !== undefined) {
-    const parsed = Date.parse(nowArg);
-    if (Number.isNaN(parsed)) {
-      return cannotRun(`--now "${nowArg}" is not a parseable ISO 8601 timestamp`);
-    }
-    nowMs = parsed;
-  } else if (typeof deps.now === "number") {
-    nowMs = deps.now;
-  } else {
-    nowMs = Date.now();
+    nowMs = Date.parse(nowArg);
+    if (Number.isNaN(nowMs)) return cannotRun(`--now "${nowArg}" is not a parseable ISO 8601 timestamp`);
   }
 
   // Cheap pre-check, BEFORE fetching anything: a ref that isn't a release tag
@@ -370,22 +295,16 @@ function main(argv, deps = {}) {
 
   const releases = validateReleases(rawReleases);
   if (releases.length === 0) {
-    return cannotRun(
-      `no valid releases found for ${platformRepo} (received ${
-        Array.isArray(rawReleases) ? rawReleases.length : 0
-      } entr${Array.isArray(rawReleases) && rawReleases.length === 1 ? "y" : "ies"}) — a check ` +
-        "that saw nothing cannot have assessed anything",
-    );
+    const n = Array.isArray(rawReleases) ? rawReleases.length : 0;
+    return cannotRun(`no valid releases found for ${platformRepo} (received ${n} ` +
+      `entr${n === 1 ? "y" : "ies"}) — a check that saw nothing cannot have assessed anything`);
   }
 
   const assessment = assessCurrency({ ref, releases, behindDays, nowMs });
   const callerName = env.GITHUB_REPOSITORY ? String(env.GITHUB_REPOSITORY) : "this caller";
 
   if (assessment.status === "current") {
-    out(
-      `check-platform-currency: OK — ${callerName} is pinned to ${ref}, the latest release of ` +
-        `${platformRepo}.\n`,
-    );
+    out(`check-platform-currency: OK — ${callerName} is pinned to ${ref}, the latest release of ${platformRepo}.\n`);
     return 0;
   }
 
@@ -409,20 +328,11 @@ function main(argv, deps = {}) {
     `${daysFloor} day(s), past the ${behindDays}-day window. Move the caller's uses:@ ref to a ` +
     "current release.";
   out(`check-platform-currency: BEHIND — ${behindText}\n`);
-  if (env.GITHUB_ACTIONS === "true") {
-    out(`::error title=cms-platform caller behind::${behindText}\n`);
-  }
+  if (env.GITHUB_ACTIONS === "true") out(`::error title=cms-platform caller behind::${behindText}\n`);
   return 1;
 }
 
-module.exports = {
-  parseVersion,
-  compareVersions,
-  validateReleases,
-  assessCurrency,
-  defaultFetchReleases,
-  main,
-};
+module.exports = { parseVersion, compareVersions, validateReleases, assessCurrency, defaultFetchReleases, main };
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));

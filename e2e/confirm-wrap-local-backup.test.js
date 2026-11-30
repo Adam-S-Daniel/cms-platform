@@ -17,13 +17,10 @@
  * The browser-driving coverage (the toast rendering in a real DOM, and the
  * autosave Save-click DOM coupling) lives in e2e/cms-autosave.spec.js.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/confirm-wrap-local-backup.js");
-const SHIM_SOURCE = fs.readFileSync(SHIM_PATH, "utf8");
+const SHIM_SOURCE = readAdmin("confirm-wrap-local-backup.js");
 
 const BACKUP_STRING = "A local backup was recovered for this entry, would you like to use it?";
 
@@ -70,8 +67,7 @@ function bootShim(nativeReturn, hostname, titleValue) {
   };
   sandbox.window.window = sandbox.window;
 
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
 
   return {
     sandbox,
@@ -138,7 +134,7 @@ test.describe("confirm-wrap-local-backup.js (unit)", () => {
   test("re-invocation is a no-op (idempotent install)", () => {
     const ctx = bootShim(true);
     const confirmAfterFirst = ctx.sandbox.window.confirm;
-    vm.runInContext(SHIM_SOURCE, ctx.sandbox);
+    runInSandbox(SHIM_SOURCE, ctx.sandbox);
     // The second run must NOT re-wrap (else origConfirm would become the
     // first wrapper and the backup string could double-toast).
     expect(ctx.sandbox.window.confirm).toBe(confirmAfterFirst);
@@ -259,8 +255,7 @@ function bootMediaShim(nativeReturn, hostname, names) {
     },
   };
   sandbox.window.window = sandbox.window;
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
   const click = (i) => listeners.filter((l) => l.type === "click").forEach((l) => l.fn({ target: cards[i].label }));
   return { nativeCalls, click, confirm: (m) => sandbox.window.confirm(m) };
 }
@@ -353,8 +348,7 @@ function bootRouter({ answer, decap, canWrapGo = true }) {
     },
   };
   sandbox.window.window = sandbox.window;
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
 
   return {
     hashWrites,

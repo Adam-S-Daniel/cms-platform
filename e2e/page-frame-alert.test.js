@@ -6,35 +6,24 @@ const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { readWorkflow, parseYaml } = require("./workflow-yaml-utils");
-const alert = require(path.join(__dirname, "..", "scripts", "page-frame-alert.js"));
+const SCRIPT = path.join(__dirname, "..", "scripts", "page-frame-alert.js");
+const alert = require(SCRIPT);
 
-const report = {
-  suites: [
-    {
-      suites: [
-        {
-          specs: [
-            {
-              tests: [
-                {
-                  status: "unexpected",
-                  annotations: [
-                    { type: "page", description: "/blog/a/" },
-                    { type: "source", description: "_posts/2026-01-01-a.md" },
-                  ],
-                  results: [{ error: { message: "\u001b[31mThe page frame is broken:\n  header gone\u001b[39m" } }],
-                },
-                { status: "expected", annotations: [{ type: "page", description: "/blog/" }], results: [{}] },
-                { status: "skipped", annotations: [{ type: "page", description: "/" }], results: [{}] },
-                { status: "expected", annotations: [], results: [{}] },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  ],
-};
+// A Playwright JSON report: suites nest, and each test carries its page annotations.
+const tests = [
+  {
+    status: "unexpected",
+    annotations: [
+      { type: "page", description: "/blog/a/" },
+      { type: "source", description: "_posts/2026-01-01-a.md" },
+    ],
+    results: [{ error: { message: "\u001b[31mThe page frame is broken:\n  header gone\u001b[39m" } }],
+  },
+  { status: "expected", annotations: [{ type: "page", description: "/blog/" }], results: [{}] },
+  { status: "skipped", annotations: [{ type: "page", description: "/" }], results: [{}] },
+  { status: "expected", annotations: [], results: [{}] },
+];
+const report = { suites: [{ suites: [{ specs: [{ tests }] }] }] };
 
 test.describe("page-frame alert", () => {
   test("reads each page's outcome, source and message from the report", () => {
@@ -95,8 +84,9 @@ test.describe("page-frame alert", () => {
   });
 
   test("the issue body carries the page marker, the PR marker and the fix", () => {
+    const result = { page: "/blog/a/", source: "_posts/a.md" };
     const body = alert.issueBody({
-      result: { page: "/blog/a/", source: "_posts/a.md", message: "header gone" },
+      result: { ...result, message: "header gone" },
       sha: "abc",
       prodUrl: "https://example.com/",
       pr: { number: 12, html_url: "https://github.com/o/r/pull/12" },
@@ -105,11 +95,8 @@ test.describe("page-frame alert", () => {
     expect(body).toContain("<!-- page-frame-unpublish-pr: 12 -->");
     expect(body).toContain("https://example.com/blog/a/");
     expect(body).toContain("merge https://github.com/o/r/pull/12");
-    const noApp = alert.issueBody({
-      result: { page: "/blog/a/", source: "_posts/a.md", message: "x" },
-      sha: "abc",
-      prError: "the CMS automation App is not set up on this repository",
-    });
+    const prError = "the CMS automation App is not set up on this repository";
+    const noApp = alert.issueBody({ result: { ...result, message: "x" }, sha: "abc", prError });
     expect(noApp).toContain("turn off Published");
     expect(noApp).not.toContain("page-frame-unpublish-pr");
   });
@@ -190,7 +177,7 @@ esac
     );
     const res = spawnSync(
       process.execPath,
-      [path.join(__dirname, "..", "scripts", "page-frame-alert.js"), "--report", path.join(dir, "report.json"), "--repo", "o/r", "--sha", "abc"],
+      [SCRIPT, "--report", path.join(dir, "report.json"), "--repo", "o/r", "--sha", "abc"],
       { encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PAGE_FRAME_APP_TOKEN: "" } },
     );
     expect(res.status, res.stdout + res.stderr).toBe(0);

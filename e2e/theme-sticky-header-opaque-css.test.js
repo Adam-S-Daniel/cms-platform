@@ -11,13 +11,10 @@
 // The stylesheet is PARSED with postcss (a regex cannot tell which rule a
 // declaration sits in, or follow a `var()` to its token).
 
-const fs = require("node:fs");
-const path = require("node:path");
-const postcss = require("postcss");
 const { test, expect } = require("./base");
+const { mainCss } = require("./test-support");
 
-const MAIN_CSS = path.join(__dirname, "..", "theme", "assets", "css", "main.css");
-const root = postcss.parse(fs.readFileSync(MAIN_CSS, "utf8"));
+const root = mainCss();
 
 function topLevelRules() {
   const rules = [];

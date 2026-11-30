@@ -132,17 +132,20 @@ function staticString(node) {
   return undefined;
 }
 
-// Every name a pattern binds (`a`, `{ a, b: c }`, `[d, ...e]`, `f = 1`).
-function patternNames(node, out = []) {
+// Every Identifier a pattern binds (`a`, `{ a, b: c }`, `[d, ...e]`, `f = 1`).
+function patternIds(node, out = []) {
   if (!node) return out;
-  if (node.type === "Identifier") out.push(node.name);
+  if (node.type === "Identifier") out.push(node);
   else if (node.type === "ObjectPattern") {
-    for (const p of node.properties) patternNames(p.type === "RestElement" ? p.argument : p.value, out);
-  } else if (node.type === "ArrayPattern") node.elements.forEach((e) => patternNames(e, out));
-  else if (node.type === "AssignmentPattern") patternNames(node.left, out);
-  else if (node.type === "RestElement") patternNames(node.argument, out);
+    for (const p of node.properties) patternIds(p.type === "RestElement" ? p.argument : p.value, out);
+  } else if (node.type === "ArrayPattern") node.elements.forEach((e) => patternIds(e, out));
+  else if (node.type === "AssignmentPattern") patternIds(node.left, out);
+  else if (node.type === "RestElement") patternIds(node.argument, out);
   return out;
 }
+const patternNames = (node) => patternIds(node).map((id) => id.name);
+// The lexical binding of each name a pattern binds, as `binding` resolves it.
+const patternBindings = (node, binding) => patternIds(node).map(binding).filter(Boolean);
 
 // name → every place the script binds it: { declarator, kind } for a
 // variable, { other: true } for a parameter, function, class or catch.
@@ -326,17 +329,6 @@ function lexicalBindings(ast) {
     }
     return null;
   };
-}
-
-function patternBindings(node, binding, out = []) {
-  if (!node) return out;
-  if (node.type === "Identifier") out.push(binding(node));
-  else if (node.type === "ObjectPattern") {
-    node.properties.forEach((p) => patternBindings(p.type === "RestElement" ? p.argument : p.value, binding, out));
-  } else if (node.type === "ArrayPattern") node.elements.forEach((e) => patternBindings(e, binding, out));
-  else if (node.type === "AssignmentPattern") patternBindings(node.left, binding, out);
-  else if (node.type === "RestElement") patternBindings(node.argument, binding, out);
-  return out.filter(Boolean);
 }
 
 const REPORT_SINKS = ["core.warning", "core.error", "core.setFailed"];
@@ -600,6 +592,7 @@ function scanReports(body, tainted, intoFunctions, ctx, rethrowNames = new Set()
 }
 
 const LEAK = "createLabel failure handler logs more than the HTTP status and a bounded type";
+const leakMessage = (leak) => `${LEAK} (${leak}); never log its message, response or body`;
 const UNRESOLVED = "createLabel failure handler cannot be resolved to a function in this script";
 const UNFOLLOWED = "createLabel promise flows somewhere this lint cannot follow";
 
@@ -617,7 +610,7 @@ function handlerProblems(handler, ctx) {
     for (const bound of patternBindings(target, ctx.binding)) rethrowNames.delete(bound);
   });
   const { reports, leaks } = scanReports(handler.body, taintedNames(handler, ctx), false, ctx, rethrowNames);
-  if (leaks.length) return leaks.map((l) => `${LEAK} (${l}); never log its message, response or body`);
+  if (leaks.length) return leaks.map(leakMessage);
   return reports ? [] : ["createLabel failure is silently caught"];
 }
 
@@ -692,7 +685,7 @@ function settledProblems(path, ctx) {
       leaks.push(...got.leaks);
       return got.reports && !got.leaks.length;
     }).some(Boolean);
-    if (leaks.length) return leaks.map((l) => `${LEAK} (${l}); never log its message, response or body`);
+    if (leaks.length) return leaks.map(leakMessage);
     return inspected ? [] : [ignored];
   }
   const grand = at[at.length - 3];
@@ -700,7 +693,7 @@ function settledProblems(path, ctx) {
   if (isThen && grand && grand.type === "CallExpression" && grand.callee === parent) {
     const fn = resolveCallback(grand.arguments[0], ctx);
     const got = fn && scanReports(fn.body, taintedNames(fn, ctx), false, ctx);
-    if (got && got.leaks.length) return got.leaks.map((l) => `${LEAK} (${l}); never log its message, response or body`);
+    if (got && got.leaks.length) return got.leaks.map(leakMessage);
     return got && got.reports ? [] : [ignored];
   }
   return [`${UNFOLLOWED} (Promise.allSettled result)`];
@@ -913,6 +906,24 @@ function createLabelCalls(files = labelDefinitionFiles()) {
   return { calls, problems };
 }
 
+// Fixtures shared by the analyzeScript tests below.
+const CALL = "github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })";
+const CREATE = `await ${CALL};`;
+// The same handler body as a catch clause and as a promise callback.
+const HANDLERS = [
+  ["catch", (body) => `try { await ${CALL}; } catch (e) { ${body} }`],
+  ["promise", (body) => `await ${CALL}.catch(e => { ${body} });`],
+];
+const LEAK_RE = /logs more than the HTTP status and a bounded type/;
+const SILENT_RE = /createLabel failure is silently caught/;
+// analyzeScript's problems for `src` match `message`, or are none when
+// `message` is null.
+function expectVerdict(src, message) {
+  const { problems } = analyzeScript(src, "t");
+  if (message) expect(problems.join("\n")).toMatch(message);
+  else expect(problems).toEqual([]);
+}
+
 test.describe("createLabel descriptions (#532)", () => {
   test("every label description a workflow creates fits GitHub's 100-character limit", () => {
     const { calls, problems } = createLabelCalls();
@@ -1037,53 +1048,39 @@ test.describe("createLabel lint is fail-closed", () => {
     ["eval", "eval(\"github.rest.issues.create\" + \"Label({})\");", /eval is not allowed/],
     ["new Function", "await new Function('github', src)(github);", /Function is not allowed/],
   ];
-  for (const [shape, src, message] of SHAPES) {
-    test(`fails on ${shape}`, () => {
-      const got = analyzeScript(`${ok}\n${src}`, "t");
-      expect(got.problems.join("\n")).toMatch(message);
-    });
-  }
+  for (const [shape, src, message] of SHAPES) test(`fails on ${shape}`, () => expectVerdict(`${ok}\n${src}`, message));
 });
 
 test.describe("createLabel failures cannot disappear in a catch", () => {
-  const create = "await github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' });";
   const SILENT = [
-    ["empty catch", `try { ${create} } catch (e) {}`],
-    ["comment-only catch", `try { ${create} } catch (e) { /* already exists */ }`],
-    ["optional catch binding", `try { ${create} } catch {}`],
-    ["return-only catch", `try { ${create} } catch (e) { return; }`],
-    ["ignored error", `try { ${create} } catch (e) { void e; }`],
-    ["unused binding", `try { ${create} } catch (e) { const ignored = e; }`],
-    ["uncalled nested warning", `try { ${create} } catch (e) { function warn() { core.warning('failed'); } }`],
-    ["uncalled nested rethrow", `try { ${create} } catch (e) { const rethrow = () => { throw e; }; }`],
+    ["empty catch", `try { ${CREATE} } catch (e) {}`],
+    ["comment-only catch", `try { ${CREATE} } catch (e) { /* already exists */ }`],
+    ["optional catch binding", `try { ${CREATE} } catch {}`],
+    ["return-only catch", `try { ${CREATE} } catch (e) { return; }`],
+    ["ignored error", `try { ${CREATE} } catch (e) { void e; }`],
+    ["unused binding", `try { ${CREATE} } catch (e) { const ignored = e; }`],
+    ["uncalled nested warning", `try { ${CREATE} } catch (e) { function warn() { core.warning('failed'); } }`],
+    ["uncalled nested rethrow", `try { ${CREATE} } catch (e) { const rethrow = () => { throw e; }; }`],
     // Split quoted fixtures because the legacy silent-catch lint scans their text.
-    ["empty promise catch", create.replace(";", "." + "catch(() => {});")],
-    ["comment-only promise catch", create.replace(";", ".catch(function (e) { /* exists */ });")],
-    ["silent expression callback", create.replace(";", "." + "catch(e => undefined);")],
+    ["empty promise catch", CREATE.replace(";", "." + "catch(() => {});")],
+    ["comment-only promise catch", CREATE.replace(";", ".catch(function (e) { /* exists */ });")],
+    ["silent expression callback", CREATE.replace(";", "." + "catch(e => undefined);")],
   ];
-  for (const [shape, script] of SILENT) {
-    test(`rejects ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems.join("\n")).toMatch(/createLabel failure is silently caught/);
-    });
-  }
+  for (const [shape, script] of SILENT) test(`rejects ${shape}`, () => expectVerdict(script, SILENT_RE));
 
   const REPORTED = [
-    ["warning", `try { ${create} } catch (e) { core.warning('failed'); }`],
-    ["rethrow", `try { ${create} } catch (e) { throw e; }`],
-    ["propagation", create],
-    ["unrelated catch", `try { unrelated(); } catch {} ${create}`],
-    ["nested callback unrelated to the try", `try { const work = async () => { ${create} }; } catch {}`],
-    ["call in the catch body", `try { unrelated(); } catch { ${create} }`],
-    ["call in the finally body", `try { unrelated(); } catch {} finally { ${create} }`],
-    ["unrelated nested catch", `try { ${create} try { unrelated(); } catch {} } catch (e) { core.warning('failed'); }`],
-    ["warning in promise catch", create.replace(";", ".catch(e => core.warning('failed'));")],
-    ["rethrow in promise catch", create.replace(";", ".catch(e => { throw e; });")],
+    ["warning", `try { ${CREATE} } catch (e) { core.warning('failed'); }`],
+    ["rethrow", `try { ${CREATE} } catch (e) { throw e; }`],
+    ["propagation", CREATE],
+    ["unrelated catch", `try { unrelated(); } catch {} ${CREATE}`],
+    ["nested callback unrelated to the try", `try { const work = async () => { ${CREATE} }; } catch {}`],
+    ["call in the catch body", `try { unrelated(); } catch { ${CREATE} }`],
+    ["call in the finally body", `try { unrelated(); } catch {} finally { ${CREATE} }`],
+    ["unrelated nested catch", `try { ${CREATE} try { unrelated(); } catch {} } catch (e) { core.warning('failed'); }`],
+    ["warning in promise catch", CREATE.replace(";", ".catch(e => core.warning('failed'));")],
+    ["rethrow in promise catch", CREATE.replace(";", ".catch(e => { throw e; });")],
   ];
-  for (const [shape, script] of REPORTED) {
-    test(`allows ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems).toEqual([]);
-    });
-  }
+  for (const [shape, script] of REPORTED) test(`allows ${shape}`, () => expectVerdict(script, null));
 });
 
 // Promise forms beyond an inline silent `.catch` (review of #571): a callback named
@@ -1091,8 +1088,6 @@ test.describe("createLabel failures cannot disappear in a catch", () => {
 // promise held in a variable, and `Promise.allSettled`. Each is silent unless
 // its handler reports, and anything this cannot resolve fails closed.
 test.describe("createLabel promise forms cannot hide a failure", () => {
-  const call = "github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })";
-  const SILENT_MESSAGE = /createLabel failure is silently caught/;
   const REPORT = "e => core.warning(`Could not create the label (HTTP ${Number(e && e.status) || 'unknown'}).`)";
   // Spelled in two pieces so the text-scanning silent-catch lint does not read it.
   const EMPTY_FN = "() " + "=> {}";
@@ -1102,90 +1097,80 @@ test.describe("createLabel promise forms cannot hide a failure", () => {
   const REPORT_CONST = `const report = ${REPORT};\n`;
 
   const FLAGGED = [
-    ["an identifier naming an empty function declaration", `${NOOP_DECL}await ${call}.catch(noop);`, SILENT_MESSAGE],
-    ["an identifier naming a const empty arrow", `${NOOP_CONST}await ${call}.catch(noop);`, SILENT_MESSAGE],
-    ["an identifier naming a const function expression with a comment-only body", `const noop = function () { /* exists */ };\nawait ${call}.catch(noop);`, SILENT_MESSAGE],
-    ["an identifier bound twice", `${NOOP_DECL}var noop = ${REPORT};\nawait ${call}.catch(noop);`, /cannot be resolved/],
-    ["an identifier that is not declared in the script", `await ${call}.catch(handle);`, /cannot be resolved/],
-    ["an identifier reassigned by a parameter of the same name", `const noop = () => {};\nfunction f(noop) {}\nawait ${call}.catch(noop);`, /cannot be resolved/],
-    ["a member callback", `await ${call}.catch(core.warning);`, /cannot be resolved/],
-    ["a callback built by a call", `await ${call}.catch(makeHandler());`, /cannot be resolved/],
-    ["a catch after finally", `await ${call}.finally(() => cleanup()).catch(${EMPTY_FN});`, SILENT_MESSAGE],
-    ["a catch after finally, by identifier", `${NOOP_DECL}await ${call}.finally(() => cleanup()).catch(noop);`, SILENT_MESSAGE],
-    ["then(null, silent)", `await ${call}.then(null, () => {});`, SILENT_MESSAGE],
-    ["then(undefined, silent)", `await ${call}.then(undefined, () => undefined);`, SILENT_MESSAGE],
-    ["then(onFulfilled, silent)", `await ${call}.then(() => ok(), () => {});`, SILENT_MESSAGE],
-    ["then(null, identifier)", `${NOOP_DECL}await ${call}.then(null, noop);`, SILENT_MESSAGE],
-    ["then(null, unresolvable)", `await ${call}.then(null, handle);`, /cannot be resolved/],
-    ["a spread argument", `await ${call}.catch(...handlers);`, /cannot follow/],
-    ["an unmodeled promise method", `await ${call}.tap(() => {});`, /cannot follow/],
-    ["a promise held in a const, then caught silently", `const p = ${call};\nawait p.catch(${EMPTY_FN});`, SILENT_MESSAGE],
-    ["a promise held in a const, caught by a silent identifier", `${NOOP_DECL}const p = ${call};\nawait p.catch(noop);`, SILENT_MESSAGE],
-    ["a promise held in a let assigned later", `let p;\np = ${call};\nawait p.finally(() => {}).catch(${EMPTY_FN});`, SILENT_MESSAGE],
-    ["a held promise awaited in a try with a silent catch", `const p = ${call};\ntry { await p; } catch {}`, SILENT_MESSAGE],
-    ["a held promise copied to another variable", `const p = ${call};\nconst q = p;\nawait q.catch(${EMPTY_FN});`, SILENT_MESSAGE],
-    ["a held promise handed to a function", `const p = ${call};\nawait track(p);`, /cannot follow/],
-    ["a promise variable bound twice", `var p = ${call};\nvar p = other();\nawait p.catch(${EMPTY_FN});`, /cannot follow/],
-    ["a promise returned from a function", `async function make() { return ${call}; }\nawait make().catch(${EMPTY_FN});`, /cannot follow/],
-    ["a promise placed in an array", `const ps = [${call}];\nawait Promise.allSettled(ps);`, /cannot follow/],
-    ["Promise.allSettled with ignored results", `await Promise.allSettled([${call}]);`, /Promise\.allSettled/],
-    ["Promise.allSettled without await", `Promise.allSettled([${call}, other()]);`, /Promise\.allSettled/],
-    ["Promise.allSettled with results never read", `const results = await Promise.allSettled([${call}]);`, /Promise\.allSettled/],
-    ["Promise.allSettled with results read but never reported", `const results = await Promise.allSettled([${call}]);\nconst failed = results.filter((r) => r.status === 'rejected');`, /Promise\.allSettled/],
-    ["Promise.allSettled with a silent then", `await Promise.allSettled([${call}]).then(() => {});`, /Promise\.allSettled/],
-    ["Promise.allSettled destructured", `const [first] = await Promise.allSettled([${call}]);`, /cannot follow/],
-    ["Promise.all caught silently", `await Promise.all([${call}, other()]).catch(${EMPTY_FN});`, SILENT_MESSAGE],
-    ["Promise.race in a try with a silent catch", `try { await Promise.race([${call}]); } catch {}`, SILENT_MESSAGE],
-    ["a silent catch behind a logical expression", `await (flag && ${call}.catch(${EMPTY_FN}));`, SILENT_MESSAGE],
+    ["an identifier naming an empty function declaration", `${NOOP_DECL}await ${CALL}.catch(noop);`, SILENT_RE],
+    ["an identifier naming a const empty arrow", `${NOOP_CONST}await ${CALL}.catch(noop);`, SILENT_RE],
+    ["an identifier naming a const function expression with a comment-only body", `const noop = function () { /* exists */ };\nawait ${CALL}.catch(noop);`, SILENT_RE],
+    ["an identifier bound twice", `${NOOP_DECL}var noop = ${REPORT};\nawait ${CALL}.catch(noop);`, /cannot be resolved/],
+    ["an identifier that is not declared in the script", `await ${CALL}.catch(handle);`, /cannot be resolved/],
+    ["an identifier reassigned by a parameter of the same name", `const noop = () => {};\nfunction f(noop) {}\nawait ${CALL}.catch(noop);`, /cannot be resolved/],
+    ["a member callback", `await ${CALL}.catch(core.warning);`, /cannot be resolved/],
+    ["a callback built by a call", `await ${CALL}.catch(makeHandler());`, /cannot be resolved/],
+    ["a catch after finally", `await ${CALL}.finally(() => cleanup()).catch(${EMPTY_FN});`, SILENT_RE],
+    ["a catch after finally, by identifier", `${NOOP_DECL}await ${CALL}.finally(() => cleanup()).catch(noop);`, SILENT_RE],
+    ["then(null, silent)", `await ${CALL}.then(null, () => {});`, SILENT_RE],
+    ["then(undefined, silent)", `await ${CALL}.then(undefined, () => undefined);`, SILENT_RE],
+    ["then(onFulfilled, silent)", `await ${CALL}.then(() => ok(), () => {});`, SILENT_RE],
+    ["then(null, identifier)", `${NOOP_DECL}await ${CALL}.then(null, noop);`, SILENT_RE],
+    ["then(null, unresolvable)", `await ${CALL}.then(null, handle);`, /cannot be resolved/],
+    ["a spread argument", `await ${CALL}.catch(...handlers);`, /cannot follow/],
+    ["an unmodeled promise method", `await ${CALL}.tap(() => {});`, /cannot follow/],
+    ["a promise held in a const, then caught silently", `const p = ${CALL};\nawait p.catch(${EMPTY_FN});`, SILENT_RE],
+    ["a promise held in a const, caught by a silent identifier", `${NOOP_DECL}const p = ${CALL};\nawait p.catch(noop);`, SILENT_RE],
+    ["a promise held in a let assigned later", `let p;\np = ${CALL};\nawait p.finally(() => {}).catch(${EMPTY_FN});`, SILENT_RE],
+    ["a held promise awaited in a try with a silent catch", `const p = ${CALL};\ntry { await p; } catch {}`, SILENT_RE],
+    ["a held promise copied to another variable", `const p = ${CALL};\nconst q = p;\nawait q.catch(${EMPTY_FN});`, SILENT_RE],
+    ["a held promise handed to a function", `const p = ${CALL};\nawait track(p);`, /cannot follow/],
+    ["a promise variable bound twice", `var p = ${CALL};\nvar p = other();\nawait p.catch(${EMPTY_FN});`, /cannot follow/],
+    ["a promise returned from a function", `async function make() { return ${CALL}; }\nawait make().catch(${EMPTY_FN});`, /cannot follow/],
+    ["a promise placed in an array", `const ps = [${CALL}];\nawait Promise.allSettled(ps);`, /cannot follow/],
+    ["Promise.allSettled with ignored results", `await Promise.allSettled([${CALL}]);`, /Promise\.allSettled/],
+    ["Promise.allSettled without await", `Promise.allSettled([${CALL}, other()]);`, /Promise\.allSettled/],
+    ["Promise.allSettled with results never read", `const results = await Promise.allSettled([${CALL}]);`, /Promise\.allSettled/],
+    ["Promise.allSettled with results read but never reported", `const results = await Promise.allSettled([${CALL}]);\nconst failed = results.filter((r) => r.status === 'rejected');`, /Promise\.allSettled/],
+    ["Promise.allSettled with a silent then", `await Promise.allSettled([${CALL}]).then(() => {});`, /Promise\.allSettled/],
+    ["Promise.allSettled destructured", `const [first] = await Promise.allSettled([${CALL}]);`, /cannot follow/],
+    ["Promise.all caught silently", `await Promise.all([${CALL}, other()]).catch(${EMPTY_FN});`, SILENT_RE],
+    ["Promise.race in a try with a silent catch", `try { await Promise.race([${CALL}]); } catch {}`, SILENT_RE],
+    ["a silent catch behind a logical expression", `await (flag && ${CALL}.catch(${EMPTY_FN}));`, SILENT_RE],
   ];
-  for (const [shape, script, message] of FLAGGED) {
-    test(`rejects ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems.join("\n")).toMatch(message);
-    });
-  }
+  for (const [shape, script, message] of FLAGGED) test(`rejects ${shape}`, () => expectVerdict(script, message));
 
   const ALLOWED = [
-    ["a callback identifier that reports (function declaration)", `${REPORT_DECL}await ${call}.catch(report);`],
-    ["a callback identifier that reports (const arrow)", `${REPORT_CONST}await ${call}.catch(report);`],
-    ["a catch after finally that reports", `await ${call}.finally(() => cleanup()).catch(${REPORT});`],
-    ["a catch after finally, by identifier", `${REPORT_DECL}await ${call}.finally(() => cleanup()).catch(report);`],
-    ["then(null, reporter)", `await ${call}.then(null, ${REPORT});`],
-    ["then(onFulfilled, reporter identifier)", `${REPORT_DECL}await ${call}.then(() => ok(), report);`],
-    ["a bare then and finally, which pass the rejection on", `await ${call}.then(() => ok()).finally(() => cleanup());`],
-    ["a rethrowing identifier", `function rethrow(e) { throw e; }\nawait ${call}.catch(rethrow);`],
-    ["a held promise caught by a reporter", `const p = ${call};\nawait p.catch(${REPORT});`],
-    ["a held promise awaited with no try", `const p = ${call};\nawait p;`],
-    ["a held promise awaited in a try that reports", `const p = ${call};\ntry { await p; } catch (e) { core.warning('failed'); }`],
-    ["a held promise assigned later and reported", `let p;\np = ${call};\nawait p.catch(${REPORT});`],
-    ["Promise.all with no catch", `await Promise.all([${call}, other()]);`],
-    ["Promise.all caught by a reporter", `await Promise.all([${call}]).catch(${REPORT});`],
-    ["a bare then on Promise.allSettled that reports", `await Promise.allSettled([${call}]).then((rs) => { for (const r of rs) if (r.status === 'rejected') core.warning('failed'); });`],
+    ["a callback identifier that reports (function declaration)", `${REPORT_DECL}await ${CALL}.catch(report);`],
+    ["a callback identifier that reports (const arrow)", `${REPORT_CONST}await ${CALL}.catch(report);`],
+    ["a catch after finally that reports", `await ${CALL}.finally(() => cleanup()).catch(${REPORT});`],
+    ["a catch after finally, by identifier", `${REPORT_DECL}await ${CALL}.finally(() => cleanup()).catch(report);`],
+    ["then(null, reporter)", `await ${CALL}.then(null, ${REPORT});`],
+    ["then(onFulfilled, reporter identifier)", `${REPORT_DECL}await ${CALL}.then(() => ok(), report);`],
+    ["a bare then and finally, which pass the rejection on", `await ${CALL}.then(() => ok()).finally(() => cleanup());`],
+    ["a rethrowing identifier", `function rethrow(e) { throw e; }\nawait ${CALL}.catch(rethrow);`],
+    ["a held promise caught by a reporter", `const p = ${CALL};\nawait p.catch(${REPORT});`],
+    ["a held promise awaited with no try", `const p = ${CALL};\nawait p;`],
+    ["a held promise awaited in a try that reports", `const p = ${CALL};\ntry { await p; } catch (e) { core.warning('failed'); }`],
+    ["a held promise assigned later and reported", `let p;\np = ${CALL};\nawait p.catch(${REPORT});`],
+    ["Promise.all with no catch", `await Promise.all([${CALL}, other()]);`],
+    ["Promise.all caught by a reporter", `await Promise.all([${CALL}]).catch(${REPORT});`],
+    ["a bare then on Promise.allSettled that reports", `await Promise.allSettled([${CALL}]).then((rs) => { for (const r of rs) if (r.status === 'rejected') core.warning('failed'); });`],
     [
       "Promise.allSettled whose results are looped and reported with a bounded status",
-      `const results = await Promise.allSettled([${call}]);\n` +
+      `const results = await Promise.allSettled([${CALL}]);\n` +
         "for (const r of results) {\n  if (r.status === 'rejected') core.warning(`Could not create the label (HTTP ${Number(r.reason && r.reason.status) || 'unknown'}).`);\n}",
     ],
     [
       "Promise.allSettled whose results are reported by forEach",
-      `const results = await Promise.allSettled([${call}]);\nresults.forEach((r) => { if (r.status === 'rejected') core.warning('failed'); });`,
+      `const results = await Promise.allSettled([${CALL}]);\nresults.forEach((r) => { if (r.status === 'rejected') core.warning('failed'); });`,
     ],
-    ["a floating call, whose rejection fails the step", `${call};`],
-    ["void, whose rejection fails the step", `void ${call};`],
+    ["a floating call, whose rejection fails the step", `${CALL};`],
+    ["void, whose rejection fails the step", `void ${CALL};`],
   ];
-  for (const [shape, script] of ALLOWED) {
-    test(`allows ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems).toEqual([]);
-    });
-  }
+  for (const [shape, script] of ALLOWED) test(`allows ${shape}`, () => expectVerdict(script, null));
 });
 
 // A warning must log only the HTTP status and a bounded type (review of
 // #571): `core.warning(e.message)` satisfied "reports" while printing
 // whatever the API error carried.
 test.describe("a createLabel failure handler logs only the status and a bounded type", () => {
-  const create = "await github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' });";
-  const inCatch = (body, param = "e") => `try { ${create} } catch (${param}) { ${body} }`;
-  const LEAK_MESSAGE = /logs more than the HTTP status and a bounded type/;
+  const inCatch = (body, param = "e") => `try { ${CREATE} } catch (${param}) { ${body} }`;
 
   const LEAKS = [
     ["e.message", inCatch("core.warning(e.message);")],
@@ -1212,21 +1197,17 @@ test.describe("a createLabel failure handler logs only the status and a bounded 
     ["a message passed to core.error", inCatch("core.error(e.message);")],
     ["a message passed to core.setFailed", inCatch("core.setFailed(`failed ${e.message}`);")],
     ["a message in a reported alongside a clean warning", inCatch("core.warning('clean'); core.warning(e.message);")],
-    ["a message in a promise callback", create.replace(";", ".catch(e => core.warning(e.message));")],
-    ["a message in a promise callback body", create.replace(";", ".catch(function (err) { core.warning(`x ${err.message}`); });")],
-    ["a message in a resolved identifier callback", `function report(e) { core.warning(e.message); }\n${create.replace(";", ".catch(report);")}`],
-    ["a message in a then(null, fn) callback", create.replace(";", ".then(null, e => core.warning(e.message));")],
+    ["a message in a promise callback", CREATE.replace(";", ".catch(e => core.warning(e.message));")],
+    ["a message in a promise callback body", CREATE.replace(";", ".catch(function (err) { core.warning(`x ${err.message}`); });")],
+    ["a message in a resolved identifier callback", `function report(e) { core.warning(e.message); }\n${CREATE.replace(";", ".catch(report);")}`],
+    ["a message in a then(null, fn) callback", CREATE.replace(";", ".then(null, e => core.warning(e.message));")],
     [
       "a message in a Promise.allSettled report",
       "const results = await Promise.allSettled([github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })]);\n" +
         "for (const r of results) { if (r.status === 'rejected') core.warning(`x ${r.reason.message}`); }",
     ],
   ];
-  for (const [shape, script] of LEAKS) {
-    test(`rejects ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems.join("\n")).toMatch(LEAK_MESSAGE);
-    });
-  }
+  for (const [shape, script] of LEAKS) test(`rejects ${shape}`, () => expectVerdict(script, LEAK_RE));
 
   const BOUNDED = [
     ["the status", inCatch("core.warning(`failed (HTTP ${e.status})`);")],
@@ -1242,54 +1223,36 @@ test.describe("a createLabel failure handler logs only the status and a bounded 
     ["a message that only picks between fixed strings", inCatch("core.warning(e.message ? 'it has detail' : 'it has no detail');")],
     ["a numeric coercion of another field, which is a number or NaN", inCatch("core.warning(`failed (code ${Number(e.code)})`);")],
     ["a rethrow, which the step reports itself", inCatch("throw e;")],
-    ["a promise callback with the status", create.replace(";", ".catch(e => core.warning(`failed (HTTP ${Number(e && e.status) || 'unknown'})`));")],
+    ["a promise callback with the status", CREATE.replace(";", ".catch(e => core.warning(`failed (HTTP ${Number(e && e.status) || 'unknown'})`));")],
   ];
-  for (const [shape, script] of BOUNDED) {
-    test(`allows ${shape}`, () => {
-      expect(analyzeScript(script, "t").problems).toEqual([]);
-    });
-  }
+  for (const [shape, script] of BOUNDED) test(`allows ${shape}`, () => expectVerdict(script, null));
 });
 
 // Residual sinks and mutation flows from the independent review of #575.
 test.describe("createLabel handler residual error leaks", () => {
-  const create = "await github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' });";
-  const inCatch = (body) => `try { ${create} } catch (e) { ${body} }`;
-  const leak = /logs more than the HTTP status and a bounded type/;
-  const sinks = ["console.log", "console.error", "console.warn", "core.setOutput", "core.info", "core.notice", "core.error", "core.setFailed"];
-  const args = (sink, value) => sink === "core.setOutput" ? `'failure', ${value}` : value;
+  const inCatch = (body) => `try { ${CREATE} } catch (e) { ${body} }`;
+  // A reported catch that also passes `value` to `sink`.
+  const alsoSends = (sink, value) =>
+    inCatch(`core.warning('failed'); ${sink}(${/setOutput/.test(sink) ? `'failure', ${value}` : value});`);
+  const lower = ["console.log", "console.error", "console.warn", "core.setOutput", "core.info", "core.notice"];
 
-  for (const sink of sinks) {
+  for (const sink of [...lower, "core.error", "core.setFailed"]) {
     for (const value of ["e.message", "String(e)", "e.stack", "`failed ${e}`"]) {
-      test(`rejects residual sink ${sink} with ${value}`, () => {
-        expect(analyzeScript(inCatch(`core.warning('failed'); ${sink}(${args(sink, value)});`), "t").problems.join("\n")).toMatch(leak);
-      });
+      test(`rejects residual sink ${sink} with ${value}`, () => expectVerdict(alsoSends(sink, value), LEAK_RE));
     }
-    test(`allows residual sink ${sink} with bounded status and type`, () => {
-      const value = "`HTTP ${e.status}; ${e.name === 'HttpError' ? 'HttpError' : 'Error'}`";
-      expect(analyzeScript(inCatch(`core.warning('failed'); ${sink}(${args(sink, value)});`), "t").problems).toEqual([]);
-    });
+    test(`allows residual sink ${sink} with bounded status and type`, () =>
+      expectVerdict(alsoSends(sink, "`HTTP ${e.status}; ${e.name === 'HttpError' ? 'HttpError' : 'Error'}`"), null));
   }
-  for (const sink of ["console.log", "console.error", "console.warn", "core.setOutput", "core.info", "core.notice"]) {
-    test(`does not treat ${sink} as a failure report`, () => {
-      expect(analyzeScript(inCatch(`${sink}(${args(sink, "'fixed'")});`), "t").problems.join("\n")).toMatch(/silently caught/);
-    });
+  for (const sink of lower) {
+    test(`does not treat ${sink} as a failure report`, () =>
+      expectVerdict(inCatch(`${sink}(${sink === "core.setOutput" ? "'failure', 'fixed'" : "'fixed'"});`), /silently caught/));
   }
-  for (const [sink, args] of [
-    ["console['error']", "e.message"],
-    ["core['setOutput']", "'failure', e.message"],
-    ["core['warning']", "e.message"],
-  ]) {
-    test(`rejects residual computed sink ${sink}`, () => {
-      expect(analyzeScript(inCatch(`core.warning('failed'); ${sink}(${args});`), "t").problems.join("\n")).toMatch(leak);
-    });
-    test(`allows residual computed sink ${sink} with bounded arguments`, () => {
-      const bounded = sink === "core['setOutput']" ? "'failure', e.status" : "e.status";
-      expect(analyzeScript(inCatch(`core.warning('failed'); ${sink}(${bounded});`), "t").problems).toEqual([]);
-    });
+  for (const sink of ["console['error']", "core['setOutput']", "core['warning']"]) {
+    test(`rejects residual computed sink ${sink}`, () => expectVerdict(alsoSends(sink, "e.message"), LEAK_RE));
+    test(`allows residual computed sink ${sink} with bounded arguments`, () => expectVerdict(alsoSends(sink, "e.status"), null));
   }
   test("counts residual computed core warning as a failure report", () => {
-    expect(analyzeScript(inCatch("core['warning'](`HTTP ${e.status}`);"), "t").problems).toEqual([]);
+    expectVerdict(inCatch("core['warning'](`HTTP ${e.status}`);"), null);
   });
   for (const [shape, body] of [
     ["new Error message", "throw new Error(e.message);"],
@@ -1310,11 +1273,7 @@ test.describe("createLabel handler residual error leaks", () => {
     ["object member assignment", "const detail = {}; detail.text = e.message; core.warning(detail.text);"],
     ["message compound assignment", "let msg = 'failed'; msg += e.message; core.warning(msg);"],
     ["message alias", "const m = e.message; core.warning(m);"],
-  ]) {
-    test(`rejects residual flow ${shape}`, () => {
-      expect(analyzeScript(inCatch(body), "t").problems.join("\n")).toMatch(leak);
-    });
-  }
+  ]) test(`rejects residual flow ${shape}`, () => expectVerdict(inCatch(body), LEAK_RE));
   for (const [shape, body] of [
     ["new Error status", "throw new Error(`HTTP ${e.status}`);"],
     ["new Error numeric coercion", "throw new Error(`code ${Number(e.code)}`);"],
@@ -1333,22 +1292,12 @@ test.describe("createLabel handler residual error leaks", () => {
     ["object member assignment bounded type", "const detail = {}; detail.text = e.name === 'HttpError' ? 'HttpError' : 'Error'; core.warning(detail.text);"],
     ["compound assignment bounded status", "let msg = 'HTTP '; msg += e.status; core.warning(msg);"],
     ["bounded status alias", "const status = e.status; const copy = status; core.warning(copy);"],
-  ]) {
-    test(`allows residual flow ${shape}`, () => {
-      expect(analyzeScript(inCatch(body), "t").problems).toEqual([]);
-    });
-  }
+  ]) test(`allows residual flow ${shape}`, () => expectVerdict(inCatch(body), null));
 });
 
 // Review of #581: sinks, aliases and lexical identity are independent of the
 // promise spelling. Each row has a leak and a bounded control in both handlers.
 test.describe("createLabel handler residual sinks and scopes", () => {
-  const call = "github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })";
-  const handlers = [
-    ["catch", (body) => `try { await ${call}; } catch (e) { ${body} }`],
-    ["promise", (body) => `await ${call}.catch(e => { ${body} });`],
-  ];
-  const leak = /logs more than the HTTP status and a bounded type/;
   const sinkRows = [
     ["console.info", "", "console.info(VALUE);"],
     ["console.debug", "", "console.debug(VALUE);"],
@@ -1385,16 +1334,16 @@ test.describe("createLabel handler residual sinks and scopes", () => {
     ["exportVariable alias", "const expose = core.exportVariable;", "expose('failure', VALUE);"],
     ["debug alias", "const { debug: output } = core;", "output(VALUE);"],
   ];
-  for (const [handler, wrap] of handlers) for (const [name, prelude, body] of sinkRows) {
-    test(`rejects residual sink ${name} in ${handler}`, () => {
-      const script = `${prelude}\n${wrap(`core.warning('failed'); ${body.replace('VALUE', 'e.message')}`)}`;
-      expect(analyzeScript(script, "t").problems.join("\n")).toMatch(leak);
-    });
-    test(`allows residual sink ${name} bounded status in ${handler}`, () => {
-      const script = `${prelude}\n${wrap(`core.warning('failed'); ${body.replace('VALUE', 'e.status')}`)}`;
-      expect(analyzeScript(script, "t").problems).toEqual([]);
-    });
+  // A reported handler, after `prelude`, that also runs `body` with `value`.
+  const reported = (wrap, prelude, body, value) =>
+    `${prelude}\n${wrap(`core.warning('failed'); ${body.replace("VALUE", value)}`)}`;
+  for (const [handler, wrap] of HANDLERS) for (const [name, prelude, body] of sinkRows) {
+    test(`rejects residual sink ${name} in ${handler}`, () => expectVerdict(reported(wrap, prelude, body, "e.message"), LEAK_RE));
+    test(`allows residual sink ${name} bounded status in ${handler}`, () =>
+      expectVerdict(reported(wrap, prelude, body, "e.status"), null));
   }
+  // A destructured `warning` is core.warning itself, so it reports.
+  const REPORTING_SINK_ROWS = ["renamed destructured warning", "destructured warning", "computed destructured warning"];
   const reportRows = [
     ["warning alias", "const report = core.warning;", "report('failed');", true],
     ["error alias", "const { error: report } = core;", "report('failed');", true],
@@ -1405,20 +1354,16 @@ test.describe("createLabel handler residual sinks and scopes", () => {
     ["restored outer report alias", "const report = core.warning;", "{ const report = () => {}; report('fixed'); } report('failed');", true],
     ["shadowed core receiver", "", "{ const core = { warning() {} }; core.warning('failed'); }", false],
   ];
-  for (const [handler, wrap] of handlers) {
-    for (const [name, prelude, body, reported] of reportRows) {
-      test(`residual scope ${name} reporting in ${handler}`, () => {
-        const problems = analyzeScript(`${prelude}\n${wrap(body)}`, "t").problems;
-        if (reported) expect(problems).toEqual([]);
-        else expect(problems.join("\n")).toMatch(/silently caught/);
-      });
+  for (const [handler, wrap] of HANDLERS) {
+    for (const [name, prelude, body, reports] of reportRows) {
+      test(`residual scope ${name} reporting in ${handler}`, () =>
+        expectVerdict(`${prelude}\n${wrap(body)}`, reports ? null : /silently caught/));
     }
     for (const [name, prelude, body] of sinkRows) {
-      test(`residual sink ${name} alone is silent in ${handler}`, () => {
-        const problems = analyzeScript(`${prelude}\n${wrap(body.replace('VALUE', "'fixed'"))}`, "t").problems;
-        if (["renamed destructured warning", "destructured warning", "computed destructured warning"].includes(name)) expect(problems).toEqual([]);
-        else expect(problems.join("\n")).toMatch(/silently caught/);
-      });
+      test(`residual sink ${name} alone is silent in ${handler}`, () => expectVerdict(
+        `${prelude}\n${wrap(body.replace("VALUE", "'fixed'"))}`,
+        REPORTING_SINK_ROWS.includes(name) ? null : /silently caught/,
+      ));
     }
   }
   const scopeRows = [
@@ -1447,24 +1392,15 @@ test.describe("createLabel handler residual sinks and scopes", () => {
     ["process receiver shadow", "{ const process = { stdout: { write() {} } }; process.stdout.write(e.message); } core.warning('failed');", "{ const process = { stdout: { write() {} } }; process.stdout.write('fixed'); } process.stdout.write(e.message); core.warning('failed');"],
     ["summary receiver shadow", "{ const core = { summary: { addRaw() {} } }; core.summary.addRaw(e.message); } throw e;", "{ const core = { summary: { addRaw() {} } }; core.summary.addRaw('fixed'); } core.summary.addRaw(e.message); throw e;"],
   ];
-  for (const [handler, wrap] of handlers) for (const [name, safe, unsafe] of scopeRows) {
-    test(`allows residual scope ${name} in ${handler}`, () => {
-      expect(analyzeScript(wrap(`const outer = e; ${safe}`), "t").problems).toEqual([]);
-    });
-    test(`rejects residual scope ${name} in ${handler}`, () => {
-      expect(analyzeScript(wrap(`const outer = e; ${unsafe}`), "t").problems.join("\n")).toMatch(leak);
-    });
+  for (const [handler, wrap] of HANDLERS) for (const [name, safe, unsafe] of scopeRows) {
+    test(`allows residual scope ${name} in ${handler}`, () => expectVerdict(wrap(`const outer = e; ${safe}`), null));
+    test(`rejects residual scope ${name} in ${handler}`, () => expectVerdict(wrap(`const outer = e; ${unsafe}`), LEAK_RE));
   }
 });
 
 // Function.prototype adapters are resolved as sink calls, without executing
 // these snippets. Creation of a bound function is output, not a failure report.
 test.describe("createLabel handler sink adapters", () => {
-  const call = "github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })";
-  const handlers = [
-    ["catch", (body) => `try { await ${call}; } catch (e) { ${body} }`],
-    ["promise", (body) => `await ${call}.catch(e => { ${body} });`],
-  ];
   const rows = [
     ["bound data without invocation", "core.warning.bind(null, e.message); core.warning('failed');", /logs more than/],
     ["bound thisArg", "core.warning.bind(e.message, 'fixed'); core.warning('failed');", /logs more than/],
@@ -1509,21 +1445,12 @@ test.describe("createLabel handler sink adapters", () => {
     ["shadowed adapter stays separate", "const invoke = core.warning.call; { const invoke = () => {}; invoke(null, e.message); } core.warning('failed');", null],
     ["shadowed receiver stays separate", "{ const core = { warning() {} }; core.warning.call(null, e.message); } core.warning('failed');", null],
   ];
-  for (const [handler, wrap] of handlers) for (const [name, body, message] of rows) {
-    test(`${name} in ${handler}`, () => {
-      const problems = analyzeScript(wrap(body), "t").problems;
-      if (message) expect(problems.join("\n")).toMatch(message);
-      else expect(problems).toEqual([]);
-    });
+  for (const [handler, wrap] of HANDLERS) for (const [name, body, message] of rows) {
+    test(`${name} in ${handler}`, () => expectVerdict(wrap(body), message));
   }
 });
 
 test.describe("createLabel handler residual nested boundary", () => {
-  const call = "github.rest.issues.createLabel({ name: 'cms/x', description: 'Fine' })";
-  const handlers = [
-    ["catch", (body) => `try { await ${call}; } catch (e) { ${body} }`],
-    ["promise", (body) => `await ${call}.catch(e => { ${body} });`],
-  ];
   const rows = [
     ["called leak with inline warning passes", "function helper() { core.warning(e.message); } helper(); core.warning('failed');", null],
     ["called arrow leak with inline warning passes", "const helper = () => console.info(e.message); helper(); core.warning('failed');", null],
@@ -1534,18 +1461,23 @@ test.describe("createLabel handler residual nested boundary", () => {
     ["uncalled assignment still taints inline output", "let detail = 'fixed'; function helper() { detail = e.message; } core.warning(detail);", /logs more than the HTTP status and a bounded type/],
     ["parameter shadow in uncalled function stays separate", "let detail = 'fixed'; function helper(e) { detail = e.message; } core.warning(detail);", null],
   ];
-  for (const [handler, wrap] of handlers) for (const [name, body, message] of rows) {
-    test(`residual nested boundary ${name} in ${handler}`, () => {
-      const problems = analyzeScript(wrap(body), "t").problems;
-      if (message) expect(problems.join("\n")).toMatch(message);
-      else expect(problems).toEqual([]);
-    });
+  for (const [handler, wrap] of HANDLERS) for (const [name, body, message] of rows) {
+    test(`residual nested boundary ${name} in ${handler}`, () => expectVerdict(wrap(body), message));
   }
 });
 
-test("the repository lint discovers github-script label handlers in composite actions", () => {
-  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "label-action-"));
+// A fresh temp dir for `fn`, removed afterwards.
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), prefix));
   try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the repository lint discovers github-script label handlers in composite actions", () => {
+  withTempDir("label-action-", (root) => {
     fs.mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
     const dir = path.join(root, ".github", "actions", "labels");
     fs.mkdirSync(dir, { recursive: true });
@@ -1567,9 +1499,7 @@ test("the repository lint discovers github-script label handlers in composite ac
     expect(got.problems).toHaveLength(1);
     expect(got.problems[0]).toContain("action.yml");
     expect(got.problems[0]).toContain("createLabel failure is silently caught");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 // Review of #558, round 2: `run:` steps can create the label with the gh CLI.
@@ -1583,11 +1513,7 @@ test.describe("run: steps may not create cms/preview-only with gh", () => {
     ["gh api with a variable name", 'gh api "repos/$GITHUB_REPOSITORY/labels" -f "name=$LABEL"'],
     ["after another command", 'echo hi && gh label create cms/preview-only'],
   ];
-  for (const [shape, script] of RUNS) {
-    test(`fails on ${shape}`, () => {
-      expect(analyzeRun(script, "t")).toHaveLength(1);
-    });
-  }
+  for (const [shape, script] of RUNS) test(`fails on ${shape}`, () => expect(analyzeRun(script, "t")).toHaveLength(1));
 
   test("other labels, and reading labels, pass", () => {
     expect(analyzeRun("gh label create cms/draft --color 1a2a5e\ngh api repos/o/r/labels --jq '.[].name'", "t")).toEqual([]);
@@ -1663,23 +1589,18 @@ test.describe("repo scripts stay out of the preview-only label's creation", () =
   });
 
   test("a script that creates the label is caught, by createLabel or by a /labels route", () => {
-    const S = path.join(require("node:os").tmpdir(), `scope-${process.pid}`);
-    fs.mkdirSync(S, { recursive: true });
-    try {
-      const write = (name, body) => {
-        fs.writeFileSync(path.join(S, name), body);
-        return path.join(S, name);
-      };
-      const files = [
-        write("a.js", "octokit.rest.issues.createLabel({ owner, repo, name: 'cms/preview-only' });"),
-        write("b.js", "const L = 'cms/preview-only';\ngh(`repos/${repo}/labels`, { fields: [`name=${L}`] });"),
-        write("c.sh", "gh label create cms/preview-only"),
-        write("ok.js", "gh(`repos/${repo}/labels`, { fields: ['name=ci-health'] });"),
-      ];
+    withTempDir("scope-", (dir) => {
+      const files = Object.entries({
+        "a.js": "octokit.rest.issues.createLabel({ owner, repo, name: 'cms/preview-only' });",
+        "b.js": "const L = 'cms/preview-only';\ngh(`repos/${repo}/labels`, { fields: [`name=${L}`] });",
+        "c.sh": "gh label create cms/preview-only",
+        "ok.js": "gh(`repos/${repo}/labels`, { fields: ['name=ci-health'] });",
+      }).map(([name, body]) => {
+        fs.writeFileSync(path.join(dir, name), body);
+        return path.join(dir, name);
+      });
       expect(scriptScopeProblems(files).map((p) => path.basename(p.split(":")[0]))).toEqual(["a.js", "b.js", "c.sh"]);
-    } finally {
-      fs.rmSync(S, { recursive: true, force: true });
-    }
+    });
   });
 });
 

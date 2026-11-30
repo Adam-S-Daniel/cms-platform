@@ -16,12 +16,9 @@
  * sandbox with a scripted CMSPublishProgress and a recording fetch. No
  * timers: the sandbox's setTimeout runs its callback synchronously.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-button.js");
 const READY_LABEL_PATH = "/repos/owner/repo/issues/42/labels";
 const PR_DETAIL_PATH = "/repos/owner/repo/pulls/42";
 
@@ -37,7 +34,7 @@ function response(status = 200, body = { labels: [] }) {
  * changing anything — is spelled as a repeated snapshot.
  */
 function load(snapshots, responses = {}) {
-  const src = fs.readFileSync(SHIM_PATH, "utf8");
+  const src = readAdmin("publish-button.js");
   let i = 0;
   const refreshCalls = [];
   const fetchCalls = [];
@@ -74,8 +71,7 @@ function load(snapshots, responses = {}) {
     },
     console: { info() {}, warn: (...args) => warnings.push(args) },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   const api = sandbox.window.__publishButton;
   expect(api && typeof api.doPublish, "publish-button.js must export window.__publishButton.doPublish").toBe(
     "function",

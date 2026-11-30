@@ -74,8 +74,7 @@ function unpublishFrontMatter(text) {
   } else {
     lines.push("published: false");
   }
-  const head = `---${nl}${lines.join(nl)}${nl}---`;
-  return head + text.slice(m[0].length);
+  return `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`;
 }
 
 const markerFor = (page) => `<!-- ${MARKER}: ${page} -->`;
@@ -267,9 +266,7 @@ function main(argv) {
     return 1;
   }
   const results = parseReport(JSON.parse(fs.readFileSync(reportPath, "utf8")));
-  const openIssues = dryRun
-    ? []
-    : listOpenIssues(repo, label);
+  const openIssues = dryRun ? [] : listOpenIssues(repo, label);
   const p = plan(results, openIssues.filter((i) => !i.pull_request), { all });
   console.log(`Checked ${results.length} page(s): ${p.open.length} newly broken, ${p.still.length} still broken, ${p.close.length} fixed, ${p.gone.length} no longer published.`);
   if (dryRun) {
@@ -307,10 +304,7 @@ function main(argv) {
     }
   }
   for (const { page, issue } of p.still) console.log(`Issue #${issue.number} already tracks ${page}.`);
-  const closing = [
-    ...p.close.map((c) => ({ ...c, why: "passed" })),
-    ...p.gone.map((c) => ({ ...c, why: "gone" })),
-  ];
+  const closing = [...p.close.map((c) => ({ ...c, why: "passed" })), ...p.gone.map((c) => ({ ...c, why: "gone" }))];
   for (const { page, issue, why } of closing) {
     const note = why === "passed"
       ? `The page frame check passed on ${page} after commit ${sha}${runUrl ? ` (${runUrl})` : ""}, so this is resolved.`

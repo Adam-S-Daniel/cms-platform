@@ -12,13 +12,11 @@
  *   - e2e/publish-via-auto-merge-mocked.spec.js     (non-prod, Decap test-repo backend with route mocks)
  *   - e2e/cms-publish-loop.spec.js                  (prod, real GitHub, RUN_HOST_REPO_PUBLISH_LOOP gate)
  */
-const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-via-auto-merge.js");
-const SHIM_SOURCE = fs.readFileSync(SHIM_PATH, "utf8");
+const SHIM_SOURCE = readAdmin("publish-via-auto-merge.js");
 
 // The shim builds its recovery API base from `window.CMS_REPO` — the
 // platform is parameterized, so a site injects `window.CMS_REPO` (mirrors
@@ -114,8 +112,7 @@ function bootShim(hostname) {
   // The shim references Object.assign(...) and JSON — both already on
   // sandbox via vm's default global proxy. No more setup needed.
 
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
 
   return {
     sandbox,
@@ -336,7 +333,7 @@ test.describe("publish-via-auto-merge.js (unit)", () => {
     const ctx = bootShim();
     const fetchAfterFirst = ctx.sandbox.window.fetch;
     // Re-run the shim source against the same sandbox.
-    vm.runInContext(SHIM_SOURCE, ctx.sandbox);
+    runInSandbox(SHIM_SOURCE, ctx.sandbox);
     expect(ctx.sandbox.window.fetch).toBe(fetchAfterFirst);
   });
 

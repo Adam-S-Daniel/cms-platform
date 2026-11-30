@@ -8,39 +8,26 @@
 // Locks the allowlist's verdict per changed path, including the pip
 // requirements files added for jodidaniel.com#430 and the neighbors that must
 // stay refused (pyproject.toml, build scripts, stray .txt files).
-const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { spawnSync } = require("child_process");
 const { test, expect } = require("./base");
+const { createSandbox } = require("./git-fixture");
 
 const SCRIPT = path.resolve(__dirname, "..", "scripts", "check-dependabot-manifest-paths.sh");
 
-function git(cwd, ...args) {
-  execFileSync("git", args, { cwd, stdio: "pipe" });
-}
-
 // Commit a base file on main, then commit `files` on a branch; return the
-// script's exit status for main...HEAD.
+// script's exit status for main...HEAD. The sandbox ignores the user's git
+// config, so no commit-signing program or hook runs per commit.
 function runAllowlist(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dependabot-paths-"));
+  const sb = createSandbox("dependabot-paths-");
   try {
-    git(dir, "init", "-q", "-b", "main");
-    git(dir, "config", "user.email", "test@example.com");
-    git(dir, "config", "user.name", "Test");
-    fs.writeFileSync(path.join(dir, "base.md"), "base\n");
-    git(dir, "add", "-A");
-    git(dir, "commit", "-q", "-m", "base");
-    git(dir, "checkout", "-q", "-b", "bump");
-    for (const f of files) {
-      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-      fs.writeFileSync(path.join(dir, f), "changed\n");
-    }
-    git(dir, "add", "-A");
-    git(dir, "commit", "-q", "-m", "bump");
-    return spawnSync("bash", [SCRIPT, "main", "HEAD"], { cwd: dir, encoding: "utf8" }).status;
+    const dir = sb.initRepo("site");
+    sb.commit(dir, { "base.md": "base\n" }, "base");
+    sb.git(dir, ["checkout", "-q", "-b", "bump"]);
+    sb.commit(dir, Object.fromEntries(files.map((f) => [f, "changed\n"])), "bump");
+    return spawnSync("bash", [SCRIPT, "main", "HEAD"], { cwd: dir, encoding: "utf8", env: sb.env }).status;
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    sb.cleanup();
   }
 }
 

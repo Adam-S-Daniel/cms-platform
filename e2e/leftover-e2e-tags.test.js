@@ -38,6 +38,26 @@ function fakeGh(routes) {
   return { impl, calls };
 }
 
+const LIST = "GET /repos/o/r/pulls?state=open&base=main&per_page=100&page=1";
+const filesKey = (n) => `GET /repos/o/r/pulls/${n}/files?per_page=100&page=1`;
+const pr = (number, ref, repo = { full_name: "o/r" }) => ({ number, head: { ref, repo } });
+const writes = (calls) => calls.filter((c) => !c.startsWith("GET "));
+const close = (gh, filePath, base = "main") =>
+  closeOpenPrsAddingFile({ repo: "o/r", base, filePath, ghImpl: gh.impl });
+// The PATCH, re-read and branch-delete routes of the one PR a close succeeds on.
+function closingRoutes(n, ref) {
+  let state = "open";
+  return {
+    [`PATCH /repos/o/r/pulls/${n}`]: () => {
+      state = "closed";
+      return {};
+    },
+    [`GET /repos/o/r/pulls/${n}`]: () => ({ state, merged: false }),
+    [`DELETE /repos/o/r/git/refs/heads/${ref}`]: {},
+  };
+}
+const closeWrites = (n, ref) => [`PATCH /repos/o/r/pulls/${n}`, `DELETE /repos/o/r/git/refs/heads/${ref}`];
+
 test.describe("classifyE2eTags (#689)", () => {
   test("splits stale canaries, fresh canaries and other e2e tags; ignores real tags", () => {
     const res = classifyE2eTags(
@@ -55,10 +75,7 @@ test.describe("classifyE2eTags (#689)", () => {
       ],
       NOW,
     );
-    expect(res.stale).toEqual([
-      `_tags/e2e-tags-canary-${OLD}.md`,
-      `_tags/e2e-tags-canary-preview-${OLD}.md`,
-    ]);
+    expect(res.stale).toEqual([`_tags/e2e-tags-canary-${OLD}.md`, `_tags/e2e-tags-canary-preview-${OLD}.md`]);
     expect(res.fresh).toEqual([`_tags/e2e-tags-canary-${YOUNG}.md`]);
     expect(res.future).toEqual([`_tags/e2e-tags-canary-${FUTURE}.md`]);
     expect(res.other).toEqual([
@@ -72,51 +89,39 @@ test.describe("classifyE2eTags (#689)", () => {
 test.describe("sweepLeftoverE2eTags (#689)", () => {
   const ROOT = "GET /repos/o/r/git/trees/main";
   const TAGS_TREE = "GET /repos/o/r/git/trees/tagsha";
-  const PULLS = "GET /repos/o/r/pulls?state=open&base=main&per_page=100&page=1";
+  const POSTS = { path: "_posts", type: "tree", sha: "postsha" };
+  const STALE = `_tags/e2e-tags-canary-${OLD}.md`;
   // The two git-trees reads that list `_tags` on main; `file`/`dir`
   // entries become blob/tree entries.
   const listing = (entries) => ({
-    [ROOT]: {
-      tree: [
-        { path: "_posts", type: "tree", sha: "postsha" },
-        { path: "_tags", type: "tree", sha: "tagsha" },
-      ],
-    },
+    [ROOT]: { tree: [POSTS, { path: "_tags", type: "tree", sha: "tagsha" }] },
     [TAGS_TREE]: {
       truncated: false,
       tree: entries.map((e) => ({ path: e.name, type: e.type === "file" ? "blob" : "tree", sha: "x" })),
     },
   });
+  const staleOnly = () => ({ ...listing([file(`e2e-tags-canary-${OLD}.md`)]), [LIST]: [] });
+  const sweep = (gh, removeImpl = async () => {}) =>
+    sweepLeftoverE2eTags({ repo: "o/r", ghImpl: gh.impl, removeImpl, nowMs: NOW, log: () => {} });
+  // Sweeps with a recording removeImpl; resolves to [result, removed args, gh].
+  const sweepRecording = async (routes) => {
+    const gh = fakeGh(routes);
+    const removed = [];
+    return [await sweep(gh, async (a) => removed.push(a)), removed, gh];
+  };
 
   test("a site with no _tags directory has nothing left over", async () => {
-    const gh = fakeGh({ [ROOT]: { tree: [{ path: "_posts", type: "tree", sha: "postsha" }] } });
-    const removed = [];
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async (a) => removed.push(a),
-      nowMs: NOW,
-      log: () => {},
-    });
+    const [res, removed] = await sweepRecording({ [ROOT]: { tree: [POSTS] } });
     expect(res.leftover).toBe(0);
     expect(removed).toEqual([]);
   });
 
   test("a non-404 listing error throws instead of reading clean", async () => {
-    const gh = fakeGh({ [ROOT]: () => Promise.reject(httpError(500)) });
-    await expect(
-      sweepLeftoverE2eTags({
-        repo: "o/r",
-        ghImpl: gh.impl,
-        removeImpl: async () => {},
-        nowMs: NOW,
-        log: () => {},
-      }),
-    ).rejects.toThrow("500");
+    await expect(sweep(fakeGh({ [ROOT]: () => Promise.reject(httpError(500)) }))).rejects.toThrow("500");
   });
 
   test("removes only stale canaries, reports other e2e tags, leaves fresh ones", async () => {
-    const gh = fakeGh({
+    const [res, removed] = await sweepRecording({
       ...listing([
         file(`e2e-tags-canary-${OLD}.md`),
         file(`e2e-tags-canary-${YOUNG}.md`),
@@ -124,51 +129,28 @@ test.describe("sweepLeftoverE2eTags (#689)", () => {
         file("e2e-hand-made.md"),
         file("ruby.md"),
       ]),
-      [PULLS]: [],
+      [LIST]: [],
     });
-    const removed = [];
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async (a) => removed.push(a),
-      nowMs: NOW,
-      log: () => {},
-    });
-    expect(removed.map((a) => a.filePath)).toEqual([`_tags/e2e-tags-canary-${OLD}.md`]);
+    expect(removed.map((a) => a.filePath)).toEqual([STALE]);
     expect(removed[0].slug).toBe(`e2e-tags-canary-${OLD}`);
     expect(removed[0].skipWaitForMerge).toBe(true);
     expect(res.leftover).toBe(3);
     expect(res.future).toEqual([`_tags/e2e-tags-canary-${FUTURE}.md`]);
-    expect(res.removed).toEqual([`_tags/e2e-tags-canary-${OLD}.md`]);
+    expect(res.removed).toEqual([STALE]);
   });
 
   test("does not open a second removal PR while one is open, but still reports it", async () => {
-    const gh = fakeGh({
+    const [res, removed] = await sweepRecording({
       ...listing([file(`e2e-tags-canary-${OLD}.md`)]),
-      [PULLS]: [{ number: 7, head: { ref: `cms/e2e-fixture/remove-e2e-tags-canary-${OLD}-x` } }],
-    });
-    const removed = [];
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async (a) => removed.push(a),
-      nowMs: NOW,
-      log: () => {},
+      [LIST]: [{ number: 7, head: { ref: `cms/e2e-fixture/remove-e2e-tags-canary-${OLD}-x` } }],
     });
     expect(removed).toEqual([]);
     expect(res.leftover).toBe(1);
   });
 
   test("a ref with no tree (404) has nothing left over", async () => {
-    const gh = fakeGh({ [ROOT]: () => Promise.reject(httpError(404)) });
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async () => {
-        throw new Error("no removal expected");
-      },
-      nowMs: NOW,
-      log: () => {},
+    const res = await sweep(fakeGh({ [ROOT]: () => Promise.reject(httpError(404)) }), async () => {
+      throw new Error("no removal expected");
     });
     expect(res.leftover).toBe(0);
   });
@@ -177,229 +159,150 @@ test.describe("sweepLeftoverE2eTags (#689)", () => {
     // 1,500 real tags sorted before the canary: a Contents API listing
     // stops at 1,000 entries and would read this site clean.
     const real = Array.from({ length: 1500 }, (_, i) => file(`a-tag-${String(i).padStart(4, "0")}.md`));
-    const gh = fakeGh({
+    const [res, removed, gh] = await sweepRecording({
       ...listing([...real, file(`e2e-tags-canary-${OLD}.md`), file("e2e-hand-made.md")]),
-      [PULLS]: [],
-    });
-    const removed = [];
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async (a) => removed.push(a),
-      nowMs: NOW,
-      log: () => {},
+      [LIST]: [],
     });
     expect(gh.calls.some((c) => c.includes("/contents/"))).toBe(false);
-    expect(removed.map((a) => a.filePath)).toEqual([`_tags/e2e-tags-canary-${OLD}.md`]);
+    expect(removed.map((a) => a.filePath)).toEqual([STALE]);
     expect(res.other).toEqual(["_tags/e2e-hand-made.md"]);
     expect(res.leftover).toBe(2);
   });
 
   test("a truncated _tags tree throws instead of reading partial", async () => {
-    const routes = listing([file(`e2e-tags-canary-${OLD}.md`)]);
-    routes[TAGS_TREE] = { ...routes[TAGS_TREE], truncated: true };
-    const gh = fakeGh(routes);
-    await expect(
-      sweepLeftoverE2eTags({
-        repo: "o/r",
-        ghImpl: gh.impl,
-        removeImpl: async () => {},
-        nowMs: NOW,
-        log: () => {},
-      }),
-    ).rejects.toThrow("truncated");
+    const routes = staleOnly();
+    routes[TAGS_TREE].truncated = true;
+    await expect(sweep(fakeGh(routes))).rejects.toThrow("truncated");
   });
 
   test("a truncated root tree with no _tags entry throws instead of reading clean", async () => {
     // A truncated root listing may have cut `_tags` itself, so its absence
     // proves nothing: "no directory" (nothing left over) would be a false clean.
-    const gh = fakeGh({ [ROOT]: { truncated: true, tree: [{ path: "_posts", type: "tree", sha: "postsha" }] } });
-    await expect(
-      sweepLeftoverE2eTags({
-        repo: "o/r",
-        ghImpl: gh.impl,
-        removeImpl: async () => {},
-        nowMs: NOW,
-        log: () => {},
-      }),
-    ).rejects.toThrow("root tree listing is truncated");
+    await expect(sweep(fakeGh({ [ROOT]: { truncated: true, tree: [POSTS] } }))).rejects.toThrow(
+      "root tree listing is truncated",
+    );
   });
 
   test("a truncated root tree that still lists _tags is swept normally", async () => {
     // The `_tags` entry is present, so its own (non-truncated) tree is the
     // authority: the root's `truncated` flag alone must not fail the sweep.
-    const routes = listing([file(`e2e-tags-canary-${OLD}.md`)]);
-    routes[ROOT] = { ...routes[ROOT], truncated: true };
-    routes[PULLS] = [];
-    const gh = fakeGh(routes);
-    const removed = [];
-    const res = await sweepLeftoverE2eTags({
-      repo: "o/r",
-      ghImpl: gh.impl,
-      removeImpl: async (a) => removed.push(a),
-      nowMs: NOW,
-      log: () => {},
-    });
-    expect(removed.map((a) => a.filePath)).toEqual([`_tags/e2e-tags-canary-${OLD}.md`]);
+    const routes = staleOnly();
+    routes[ROOT].truncated = true;
+    const [res, removed] = await sweepRecording(routes);
+    expect(removed.map((a) => a.filePath)).toEqual([STALE]);
     expect(res.leftover).toBe(1);
   });
 
   test("a failed removal throws", async () => {
-    const gh = fakeGh({ ...listing([file(`e2e-tags-canary-${OLD}.md`)]), [PULLS]: [] });
-    await expect(
-      sweepLeftoverE2eTags({
-        repo: "o/r",
-        ghImpl: gh.impl,
-        removeImpl: async () => {
-          throw httpError(422);
-        },
-        nowMs: NOW,
-        log: () => {},
-      }),
-    ).rejects.toThrow("422");
+    const failing = async () => {
+      throw httpError(422);
+    };
+    await expect(sweep(fakeGh(staleOnly()), failing)).rejects.toThrow("422");
   });
 });
 
 test.describe("closeOpenPrsAddingFile (#689)", () => {
   const ID = "1786027176024";
   const FILE = `_tags/e2e-tags-canary-${ID}.md`;
-  const LIST = "GET /repos/o/r/pulls?state=open&base=main&per_page=100&page=1";
-  const filesKey = (n) => `GET /repos/o/r/pulls/${n}/files?per_page=100&page=1`;
-  const pr = (number, ref, repo = { full_name: "o/r" }) => ({ number, head: { ref, repo } });
+  const BRANCH = `cms/tags/e2e-tags-canary-${ID}`;
+  const adds = (filename) => [{ filename, status: "added" }];
 
   // Open cms/ PRs that are NOT this run's create PR: none may be written to.
   const DISTRACTORS = [
     // another run's canary
     [11, "cms/tags/e2e-tags-canary-1786027999999", "_tags/e2e-tags-canary-1786027999999.md", "added"],
     // a name that has our file name as a prefix
-    [12, `cms/tags/e2e-tags-canary-${ID}x`, `_tags/e2e-tags-canary-${ID}x.md`, "added"],
+    [12, `${BRANCH}x`, `_tags/e2e-tags-canary-${ID}x.md`, "added"],
     // the preview spec's canary with the same run id
     [13, `cms/tags/e2e-tags-canary-preview-${ID}`, `_tags/e2e-tags-canary-preview-${ID}.md`, "added"],
     // a PR that only REMOVES our file
-    [14, `cms/tags/e2e-tags-canary-${ID}`, FILE, "removed"],
+    [14, BRANCH, FILE, "removed"],
   ];
   const distractorPrs = () => DISTRACTORS.map(([n, ref]) => pr(n, ref));
   const distractorRoutes = () =>
     Object.fromEntries(DISTRACTORS.map(([n, , filename, status]) => [filesKey(n), [{ filename, status }]]));
-  const writes = (calls) => calls.filter((c) => !c.startsWith("GET "));
 
   test("closes only this run's open create PR, never another open cms/ PR", async () => {
-    let state = "open";
     const gh = fakeGh({
-      [LIST]: [...distractorPrs(), pr(2938, `cms/tags/e2e-tags-canary-${ID}`), pr(5, "cms/posts/real-draft"), pr(6, "feature/x")],
+      [LIST]: [...distractorPrs(), pr(2938, BRANCH), pr(5, "cms/posts/real-draft"), pr(6, "feature/x")],
       ...distractorRoutes(),
-      [filesKey(2938)]: [{ filename: FILE, status: "added" }],
-      [filesKey(5)]: [{ filename: "_posts/real.md", status: "added" }],
-      "PATCH /repos/o/r/pulls/2938": () => {
-        state = "closed";
-        return {};
-      },
-      "GET /repos/o/r/pulls/2938": () => ({ state, merged: false }),
-      [`DELETE /repos/o/r/git/refs/heads/cms/tags/e2e-tags-canary-${ID}`]: {},
+      [filesKey(2938)]: adds(FILE),
+      [filesKey(5)]: adds("_posts/real.md"),
+      ...closingRoutes(2938, BRANCH),
     });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-    expect(res).toEqual({ closed: [2938], merged: [] });
-    expect(writes(gh.calls)).toEqual([
-      "PATCH /repos/o/r/pulls/2938",
-      `DELETE /repos/o/r/git/refs/heads/cms/tags/e2e-tags-canary-${ID}`,
-    ]);
+    expect(await close(gh, FILE)).toEqual({ closed: [2938], merged: [] });
+    expect(writes(gh.calls)).toEqual(closeWrites(2938, BRANCH));
     expect(gh.calls).not.toContain(filesKey(6));
   });
 
   test("with only other cms/ PRs open, nothing is closed", async () => {
     const gh = fakeGh({ [LIST]: distractorPrs(), ...distractorRoutes() });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-    expect(res).toEqual({ closed: [], merged: [] });
+    expect(await close(gh, FILE)).toEqual({ closed: [], merged: [] });
     expect(writes(gh.calls)).toEqual([]);
   });
 
   test("the preview spec's call closes only the preview canary PR into the head branch", async () => {
     const PFILE = `_tags/e2e-tags-canary-preview-${ID}.md`;
-    let state = "open";
+    const PBRANCH = `cms/tags/e2e-tags-canary-preview-${ID}`;
     const gh = fakeGh({
       "GET /repos/o/r/pulls?state=open&base=feature%2Fx&per_page=100&page=1": [
-        pr(21, `cms/tags/e2e-tags-canary-${ID}`),
-        pr(22, `cms/tags/e2e-tags-canary-preview-${ID}`),
-        pr(23, `cms/tags/e2e-tags-canary-preview-${ID}x`),
+        pr(21, BRANCH),
+        pr(22, PBRANCH),
+        pr(23, `${PBRANCH}x`),
       ],
-      [filesKey(21)]: [{ filename: FILE, status: "added" }],
-      [filesKey(22)]: [{ filename: PFILE, status: "added" }],
-      [filesKey(23)]: [{ filename: `_tags/e2e-tags-canary-preview-${ID}x.md`, status: "added" }],
-      "PATCH /repos/o/r/pulls/22": () => {
-        state = "closed";
-        return {};
-      },
-      "GET /repos/o/r/pulls/22": () => ({ state, merged: false }),
-      [`DELETE /repos/o/r/git/refs/heads/cms/tags/e2e-tags-canary-preview-${ID}`]: {},
+      [filesKey(21)]: adds(FILE),
+      [filesKey(22)]: adds(PFILE),
+      [filesKey(23)]: adds(`_tags/e2e-tags-canary-preview-${ID}x.md`),
+      ...closingRoutes(22, PBRANCH),
     });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "feature/x", filePath: PFILE, ghImpl: gh.impl });
-    expect(res).toEqual({ closed: [22], merged: [] });
-    expect(writes(gh.calls)).toEqual([
-      "PATCH /repos/o/r/pulls/22",
-      `DELETE /repos/o/r/git/refs/heads/cms/tags/e2e-tags-canary-preview-${ID}`,
-    ]);
+    expect(await close(gh, PFILE, "feature/x")).toEqual({ closed: [22], merged: [] });
+    expect(writes(gh.calls)).toEqual(closeWrites(22, PBRANCH));
   });
 
   test("a closed fork PR is not followed by a branch delete in this repo", async () => {
     const gh = fakeGh({
-      [LIST]: [pr(31, `cms/tags/e2e-tags-canary-${ID}`, { full_name: "someone/fork" })],
-      [filesKey(31)]: [{ filename: FILE, status: "added" }],
+      [LIST]: [pr(31, BRANCH, { full_name: "someone/fork" })],
+      [filesKey(31)]: adds(FILE),
       "PATCH /repos/o/r/pulls/31": {},
       "GET /repos/o/r/pulls/31": { state: "closed", merged: false },
     });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-    expect(res).toEqual({ closed: [31], merged: [] });
+    expect(await close(gh, FILE)).toEqual({ closed: [31], merged: [] });
     expect(writes(gh.calls)).toEqual(["PATCH /repos/o/r/pulls/31"]);
   });
 
   test("reads every page of the PR list and of a PR's files, the list before any write", async () => {
-    let state = "open";
     const PAGE2 = "GET /repos/o/r/pulls?state=open&base=main&per_page=100&page=2";
     const gh = fakeGh({
       [LIST]: Array.from({ length: 100 }, (_, i) => pr(1000 + i, `feature/f${i}`)),
-      [PAGE2]: [pr(2938, `cms/tags/e2e-tags-canary-${ID}`)],
+      [PAGE2]: [pr(2938, BRANCH)],
       [filesKey(2938)]: Array.from({ length: 100 }, (_, i) => ({ filename: `_posts/p${i}.md`, status: "added" })),
-      "GET /repos/o/r/pulls/2938/files?per_page=100&page=2": [{ filename: FILE, status: "added" }],
-      "PATCH /repos/o/r/pulls/2938": () => {
-        state = "closed";
-        return {};
-      },
-      "GET /repos/o/r/pulls/2938": () => ({ state, merged: false }),
-      [`DELETE /repos/o/r/git/refs/heads/cms/tags/e2e-tags-canary-${ID}`]: {},
+      "GET /repos/o/r/pulls/2938/files?per_page=100&page=2": adds(FILE),
+      ...closingRoutes(2938, BRANCH),
     });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-    expect(res).toEqual({ closed: [2938], merged: [] });
+    expect(await close(gh, FILE)).toEqual({ closed: [2938], merged: [] });
     expect(gh.calls.indexOf(PAGE2)).toBeLessThan(gh.calls.indexOf("PATCH /repos/o/r/pulls/2938"));
   });
 
-  test("reports a PR that merged before the close took effect", async () => {
-    const gh = fakeGh({
-      [LIST]: [pr(2938, `cms/tags/e2e-tags-canary-${ID}`)],
-      [filesKey(2938)]: [{ filename: FILE, status: "added" }],
-      "PATCH /repos/o/r/pulls/2938": () => Promise.reject(httpError(422)),
-      "GET /repos/o/r/pulls/2938": { state: "closed", merged: true },
+  // The PATCH fails; the re-read decides: merged is reported, still open throws.
+  const failedClose = (status, reread) =>
+    fakeGh({
+      [LIST]: [pr(2938, BRANCH)],
+      [filesKey(2938)]: adds(FILE),
+      "PATCH /repos/o/r/pulls/2938": () => Promise.reject(httpError(status)),
+      "GET /repos/o/r/pulls/2938": reread,
     });
-    const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
+
+  test("reports a PR that merged before the close took effect", async () => {
+    const res = await close(failedClose(422, { state: "closed", merged: true }), FILE);
     expect(res).toEqual({ closed: [], merged: [2938] });
   });
 
   test("throws when the PR is still open after the close", async () => {
-    const gh = fakeGh({
-      [LIST]: [pr(2938, `cms/tags/e2e-tags-canary-${ID}`)],
-      [filesKey(2938)]: [{ filename: FILE, status: "added" }],
-      "PATCH /repos/o/r/pulls/2938": () => Promise.reject(httpError(403)),
-      "GET /repos/o/r/pulls/2938": { state: "open", merged: false },
-    });
-    await expect(
-      closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl }),
-    ).rejects.toThrow("still open");
+    await expect(close(failedClose(403, { state: "open", merged: false }), FILE)).rejects.toThrow("still open");
   });
 
   test("throws when the open-PR list cannot be read", async () => {
-    const gh = fakeGh({ [LIST]: () => Promise.reject(httpError(502)) });
-    await expect(
-      closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl }),
-    ).rejects.toThrow("502");
+    await expect(close(fakeGh({ [LIST]: () => Promise.reject(httpError(502)) }), FILE)).rejects.toThrow("502");
   });
 
   test("a non-array list page throws", async () => {
@@ -415,10 +318,6 @@ test.describe("closeOpenPrsAddingFile (#689)", () => {
 // spec's fixture with the same run id, or the delete leg's removal PR.
 test.describe("closeOpenPrsAddingFile with the posts/e2e/media safety-net paths (#689)", () => {
   const ID = "1790000000000";
-  const LIST = "GET /repos/o/r/pulls?state=open&base=main&per_page=100&page=1";
-  const filesKey = (n) => `GET /repos/o/r/pulls/${n}/files?per_page=100&page=1`;
-  const pr = (number, ref) => ({ number, head: { ref, repo: { full_name: "o/r" } } });
-  const writes = (calls) => calls.filter((c) => !c.startsWith("GET "));
 
   // [spec, this run's path, its create branch, distractor [ref, filename, status]...]
   const CASES = [
@@ -446,35 +345,28 @@ test.describe("closeOpenPrsAddingFile with the posts/e2e/media safety-net paths 
     ],
   ];
   for (const [spec, FILE, branch, distractors] of CASES) {
-    test(`${spec}: closes only this run's create PR`, async () => {
-      let state = "open";
-      const routes = {
-        [LIST]: [...distractors.map(([ref], i) => pr(40 + i, ref)), pr(4000, branch)],
-        [filesKey(4000)]: [{ filename: FILE, status: "added" }],
-        "PATCH /repos/o/r/pulls/4000": () => {
-          state = "closed";
-          return {};
-        },
-        "GET /repos/o/r/pulls/4000": () => ({ state, merged: false }),
-        [`DELETE /repos/o/r/git/refs/heads/${branch}`]: {},
-      };
+    // The open list (distractors, plus `extra` PRs) and each distractor's files.
+    const routesWith = (...extra) => {
+      const routes = { [LIST]: [...distractors.map(([ref], i) => pr(40 + i, ref)), ...extra] };
       distractors.forEach(([, filename, status], i) => {
         routes[filesKey(40 + i)] = [{ filename, status }];
       });
-      const gh = fakeGh(routes);
-      const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-      expect(res).toEqual({ closed: [4000], merged: [] });
-      expect(writes(gh.calls)).toEqual(["PATCH /repos/o/r/pulls/4000", `DELETE /repos/o/r/git/refs/heads/${branch}`]);
+      return routes;
+    };
+
+    test(`${spec}: closes only this run's create PR`, async () => {
+      const gh = fakeGh({
+        ...routesWith(pr(4000, branch)),
+        [filesKey(4000)]: [{ filename: FILE, status: "added" }],
+        ...closingRoutes(4000, branch),
+      });
+      expect(await close(gh, FILE)).toEqual({ closed: [4000], merged: [] });
+      expect(writes(gh.calls)).toEqual(closeWrites(4000, branch));
     });
 
     test(`${spec}: with only foreign PRs open, nothing is written`, async () => {
-      const routes = { [LIST]: distractors.map(([ref], i) => pr(40 + i, ref)) };
-      distractors.forEach(([, filename, status], i) => {
-        routes[filesKey(40 + i)] = [{ filename, status }];
-      });
-      const gh = fakeGh(routes);
-      const res = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: FILE, ghImpl: gh.impl });
-      expect(res).toEqual({ closed: [], merged: [] });
+      const gh = fakeGh(routesWith());
+      expect(await close(gh, FILE)).toEqual({ closed: [], merged: [] });
       expect(writes(gh.calls)).toEqual([]);
     });
   }
@@ -507,46 +399,29 @@ test.describe("closeOpenPrsAddingFile with the posts/e2e/media safety-net paths 
     for (const [n, , files] of [...MEDIA_DISTRACTORS, ...extra]) routes[filesKey(n)] = files;
     return routes;
   };
+  const closeBoth = async (gh) => [await close(gh, POST), await close(gh, IMAGE)];
 
   test("cms-media-roundtrip: one create PR adding post and upload is closed once", async () => {
-    let state = "open";
     const gh = fakeGh({
-      ...mediaRoutes(() => state === "open", []),
+      ...mediaRoutes(() => !gh.calls.includes("PATCH /repos/o/r/pulls/5000"), []),
       [filesKey(5000)]: [
         { filename: POST, status: "added" },
         { filename: IMAGE, status: "added" },
       ],
-      "PATCH /repos/o/r/pulls/5000": () => {
-        state = "closed";
-        return {};
-      },
-      "GET /repos/o/r/pulls/5000": () => ({ state, merged: false }),
-      [`DELETE /repos/o/r/git/refs/heads/${CREATE}`]: {},
+      ...closingRoutes(5000, CREATE),
     });
-    const first = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: POST, ghImpl: gh.impl });
-    const second = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: IMAGE, ghImpl: gh.impl });
-    expect(first).toEqual({ closed: [5000], merged: [] });
-    expect(second).toEqual({ closed: [], merged: [] });
-    expect(writes(gh.calls)).toEqual(["PATCH /repos/o/r/pulls/5000", `DELETE /repos/o/r/git/refs/heads/${CREATE}`]);
+    expect(await closeBoth(gh)).toEqual([{ closed: [5000], merged: [] }, { closed: [], merged: [] }]);
+    expect(writes(gh.calls)).toEqual(closeWrites(5000, CREATE));
   });
 
   test("cms-media-roundtrip: an upload committed in its own PR is closed by the upload-path call", async () => {
     const UPLOAD = `cms/media/e2e-media-roundtrip-${ID}`;
-    let state = "open";
     const gh = fakeGh({
       ...mediaRoutes(() => false, [[5001, UPLOAD, [{ filename: IMAGE, status: "added" }]]]),
-      "PATCH /repos/o/r/pulls/5001": () => {
-        state = "closed";
-        return {};
-      },
-      "GET /repos/o/r/pulls/5001": () => ({ state, merged: false }),
-      [`DELETE /repos/o/r/git/refs/heads/${UPLOAD}`]: {},
+      ...closingRoutes(5001, UPLOAD),
     });
-    const first = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: POST, ghImpl: gh.impl });
-    const second = await closeOpenPrsAddingFile({ repo: "o/r", base: "main", filePath: IMAGE, ghImpl: gh.impl });
-    expect(first).toEqual({ closed: [], merged: [] });
-    expect(second).toEqual({ closed: [5001], merged: [] });
-    expect(writes(gh.calls)).toEqual(["PATCH /repos/o/r/pulls/5001", `DELETE /repos/o/r/git/refs/heads/${UPLOAD}`]);
+    expect(await closeBoth(gh)).toEqual([{ closed: [], merged: [] }, { closed: [5001], merged: [] }]);
+    expect(writes(gh.calls)).toEqual(closeWrites(5001, UPLOAD));
   });
 });
 
@@ -555,29 +430,50 @@ test.describe("closeOpenPrsAddingFile with the posts/e2e/media safety-net paths 
 // every error as "UI delete succeeded, no cleanup needed".
 test.describe("readFileOnRef (#689)", () => {
   const KEY = "GET /repos/o/r/contents/_tags/a.md?ref=feature%2Fx";
-  const read = (routes) =>
-    readFileOnRef({ repo: "o/r", ref: "feature/x", filePath: "_tags/a.md", ghImpl: fakeGh(routes).impl });
+  const read = (r) =>
+    readFileOnRef({ repo: "o/r", ref: "feature/x", filePath: "_tags/a.md", ghImpl: fakeGh({ [KEY]: r }).impl });
+  const rejecting = (err) => () => Promise.reject(err);
 
   test("returns the file when present", async () => {
-    expect(await read({ [KEY]: { sha: "abc" } })).toEqual({ sha: "abc" });
+    expect(await read({ sha: "abc" })).toEqual({ sha: "abc" });
   });
 
   test("returns null on a 404", async () => {
-    expect(await read({ [KEY]: () => Promise.reject(httpError(404)) })).toBeNull();
+    expect(await read(rejecting(httpError(404)))).toBeNull();
   });
 
   for (const status of [401, 403, 500]) {
     test(`throws on a ${status} instead of reading absent`, async () => {
-      await expect(read({ [KEY]: () => Promise.reject(httpError(status)) })).rejects.toThrow(String(status));
+      await expect(read(rejecting(httpError(status)))).rejects.toThrow(String(status));
     });
   }
 
   test("throws on a network error", async () => {
-    await expect(read({ [KEY]: () => Promise.reject(new TypeError("fetch failed")) })).rejects.toThrow(
-      "fetch failed",
-    );
+    await expect(read(rejecting(new TypeError("fetch failed")))).rejects.toThrow("fetch failed");
   });
 });
+
+const specAst = (spec) => parse(fs.readFileSync(path.join(__dirname, spec), "utf8"));
+// Every `test.afterAll(...)` hook's function, in source order.
+function afterAllHooks(ast) {
+  const hooks = [];
+  walk.simple(ast, {
+    CallExpression(n) {
+      if (calleeName(n.callee) === "test.afterAll") hooks.push(n.arguments[n.arguments.length - 1]);
+    },
+  });
+  return hooks;
+}
+const propNamed = (obj, name) =>
+  obj && obj.type === "ObjectExpression"
+    ? obj.properties.find((p) => p.key && (p.key.name || p.key.value) === name)
+    : undefined;
+// The identifier a call's first-argument `filePath` names (shorthand
+// `{ filePath }` and `filePath: imagePath` both resolve), else null.
+function filePathArg(call) {
+  const prop = propNamed(call.arguments[0], "filePath");
+  return prop && prop.value.type === "Identifier" ? prop.value.name : null;
+}
 
 // Every safety net that creates its entry through Decap must stop the
 // in-flight PR BEFORE it reads the ref; the reverse order is the #689
@@ -593,28 +489,14 @@ test.describe("Decap-created fixtures close the in-flight PR before reading the 
     ["cms-media-roundtrip.spec.js", ["filePath", "imagePath"]],
   ]) {
     test(spec, () => {
-      const ast = parse(fs.readFileSync(path.join(__dirname, spec), "utf8"));
-      const hooks = [];
-      walk.simple(ast, {
-        CallExpression(n) {
-          if (calleeName(n.callee) === "test.afterAll") hooks.push(n.arguments[n.arguments.length - 1]);
-        },
-      });
+      const hooks = afterAllHooks(specAst(spec));
       expect(hooks.length, "one afterAll hook").toBe(1);
       const closes = [];
       let read = null;
       walk.simple(hooks[0], {
         CallExpression(n) {
           const name = calleeName(n.callee);
-          if (name === "closeOpenPrsAddingFile") {
-            const arg = n.arguments[0];
-            const prop =
-              arg && arg.type === "ObjectExpression"
-                ? arg.properties.find((p) => p.key && p.key.name === "filePath")
-                : null;
-            const value = prop && prop.value.type === "Identifier" ? prop.value.name : null;
-            closes.push({ start: n.start, value });
-          }
+          if (name === "closeOpenPrsAddingFile") closes.push({ start: n.start, value: filePathArg(n) });
           if (name === "readFileOnRef" && (read === null || n.start < read)) read = n.start;
         },
       });
@@ -764,11 +646,6 @@ function staticString(node) {
   return null;
 }
 
-const propNamed = (obj, name) =>
-  obj && obj.type === "ObjectExpression"
-    ? obj.properties.find((p) => p.key && (p.key.name || p.key.value) === name)
-    : undefined;
-
 // A write to the default branch, which the pull_request rule refuses
 // (docs/CI-INVARIANTS.md: no bypass actors): a `branch: "main"` key (string or
 // plain template), or a Contents-API PUT/DELETE whose inline JSON body names
@@ -806,52 +683,41 @@ function directMainWrites(ast) {
 
 test.describe("Decap fixture safety nets fail loudly and remove through a PR (#697)", () => {
   for (const spec of SAFETY_NET_SPECS) {
-    const ast = () => parse(fs.readFileSync(path.join(__dirname, spec), "utf8"));
     test(`${spec}: readFileOnRef is never chained with a catch`, () => {
-      expect(readCatchViolations(ast()), "only a 404 means absent; a .catch reads every error as absent").toEqual([]);
+      expect(readCatchViolations(specAst(spec)), "only a 404 means absent; a .catch reads every error as absent").toEqual(
+        [],
+      );
     });
     test(`${spec}: no catch around a close, read or removal swallows the error`, () => {
-      expect(strictTryViolations(ast())).toEqual([]);
+      expect(strictTryViolations(specAst(spec))).toEqual([]);
     });
     test(`${spec}: no direct write to main`, () => {
-      expect(directMainWrites(ast())).toEqual([]);
+      expect(directMainWrites(specAst(spec))).toEqual([]);
     });
   }
 
+  const mediaHook = () => afterAllHooks(specAst("cms-media-roundtrip.spec.js")).at(-1);
+  // Every removeFixtureViaPr call in the media hook.
+  const mediaRemovals = () => {
+    const calls = [];
+    walk.simple(mediaHook(), {
+      CallExpression(n) {
+        if (calleeName(n.callee) === "removeFixtureViaPr") calls.push(n);
+      },
+    });
+    return calls;
+  };
+
   test("cms-media-roundtrip.spec.js: the afterAll removes both the post and the upload via removeFixtureViaPr", () => {
-    const ast = parse(fs.readFileSync(path.join(__dirname, "cms-media-roundtrip.spec.js"), "utf8"));
-    let hook = null;
-    walk.simple(ast, {
-      CallExpression(n) {
-        if (calleeName(n.callee) === "test.afterAll") hook = n.arguments[n.arguments.length - 1];
-      },
-    });
-    const removed = [];
-    walk.simple(hook, {
-      CallExpression(n) {
-        if (calleeName(n.callee) !== "removeFixtureViaPr") return;
-        const arg = n.arguments[0];
-        const prop = arg.properties.find((p) => p.key && p.key.name === "filePath");
-        // shorthand `{ filePath }` and `filePath: imagePath` both resolve to the value's name
-        removed.push(prop && prop.value.type === "Identifier" ? prop.value.name : null);
-      },
-    });
-    expect(removed.sort()).toEqual(["filePath", "imagePath"]);
+    expect(mediaRemovals().map(filePathArg).sort()).toEqual(["filePath", "imagePath"]);
   });
 
   // #697 item 3: a failed post leg must not skip the upload leg, so every
   // close, read and removal in the media hook sits in its own try (whose
   // catch the rule above requires to record and rethrow).
   test("cms-media-roundtrip.spec.js: every close, read and removal in the afterAll is inside a try", () => {
-    const ast = parse(fs.readFileSync(path.join(__dirname, "cms-media-roundtrip.spec.js"), "utf8"));
-    let hook = null;
-    walk.simple(ast, {
-      CallExpression(n) {
-        if (calleeName(n.callee) === "test.afterAll") hook = n.arguments[n.arguments.length - 1];
-      },
-    });
     const bare = [];
-    walk.ancestor(hook, {
+    walk.ancestor(mediaHook(), {
       CallExpression(n, _state, ancestors) {
         const name = calleeName(n.callee);
         if (!STRICT_CALLS.has(name)) return;
@@ -875,65 +741,39 @@ test.describe("Decap fixture safety nets fail loudly and remove through a PR (#6
   });
 
   test("cms-media-roundtrip.spec.js: the upload removal uses mediaUploadRemovalSlug, the post its own slug", () => {
-    const ast = parse(fs.readFileSync(path.join(__dirname, "cms-media-roundtrip.spec.js"), "utf8"));
-    let hook = null;
-    walk.simple(ast, {
-      CallExpression(n) {
-        if (calleeName(n.callee) === "test.afterAll") hook = n.arguments[n.arguments.length - 1];
-      },
-    });
     const slugs = {};
-    walk.simple(hook, {
-      CallExpression(n) {
-        if (calleeName(n.callee) !== "removeFixtureViaPr") return;
-        const file = propNamed(n.arguments[0], "filePath");
-        const slug = propNamed(n.arguments[0], "slug");
-        const v = slug && slug.value;
-        slugs[file.value.name] =
-          v.type === "Identifier"
-            ? v.name
-            : v.type === "CallExpression" && v.arguments[0] && v.arguments[0].type === "Identifier"
-              ? `${calleeName(v.callee)}(${v.arguments[0].name})`
-              : null;
-      },
-    });
+    for (const n of mediaRemovals()) {
+      const v = propNamed(n.arguments[0], "slug").value;
+      slugs[propNamed(n.arguments[0], "filePath").value.name] =
+        v.type === "Identifier"
+          ? v.name
+          : v.type === "CallExpression" && v.arguments[0] && v.arguments[0].type === "Identifier"
+            ? `${calleeName(v.callee)}(${v.arguments[0].name})`
+            : null;
+    }
     expect(slugs).toEqual({ filePath: "slug", imagePath: "mediaUploadRemovalSlug(slug)" });
   });
 
   // The detectors themselves, on the mutations the #694 review found surviving.
   test("the detectors flag the surviving mutations", () => {
-    const src = (body) => parse(body);
     // The review's mutant is `.catch(() => null)`; any handler reads an error
     // as a value, and the repo's silent-catch lint forbids that literal here.
-    expect(readCatchViolations(src("async function f(){ await readFileOnRef({}).catch(() => false); }"))).toHaveLength(1);
-    expect(readCatchViolations(src("async function f(){ await readFileOnRef({}); }"))).toEqual([]);
-    const warnOnly =
-      "async function tryHardDelete(){ try { await removeFixtureViaPr({}); } catch (e) { console.warn(e); } }";
-    expect(strictTryViolations(src(warnOnly))).toHaveLength(1);
-    const rethrow =
-      "async function tryHardDelete(){ try { await removeFixtureViaPr({}); } catch (e) { throw new Error(String(e)); } }";
-    expect(strictTryViolations(src(rethrow))).toEqual([]);
-    const recorded =
-      "async function h(){ const f = []; try { await readFileOnRef({}); } catch (e) { f.push(e); } if (f.length) throw f[0]; }";
-    expect(strictTryViolations(src(recorded))).toEqual([]);
-    const recordedNeverThrown =
-      "async function h(){ const f = []; try { await readFileOnRef({}); } catch (e) { f.push(e); } }";
-    expect(strictTryViolations(src(recordedNeverThrown))).toHaveLength(1);
-    expect(
-      directMainWrites(src("gh('/x', { body: JSON.stringify({ sha: 's', branch: \"main\" }) })")),
-    ).toHaveLength(1);
-    expect(directMainWrites(src("gh('/x', { body: JSON.stringify({ branch: `main` }) })"))).toHaveLength(1);
+    expect(readCatchViolations(parse("async function f(){ await readFileOnRef({}).catch(() => false); }"))).toHaveLength(1);
+    expect(readCatchViolations(parse("async function f(){ await readFileOnRef({}); }"))).toEqual([]);
+    const strict = (body) => strictTryViolations(parse(body));
+    const tryRead = "async function h(){ const f = []; try { await readFileOnRef({}); } catch (e) { f.push(e); } ";
+    expect(strict("async function tryHardDelete(){ try { await removeFixtureViaPr({}); } catch (e) { console.warn(e); } }")).toHaveLength(1);
+    expect(strict("async function tryHardDelete(){ try { await removeFixtureViaPr({}); } catch (e) { throw new Error(String(e)); } }")).toEqual([]);
+    expect(strict(`${tryRead}if (f.length) throw f[0]; }`)).toEqual([]);
+    expect(strict(`${tryRead}}`)).toHaveLength(1);
+    expect(strict(`${tryRead}if (f.length > 1) throw new AggregateError(f); }`)).toHaveLength(1);
+    expect(strict(`${tryRead}if (f.length === 1) console.warn(f[0]); else if (f.length > 0) throw f[0]; }`)).toHaveLength(1);
+    const mainWrites = (body) => directMainWrites(parse(body));
+    expect(mainWrites("gh('/x', { body: JSON.stringify({ sha: 's', branch: \"main\" }) })")).toHaveLength(1);
+    expect(mainWrites("gh('/x', { body: JSON.stringify({ branch: `main` }) })")).toHaveLength(1);
     const del = (body) => `gh(\`/repos/\${R}/contents/\${P}\`, { method: "DELETE", body: ${body} })`;
-    expect(directMainWrites(src(del("JSON.stringify({ sha: s })")))).toHaveLength(1);
-    expect(directMainWrites(src(del("payload")))).toHaveLength(1);
-    expect(directMainWrites(src(del("JSON.stringify({ sha: s, branch: HEAD_REF })")))).toEqual([]);
-    const countOnly =
-      "async function h(){ const f = []; try { await readFileOnRef({}); } catch (e) { f.push(e); } " +
-      "if (f.length > 1) throw new AggregateError(f); }";
-    expect(strictTryViolations(src(countOnly))).toHaveLength(1);
-    const elseOnly =
-      "async function h(){ const f = []; try { await readFileOnRef({}); } catch (e) { f.push(e); } " +
-      "if (f.length === 1) console.warn(f[0]); else if (f.length > 0) throw f[0]; }";
-    expect(strictTryViolations(src(elseOnly))).toHaveLength(1);
+    expect(mainWrites(del("JSON.stringify({ sha: s })"))).toHaveLength(1);
+    expect(mainWrites(del("payload"))).toHaveLength(1);
+    expect(mainWrites(del("JSON.stringify({ sha: s, branch: HEAD_REF })"))).toEqual([]);
   });
 });
