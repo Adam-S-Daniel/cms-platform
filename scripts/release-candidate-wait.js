@@ -10,7 +10,7 @@
 // every work job) runs once every check on both heads has completed or one has
 // failed. While its verdict stays pending (a required context not posted yet),
 // it runs again only when a probe sees the heads' results change, or after
-// GATE_REFRESH_MS, so a missing context costs ~60 gate runs an hour instead of
+// GATE_REFRESH_MS, so a missing context costs ~12 gate runs an hour instead of
 // one per poll. It runs once more at the deadline.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,7 +23,7 @@ const PR = /^[1-9][0-9]*$/;
 const UNSETTLED = new Set(["pending", "missing"]);
 // The slowest a pending gate verdict is re-checked when nothing visible moved
 // (e.g. a required-context set that changed with no new check run).
-const GATE_REFRESH_MS = 60_000;
+const GATE_REFRESH_MS = 300_000;
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
 
 // The gate's report → pass, pending (only waiting refusals, nothing terminal)

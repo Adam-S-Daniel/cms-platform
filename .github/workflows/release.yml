@@ -139,7 +139,7 @@ jobs:
           # check 30-63 s late. The full gate (~117 reads per consumer) runs
           # once every check has completed or one failed; while its verdict
           # stays pending (a required context not posted yet) it runs again
-          # only when a poll sees the heads' results change, or once a minute.
+          # only when a poll sees the heads' results change, or every five minutes.
           POLL_INTERVAL: "20"
         run: node scripts/release-candidate-wait.js
 

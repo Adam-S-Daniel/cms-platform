@@ -349,7 +349,7 @@ test("wait: a context with no result yet is waited for, even once every visible 
 // Each full gate run is ~120 reads per consumer token (5,000/hour). Run on
 // every 20 s poll while a required context is missing, it would exhaust the
 // token in ~17 minutes and fail as "GitHub read failed" instead of naming it.
-test("wait: a required context missing for the whole 90 minutes re-runs the gate once a minute, not every poll", async () => {
+test("wait: a required context missing for the whole 90 minutes re-runs the gate every five minutes, not every poll", async () => {
   const result = await waitRun({ timeoutMs: 5_400_000, intervalMs: 20_000,
     change: (data) => { for (const repo of repos) data[checksKey(repo)].check_runs = runsOf(data, repo).filter((c) => c.name !== "live-extra"); } });
   expect(result.verdict.state).toBe("timeout");
@@ -357,10 +357,10 @@ test("wait: a required context missing for the whole 90 minutes re-runs the gate
   expect(result.slept).toHaveLength(270);
   // Every consumer reads its rules once per gate run.
   const gateRuns = result.gateRuns() / repos.length;
-  expect(GATE_REFRESH_MS).toBe(60_000);
-  expect(gateRuns).toBe(91);
+  expect(GATE_REFRESH_MS).toBe(300_000);
+  expect(gateRuns).toBe(19);
 });
-test("wait: a newly posted check re-runs the gate on the next poll, not after the minute fallback", async () => {
+test("wait: a newly posted check re-runs the gate on the next poll, not after the five-minute fallback", async () => {
   let missing;
   const result = await waitRun({ intervalMs: 20_000, timeoutMs: 600_000,
     change: (data) => { missing = runsOf(data).find((c) => c.name === "live-extra"); data[checksKey()].check_runs = runsOf(data).filter((c) => c !== missing); },
