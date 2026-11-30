@@ -1,10 +1,7 @@
 // @lane: local — pure-Node unit test for theme/admin/media-search.js (vm sandbox, fake fetch, no network).
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = path.resolve(__dirname, "../theme/admin/media-search.js");
 
 function load() {
   const sandbox = {
@@ -20,8 +17,7 @@ function load() {
     Promise,
     JSON,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("media-search.js"), sandbox);
   return sandbox.window.MediaSearch;
 }
 const MS = load();

@@ -56,6 +56,11 @@ function parseYaml(text) {
   return YAML.parse(text, { merge: true });
 }
 
+// A platform workflow, parsed: loadWorkflow("deploy-preview.yml").
+function loadWorkflow(name) {
+  return parseYaml(readWorkflow(name));
+}
+
 // 1-based source line containing byte offset `off`.
 function lineOf(text, off) {
   return text.slice(0, off).split("\n").length;
@@ -245,6 +250,7 @@ module.exports = {
   readWorkflow,
   listWorkflows,
   parseYaml,
+  loadWorkflow,
   lineOf,
   jobSubBlock,
   jobs,

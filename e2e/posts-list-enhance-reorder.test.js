@@ -23,12 +23,10 @@
  * With the looping form it never settles and this test times out the
  * cycle budget; with the idempotent form it settles in one corrective pass.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/posts-list-enhance.js"), "utf8");
+const SRC = readAdmin("posts-list-enhance.js");
 
 // ── Minimal DOM ─────────────────────────────────────────────────────
 function makeDom() {
@@ -270,8 +268,7 @@ function runEnhance(posts) {
   sandbox.window.location = sandbox.location;
   sandbox.addEventListener = () => {};
 
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
 
   const MAX = 40;
   const perCycle = [];

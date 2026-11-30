@@ -16,7 +16,7 @@
  * can never disagree on which comment to update.
  */
 const { test, expect } = require("./base");
-const { readWorkflow, parseYaml } = require("./workflow-yaml-utils");
+const { loadWorkflow } = require("./workflow-yaml-utils");
 
 // The site-agnostic default marker slug the platform ships
 // (examples/site overrides it via the `bot_marker` input).
@@ -26,9 +26,7 @@ const DEFAULT_BOT_MARKER_SLUG = "cms-preview-bot";
 // injected BOT_MARKER_SLUG env.
 const MARKER_TEMPLATE = "`<!-- ${process.env.BOT_MARKER_SLUG} -->`";
 
-function workflow() {
-  return parseYaml(readWorkflow("deploy-preview.yml"));
-}
+const workflow = () => loadWorkflow("deploy-preview.yml");
 
 test("deploy-preview exposes a configurable bot_marker input defaulting to the platform slug", () => {
   const wf = workflow();

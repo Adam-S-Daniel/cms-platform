@@ -9,13 +9,11 @@
 // and one property must stay off because it moved every existing post.
 // Parsed with postcss.
 
-const fs = require("node:fs");
-const path = require("node:path");
 const postcss = require("postcss");
 const { test, expect } = require("./base");
+const { mainCss } = require("./test-support");
 
-const MAIN_CSS = path.join(__dirname, "..", "theme", "assets", "css", "main.css");
-const root = postcss.parse(fs.readFileSync(MAIN_CSS, "utf8"));
+const root = mainCss();
 
 const BODIES = [".post-content", ".page-content"];
 const MEDIA = ["video", "svg", "embed", "object", "canvas"];

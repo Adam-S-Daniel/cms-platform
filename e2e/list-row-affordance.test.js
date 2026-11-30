@@ -14,12 +14,11 @@
  *                              > span.DragIconContainer, button
  *     NestedObjectLabel (the summary; stays in the DOM when the row is open)
  */
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin } = require("./test-support");
 
-const SHIM = fs.readFileSync(path.resolve(__dirname, "../theme/admin/list-row-affordance.js"), "utf8");
+const SHIM = readAdmin("list-row-affordance.js");
 
 // ── A tiny DOM: elements, attributes, and exactly the selectors the shim uses ──
 // Compound selectors of tag, [attr], [attr="v"], [attr*="v"], joined by spaces

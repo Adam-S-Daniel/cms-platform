@@ -8,12 +8,10 @@
  * button is CSS-hidden and a pointer to Live Preview stands in for it; any
  * other entry gets the button back.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/native-preview-href.js"), "utf8");
+const SRC = readAdmin("native-preview-href.js");
 const ENTRY = { collection: "posts", slug: "2026-09-28-hello" };
 
 class FakeEl {
@@ -108,8 +106,7 @@ function load({ facts, snapEntry = ENTRY, routeEntry = ENTRY, liveLinkDisplay = 
     setTimeout: () => 0,
     console: { info() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   const hook = window.__nativePreviewHref;
   expect(hook && typeof hook.syncCheckForPreview, "native-preview-href.js must expose syncCheckForPreview").toBe(
     "function",

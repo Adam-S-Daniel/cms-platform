@@ -1,9 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 
 // Locks in the robustness behaviours of admin/deploy-status-pill.js:
 //
@@ -89,8 +89,7 @@ async function renderDestinationPills() {
     JSON,
     Promise,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(readScript(), sandbox);
+  runInSandbox(readScript(), sandbox);
   await new Promise(setImmediate);
   return pills;
 }

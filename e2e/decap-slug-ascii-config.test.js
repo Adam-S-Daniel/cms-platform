@@ -11,13 +11,10 @@
 // segment with `| truncate(80, '-')`; this locks both in all three configs,
 // read with a real YAML parser.
 
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.join(__dirname, "..", "theme", "admin");
 const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 const BASE_COLLECTIONS = ["posts", "tags", "projects", "pages", "e2e"];
 
@@ -31,26 +28,21 @@ const TEMPLATES = {
   e2e: CAPPED,
 };
 
-function read(name) {
-  return fs.readFileSync(path.join(ADMIN, name), "utf8");
-}
-
 function loadDraftMedia() {
   const sandbox = { window: {}, URL };
-  vm.createContext(sandbox);
-  vm.runInContext(read("draft-media-fallback.js"), sandbox);
+  runInSandbox(readAdmin("draft-media-fallback.js"), sandbox);
   return sandbox.window.CMSDraftMedia;
 }
 
 test.describe("Decap entry file names are ASCII-only and length-capped (#635)", () => {
   for (const name of CONFIGS) {
     test(`${name}: global slug options are ASCII with accents cleaned`, () => {
-      const cfg = YAML.parse(read(name));
+      const cfg = YAML.parse(readAdmin(name));
       expect(cfg.slug, `${name}: top-level slug options`).toEqual(SLUG_OPTIONS);
     });
 
     test(`${name}: every base collection caps its title segment at 80 characters`, () => {
-      const cfg = YAML.parse(read(name));
+      const cfg = YAML.parse(readAdmin(name));
       const present = (cfg.collections || []).filter((c) => c && BASE_COLLECTIONS.includes(c.name));
       // config-local and config-test carry no e2e collection; the other four
       // are in every config.
@@ -61,7 +53,7 @@ test.describe("Decap entry file names are ASCII-only and length-capped (#635)", 
     });
 
     test(`${name}: admin/draft-media-fallback.js reads the same slug options`, () => {
-      const parsed = loadDraftMedia().parseConfig(read(name));
+      const parsed = loadDraftMedia().parseConfig(readAdmin(name));
       expect({ ...parsed.slug }).toEqual(SLUG_OPTIONS);
     });
   }

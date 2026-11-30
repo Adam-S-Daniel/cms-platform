@@ -12,23 +12,20 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { stripComments } = require("./spec-ast");
 
 const SPEC_DIR = path.resolve(__dirname);
 const FORCED_COLORS_RE = /matchMedia\s*\([^)]*forced-colors/;
 
-function stripComments(line) {
-  return line.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/, "");
-}
-
 const offenders = [];
 for (const f of fs.readdirSync(SPEC_DIR)) {
   if (!f.endsWith(".spec.js")) continue;
-  fs.readFileSync(path.join(SPEC_DIR, f), "utf8")
+  const raw = fs.readFileSync(path.join(SPEC_DIR, f), "utf8").split("\n");
+  // Comments blank to spaces with newlines kept, so line i is still line i.
+  stripComments(raw.join("\n"))
     .split("\n")
     .forEach((line, i) => {
-      if (FORCED_COLORS_RE.test(stripComments(line))) {
-        offenders.push({ file: f, line: i + 1, text: line.trim() });
-      }
+      if (FORCED_COLORS_RE.test(line)) offenders.push({ file: f, line: i + 1, text: raw[i].trim() });
     });
 }
 

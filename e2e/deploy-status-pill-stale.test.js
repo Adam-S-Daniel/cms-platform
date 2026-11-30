@@ -17,8 +17,8 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 
 const SCRIPT = path.join(__dirname, "..", "theme", "admin", "deploy-status-pill.js");
 const API = "https://api.github.com/repos/owner/repo";
@@ -103,8 +103,7 @@ function load({
     JSON,
     Promise,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SCRIPT, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(SCRIPT, "utf8"), sandbox);
   expect(typeof tick, "deploy-status-pill.js must register its polling tick with setInterval").toBe("function");
   state.signedIn = true;
 

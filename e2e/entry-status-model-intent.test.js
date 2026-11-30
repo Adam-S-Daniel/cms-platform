@@ -22,27 +22,13 @@
  * saved toggle and render. D's config half is locked in
  * editor-publishing-copy.test.js. No network, no clock.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { loadEntryStatusModel, readAdmin, runInSandbox } = require("./test-support");
 const { API, loadProgress } = require("./publish-progress-harness");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
 const NOW = Date.parse("2026-10-05T12:00:00Z");
 const MIN = 60 * 1000;
 const HOST = { now: NOW, currentHostname: "example.com", canonicalHostname: "example.com" };
-
-function read(name) {
-  return fs.readFileSync(path.join(ADMIN, name), "utf8");
-}
-
-function loadModel() {
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(read("entry-status-model.js"), sandbox);
-  return sandbox.window.CMSEntryStatus;
-}
 
 function facts(overrides) {
   return Object.assign(
@@ -80,7 +66,7 @@ const TAKEDOWN = { published: false, publishedBefore: true };
 
 test.describe("entry-status-model — what the publish will do", () => {
   test("intentFor reads the saved value, and an unknown before is never a take-down", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.intentFor(facts())).toBe("show");
     expect(m.intentFor(facts({ published: true, publishedBefore: false }))).toBe("show");
     expect(m.intentFor(facts(HIDDEN))).toBe("hidden");
@@ -90,7 +76,7 @@ test.describe("entry-status-model — what the publish will do", () => {
   });
 
   test("the toggle fills an unknown saved value; the diff's value wins; nothing is mutated", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const unknown = facts({ hasOpenPr: true });
     const filled = m.withSavedToggle(unknown, false);
     expect(filled.published).toBe(false);
@@ -106,7 +92,7 @@ test.describe("entry-status-model — what the publish will do", () => {
   for (const [intent, extra] of [["hidden", HIDDEN], ["takedown", TAKEDOWN]]) {
     for (const [state, f] of Object.entries(STATES)) {
       test(`${intent}, ${state}: never "Published", "Going live", "Live" or "put this on"`, () => {
-        const m = loadModel();
+        const m = loadEntryStatusModel();
         const got = m.derive(facts({ ...f, ...extra }), HOST);
         const words = `${got.label} | ${got.detail} | ${got.waitingOn || ""}`;
         expect(words).not.toMatch(/Published|going live|gone live|putting (it|this) live/i);
@@ -117,7 +103,7 @@ test.describe("entry-status-model — what the publish will do", () => {
   }
 
   test("the ordinary publish keeps its words", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(facts(STATES.draft), HOST).detail).toBe(
       "This is saved, but it is not on example.com yet. Click Publish to put it on example.com.",
     );
@@ -131,7 +117,7 @@ test.describe("A — a new post saved with “Show on site” off", () => {
   const A = { ...HIDDEN, entryIsNew: true };
 
   test("the Draft bar says it will stay hidden and how to show it", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(facts({ ...STATES.draft, ...A }), HOST);
     expect(got.badge).toBe(m.BADGE.DRAFT);
     expect(got.label).toBe("Draft — will stay hidden");
@@ -142,7 +128,7 @@ test.describe("A — a new post saved with “Show on site” off", () => {
   });
 
   test("the confirmation says it will be saved but stay hidden (the message-only option)", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const note = m.confirmNote(facts({ ...STATES.draft, ...A }), HOST);
     expect(note).toBe(
       "This will be saved but stay hidden — “Show on site” is off. " +
@@ -151,7 +137,7 @@ test.describe("A — a new post saved with “Show on site” off", () => {
   });
 
   test("in flight it is saving, not going live; done, it is hidden, not Live", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const flight = m.derive(facts({ ...STATES.armed, ...A }), HOST);
     expect(flight.badge).toBe(m.BADGE.GOING_LIVE);
     expect(flight.label).toMatch(/^Saving, stays hidden \(about \d+ minutes? left\)$/);
@@ -166,7 +152,7 @@ test.describe("A — a new post saved with “Show on site” off", () => {
 
 test.describe("B — switching a live post off is a take-down", () => {
   test("the Draft bar names it as still on the site and offers to take it off", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(facts({ ...STATES.draft, ...TAKEDOWN }), HOST);
     expect(got.label).toBe("Draft — still on the site");
     expect(got.detail).toBe(
@@ -175,14 +161,14 @@ test.describe("B — switching a live post off is a take-down", () => {
   });
 
   test("the confirmation uses take-down wording with the time it takes", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.confirmNote(facts({ ...STATES.draft, ...TAKEDOWN }), HOST)).toBe(
       "Take this off example.com? It will disappear in about 5 minutes.",
     );
   });
 
   test("in flight it is Taking down…, through checks and the deploy; done, it is off the site", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     for (const state of ["armed", "merged", "deploying"]) {
       const got = m.derive(facts({ ...STATES[state], ...TAKEDOWN }), HOST);
       expect(got.badge, state).toBe(m.BADGE.GOING_LIVE);
@@ -196,7 +182,7 @@ test.describe("B — switching a live post off is a take-down", () => {
   });
 
   test("a stopped take-down says it has not come off the site", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const failed = m.derive(facts({ ...STATES.checksFailed, ...TAKEDOWN }), HOST);
     expect(failed.detail).toMatch(/so this has not come off the site\./);
     const stalled = m.derive(facts({ ...STATES.stalled, ...TAKEDOWN }), HOST);
@@ -204,7 +190,7 @@ test.describe("B — switching a live post off is a take-down", () => {
   });
 
   test("on a preview the take-down names the preview and when the live site gets it", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const options = { now: NOW, currentHostname: "preview-pr0.example.com", canonicalHostname: "example.com" };
     expect(m.confirmNote(facts({ ...STATES.draft, ...TAKEDOWN, previewOnly: true, baseRef: "x" }), options)).toBe(
       "Take this off preview-pr0.example.com? It will disappear there in about 5 minutes. " +
@@ -215,7 +201,7 @@ test.describe("B — switching a live post off is a take-down", () => {
 
 test.describe("C — a saved edit to an entry that already exists", () => {
   test("the Draft bar says the CHANGES are not on the site, not the entry", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(facts({ ...STATES.draft, published: true, entryIsNew: false }), HOST);
     expect(got.label).toBe("Draft — changes not on the site yet");
     expect(got.detail).toBe(
@@ -482,9 +468,8 @@ function loadEditor(barFacts, { toggle, unsaved = false } = {}) {
     Math,
     JSON,
   };
-  vm.createContext(sandbox);
   for (const f of ["entry-status-model.js", "publish-step-hint.js", "publish-button.js", "live-url-derive.js"]) {
-    vm.runInContext(read(f), sandbox);
+    runInSandbox(readAdmin(f), sandbox);
   }
   const tick = () => intervals.forEach((fn) => fn());
   tick();
