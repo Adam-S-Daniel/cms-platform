@@ -61,8 +61,11 @@ const CONSUMER_TEMPLATE = path.resolve(
 );
 const SWEEP_STEP_NAME = "Sweep stranded Dependabot PRs";
 
+// Parsed once per worker; every test only reads it.
+let reusable;
 function reusableDoc() {
-  return parseYaml(readWorkflow(REUSABLE));
+  reusable ??= parseYaml(readWorkflow(REUSABLE));
+  return reusable;
 }
 
 function rearmSteps() {
@@ -163,87 +166,78 @@ function writeExecutable(filePath, source) {
   fs.chmodSync(filePath, 0o755);
 }
 
-// A `gh` and a `git` stub, both plain node scripts, first on PATH. `gh`
-// answers exactly the calls the sweep step makes for PR #450 and logs every
-// invocation (argv + the GH_TOKEN it saw) so a test can assert WHICH identity
-// called `pr update-branch` / `pr merge`. `git` answers `fetch` (no-op) and
-// `diff --name-only` (the workflows-touch check added by #458).
+// Single-quotes `text` for /bin/sh.
+const shq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+
+// A `gh` and a `git` stub, both /bin/sh scripts (they were node scripts, one
+// node start per call), first on PATH. `gh` answers exactly the calls the
+// sweep step makes for PR #450 and logs every invocation (the GH_TOKEN it saw
+// + argv) so a test can assert WHICH identity called `pr update-branch` /
+// `pr merge`. `git` answers `fetch` (no-op) and `diff --name-only` (the
+// workflows-touch check added by #458). A log record is its fields, each
+// ended by \x1f, then \x1e; a path may hold a newline but neither of those.
 function buildStubs({ realDiff = false, failDiffAt = 0, partialDiff = false, diffStderr = "", behindBy = 18, mergeSucceeds = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rearm-458-stub-"));
-  const ghLog = path.join(dir, "gh-calls.jsonl");
-  const gitLog = path.join(dir, "git-calls.jsonl");
+  const ghLog = path.join(dir, "gh-calls.log");
+  const gitLog = path.join(dir, "git-calls.log");
+  const diffCount = path.join(dir, "diff-count");
+  const stderrFile = path.join(dir, "diff-stderr");
+  fs.writeFileSync(diffCount, "0\n");
+  fs.writeFileSync(stderrFile, diffStderr);
 
   writeExecutable(
     path.join(dir, "gh"),
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const argv = process.argv.slice(2);
-const ghToken = process.env.GH_TOKEN || "";
-fs.appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ argv, ghToken }) + "\\n");
-
-if (argv[0] === "pr" && argv[1] === "list") {
-  process.stdout.write("450\\n");
-  process.exit(0);
-}
-if (argv[0] === "pr" && argv[1] === "view") {
-  process.stdout.write(${JSON.stringify(PR_450_JSON)});
-  process.exit(0);
-}
-if (argv[0] === "api") {
-  // repos/o/r/compare/main...abc --jq .behind_by
-  process.stdout.write(${JSON.stringify(String(behindBy) + "\n")});
-  process.exit(0);
-}
-if (argv[0] === "pr" && argv[1] === "update-branch") {
-  if (ghToken === "app-token") {
-    process.exit(0);
-  }
-  process.stderr.write(
-    "GraphQL: Pull request refusing to allow a GitHub App to create or update workflow " +
-      "\`.github/workflows/deploy-preview.yml\` without \`workflows\` permission (updatePullRequestBranch)\\n",
-  );
-  process.exit(1);
-}
-if (argv[0] === "pr" && argv[1] === "merge") {
-  // Both --squash (direct) and --auto --squash (re-arm) refuse, per the
-  // measured #450 log — neither is a workflows-permission write itself, but
-  // GitHub still refuses them while the branch is behind.
-  process.exit(${mergeSucceeds ? 0 : 1});
-}
-console.error("gh stub: no route for " + argv.join(" "));
-process.exit(1);
+    `#!/bin/sh
+{ printf '%s\\037' "\${GH_TOKEN:-}" "$@"; printf '\\036'; } >> ${shq(ghLog)}
+case "$1" in
+  api)
+    # repos/o/r/compare/main...abc --jq .behind_by
+    printf '%s\\n' ${shq(behindBy)}; exit 0 ;;
+  pr)
+    case "$2" in
+      list) printf '450\\n'; exit 0 ;;
+      view) printf '%s' ${shq(PR_450_JSON)}; exit 0 ;;
+      update-branch)
+        [ "\${GH_TOKEN:-}" = app-token ] && exit 0
+        printf '%s\\n' ${shq("GraphQL: Pull request refusing to allow a GitHub App to create or update workflow " +
+          "`.github/workflows/deploy-preview.yml` without `workflows` permission (updatePullRequestBranch)")} >&2
+        exit 1 ;;
+      # Both --squash (direct) and --auto --squash (re-arm) refuse, per the
+      # measured #450 log — neither is a workflows-permission write itself, but
+      # GitHub still refuses them while the branch is behind.
+      merge) exit ${mergeSucceeds ? 0 : 1} ;;
+    esac ;;
+esac
+echo "gh stub: no route for $*" >&2
+exit 1
 `,
   );
 
   writeExecutable(
     path.join(dir, "git"),
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const argv = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(gitLog)}, JSON.stringify(argv) + "\\n");
-
-if (argv[0] === "fetch") {
-  process.exit(0);
-}
-if (argv[0] === "diff" && argv.includes("--name-only")) {
-  const diffCount = fs.readFileSync(${JSON.stringify(gitLog)}, "utf8").trim().split("\\n")
-    .map((line) => JSON.parse(line)).filter((args) => args[0] === "diff").length;
-  if (diffCount === ${failDiffAt}) {
-    if (${partialDiff}) process.stdout.write("package.json\\0");
-    process.stderr.write(${JSON.stringify(diffStderr)});
-    process.exit(17);
-  }
-  if (${realDiff}) {
-    const result = require("node:child_process").spawnSync(${JSON.stringify(REAL_GIT)}, argv);
-    process.stdout.write(result.stdout || "");
-    process.stderr.write(result.stderr || "");
-    process.exit(result.status === null ? 1 : result.status);
-  }
-  process.stdout.write(".github/workflows/deploy-preview.yml" + (argv.includes("-z") ? "\\0" : "\\n"));
-  process.exit(0);
-}
-console.error("git stub: no route for " + argv.join(" "));
-process.exit(1);
+    `#!/bin/sh
+{ printf '%s\\037' "$@"; printf '\\036'; } >> ${shq(gitLog)}
+[ "$1" = fetch ] && exit 0
+if [ "$1" = diff ]; then
+  read -r count < ${shq(diffCount)}; count=$((count + 1)); echo "$count" > ${shq(diffCount)}
+  named=; nul=
+  for arg in "$@"; do
+    [ "$arg" = --name-only ] && named=1
+    [ "$arg" = -z ] && nul=1
+  done
+  if [ -n "$named" ]; then
+    if [ "$count" = ${failDiffAt} ]; then
+      ${partialDiff ? "printf 'package.json\\000'" : ":"}
+      cat ${shq(stderrFile)} >&2
+      exit 17
+    fi
+    ${realDiff ? `exec ${shq(REAL_GIT)} "$@"` : ":"}
+    if [ -n "$nul" ]; then printf '.github/workflows/deploy-preview.yml\\000'; else printf '.github/workflows/deploy-preview.yml\\n'; fi
+    exit 0
+  fi
+fi
+echo "git stub: no route for $*" >&2
+exit 1
 `,
   );
 
@@ -261,12 +255,16 @@ function buildCwd({ dir = fs.mkdtempSync(path.join(os.tmpdir(), "rearm-458-cwd-"
   return dir;
 }
 
+// A `git` log as argv arrays; a `gh` log as { argv, ghToken }.
 function callsOf(log) {
-  return fs
+  const records = fs
     .readFileSync(log, "utf8")
-    .split("\n")
+    .split("\x1e")
     .filter(Boolean)
-    .map((line) => JSON.parse(line));
+    .map((record) => record.split("\x1f").slice(0, -1));
+  return path.basename(log).startsWith("gh-")
+    ? records.map(([ghToken, ...argv]) => ({ argv, ghToken }))
+    : records;
 }
 
 function runSweep({ refreshToken, cwd, stubDir, fixtureEnv = {} }) {
