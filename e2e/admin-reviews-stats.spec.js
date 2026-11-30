@@ -20,6 +20,15 @@ const REGRESSION_JSON_RE = (prNumber) =>
 // list) once a card is on screen. Mocks the GitHub API and the
 // regression.json fetch so the test runs hermetically with no auth.
 
+const { PNG } = require("pngjs");
+
+// A solid 16:9 picture standing in for one side's capture.
+function solidPng(rgb) {
+  const png = new PNG({ width: 160, height: 90 });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([...rgb, 255], i);
+  return PNG.sync.write(png);
+}
+
 const FAKE_TOKEN = "ghp_fake_token_for_test";
 const PR_NUMBER = 123;
 const REGRESSION_JSON = {
@@ -292,8 +301,11 @@ test.describe(
       await expect(page.locator("#dashboard")).toBeVisible();
 
       // Card still renders, video still plays — only the stats area
-      // shows a polite placeholder.
+      // shows a polite placeholder. With no pictures to compare, the video
+      // is open rather than one tap away.
       await expect(page.locator(".review-card")).toBeVisible();
+      await expect(page.locator(".review-card .review-video video")).toBeVisible();
+      await expect(page.locator(".review-card .review-compare")).toBeHidden();
       await expect(page.locator(".review-card .stat-pages-loading")).toContainText(
         /not available/i,
       );
@@ -303,6 +315,130 @@ test.describe(
         title: "Review card without regression data",
         body: "When a preview deploy hasn't published `regression.json` yet (or the file 404s for any other reason), the card still renders but the stats area shows a polite placeholder. Re-run the visual-regression workflow on the PR to repopulate the data.",
       });
+    });
+
+    // The main way to review is one full-width picture switched between
+    // before and after in place; the side-by-side video is one tap away.
+    test("switches full-width before and after pictures of each page that differs", async ({ page }) => {
+      await page.addInitScript((token) => {
+        localStorage.setItem("gh_reviews_token", token);
+      }, FAKE_TOKEN);
+
+      await page.route("https://api.github.com/**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const json = (body) =>
+          route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+        if (path === "/user") return json({ login: "compare-spec-user" });
+        if (path.endsWith("/actions/runs")) {
+          return json({
+            workflow_runs: [
+              {
+                id: 6666,
+                name: "Visual Regression",
+                path: ".github/workflows/visual-regression.yml",
+                head_sha: "1111111222222233",
+                pull_requests: [{ number: PR_NUMBER }],
+              },
+            ],
+          });
+        }
+        if (path.endsWith("/pending_deployments")) return json([{ environment: { id: 5 } }]);
+        if (path.endsWith(`/pulls/${PR_NUMBER}`)) {
+          return json({ title: "Compare PR", head: { ref: "cms/draft-compare" } });
+        }
+        return route.fulfill({ status: 404, body: "{}" });
+      });
+
+      await page.route(REGRESSION_JSON_RE(PR_NUMBER), async (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            totals: { identical: 1, different: 1, new: 1, visuallyDifferent: 2, potentiallyAffected: 3 },
+            pages: [
+              { path: "/", status: "identical", diffRatio: 0, shots: true },
+              {
+                path: "/about/",
+                status: "different",
+                diffRatio: 0.2,
+                shots: true,
+                textChanged: true,
+                textDiff: { prod: "Hello <b>there</b>", pr: "Hello again" },
+              },
+              { path: "/added/", status: "new", diffRatio: null, shots: true },
+            ],
+          }),
+        }),
+      );
+      const requested = [];
+      await page.route(
+        new RegExp(`^https://preview-pr${PR_NUMBER}\\.[^/]+/regression/(prod|pr)/[^/]+\\.png$`),
+        async (route) => {
+          const url = new URL(route.request().url());
+          requested.push(url.pathname);
+          const prod = url.pathname.includes("/prod/");
+          return route.fulfill({
+            status: 200,
+            contentType: "image/png",
+            body: solidPng(prod ? [20, 30, 60] : [240, 240, 240]),
+          });
+        },
+      );
+
+      await page.goto("/admin/reviews/");
+      const compare = page.locator(".review-card .review-compare");
+      const stage = compare.locator(".compare-stage");
+      const pressed = compare.locator('.compare-side[aria-pressed="true"]');
+      const shown = compare.locator(".compare-shot:not(.compare-hidden)");
+
+      // Only the two pages that differ are offered; the identical one is not.
+      await expect(compare.locator(".compare-path")).toHaveText("/about/");
+      await expect(compare.locator(".compare-count")).toHaveText("1 of 2");
+      await expect(compare.locator(".compare-text")).toHaveText(
+        "Words changed: \u201CHello <b>there</b>\u201D became \u201CHello again\u201D",
+      );
+
+      // Opens on the change; a tap on the picture switches, in place.
+      await expect(pressed).toHaveText("After");
+      await expect(shown).toHaveAttribute("src", /\/regression\/pr\/about\.png$/);
+      await expect(shown).toBeVisible();
+      const before = await stage.boundingBox();
+      await stage.click();
+      await expect(pressed).toHaveText("Before");
+      await expect(shown).toHaveAttribute("src", /\/regression\/prod\/about\.png$/);
+      expect(await stage.boundingBox()).toEqual(before);
+      await stage.press("Space");
+      await expect(pressed).toHaveText("After");
+
+      // The picture is as wide as the card allows: the whole screen on a phone.
+      const viewport = page.viewportSize();
+      const minWidth = viewport.width <= 600 ? viewport.width : Math.min(viewport.width, 960) * 0.8;
+      expect(before.width).toBeGreaterThanOrEqual(minWidth - 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        viewport.width,
+      );
+
+      // Next page, by button and by key; it wraps.
+      await compare.getByRole("button", { name: "Next page" }).click();
+      await expect(compare.locator(".compare-path")).toHaveText("/added/");
+      await expect(compare.locator(".compare-count")).toHaveText("2 of 2");
+      await expect(compare.locator(".compare-status")).toHaveText("New page");
+      await stage.press("ArrowRight");
+      await expect(compare.locator(".compare-path")).toHaveText("/about/");
+
+      // Actual size keeps the side and makes the box pannable.
+      await compare.getByRole("button", { name: "Actual size" }).click();
+      await expect(stage).toHaveClass(/compare-actual/);
+      await expect(pressed).toHaveText("After");
+
+      // The identical page's pictures are never fetched.
+      expect(requested.some((p) => p.endsWith("/index.png"))).toBe(false);
+
+      // The video is kept, one tap away.
+      const video = page.locator(".review-card .review-video");
+      await expect(video.locator("video")).toBeHidden();
+      await video.locator("summary").click();
+      await expect(video.locator("video")).toBeVisible();
     });
 
     // Defensive lock-in for the cobalt theme: if the reviews dashboard ever

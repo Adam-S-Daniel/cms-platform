@@ -1,0 +1,204 @@
+/*
+ * Before/after viewer for one visual review card (reviews/index.html).
+ *
+ * The comparison video puts production and the pull request side by side,
+ * which on a phone makes each half about 180px wide. This viewer shows ONE
+ * full-width picture at a time and switches between the two in place, so the
+ * eye sees what moved:
+ *
+ *   tap the picture, or Space          switch before / after
+ *   swipe, the arrows, or Left/Right   previous / next page
+ *   "Actual size"                      1:1 pixels in a box you can pan
+ *
+ * Both pictures of a page sit in the same grid cell, so a switch keeps the
+ * zoom and the scroll position.
+ *
+ * Input is regression.json (e2e/compute-visual-diffs.js). It is fetched from
+ * a preview deploy, so every value is data: text goes through textContent,
+ * and a picture's file name is derived here from the page path, never read
+ * from the JSON. The pictures are the capture's own PNGs, uploaded by
+ * visual-regression.yml to <preview>/regression/{prod,pr}/<name>.png; a page
+ * without `shots: true` (an older run, or a missing capture) is left to the
+ * video.
+ */
+(function (root) {
+  "use strict";
+
+  var CHANGED = { different: true, new: true };
+  var STATUS_LABEL = { different: "Looks different", new: "New page" };
+  var SIDES = {
+    prod: { button: "Before", label: "Before: the live site" },
+    pr: { button: "After", label: "After: this change" },
+  };
+  var SWIPE_MIN_PX = 48;
+
+  // Same rule as safeFileName in e2e/compute-visual-diffs.js, which named
+  // the files; e2e/compute-visual-diffs.test.js holds the two together.
+  function shotName(pagePath) {
+    var name = String(pagePath).replace(/\//g, "_").replace(/^_/, "").replace(/_$/, "");
+    return name || "index";
+  }
+
+  // The pages to review: different or new, with both pictures. A page that
+  // looks the same is left out, since switching it shows nothing.
+  function viewablePages(diffs) {
+    return ((diffs && diffs.pages) || []).filter(function (p) {
+      return p && p.shots === true && typeof p.path === "string" && CHANGED[p.status] === true;
+    });
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function button(className, text, label) {
+    var node = el("button", "btn " + className, text);
+    node.type = "button";
+    if (label) node.setAttribute("aria-label", label);
+    return node;
+  }
+
+  // Builds the viewer inside `host`. `baseUrl` is the preview deploy's
+  // regression/ directory, with a trailing slash. `state` is an object the
+  // caller keeps for the card, so a re-render opens where the reviewer was.
+  // Returns false, leaving `host` empty, when no page has pictures.
+  function mount(host, diffs, baseUrl, state) {
+    var pages = viewablePages(diffs);
+    if (!pages.length) return false;
+    state = state || {};
+    if (state.side !== "prod") state.side = "pr";
+
+    var bar = el("div", "compare-bar");
+    var prev = button("compare-step", "‹", "Previous page");
+    var next = button("compare-step", "›", "Next page");
+    var where = el("div", "compare-where");
+    var pathLine = el("span", "compare-path");
+    var countLine = el("span", "compare-count");
+    where.append(pathLine, countLine);
+    bar.append(prev, where, next);
+
+    var stage = el("div", "compare-stage");
+    stage.tabIndex = 0;
+    stage.setAttribute("role", "group");
+    var imgs = {};
+    Object.keys(SIDES).forEach(function (side) {
+      var img = el("img", "compare-shot");
+      img.alt = "";
+      img.draggable = false;
+      img.addEventListener("error", function () { stage.classList.add("compare-missing"); });
+      imgs[side] = img;
+      stage.append(img);
+    });
+    var missing = el("p", "compare-missing-note", "This picture could not be loaded. The video below has it.");
+    var frame = el("div", "compare-frame");
+    frame.append(stage, missing);
+
+    var controls = el("div", "compare-controls");
+    var sideGroup = el("div", "compare-sides");
+    sideGroup.setAttribute("role", "group");
+    sideGroup.setAttribute("aria-label", "Which picture to show");
+    var sideButtons = {};
+    Object.keys(SIDES).forEach(function (side) {
+      var b = button("compare-side", SIDES[side].button);
+      b.addEventListener("click", function () { setSide(side); });
+      sideButtons[side] = b;
+      sideGroup.append(b);
+    });
+    var zoom = button("compare-zoom", "Actual size");
+    controls.append(sideGroup, zoom);
+
+    var status = el("p", "compare-status");
+    var textNote = el("p", "compare-text");
+    var hint = el("p", "compare-hint", "Tap the picture to switch. Swipe for the next page.");
+
+    function src(side, page) {
+      return baseUrl + side + "/" + encodeURIComponent(shotName(page.path)) + ".png";
+    }
+
+    function setSide(side) {
+      state.side = side;
+      Object.keys(SIDES).forEach(function (s) {
+        imgs[s].classList.toggle("compare-hidden", s !== side);
+        sideButtons[s].setAttribute("aria-pressed", String(s === side));
+      });
+      stage.dataset.side = side;
+      stage.setAttribute("aria-label", SIDES[side].label + ". Press Space to switch.");
+    }
+
+    function show(index) {
+      state.index = (index + pages.length) % pages.length;
+      var page = pages[state.index];
+      stage.classList.remove("compare-missing");
+      imgs.prod.src = src("prod", page);
+      imgs.pr.src = src("pr", page);
+      pathLine.textContent = page.path;
+      countLine.textContent = (state.index + 1) + " of " + pages.length;
+      status.textContent = STATUS_LABEL[page.status] || "";
+      status.dataset.status = page.status;
+      var d = page.textChanged && page.textDiff;
+      textNote.textContent = d
+        ? "Words changed: “" + (d.prod || "") + "” became “" + (d.pr || "") + "”"
+        : "";
+      textNote.hidden = !d;
+      prev.disabled = next.disabled = pages.length < 2;
+      // Warm the next page so a swipe lands on a loaded picture.
+      if (pages.length > 1) {
+        var ahead = pages[(state.index + 1) % pages.length];
+        new Image().src = src("prod", ahead);
+        new Image().src = src("pr", ahead);
+      }
+    }
+
+    function setZoom(on) {
+      state.zoom = on;
+      stage.classList.toggle("compare-actual", on);
+      zoom.setAttribute("aria-pressed", String(on));
+    }
+
+    function flip() { setSide(state.side === "pr" ? "prod" : "pr"); }
+
+    prev.addEventListener("click", function () { show(state.index - 1); });
+    next.addEventListener("click", function () { show(state.index + 1); });
+    zoom.addEventListener("click", function () { setZoom(!state.zoom); });
+
+    // A swipe ends in a click on the same element; `swiped` swallows it.
+    var touch = null;
+    var swiped = false;
+    stage.addEventListener("click", function () {
+      if (swiped) { swiped = false; return; }
+      flip();
+    });
+    stage.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); show(state.index - 1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); show(state.index + 1); }
+    });
+    stage.addEventListener("touchstart", function (e) {
+      swiped = false;
+      touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", function (e) {
+      // At actual size a horizontal drag pans the picture instead.
+      if (!touch || state.zoom) return;
+      var dx = e.changedTouches[0].clientX - touch.x;
+      var dy = e.changedTouches[0].clientY - touch.y;
+      touch = null;
+      if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < 2 * Math.abs(dy)) return;
+      swiped = true;
+      show(state.index + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+
+    setZoom(Boolean(state.zoom));
+    setSide(state.side);
+    show(Math.min(state.index || 0, pages.length - 1));
+    host.replaceChildren(bar, controls, frame, status, textNote, hint);
+    return true;
+  }
+
+  var api = { mount: mount, viewablePages: viewablePages, shotName: shotName };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.CmsReviewCompare = api;
+})(typeof window !== "undefined" ? window : globalThis);
