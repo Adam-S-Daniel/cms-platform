@@ -832,9 +832,14 @@
       "div:has(>[class*='SectionSeparator']){display:flex;flex-direction:column;}",
       "div:has(>[class*='SectionSeparator'])>#cms-ple-bar,",
       "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
+      "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
       "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
       "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']",
       "{order:-1;}",
+      // Decap gives the published grid no heading of its own; below the
+      // drafts it needs one, or published cards read as more drafts.
+      "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
+      "font-size:16px;font-weight:600;margin:24px 0 8px 12px;}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -1430,7 +1435,7 @@
   function augment() {
     hideE2EQuickAdd();
     // Every collection list gets the drafts-first rule (see ensureStyle).
-    if (/^#\/collections\/[^/]+\/?$/.test(window.location.hash || "")) ensureStyle();
+    if (/^#\/collections\/[^/]+(\/?$|\/filter\/)/.test(window.location.hash || "")) ensureStyle();
     if (!isPostsListRoute()) {
       hideCarrierOutsideList();
       if (/^#\/search\//.test(window.location.hash || "")) tagSearchFixtures();

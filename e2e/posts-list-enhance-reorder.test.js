@@ -367,6 +367,9 @@ test.describe("posts-list-enhance.js — unpublished section shown first", () =>
     "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
     "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']{order:-1;}",
     "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
+    // The published grid, now below the drafts, gets its own heading.
+    "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
+    "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
   ];
 
   test("on the posts list the style lifts the drafts and leaves the DOM order alone", () => {
