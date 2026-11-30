@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const { fileReady } = require("./fs-poll");
-const { jekyllBuild } = require("./jekyll-build");
+const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
 const { uploadFixture } = require("./upload-fixture");
 
@@ -62,7 +62,10 @@ function findUploadedFixture() {
   return matches[0] || null;
 }
 
-function cleanup() {
+// Under the build lock: an upload deleted while another worker builds fails
+// that build with ENOENT (jekyll-build.js, withBuildLock).
+const cleanup = () => withBuildLock(REPO_ROOT, removeFixtureFiles);
+function removeFixtureFiles() {
   const f = findSmokePostFile();
   if (f) fs.unlinkSync(f);
   const up = findUploadedFixture();

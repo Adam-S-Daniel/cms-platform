@@ -51,11 +51,25 @@ const LOOPS = {
 };
 const LOOP_WORKFLOWS = Object.keys(LOOPS);
 
-// A cleanup step's branch prefix can live in the run: script OR in the
-// step's env: block (parameterised). Search both.
-function stepText(step) {
-  const envVals = Object.values((step && step.env) || {}).map(String);
-  return [String((step && step.run) || ""), ...envVals].join("\n");
+// Every loop's cleanup step calls this one composite with its own prefixes;
+// the delete logic lives once, in the composite's run: script.
+const PRUNE_ACTION = "prune-ephemeral-branches";
+const PRUNE_USES = `./.cms-platform/.github/actions/${PRUNE_ACTION}`;
+const PRUNE_FILE = path.resolve(__dirname, "..", ".github", "actions", PRUNE_ACTION, "action.yml");
+
+function pruneScript() {
+  const doc = parseYaml(fs.readFileSync(PRUNE_FILE, "utf8"));
+  const steps = (doc.runs && doc.runs.steps) || [];
+  expect(steps.length, `${PRUNE_ACTION} must have exactly one run: step`).toBe(1);
+  return String(steps[0].run || "");
+}
+
+// The prefixes a cleanup step hands the composite, one per line.
+function stepPrefixes(step) {
+  return String(((step && step.with) || {}).prefixes || "")
+    .split("\n")
+    .map((p) => p.trim())
+    .filter(Boolean);
 }
 
 // A step is the branch-cleanup step if its name calls it out.
@@ -97,24 +111,23 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
         step["continue-on-error"],
         `${wf}: the branch-cleanup step must be continue-on-error (fail-open) — a cleanup failure must NOT fail the loop (#22)`,
       ).toBe(true);
-      const run = String(step.run || "");
-      expect(run, `${wf}: cleanup step must be a run: script`).toBeTruthy();
-      // Idempotent + fail-open at the shell level too: deletes guarded
-      // with `|| true` (or `|| echo`) so a missing/already-gone branch is
-      // a no-op, never an error.
-      expect(
-        run,
-        `${wf}: each branch delete must be guarded (\`|| true\`/\`|| echo\`) so a missing branch is a no-op (#22)`,
-      ).toMatch(/\|\|\s*(true|echo)/);
-      // Must NOT `set -e` without a guard that would propagate a delete
-      // failure — if it sets -e it must also continue-on-error (asserted
-      // above) AND guard the deletes (asserted above). Belt-and-braces:
-      // the delete itself must tolerate failure.
-      expect(
-        run,
-        `${wf}: cleanup must delete refs via the git refs API or \`gh\``,
-      ).toMatch(/git\/refs\/heads|gh api .*git\/refs|gh api -X DELETE/);
+      expect(step.uses, `${wf}: the cleanup step must call the ${PRUNE_ACTION} composite`).toBe(
+        PRUNE_USES,
+      );
+      expect(step.with.token, `${wf}: the cleanup needs a contents-write token`).toBe(
+        "${{ secrets.CMS_E2E_PAT }}",
+      );
     }
+    const run = pruneScript();
+    // Idempotent + fail-open at the shell level too: deletes guarded with
+    // `|| true` (or `|| echo`) so a missing/already-gone branch is a no-op,
+    // never an error, and refs are deleted through the git refs API.
+    expect(run, `${PRUNE_ACTION}: each branch delete must be guarded (#22)`).toMatch(
+      /\|\|\s*(true|echo)/,
+    );
+    expect(run, `${PRUNE_ACTION}: must delete refs via the git refs API`).toMatch(
+      /gh api -X DELETE .*git\/refs\/heads/,
+    );
   });
 
   test("the cleanup deletes ONLY this loop's own ephemeral branch pattern(s)", () => {
@@ -122,10 +135,10 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
       const doc = parseYaml(readWorkflow(wf));
       const loopJob = doc.jobs[LOOPS[wf].job];
       const step = findCleanupStep(loopJob.steps);
-      const text = stepText(step);
+      const prefixes = stepPrefixes(step);
       for (const pat of LOOPS[wf].patterns) {
         expect(
-          text,
+          prefixes,
           `${wf}: cleanup must scope to its own branch pattern "${pat}" (#22)`,
         ).toContain(pat);
       }
@@ -134,25 +147,61 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
       // Assert a _posts_ loop's cleanup does NOT touch cms/e2e* branches.
       if (LOOPS[wf].job !== "host-loop") {
         expect(
-          text,
+          prefixes.join("\n"),
           `${wf}: a _posts_ loop must NOT touch cms/e2e* branches`,
         ).not.toMatch(/cms\/e2e\b/);
       }
     }
   });
 
-  test("the cleanup only deletes branches with NO open PR (scoped + safe)", () => {
-    for (const wf of LOOP_WORKFLOWS) {
-      const doc = parseYaml(readWorkflow(wf));
-      const loopJob = doc.jobs[LOOPS[wf].job];
-      const step = findCleanupStep(loopJob.steps);
-      const run = String((step && step.run) || "");
-      // It must consult open PRs for the branch before deleting (a branch
-      // with an in-flight PR could still be a live cycle / a real draft).
-      expect(
-        run,
-        `${wf}: cleanup must check for an open PR on the branch before deleting it (#22)`,
-      ).toMatch(/pulls\?|pr list|--state open|state=open/);
+  test("the composite deletes only prefixed branches with NO open PR (executed)", () => {
+    // Runs the composite's real script with a stub `gh` that ignores the jq
+    // filter and lists every branch, so the belt-and-braces prefix re-check
+    // is exercised too. #1 has an open PR (a live cycle); the rest do not.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prune-branches-"));
+    const log = path.join(dir, "calls.jsonl");
+    fs.writeFileSync(
+      path.join(dir, "gh"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n");
+if (argv[0] === "api" && argv[1] === "--paginate") {
+  process.stdout.write(["cms/e2e/canary-1", "cms/e2e/canary-2", "cms/posts/real-post", "main"].join("\\n") + "\\n");
+} else if (argv[0] === "pr" && argv[1] === "list") {
+  process.stdout.write(argv.includes("head:cms/e2e/canary-1") ? "1\\n" : "0\\n");
+}
+`,
+      { mode: 0o755 },
+    );
+    const run = (env) => {
+      fs.rmSync(log, { force: true });
+      const res = spawnSync("bash", ["-c", pruneScript()], {
+        encoding: "utf8",
+        env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, GH_REPO: "o/r", ...env },
+      });
+      const calls = fs.existsSync(log)
+        ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        : [];
+      const deleted = calls.filter((a) => a[1] === "-X" && a[2] === "DELETE").map((a) => a[3]);
+      return { code: res.status, out: res.stdout + res.stderr, calls, deleted };
+    };
+    try {
+      const ok = run({ GH_TOKEN: "stub", BRANCH_PREFIXES: "cms/e2e/canary-\ncms/e2e-fixture/\n" });
+      expect(ok.code, ok.out).toBe(0);
+      expect(ok.deleted).toEqual(["repos/o/r/git/refs/heads/cms/e2e/canary-2"]);
+
+      const noToken = run({ GH_TOKEN: "", BRANCH_PREFIXES: "cms/e2e/canary-" });
+      expect(noToken.code, noToken.out).toBe(0);
+      expect(noToken.calls, "no token must skip without calling gh").toEqual([]);
+
+      for (const bad of ["", "\n", "posts/", "cms/e2e/canary-\n*"]) {
+        const r = run({ GH_TOKEN: "stub", BRANCH_PREFIXES: bad });
+        expect(r.code, `prefixes ${JSON.stringify(bad)} must be refused`).toBe(1);
+        expect(r.calls, `prefixes ${JSON.stringify(bad)} must not reach gh`).toEqual([]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -639,4 +688,93 @@ process.exit(1);
     const step = retireStep();
     expect(step.if, `${RETIRE_STEP_NAME} must not be step-gated by inputs.dry_run`).toBeFalsy();
   });
+});
+
+// ── Transient read errors are retried (adamdaniel.ai run 46265393992) ──────
+// One HTTP 504 from GitHub's GraphQL endpoint on a `gh pr list` turned the
+// daily sweep red and filed a health-audit issue (2026-11-29). The sweep's
+// PR-listing steps route their READ calls through `gh_read`, which retries a
+// transient 5xx / network error twice (5s, then 15s) and fails loudly on a 4xx
+// or once the tries run out. These tests execute each step's real script with
+// a stub `gh` that fails its first N calls with a given stderr, then answers
+// an empty list, and a stub `sleep` that only records its argument.
+const { writeStubs, runStep } = require("./workflow-step-harness");
+
+const RETRY_STEPS = [
+  "Sweep stale Decap-managed PRs",
+  "Retire stale scheduled-publish PRs that only flip loop fixtures",
+];
+const GATEWAY_TIMEOUT = "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)";
+
+function sweepStepNamed(name) {
+  const step = parseYaml(readWorkflow("sweep-stale-cms-prs.yml")).jobs.sweep.steps.find(
+    (s) => s && s.name === name,
+  );
+  expect(step, `sweep-stale-cms-prs.yml must have a step named "${name}"`).toBeTruthy();
+  return step;
+}
+
+function runWithFlakyGh(stepName, { failures, stderr }) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-read-retry-"));
+  try {
+    const calls = path.join(scratch, "gh-calls");
+    const sleeps = path.join(scratch, "sleeps");
+    const bin = writeStubs(path.join(scratch, "bin"), {
+      gh: `echo "$*" >> '${calls}'
+n=$(wc -l < '${calls}')
+if [ "$n" -le ${failures} ]; then echo '${stderr}' >&2; exit 1; fi
+exit 0`,
+      sleep: `echo "$1" >> '${sleeps}'`,
+    });
+    const res = runStep(sweepStepNamed(stepName), {
+      cwd: scratch,
+      scratch,
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: scratch },
+      stepEnv: { GH_TOKEN: "stub", GH_REPO: "o/r", DRY_RUN: "false", THRESHOLD_HOURS: "6" },
+    });
+    const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
+    return { ...res, out: `${res.stdout}${res.stderr}`, ghCalls: lines(calls), sleeps: lines(sleeps) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+for (const name of RETRY_STEPS) {
+  test.describe(`sweep-stale-cms-prs "${name}" retries transient read errors`, () => {
+    test("one 504 on the first PR list is retried and the step succeeds", () => {
+      const r = runWithFlakyGh(name, { failures: 1, stderr: GATEWAY_TIMEOUT });
+      expect(r.status, r.out).toBe(0);
+      expect(r.sleeps).toEqual(["5"]);
+      expect(r.ghCalls[0]).toBe(r.ghCalls[1]);
+      expect(r.out).toContain("hit a transient GitHub error (try 1/3)");
+    });
+
+    test("a persistent 504 fails the step after three tries, with gh's message", () => {
+      const r = runWithFlakyGh(name, { failures: 99, stderr: GATEWAY_TIMEOUT });
+      expect(r.status, r.out).not.toBe(0);
+      expect(r.sleeps).toEqual(["5", "15"]);
+      expect(r.ghCalls).toHaveLength(3);
+      expect(r.stderr).toContain(GATEWAY_TIMEOUT);
+    });
+
+    for (const stderr of ["gh: Not Found (HTTP 404)", "HTTP 422: Validation Failed"]) {
+      test(`"${stderr}" is not retried and fails the step`, () => {
+        const r = runWithFlakyGh(name, { failures: 99, stderr });
+        expect(r.status, r.out).not.toBe(0);
+        expect(r.sleeps).toEqual([]);
+        expect(r.ghCalls).toHaveLength(1);
+        expect(r.stderr).toContain(stderr);
+      });
+    }
+  });
+}
+
+test("both steps carry the same gh_read helper", () => {
+  const helper = (name) => {
+    const text = String(sweepStepNamed(name).run);
+    const start = text.indexOf("gh_read() {");
+    expect(start, `${name} defines gh_read`).toBeGreaterThan(-1);
+    return text.slice(start, text.indexOf("\n}", start));
+  };
+  expect(helper(RETRY_STEPS[1])).toBe(helper(RETRY_STEPS[0]));
 });

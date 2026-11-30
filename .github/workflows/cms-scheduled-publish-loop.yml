@@ -213,15 +213,8 @@ jobs:
 
       - name: Resolve failure summary on success
         if: ${{ success() && vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
-        # FAIL-OPEN: this step only stamps an EXISTING failure comment as
-        # resolved. It runs on success(), so its own failure says nothing about
-        # the tests — but without this it turns a fully GREEN job red, and via
-        # the aggregating gate that blocks merges. Observed 2026-08-12:
-        # adamdaniel.ai e2e run 31569023550 passed its tests, failed HERE, reddened
-        # `e2e / e2e`, blocked seed PR #3063, timed out cms-scheduled-publish-loop
-        # after 25 min and filed health-audit issue #3064. Same fail-open rationale
-        # the ephemeral-branch cleanup steps already carry. Locked by
-        # e2e/resolve-summary-fail-open.test.js.
+        # Fail-open: a cosmetic stamp must not redden a green job
+        # (why: e2e/resolve-summary-fail-open.test.js).
         continue-on-error: true
         uses: ./.cms-platform/.github/actions/post-failure-comment
         with:
@@ -229,49 +222,12 @@ jobs:
           marker: scheduled-publish-loop-failure-summary
           title: scheduled-publish-loop
 
-      # #22 (mirrors the sibling loops): prune this flow's EPHEMERAL
-      # branches on completion AND on cancel/failure. Every
-      # publish-scheduled-posts run that flips posts pushes a per-run
-      # cms/posts/scheduled-publish-<run_id> branch; once its PR merges
-      # (or a killed run orphans it) the branch lingers on origin — one
-      # per loop day. Pattern-delete every branch on this flow's OWN
-      # prefix that has NO open PR (an in-flight publish PR always keeps
-      # its branch). Idempotent + FAIL-OPEN: every delete is
-      # `|| echo`-guarded and the step is continue-on-error, so a cleanup
-      # hiccup (API blip, missing PAT) NEVER fails the loop. Uses
-      # CMS_E2E_PAT (contents r/w) since the workflow only grants
-      # contents:read.
+      # #22: prune the per-run cms/posts/scheduled-publish-<run_id> branches that
+      # publish-scheduled-posts pushes, once no open PR keeps them (one per loop day).
       - name: Clean up ephemeral scheduled-publish branches
         if: always()
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.CMS_E2E_PAT }}
-          GH_REPO: ${{ github.repository }}
-          BRANCH_PREFIX: cms/posts/scheduled-publish-
-        run: |
-          set -uo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::notice::no CMS_E2E_PAT — skipping ephemeral branch cleanup (fail-open)"
-            exit 0
-          fi
-          echo "::notice::Cleanup — deleting orphaned ${BRANCH_PREFIX}* branches with no open PR"
-          gh api --paginate "repos/${GH_REPO}/branches?per_page=100" \
-            --jq ".[] | select(.name | startswith(\"${BRANCH_PREFIX}\")) | .name" \
-            2>/dev/null | while read -r branch; do
-            [ -z "$branch" ] && continue
-            # Belt-and-braces prefix re-verify: never touch a branch outside
-            # this flow's own ephemeral prefix.
-            case "$branch" in
-              "${BRANCH_PREFIX}"*) : ;;
-              *) echo "skip ${branch} — prefix mismatch"; continue ;;
-            esac
-            open_count=$(gh pr list --state open --search "head:${branch}" --limit 1 --json number --jq 'length' 2>/dev/null || echo "1")
-            if [ "$open_count" != "0" ]; then
-              echo "skip ${branch} — has open PR(s) (in-flight publish)"
-              continue
-            fi
-            echo "delete ${branch}"
-            gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${branch}" \
-              || echo "::warning::failed to delete ${branch} (already gone?) — ignoring (fail-open)"
-          done
-          echo "::notice::Cleanup complete (fail-open)"
+        uses: ./.cms-platform/.github/actions/prune-ephemeral-branches
+        with:
+          token: ${{ secrets.CMS_E2E_PAT }}
+          prefixes: cms/posts/scheduled-publish-

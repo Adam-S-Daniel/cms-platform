@@ -2,7 +2,7 @@
 
 `.github/workflows/e2e-tests.yml` runs the Playwright suite as **one CI job per
 Playwright project**, except the two admin projects, which run as three
-`--shard` jobs each (14 jobs). Each job installs only its own browser engine,
+jobs each, split by measured duration (14 jobs). Each job installs only its own browser engine,
 restores apt's `.deb`s from a cache seeded on the default branch, and runs at
 150% of the runner's vCPUs. The platform's own `self-fixture-e2e.yml` uses the
 same admin shard. This page keeps each current setting, the numbers that set it,
@@ -24,6 +24,7 @@ in this repo's `skills/`).
 - [Rejected: the official Playwright container](#rejected-the-official-playwright-container-2026-09-30)
 - [Revisited: a 3-way shard of the admin projects only](#revisited-a-3-way-shard-of-the-admin-projects-only-2026-09-30)
 - [The platform's own `fixture-e2e` lane gets the same admin shard](#the-platforms-own-fixture-e2e-lane-gets-the-same-admin-shard-2026-10-22)
+- [Admin shards are split by measured duration](#admin-shards-are-split-by-measured-duration-2026-11-30)
 - [Mirror-independent apt](#mirror-independent-apt-2026-10-22)
 - [The mirror-switch freeze: a bounded index refresh](#the-mirror-switch-freeze-a-bounded-index-refresh-2026-10-28)
 - [Rejected: skipping tests per diff](#rejected-skipping-tests-per-diff)
@@ -301,6 +302,47 @@ the same trade as the consumer matrix. Every attempt ran every test (3k
 `webkit-iphone16` shard 2/3 (124-213 s of tests), then `chromium-desktop-3k`
 2/3 (102-151 s): the "Re-check" rule above applies.
 
+## Admin shards are split by measured duration (2026-11-30)
+
+Supersedes the `--shard` mechanics in the two sections above; the three jobs,
+their names and `ADMIN_SHARDS = 3` are unchanged. `--shard=i/N` cuts by test
+COUNT in file order, so the admin shards stayed uneven. Summed test seconds per
+shard, self-fixture-e2e run 46384868463 (6 workers):
+
+| project | `--shard=i/3` (wall) | duration bins (simulated wall) |
+|---|---|---|
+| chromium-desktop-3k | 363 / 786 / 672 s (72 / 140 / 127 s) | 606 / 608 / 606 s (~113 s) |
+| webkit-iphone16 | 406 / 742 / 284 s (87 / 135 / 59 s) | 500 / 467 / 464 s (~93 s) |
+
+Measured on PR 1147 (test step, slowest leg per project): 146 → 125 s chromium
+and 140 → 137 s webkit with the split alone; 113 s and 109 s once the four
+heaviest specs stopped booting Decap twice per test (the slowest whole job went
+208 → 173 s). The checked-in weights are from that second run.
+
+Four or five count shards only reach ~125 / ~119 s for the slower project. Each
+admin job now runs one `npx playwright test --list` of its project, keeps the
+spec files holding a test of it (`ci-matrix.js --spec-files`), and runs its bin
+of those files (`ci-matrix.js --shard-specs <project> <i>/<n>`): whole files,
+heaviest first, each into the lightest bin, ties by name, weights from
+`e2e/shard-weights.json`. A file not in it weighs the project's median. An
+empty bin skips the run with a notice and stays green, because no file
+arguments would run every spec. In `fixture-e2e` the select step writes every
+bin (`/tmp/fixture-e2e.log.shards/<i>.txt`), and the proof test belongs to the
+bin holding its spec: one `--list` a leg, not three. Both lanes split this way.
+A consumer's weights come from the fixture, so a spec only the consumer has
+weighs the median.
+
+**Regenerate the weights** when a slow spec is added, moved or sped up, or
+when one admin job runs ~20 s longer than its siblings. Download the admin
+legs' `fixture-e2e-report-*` artifacts from a green `main` run, then:
+
+```bash
+cd e2e && TARGET=prod node ci-matrix.js --weights-from <dir>/*/tmp/fixture-e2e.log.json > shard-weights.json
+```
+
+`e2e/ci-matrix.test.js` fails if the bins on the checked-in weights drift more
+than 15% apart, or if any spec lands in no bin or in two.
+
 ## Mirror-independent apt (2026-10-22)
 
 The `.deb` cache removed the archive fetch, not the `apt-get update` that
@@ -423,6 +465,7 @@ round, review of those fixes the second). All are fixed; the guards stay:
 | Specs sharing one upload basename deleted each other's uploads | per-spec basenames via `e2e/upload-fixture.js` |
 | An unbounded crawl on a fixed 30 s budget (`image-alt-text.spec.js`) | budget scales with the URL count, like `cms-link-crawler.spec.js` |
 | Concurrent `jekyll build`s fighting over `_site` | `e2e/jekyll-build.js`: cross-process mkdir lock, wait credited back to the test timeout, owner token so only the holder releases, `WAIT_TIMEOUT_MS` > `STALE_MS` so a dead holder's lock gets broken; `e2e/jekyll-build.test.js` (also: no spec builds directly) |
+| A spec deleting an upload from the source tree mid-build (`Errno::ENOENT` in another worker's build; 3 of 8 flaky legs, 2026-11) | the five image specs' cleanups run under the same lock, `withBuildLock` in `e2e/jekyll-build.js` |
 | Reading a file decap-server has created but not yet filled (once overwrote entries with empty front matter) | poll content via `e2e/fs-poll.js` (`contentOrEmpty()`, `fileReady()`); `e2e/fs-poll-lint.test.js` (AST) |
 | An untagged admin spec ran on every public project | `e2e/admin-tag-lint.test.js`: any spec navigating the admin shell needs an `@admin-*` tag |
 | A tag contradicting a hand-rolled `project.name` gate, so the spec skipped everywhere | the same lint computes routing from the config's `grep`/`grepInvert` and fails an unsatisfiable gate |

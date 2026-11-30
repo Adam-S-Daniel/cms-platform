@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const acorn = require("acorn");
 const { test, expect } = require("./base");
 const { readWorkflow, listWorkflows, parseYaml } = require("./workflow-yaml-utils");
-const { summarize, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
+const { summarize, summarizeFile, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
 
 const RUNS = new Map([
   ["e2e-tests.yml", "playwright-output"],
@@ -43,10 +43,16 @@ const JSON_REPORT = JSON.stringify({
   suites: [{ title: HOSTILE }],
 });
 
+// A step that starts a browser run. `npx playwright test --list` (how an admin
+// shard picks its bin) only lists tests: no browser, no page output.
+function runsBrowser(step) {
+  return /npx playwright test(?! --list)/.test(String(step.run || ""));
+}
+
 function browserAndUpload(workflow, stem) {
   const steps = Object.values(parseYaml(readWorkflow(workflow)).jobs)
     .flatMap((job) => job.steps || []);
-  const runs = steps.filter((step) => String(step.run || "").includes("npx playwright test"));
+  const runs = steps.filter(runsBrowser);
   const uploads = steps.filter((step) =>
     String(step.uses || "").startsWith("actions/upload-artifact@"));
   expect(runs, workflow).toHaveLength([].concat(RUNS.get(workflow)).length);
@@ -166,6 +172,44 @@ test("Playwright summary validates every count and hides root error values", () 
     errors: HOSTILE })).toBe(UNAVAILABLE);
 });
 
+// A retry that passes hides the unstable test behind "1 flaky"; name where it
+// lives (file, line, project), never its title or error, which can hold page data.
+test("summary names each flaky test by location and neutralizes hostile values", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flaky-summary-"));
+  try {
+    const file = path.join(dir, "r.json");
+    const out = (report, annotate) => {
+      fs.writeFileSync(file, JSON.stringify(report));
+      return summarizeFile(file, annotate);
+    };
+    const stats = { expected: 3, unexpected: 0, flaky: 1, skipped: 0 };
+    const passed = { title: HOSTILE, file: "a.spec.js", line: 3, specs: [{ title: HOSTILE,
+      file: "a.spec.js", line: 3, tests: [{ projectName: "webkit", status: "expected",
+        results: [{ status: "passed" }] }] }] };
+    expect(out({ stats: { ...stats, flaky: 0 }, errors: [], suites: [passed] }, true))
+      .toBe("Playwright: 3 passed, 0 failed, 0 flaky, 0 skipped, 0 fatal errors.");
+    const flaky = (specFile) => ({ title: "a.spec.js", file: specFile, suites: [{ title: HOSTILE,
+      specs: [{ title: HOSTILE, file: specFile, line: 42, tests: [{ projectName: "webkit-iphone16",
+        status: "flaky", results: [
+          { status: "failed", error: { message: HOSTILE } },
+          { status: "passed" }] }] }] }] });
+    const summary = "Playwright: 3 passed, 0 failed, 1 flaky, 0 skipped, 0 fatal errors.";
+    expect(out({ stats, errors: [], suites: [flaky("a.spec.js")] }, true)).toBe(`${summary}\n` +
+      "::warning title=Flaky test (passed on retry)::a.spec.js:42 [webkit-iphone16] failed 1 " +
+      "attempt(s), then passed on retry; fix it, do not ignore it");
+    expect(out({ stats, errors: [], suites: [flaky("a.spec.js")] }, false).split("\n")[1])
+      .toMatch(/^Flaky test \(passed on retry\): a\.spec\.js:42 \[webkit-iphone16\]/);
+    const hostile = out({ stats, errors: [], suites: [flaky("x%\r\n::error::y.spec.js")] }, true);
+    expect(hostile).not.toContain(HOSTILE);
+    expect(hostile).not.toContain("\r");
+    expect(hostile.split("\n")).toHaveLength(2);
+    expect(hostile.split("\n").filter((l) => l.startsWith("::error"))).toEqual([]);
+    expect(hostile).toContain("x%25%0D%0A::error::y.spec.js:42");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // #1068: jodidaniel.com's loops self-skipped every spec and went green.
 test("a loop that executed zero tests is not a pass", () => {
   const stats = (expected, unexpected, flaky, skipped) =>
@@ -239,7 +283,7 @@ test("workflow inventory covers every browser Playwright invocation", () => {
     const steps = Object.values(parseYaml(fs.readFileSync(file, "utf8")).jobs || {})
       .flatMap((job) => job.steps || []);
     for (const step of steps) {
-      if (String(step.run || "").includes("npx playwright test")) {
+      if (runsBrowser(step)) {
         if (workflow === "self-ci.yml") {
           expect(step.name).toBe("Run pure-fs harness lints");
         } else actual.push(workflow);

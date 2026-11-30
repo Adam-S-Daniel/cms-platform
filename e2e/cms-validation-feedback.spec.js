@@ -60,7 +60,8 @@ const EXTRA_FIELDS = `
 async function fillBody(page) {
   const editor = page.locator('[role="textbox"][contenteditable="true"]').last();
   await editor.click();
-  await editor.pressSequentially("Body text.");
+  // The Body is required, not under test: one input event, not a keystroke each.
+  await page.keyboard.insertText("Body text.");
 }
 
 // `simple` drops the editorial workflow, as the local backend (decap-server)
@@ -83,12 +84,12 @@ async function openNewPage(page, { body, extraFields = false, simple = false }) 
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
-  await page.goto("/admin/index-test.html");
+  // Open the new-entry route before signing in, so Decap boots once and
+  // renders no collection list (whose shims would decorate the page).
+  await page.goto("/admin/index-test.html#/collections/pages/new");
   const loginBtn = page.getByRole("button", { name: /login/i });
   await expect(loginBtn).toBeVisible({ timeout: 60_000 });
   await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^pages$/i })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/admin/index-test.html#/collections/pages/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(/^Title$/).fill("Validation feedback check");
   await setPermalink(page, "bad");

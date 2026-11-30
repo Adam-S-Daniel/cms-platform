@@ -596,8 +596,16 @@ The prod loops push per-run branches that orphan when a run fails:
   `cms/posts/2099-12-31-e2e-{prod-mutate,media-roundtrip}-` prefixes (never
   human-authored), so the daily sweep reaps them too.
 
-Lock: `e2e/workflow-loop-branch-cleanup.test.js`. A new ephemeral prefix needs
-its cleanup step, that lint, and the sweep safelist.
+The cleanup is one composite, `prune-ephemeral-branches`; each loop passes its
+own `prefixes` (one per line, each starting `cms/`). Lock:
+`e2e/workflow-loop-branch-cleanup.test.js`. A new ephemeral prefix goes in its
+loop's `prefixes`, that lint, and the sweep safelist.
+
+The sweep's PR-listing steps send their reads through `gh_read`, which retries a
+transient 5xx or network error twice (5 s, 15 s) before failing with gh's own
+message: one GraphQL 504 turned the daily run red (adamdaniel.ai run
+46265393992). Writes are not retried, since a timed-out write that landed would
+double-comment. Same lock.
 
 ### A bump push fires ALL THREE loops, so the bump-skip must not be brittle
 
@@ -1021,6 +1029,11 @@ counts from the JSON (missing or malformed JSON prints one fixed "summary
 unavailable; inspect artifacts" line). The step keeps Playwright's exit code.
 **Do not add failing titles or error excerpts to that summary**: titles can
 carry page content.
+
+CI retries a failed test once, so a test that passes on retry leaves the leg
+green with only "N flaky" in the counts. The summary adds one `::warning
+title=Flaky test (passed on retry)::` per flaky test, naming its spec file, line
+and project (never its title or error). A flaky warning is a bug to fix.
 
 Every completed run uploads the raw log, JSON and HTML reports and test results
 to its diagnostics artifact. Those can hold page data, and a public repo's
