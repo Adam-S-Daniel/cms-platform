@@ -1168,7 +1168,7 @@ test.describe("workflow files", () => {
   const signalCallerText = read(SIGNAL_CALLER);
   const signalCaller = parseYaml(signalCallerText);
   const checkoutsOf = (job) => job.steps.filter((st) => String(st.uses || "").startsWith("actions/checkout"));
-  const RELEASE_PIN = (file) => new RegExp(`^Adam-S-Daniel/cms-platform/\\.github/workflows/${file.replace(/\./g, "\\.")}@v\\d+\\.\\d+\\.\\d+$`);
+  const RELEASE_PIN = (file) => new RegExp(`^Adam-S-Daniel/cms-platform/\\.github/workflows/${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}@v\\d+\\.\\d+\\.\\d+$`);
 
   test("neither sweep file declares pull_request or workflow_run", () => {
     for (const w of [sweepCaller, sweepReusable]) {

@@ -74,7 +74,7 @@ const starvedJob = (overrides = {}) =>
   job({ conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [], ...overrides });
 
 // `${{ <expr> }}`, tolerant of inner whitespace.
-const exprRe = (expr) => new RegExp(`\\$\\{\\{\\s*${expr.replace(/\./g, "\\.")}\\s*\\}\\}`);
+const exprRe = (expr) => new RegExp(`\\$\\{\\{\\s*${expr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`);
 
 test.describe("scheduled-run-health.yml (reusable) — workflow shape", () => {
   const doc = parseYaml(readWorkflow("scheduled-run-health.yml"));
