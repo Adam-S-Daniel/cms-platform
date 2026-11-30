@@ -141,7 +141,7 @@ Two traps the script guards against (see its header comment):
 
 ## The IAM grant is read-only, and that is the point
 
-The GitHub Actions role gets `s3:GetObject` + `s3:ListBucket` on the archive
+Each GitHub Actions deploy role (production and preview) gets `s3:GetObject` + `s3:ListBucket` on the archive
 and nothing else, in its own statement: the deploy copies a PDF *out* and must
 never overwrite or delete the only copy of a rendered capture. Versioning is on
 for the same reason.
