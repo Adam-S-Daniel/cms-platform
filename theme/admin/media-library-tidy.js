@@ -81,9 +81,12 @@
     return tidy ? tidy + ext : name;
   }
 
-  // True for a file the library should not list: a dotfile.
+  // True for a file the library should not list: a dotfile, or the committed
+  // `e2e-preview-` test sentinel (#652; hide-fixture-media.js covers the
+  // shells this does not load in). Not `e2e-` alone: cms-media-roundtrip
+  // uploads `e2e-media-roundtrip-*` and must see it.
   function isHiddenMediaName(name) {
-    return typeof name === "string" && name.charAt(0) === ".";
+    return typeof name === "string" && (name.charAt(0) === "." || /^e2e-preview-/i.test(name));
   }
 
   function basename(path) {
