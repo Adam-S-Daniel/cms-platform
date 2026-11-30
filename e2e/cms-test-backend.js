@@ -48,9 +48,9 @@ function defaultSeed() {
 // Load admin/index-test.html with a deterministic repo state. Without a
 // `route`, returns after Decap has rendered its sidebar. With one (a hash
 // such as `#/collections/posts/new`), the page opens on that route before
-// signing in, so Decap boots once and lands there; a later page.goto to a
-// hash route is a full reload that boots it again. The caller waits for the
-// screen it opened.
+// signing in, so Decap lands there cold (a deep link) instead of rendering
+// the dashboard first and routing from it. The caller waits for the screen
+// it opened.
 async function loadTestAdmin(page, { seed = defaultSeed(), route = "" } = {}) {
   await page.addInitScript((seedJson) => {
     const s = JSON.parse(seedJson);
@@ -69,9 +69,10 @@ async function loadTestAdmin(page, { seed = defaultSeed(), route = "" } = {}) {
 }
 
 // Open admin/index-test.html on `route` (a hash such as
-// `#/collections/posts/new`) and sign in, so Decap boots once and lands
-// there; a page.goto to a hash route after signing in is a full reload that
-// boots it again. The caller seeds the backend first and waits for its screen.
+// `#/collections/posts/new`) and sign in, so Decap lands there cold (a deep
+// link) without rendering the dashboard first. A later page.goto that only
+// changes the hash is an in-app route change, not a reload. The caller seeds
+// the backend first and waits for its screen.
 async function signInAt(page, route) {
   await page.goto(`/admin/index-test.html${route}`);
   const loginBtn = page.getByRole("button", { name: /login/i });

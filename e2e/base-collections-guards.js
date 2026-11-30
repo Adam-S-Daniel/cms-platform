@@ -239,7 +239,7 @@ const ADMIN_WRITE_GUARDS = {
     collections: ["posts"],
     mode: "any",
     reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and waits for the Posts sidebar link that never renders; the index-test.html tests in this file still run (#33)',
+      'consumer opts out of the "posts" collection via cms.base_collections — the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and opens a Posts entry route that never renders; the index-test.html tests in this file still run (#33)',
   },
   "cms-scheduled-publish-loop.spec.js": {
     collections: ["posts"],
