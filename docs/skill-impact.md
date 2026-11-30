@@ -102,6 +102,55 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-11-30 — cms-platform/platform-release-and-bump — edit
+
+- Change: both consumers' `Gemfile.lock` carries a git `revision:` (not only jodidaniel.com's), and both consumers' rulesets require `e2e / e2e` and `parity / parity` (jodidaniel.com's were called non-required); found in an accuracy pass over the consumer trees (PR pending)
+- Eval: wording-only: corrects two descriptive facts to match the consumers' `Gemfile.lock` and `cms-automerge-nudge.yml` `required_contexts`; the bump procedure, verifier and merge rule are unchanged
+
+---
+
+## 2026-11-30 — cms-platform/browser-testing — edit
+
+- Change: the "full matrix on every call" claims now except a content-only `cms/` PR (the content route, `docs/CONTENT-PUBLISH-LATENCY.md`), the always-run baseline lists `select-specs.js`'s four files, and the CI-shape bullet that repeated the browser-install section now points to it (PR pending)
+- Eval: wording-only: descriptive corrections against `e2e-tests.yml` and `e2e/select-specs.js` plus one duplicated paragraph cut to a pointer; no rule, command or trigger changed
+
+---
+
+## 2026-11-30 — cms-platform/admin-config-render — edit
+
+- Change: the injected-globals list gains `CMS_CROSS_POST` and the shell list gains `media-search.html`, matching both render paths (PR pending)
+- Eval: wording-only: corrects a list to match `decap_config_hook.rb` and `render-decap-config.rb`; no rule, command or trigger changed
+
+---
+
+## 2026-11-30 — cms-platform/preview-environments — edit
+
+- Change: the reusable's permissions line adds `deployments: write` and `statuses: write`, matching `deploy-preview.yml` (PR pending)
+- Eval: wording-only: corrects a descriptive line to match the workflow file; no rule, command or trigger changed
+
+---
+
+## 2026-11-30 — cms-platform/ci-watcher-loops — edit
+
+- Change: `cms-publish-loop-host.yml`'s `timeout-minutes` is 180, not 150 (PR pending)
+- Eval: wording-only: corrects one number to match the workflow file; the watcher sizing advice is unchanged
+
+---
+
+## 2026-11-30 — cms-platform/editorial-label-audit — edit
+
+- Change: the example caller grants `pull-requests: write` at the workflow level, not the job level (PR pending)
+- Eval: wording-only: corrects where an existing grant sits in `examples/site/.github/workflows/editorial-label-audit.yml`; no rule, command or trigger changed
+
+---
+
+## 2026-11-30 — cms-platform/code-quality — edit
+
+- Change: the read-first callout no longer says adamdaniel.ai defines `npm run lint` scripts: neither consumer has a root `package.json` (PR pending)
+- Eval: wording-only: corrects a stale fact about a consumer tree; no rule, command or trigger changed
+
+---
+
 ## 2026-11-24 — cms-platform/cms-stuck-pr-triage — edit
 
 - Change: the two mentions of `cms-automerge-nudge.yml`'s `*/5` cron now say the cron lives in each site's thin caller, since the platform file is `workflow_call` only (Adam-S-Daniel/cms-platform#989)

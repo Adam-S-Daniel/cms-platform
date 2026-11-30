@@ -56,14 +56,14 @@ skip this promotion gate and fanout and do not change production pins.
 ## 2. Bump each consumer
 
 A consumer pins the platform in MANY places; they must ALL move together or
-the pin-consistency guard fails. The two consumers differ slightly:
+the pin-consistency guard fails:
 
 - **Both consumers** pin every cross-repo platform ref — reusable workflow and
   composite action alike — by **`@vX.Y.Z`** TAG, so only the version string
   changes: every ref ends in the release tag, with no SHA pin and no pin
   comment. The ref count moves with every workflow added or removed, so read
   it off the pin-consistency summary line, not this file.
-- **jodidaniel.com additionally** has `Gemfile.lock`'s git `revision:`, which is
+- **Both consumers' `Gemfile.lock`** also has a git `revision:`, which is
   the resolved commit SHA and must move to the new release commit too.
 - **A bump replaces version STRINGS, never SHAs** (bar `Gemfile.lock`'s
   `revision:` above, and draft candidate validation above, which deliberately
@@ -144,9 +144,9 @@ which prints the real one every run.
 If it reports a mismatch, a reference was missed (commonly `Gemfile.lock`'s
 `revision:` on jodidaniel, or a stale version token in a LEFTOVER `# vX.Y.Z`
 trailing comment — house style carries none). Fix, re-run.
-Then commit, push, open the PR, and merge once CI is green. adamdaniel's `e2e`
-gate is REQUIRED (wait for the real run, not just the docs-stub); jodidaniel's
-parity/e2e are non-required.
+Then commit, push, open the PR, and merge once CI is green. Both consumers
+require `e2e / e2e` and `parity / parity`; on adamdaniel.ai wait for the real
+e2e run, not just the docs-stub.
 
 **Delegating the bump?** Put that exact command in the spec as the definition of
 done and require its exit code in the report; a subagent that cannot run it must
