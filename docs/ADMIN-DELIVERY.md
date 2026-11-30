@@ -75,6 +75,11 @@ hook) does, after every build:
   - **`CMS_CROSS_POST`**: a JSON array of the keys of the site's top-level
     `cross_post.profiles` (`[]` when unset), read by
     `branch-binding-banner.js`.
+  - **`CMS_MEDIA_SEARCH`**: `true` only when the site has
+    `.github/media-discovery.yml` (it runs the weekly search,
+    `docs/MEDIA-DISCOVERY.md`). The "New mentions" nav item
+    (`media-search-nav-link.js`) and its page (`media-search.js`, which
+    otherwise goes back to `/admin/`) appear only then.
   - **`CMS_PRODUCTION_BRANCH`** (v0.1.107): `backend.branch` read back, with a
     real YAML parse, from the `config.yml` just written, i.e. the branch
     production binds to. `deploy-preview.yml` patches the served copy to the

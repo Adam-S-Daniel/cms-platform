@@ -569,3 +569,54 @@ test.describe("media-search: placeMedia keeps each category newest first", () =>
     expect(got.moves[0].content).toBe(md("X", 5, "2019"));
   });
 });
+
+// Adam, 2026-11-30: a site that does not run the search (no
+// .github/media-discovery.yml, so window.CMS_MEDIA_SEARCH is false) shows
+// neither the nav item nor the page.
+test.describe("media-search: shown only on a site that runs the search", () => {
+  function navInstalled(flag) {
+    const window = { CMS_MEDIA_SEARCH: flag, addEventListener() {} };
+    const document = {
+      readyState: "complete",
+      hidden: false,
+      documentElement: {},
+      addEventListener() {},
+      querySelector: () => null,
+      getElementById: () => null,
+    };
+    class MutationObserver {
+      observe() {}
+    }
+    runInSandbox(readAdmin("media-search-nav-link.js"), {
+      window,
+      document,
+      MutationObserver,
+      requestAnimationFrame() {},
+      setTimeout() {},
+    });
+    return window.__mediaSearchNavLinkInstalled === true;
+  }
+
+  test("the nav item installs only when the flag is exactly true", () => {
+    expect(navInstalled(true)).toBe(true);
+    expect(navInstalled(false)).toBe(false);
+    expect(navInstalled(undefined)).toBe(false);
+  });
+
+  test("the page sends a site without the search back to the editor", () => {
+    const replaced = [];
+    const window = {
+      CMS_REPO: "owner/site",
+      CMS_MEDIA_SEARCH: false,
+      location: { replace: (to) => replaced.push(to) },
+    };
+    const document = {
+      getElementById: (id) => {
+        if (id === "ms-app") return {};
+        throw new Error(`the page must not render (#${id})`);
+      },
+    };
+    runInSandbox(readAdmin("media-search.js"), { window, document, URL, Promise, JSON });
+    expect(replaced).toEqual(["/admin/"]);
+  });
+});

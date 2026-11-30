@@ -823,6 +823,23 @@
       ".cms-ple-advanced>summary{line-height:var(--cms-ui-tap);}}",
       "body.cms-ple-hide-fixtures li[data-cms-ple-fixture='1']",
       "{display:none !important;}",
+      // Drafts first: in editorial-workflow mode Decap renders the published
+      // CardsGrid, then a SectionSeparator ("Unpublished Entries") and the
+      // drafts' CardsGrid, all siblings in one plain <div>. Flex `order`
+      // lifts the drafts above the published grid without moving a React
+      // node; the bar and empty note stay on top. Trade-off: tab and screen
+      // reader order still follow the DOM (published first).
+      "div:has(>[class*='SectionSeparator']){display:flex;flex-direction:column;}",
+      "div:has(>[class*='SectionSeparator'])>#cms-ple-bar,",
+      "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
+      "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
+      "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
+      "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']",
+      "{order:-1;}",
+      // Decap gives the published grid no heading of its own; below the
+      // drafts it needs one, or published cards read as more drafts.
+      "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
+      "font-size:16px;font-weight:600;margin:24px 0 8px 12px;}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -1417,6 +1434,8 @@
 
   function augment() {
     hideE2EQuickAdd();
+    // Every collection list gets the drafts-first rule (see ensureStyle).
+    if (/^#\/collections\/[^/]+(\/?$|\/filter\/)/.test(window.location.hash || "")) ensureStyle();
     if (!isPostsListRoute()) {
       hideCarrierOutsideList();
       if (/^#\/search\//.test(window.location.hash || "")) tagSearchFixtures();
