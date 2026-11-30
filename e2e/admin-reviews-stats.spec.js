@@ -402,6 +402,8 @@ test.describe(
       await expect(pressed).toHaveText("After");
       await expect(shown).toHaveAttribute("src", /\/regression\/pr\/about\.png$/);
       await expect(shown).toBeVisible();
+      // In view first: a click that had to scroll would move the box.
+      await stage.scrollIntoViewIfNeeded();
       const before = await stage.boundingBox();
       await stage.click();
       await expect(pressed).toHaveText("Before");

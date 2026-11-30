@@ -31,6 +31,8 @@
     pr: { button: "After", label: "After: this change" },
   };
   var SWIPE_MIN_PX = 48;
+  // A swipe can end in a click on the same element; one this soon after is it.
+  var CLICK_AFTER_SWIPE_MS = 500;
 
   // Same rule as safeFileName in e2e/compute-visual-diffs.js, which named
   // the files; e2e/compute-visual-diffs.test.js holds the two together.
@@ -84,11 +86,16 @@
     stage.tabIndex = 0;
     stage.setAttribute("role", "group");
     var imgs = {};
+    // The address each picture should be showing. A failed load of a page
+    // the reviewer has already left must not mark the next one missing.
+    var want = {};
     Object.keys(SIDES).forEach(function (side) {
       var img = el("img", "compare-shot");
       img.alt = "";
       img.draggable = false;
-      img.addEventListener("error", function () { stage.classList.add("compare-missing"); });
+      img.addEventListener("error", function () {
+        if (img.getAttribute("src") === want[side]) stage.classList.add("compare-missing");
+      });
       imgs[side] = img;
       stage.append(img);
     });
@@ -132,8 +139,10 @@
       state.index = (index + pages.length) % pages.length;
       var page = pages[state.index];
       stage.classList.remove("compare-missing");
-      imgs.prod.src = src("prod", page);
-      imgs.pr.src = src("pr", page);
+      Object.keys(SIDES).forEach(function (side) {
+        want[side] = src(side, page);
+        imgs[side].src = want[side];
+      });
       pathLine.textContent = page.path;
       countLine.textContent = (state.index + 1) + " of " + pages.length;
       status.textContent = STATUS_LABEL[page.status] || "";
@@ -164,20 +173,20 @@
     next.addEventListener("click", function () { show(state.index + 1); });
     zoom.addEventListener("click", function () { setZoom(!state.zoom); });
 
-    // A swipe ends in a click on the same element; `swiped` swallows it.
     var touch = null;
-    var swiped = false;
-    stage.addEventListener("click", function () {
-      if (swiped) { swiped = false; return; }
+    var swipedAt = -Infinity;
+    stage.addEventListener("click", function (e) {
+      if (e.timeStamp - swipedAt < CLICK_AFTER_SWIPE_MS) return;
       flip();
     });
     stage.addEventListener("keydown", function (e) {
       if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); }
+      // At actual size the arrow keys pan the picture instead.
+      else if (state.zoom) return;
       else if (e.key === "ArrowLeft") { e.preventDefault(); show(state.index - 1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); show(state.index + 1); }
     });
     stage.addEventListener("touchstart", function (e) {
-      swiped = false;
       touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
     }, { passive: true });
     stage.addEventListener("touchend", function (e) {
@@ -187,7 +196,7 @@
       var dy = e.changedTouches[0].clientY - touch.y;
       touch = null;
       if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < 2 * Math.abs(dy)) return;
-      swiped = true;
+      swipedAt = e.timeStamp;
       show(state.index + (dx < 0 ? 1 : -1));
     }, { passive: true });
 

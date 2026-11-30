@@ -363,6 +363,7 @@
         );
 
         if (runs.length === 0) {
+          renderedList = '';
           list.innerHTML = `
             <div class="empty-state">
               <p>&#10003;</p>
@@ -509,10 +510,11 @@
     async function renderStats(node) {
       const url = node.dataset.diffsUrl;
       const card = node.closest('.review-card');
+      let diffs = null;
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const diffs = await res.json();
+        diffs = await res.json();
         const t = diffs.totals || {};
         const visuallyDifferentPages = (diffs.pages || [])
           .filter(p => p.status === 'different' || p.status === 'new')
@@ -537,13 +539,15 @@
 
         // eslint-disable-next-line no-unsanitized/property -- `grid` and `pagesLine` hold static markup plus escapeHtml()'d values from regression.json; every class name is a literal above.
         node.innerHTML = `<div class="stat-grid">${grid}</div>${pagesLine}`;
-        renderCompare(card, diffs);
       } catch {
         // Don't make the dashboard scary just because the JSON 404s — older
-        // PRs won't have one. Fall back to a quiet placeholder.
+        // PRs won't have one. Fall back to a quiet placeholder, and let the
+        // next refresh draw the list again so the read is retried.
         node.innerHTML = `<p class="stat-pages-loading">Visual-diff stats not available for this run.</p>`;
-        renderCompare(card, null);
+        renderedList = '';
+        diffs = null;
       }
+      renderCompare(card, diffs);
     }
 
     function toggleReject(btn) {
