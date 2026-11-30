@@ -544,6 +544,7 @@
   // Same shape as one-door-publish.js's window.__oneDoorPublish.
   window.__publishButton = {
     doPublish: doPublish,
+    plan: plan,
     publishLabel: publishLabel,
     decapPublishMenuItem: decapPublishMenuItem,
     lastError: function () {
@@ -718,6 +719,10 @@
         facts || !window.CMSHostname ? destination(facts || {}).noun : window.CMSHostname.destination();
       return { kind: "busy", note: "Sending it to " + noun + "…" };
     }
+
+    // A pull request found only by a tail match may be another entry's: its
+    // facts are not this entry's status, so offer nothing and keep Decap's.
+    if (facts && facts.hasOpenPr && state.prExact === false) return { kind: "unknown" };
 
     if (hasUnsavedChanges()) {
       return { kind: "disabled" };

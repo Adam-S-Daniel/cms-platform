@@ -174,6 +174,7 @@ function sandboxFor({
   pulls = [],
   commit = null,
   noHostname = false,
+  bindingUnknown = false,
 }) {
   const document = fakeDocument();
   const fetchCalls = [];
@@ -232,6 +233,8 @@ function sandboxFor({
   };
   if (production !== undefined) sandbox.window.CMS_PRODUCTION_BRANCH = production;
   if (noHostname) delete sandbox.window.CMSHostname;
+  // site-hostname.js keeps an unknown read (a timeout or failed fetch) for the page's life.
+  if (bindingUnknown) sandbox.window.CMSHostname.binding = () => Promise.resolve({ branch: null, destination: null });
   vm.createContext(sandbox);
   return { sandbox, document, fetchCalls };
 }
@@ -261,6 +264,12 @@ test.describe("branch-binding-banner.js — the two verdicts (#412)", () => {
   test("reuses site-hostname.js's read of the served config instead of fetching it again", async () => {
     const { fetchCalls, banner } = await loadShim({ production: "main", config: previewConfig });
     expect(fetchCalls.filter((c) => c.url.endsWith("/config.yml"))).toEqual([]);
+    expect(banner()).not.toBeNull();
+  });
+
+  test("falls back to its own read when site-hostname.js's read settled unknown", async () => {
+    const { fetchCalls, banner } = await loadShim({ production: "main", config: previewConfig, bindingUnknown: true });
+    expect(fetchCalls.filter((c) => c.url.endsWith("/config.yml"))).toHaveLength(1);
     expect(banner()).not.toBeNull();
   });
 

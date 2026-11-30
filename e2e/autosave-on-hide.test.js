@@ -104,6 +104,7 @@ function boot({ hash = "#/collections/media/new", fields = [], saveText = " Save
     clicks,
     flags,
     controls,
+    document,
     // Ctrl/Cmd+S as the capture-phase keydown listeners see it.
     pressSave: (extra = {}) => {
       const ev = { key: "s", ctrlKey: true, isTrusted: true, prevented: false, ...extra };
@@ -219,6 +220,20 @@ test.describe("autosave-on-hide.js (unit)", () => {
     const mac = boot({ fields: [] });
     mac.pressSave({ ctrlKey: false, metaKey: true, key: "S" });
     expect(mac.clicks).toEqual(["save"]);
+  });
+
+  test("Ctrl+S inside an open dialog or the media library stops the browser dialog but clicks nothing", () => {
+    const inside = (sel) => ({ closest: (q) => (q.split(", ").includes(sel) ? {} : null) });
+    for (const sel of ['[role="dialog"]', '[class*="MediaLibrary"]']) {
+      const h = boot({ fields: [] });
+      expect(h.pressSave({ target: inside(sel) }).prevented).toBe(true);
+      h.document.activeElement = inside(sel);
+      expect(h.pressSave().prevented).toBe(true);
+      expect(h.clicks, sel).toEqual([]);
+    }
+    const h = boot({ fields: [] });
+    h.pressSave({ target: { closest: () => null } });
+    expect(h.clicks, "a target outside any overlay still saves").toEqual(["save"]);
   });
 
   test("Ctrl+S with no Save button (Publish-only toolbar) only stops the browser dialog", () => {

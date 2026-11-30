@@ -184,6 +184,12 @@ test.describe("publish-button — never arms another entry's pull request", () =
     expect(armPosts(fetchCalls)).toEqual([]);
     expect(api.lastError()).toContain("could not be published right now");
   });
+
+  test("a PR found only by a tail match offers nothing and keeps Decap's control", () => {
+    const { api } = load([{ ...PR_42, prExact: false }]);
+    expect(api.plan()).toEqual({ kind: "unknown" });
+    expect(load([{ ...PR_42, prExact: true }]).api.plan().kind).toBe("publish");
+  });
 });
 
 test.describe("publish-button — re-arm only after checking the current labels", () => {

@@ -901,6 +901,8 @@ test.describe("publish-step-hint — the entry on screen, and its going live", (
     const bar = doc.getElementById("cms-publish-state");
     expect(bar.getAttribute("data-state")).toBe("going-live");
 
+    state.facts = facts({ merged: true, deployState: "in_progress" });
+    tick();
     state.facts = facts({ deployState: "success" });
     tick();
     const text = doc.getElementById("cms-publish-state-text");
@@ -913,6 +915,29 @@ test.describe("publish-step-hint — the entry on screen, and its going live", (
     fire("hashchange");
     tick();
     expect(bar.getAttribute("data-state"), "a later visit collapses as before").toBe("idle");
+  });
+
+  test("a publish closed without merging is not confirmed as live", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }) };
+    const { doc, tick } = loadBar(state.facts, {
+      CMSPublishProgress: poller(state),
+      CMSHostname: HOST,
+      LiveURL: { compute: () => ({ url: "https://example.com/hello/" }), readPublishedSwitch: () => null },
+    }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("going-live");
+
+    state.facts = facts({ deployState: "success" });
+    tick();
+    expect(bar.getAttribute("data-state")).toBe("idle");
+  });
+
+  test("a tail-matched pull request is not shown as this entry's status", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }), prExact: false };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).not.toBe("going-live");
+    expect(doc.getElementById("cms-publish-state-badge").textContent).toBe("");
   });
 
   test("an entry that was already live when opened still collapses", () => {

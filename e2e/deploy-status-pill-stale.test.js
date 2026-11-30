@@ -36,6 +36,7 @@ function load({
   destination = "preview-pr42.example.com",
   branch = "claude/feature", // a preview admin; "main" is production
   hidden = false,
+  bindings = null, // a sequence of binding() results, one per call; then `branch`
 } = {}) {
   const calls = [];
   const visibility = [];
@@ -72,7 +73,7 @@ function load({
         canonical: () => "example.com",
         current: () => access,
         destination: () => destination,
-        binding: () => Promise.resolve({ branch }),
+        binding: () => Promise.resolve(bindings && bindings.length ? bindings.shift() : { branch }),
       },
     },
     document: {
@@ -225,6 +226,16 @@ test("on the production admin there is no preview pill and no preview read", asy
   expect(pills["cms-prod-status-pill"].innerHTML).toContain("Updating example.com…");
   expect(pills["cms-preview-build-pill"]).toBeUndefined();
   expect(calls.some((u) => u.endsWith("/deployments?per_page=20"))).toBe(false);
+});
+
+// site-hostname.js settles unknown on a timeout or failed read; that is not
+// a verdict, so the next tick asks again instead of hiding the pill for good.
+test("an unknown branch binding is asked again on the next tick", async () => {
+  const { pills, pollAt } = load({ bindings: [{ branch: null }] });
+  await pollAt(0, { online: true });
+  expect(pills["cms-preview-build-pill"]).toBeUndefined();
+  await pollAt(1, { online: true });
+  expect(pills["cms-preview-build-pill"]).toBeDefined();
 });
 
 // Each tick is four GitHub reads; a background tab must not spend them.

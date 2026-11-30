@@ -326,6 +326,8 @@
     var cur = routed ? progress.currentEntry() : null;
     var entryKey = cur ? cur.collection + "/" + cur.slug : null;
     if (entry && routed && entryKey !== entry.collection + "/" + entry.slug) snapshot = null;
+    // A pull request found only by a tail match may be another entry's.
+    if (snapshot && snapshot.prExact === false && snapshot.facts && snapshot.facts.hasOpenPr) snapshot = null;
     if (model && snapshot && snapshot.ready && snapshot.facts) {
       // The words follow the SAVED `published` value (#636): the poller reads
       // it off the PR's diff when it changed, the switch fills it otherwise.
@@ -347,8 +349,10 @@
       // Except right after THIS tab watched it go live: say so once, until the
       // route changes, rather than collapse the bar as if nothing happened.
       if (derived.badge === "going-live") wentLive = entryKey;
+      // A closed-unmerged PR also ends in Live; only a seen merge confirms it.
+      if (snapshot.facts.merged) wentLiveMerged = entryKey;
       if (derived.badge === "live" && !derived.modifiers.length) {
-        if (wentLive && wentLive === entryKey && !siteGated() && typeof model.destination === "function") {
+        if (wentLive && wentLive === entryKey && wentLiveMerged === entryKey && !siteGated() && typeof model.destination === "function") {
           var dest = model.destination(facts, {
             currentHostname: window.CMSHostname && window.CMSHostname.destination(),
             canonicalHostname: window.CMSHostname && window.CMSHostname.canonical(),
@@ -400,8 +404,10 @@
   // The entry (`<collection>/<slug>`) this tab saw Going live…, so its Live
   // that follows can be confirmed; cleared when the route changes.
   var wentLive = null;
+  var wentLiveMerged = null;
   window.addEventListener("hashchange", function () {
     wentLive = null;
+    wentLiveMerged = null;
   });
 
   // The entry's public URL from live-url-derive.js, or null. Only an http(s)

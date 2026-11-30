@@ -184,6 +184,10 @@
     document.addEventListener(evt, resetIdle, true);
   });
 
+  function inOverlay(el) {
+    return Boolean(el && typeof el.closest === "function" && el.closest('[role="dialog"], [class*="MediaLibrary"]'));
+  }
+
   // Ctrl+S / Cmd+S in the editor saves the entry instead of opening the
   // browser's "save page" dialog. An explicit save skips the empty-field
   // guard: the editor asked, so Decap should show what is missing.
@@ -197,6 +201,9 @@
       if (!onEntryEditorRoute()) return;
       if (typeof e.preventDefault === "function") e.preventDefault();
       if (e.repeat) return;
+      // In an open dialog or the media library the editor is not looking at
+      // the entry, so a save there would act on something they cannot see.
+      if (inOverlay(e.target) || inOverlay(document.activeElement)) return;
       var btn = findSaveButton();
       if (!btn) return;
       window.__cmsSaveByKey = e.isTrusted === true;

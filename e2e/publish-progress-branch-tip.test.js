@@ -143,10 +143,13 @@ test.describe("publish-progress.js — the facts always belong to the entry on s
   });
 
   test("a read that finishes after the route moved on is discarded", async () => {
-    const { raw, sandbox } = load(baseRoutes());
+    const { raw, sandbox, calls } = load(baseRoutes());
     // The load-time read is out for 2026-09-28-hello; the editor opens another.
     sandbox.location.hash = OTHER;
     await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    // The gather's last request: the read really finished, so the check below is not vacuous.
+    expect(calls).toContain(`${API}/pulls/42/files?per_page=100`);
     const s = raw.get();
     expect(s.entry === null || s.entry.slug !== "2026-09-28-hello", "hello's facts must not be stored").toBe(true);
   });

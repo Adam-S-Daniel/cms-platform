@@ -451,13 +451,20 @@
     var names = window.CMSHostname;
     var productionBranch = window.CMS_PRODUCTION_BRANCH;
     if (!names || typeof names.binding !== "function" || !productionBranch) return Promise.resolve(false);
+    // Only a read that named a branch is kept; an unknown one is asked again
+    // on the next tick rather than hiding the preview pill for good.
     previewAdminRead = Promise.resolve(names.binding()).then(
       function (bound) {
-        previewAdmin = Boolean(bound && bound.branch && bound.branch !== productionBranch);
+        if (!bound || !bound.branch) {
+          previewAdminRead = null;
+          return false;
+        }
+        previewAdmin = bound.branch !== productionBranch;
         return previewAdmin;
       },
       function (err) {
         console.warn("[deploy-status-pill] branch binding unreadable: " + (err && err.message ? err.message : err));
+        previewAdminRead = null;
         return false;
       },
     );
