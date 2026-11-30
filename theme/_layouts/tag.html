@@ -50,20 +50,7 @@ layout: default
   {% if tagged_posts and tagged_posts.size > 0 %}
   <ul class="post-list">
     {% for post in tagged_posts %}
-    {% assign words = post.content | number_of_words %}
-    {% assign reading_time = words | divided_by: 200 | plus: 1 %}
-    <li class="post-item">
-      <div class="post-meta">
-        <time class="post-date" datetime="{{ post.date | date_to_xmlschema }}">
-          {{ post.date | date: "%B %-d, %Y" }}
-        </time>
-        <span class="post-reading-time">{{ reading_time | escape }} min read</span>
-      </div>
-      <h2 class="post-title"><a href="{{ post.url | relative_url | escape }}">{{ post.title | escape }}</a></h2>
-      {% if post.excerpt %}
-      <p class="post-excerpt">{{ post | listing_excerpt }}</p>
-      {% endif %}
-    </li>
+    {% include post-list-item.html post=post tags=false %}
     {% endfor %}
   </ul>
   {% else %}
