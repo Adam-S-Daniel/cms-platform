@@ -5,7 +5,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml } = require("./workflow-yaml-utils");
-const { gate, evaluate, pages, gemPin } = require("../scripts/release-candidate-gate");
+const { gate, evaluate, pages, gemPin, bounded, READ_CONCURRENCY } = require("../scripts/release-candidate-gate");
 const { classify, wait, describe } = require("../scripts/release-candidate-wait");
 const ROOT = path.resolve(__dirname, "..");
 const ACTIONS_APP = 15368;
@@ -99,6 +99,39 @@ test("legacy statuses participate and latest results supersede older attempts", 
     data[checksKey()].check_runs.push({ ...latest, id: 0, conclusion: "failure" });
   });
   expect((await gate(args)).ok).toBe(true);
+});
+// One read at a time made the gate 46-95 s per run (~240 GETs); it runs twice
+// per release. Both consumers and their independent reads now overlap, capped.
+test("the gate reads both consumers at once, never more than the cap in flight", async () => {
+  const { args } = fixture();
+  const read = args.read;
+  const active = new Map();
+  let max = 0, overlap = false;
+  args.read = async (repo, endpoint) => {
+    active.set(repo, (active.get(repo) || 0) + 1);
+    const total = [...active.values()].reduce((a, b) => a + b, 0);
+    max = Math.max(max, total);
+    if (repos.every((r) => active.get(r) > 0)) overlap = true;
+    await new Promise((done) => setImmediate(done));
+    try { return await read(repo, endpoint); } finally { active.set(repo, active.get(repo) - 1); }
+  };
+  expect((await gate(args)).ok).toBe(true);
+  expect(max).toBe(READ_CONCURRENCY);
+  expect(overlap).toBe(true);
+});
+test("bounded reads keep order, cap concurrency and pass refusals through", async () => {
+  let active = 0, max = 0;
+  const limited = bounded(async (value) => {
+    active++; max = Math.max(max, active);
+    await new Promise((done) => setImmediate(done));
+    active--;
+    if (value === "bad") throw new Error("refused");
+    return value * 2;
+  }, 3);
+  expect(await Promise.all([1, 2, 3, 4, 5, 6, 7].map((v) => limited(v)))).toEqual([2, 4, 6, 8, 10, 12, 14]);
+  expect(max).toBe(3);
+  await expect(limited("bad")).rejects.toThrow("refused");
+  expect(await limited(8)).toBe(16);
 });
 test("all check and legacy-status pages are read", async () => {
   for (const key of ["check_runs", null]) {

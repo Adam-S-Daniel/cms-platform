@@ -4,10 +4,15 @@
 // commit on draft branches while their production branches retain the old pins.
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
 const { parseYaml } = require("../e2e/workflow-yaml-utils");
 const { parseCandidateGemfile } = require("./check-platform-pin-consistency");
 const ACTIONS_APP = 15368;
+// Reads in flight at once. The gate makes ~120 independent GETs per consumer
+// (every workflow file at two revisions, every work job), and one at a time
+// they took 46-95 s per run; eight stays far inside GitHub's secondary limits.
+const READ_CONCURRENCY = 8;
 const SHA = /^[0-9a-f]{40}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // The two refusals a candidate still running can produce: no result yet, or a
@@ -118,7 +123,7 @@ async function verifyWork(read, repo, checks, work, head) {
   const scripts = await read(repo, `repos/${repo}/contents/scripts?ref=${head}`);
   demand(Array.isArray(scripts) && scripts.every((item) => item && typeof item.path === "string"), "Consumer verifier listing unavailable");
   const hasVerifier = scripts.some((item) => item.path === "scripts/verify-build-artifacts.rb" && item.type === "file");
-  for (const item of work) {
+  await Promise.all(work.map(async (item) => {
     const check = checks.filter((c) => c.name === item.context && c.app.id === ACTIONS_APP)
       .sort((a, b) => b.id - a.id)[0];
     const prefix = `https://github.com/${repo}/actions/runs/`;
@@ -134,7 +139,7 @@ async function verifyWork(read, repo, checks, work, head) {
       demand(steps.length === 1 && steps[0].status === "completed" && steps[0].conclusion === "success",
         "A required validation step is missing or did not succeed");
     }
-  }
+  }));
 }
 function evaluate(checks, statuses, required, head, rows = []) {
   demand(Array.isArray(checks) && Array.isArray(statuses), "Result data unavailable");
@@ -168,16 +173,29 @@ function evaluate(checks, statuses, required, head, rows = []) {
   demand(rows.every((r) => r.conclusions.every((value) => value === "success")), NOT_SUCCEEDED);
   return rows;
 }
-async function gate({ candidate, platform, version, manifest, prs, read, report = {} }) {
+// Caps how many reads run at once; callers may start as many as they like.
+function bounded(read, limit) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= limit || queue.length === 0) return;
+    active++;
+    const { args, resolve, reject } = queue.shift();
+    Promise.resolve().then(() => read(...args)).then(resolve, reject).finally(() => { active--; next(); });
+  };
+  return (...args) => new Promise((resolve, reject) => { queue.push({ args, resolve, reject }); next(); });
+}
+async function gate({ candidate, platform, version, manifest, prs, read: unbounded, report = {} }) {
+  const read = bounded(unbounded, READ_CONCURRENCY);
   demand(SHA.test(candidate) && REPO.test(platform) && /^v\d+\.\d+\.\d+$/.test(version), "Invalid candidate identity");
   const repos = consumers(manifest);
   const declared = contexts(manifest.ruleset_library?.["consumer-main"]?.rules);
   const candidateMatrix = yaml(await file(read, platform, ".github/workflows/e2e-tests.yml", candidate));
-  Object.assign(report, { candidate, version, consumers: [] });
-  for (const repo of repos) {
+  Object.assign(report, { candidate, version, consumers: repos.map((repo) => ({ repo, results: [] })) });
+  // Both consumers are validated at once; each records its own refusal.
+  await Promise.all(report.consumers.map(async (entry) => {
+    const { repo } = entry;
     const number = prs[repo];
-    const entry = { repo, results: [] };
-    report.consumers.push(entry);
     try {
       demand(/^[1-9][0-9]*$/.test(String(number || "")), "Both consumer candidate PR numbers required");
       entry.pr = Number(number);
@@ -214,7 +232,7 @@ async function gate({ candidate, platform, version, manifest, prs, read, report 
       demand(currentPull.head?.sha === head && currentPull.draft === true && currentPull.state === "open" &&
         currentMain.sha === main.sha, "Consumer revisions changed during validation");
     } catch (error) { entry.error = safeError(error); }
-  }
+  }));
   demand(report.consumers.every((entry) => !entry.error), report.consumers.filter((entry) => entry.error).map((entry) => entry.error).join("; "));
   // Re-read both after collecting both matrices: consumer 1 must still be the
   // revision validated before consumer 2's API reads began.
@@ -229,12 +247,11 @@ async function gate({ candidate, platform, version, manifest, prs, read, report 
 async function workflowsAt(read, repo, ref) {
   const listing = await read(repo, `repos/${repo}/contents/.github/workflows?ref=${ref}`);
   demand(Array.isArray(listing) && listing.length > 0, "Consumer workflows unavailable");
-  const workflows = [];
   for (const item of listing) {
     demand(item && typeof item.path === "string" && /^\.github\/workflows\/[A-Za-z0-9_.-]+$/.test(item.path), "Invalid workflow path");
-    if (/\.ya?ml$/.test(item.path)) workflows.push(yaml(await file(read, repo, item.path, ref)));
   }
-  return workflows;
+  const texts = await Promise.all(listing.filter((item) => /\.ya?ml$/.test(item.path)).map((item) => file(read, repo, item.path, ref)));
+  return texts.map(yaml);
 }
 async function file(read, repo, rel, ref) {
   const value = await read(repo, `repos/${repo}/contents/${rel}?ref=${encodeURIComponent(ref)}`);
@@ -252,14 +269,16 @@ async function pages(read, repo, endpoint, key) {
   }
   demand(false, "Result pagination limit exceeded");
 }
-function api(repo, endpoint) {
+const run = promisify(execFile);
+async function api(repo, endpoint) {
   const token = repo === "Adam-S-Daniel/adamdaniel.ai" ? process.env.TOKEN_ADAMDANIEL_AI :
     repo === "jodidaniel/jodidaniel.com" ? process.env.TOKEN_JODIDANIEL_COM : process.env.GH_TOKEN;
   try {
-    return JSON.parse(execFileSync("gh", ["api", "--method", "GET", endpoint], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 20 * 1024 * 1024,
+    const { stdout } = await run("gh", ["api", "--method", "GET", endpoint], {
+      encoding: "utf8", maxBuffer: 20 * 1024 * 1024,
       env: { ...process.env, GH_TOKEN: token || process.env.GH_TOKEN },
-    }));
+    });
+    return JSON.parse(stdout);
   } catch { demand(false, "GitHub read failed or returned invalid data"); }
 }
 async function main() {
@@ -282,5 +301,5 @@ async function main() {
     catch { console.error("::error::Could not write candidate validation report"); process.exitCode = 1; }
   }
 }
-module.exports = { gate, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
+module.exports = { gate, bounded, READ_CONCURRENCY, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
 if (require.main === module) main();

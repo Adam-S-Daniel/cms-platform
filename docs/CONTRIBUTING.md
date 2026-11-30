@@ -249,6 +249,10 @@ candidate e2e matrix work job and site-verifier work job.
   closed.
 - A sanitized `release-candidate-results` artifact records the revisions and passing
   contexts before tagging; a failed gate blocks the tag and the fanout.
+- It validates both consumers at once, with at most eight reads in flight: ~240 GETs
+  (every workflow file at both revisions, every work job) took 46-95 s one at a time
+  and run twice per one-dispatch release. The final re-read of both heads and both
+  `main`s still starts only after both consumers have been validated.
 
 **Credentials.** `BUMP_DISPATCH_ADAMDANIEL_AI` and `BUMP_DISPATCH_JODIDANIEL_COM` need
 Contents, Pull requests and Checks read on their consumer, plus Actions read/write for
