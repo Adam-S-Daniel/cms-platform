@@ -216,11 +216,11 @@
   // Badge → the bar's colours. One palette, four states, so a glance at the
   // colour is the same information as a read of the words.
   var TONE = {
-    live: { bg: "#e6f4ea", fg: "#14532d", rule: "#8fcfa4" },
-    draft: { bg: "#fdf3d8", fg: "#5c4813", rule: "#e8c766" },
-    "going-live": { bg: "#e7f0fb", fg: "#10345f", rule: "#8fb8e8" },
-    "needs-attention": { bg: "#fdecea", fg: "#7a1c12", rule: "#e8a49b" },
-    unsaved: { bg: "#fdf3d8", fg: "#5c4813", rule: "#e8c766" },
+    live: { bg: "var(--cms-ui-ok-bg, #e6f4ea)", fg: "var(--cms-ui-ok-text, #14532d)", rule: "var(--cms-ui-ok-line)" },
+    draft: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
+    "going-live": { bg: "var(--cms-ui-info-bg, #e7f0fb)", fg: "var(--cms-ui-info-text, #10345f)", rule: "var(--cms-ui-info-line)" },
+    "needs-attention": { bg: "var(--cms-ui-error-bg, #fdecea)", fg: "var(--cms-ui-error-text, #7a1c12)", rule: "var(--cms-ui-error-line)" },
+    unsaved: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
     // A settled live entry can collapse the row when it has no action.
     idle: { bg: "transparent", fg: "inherit", rule: "transparent" },
   };
@@ -450,7 +450,7 @@
         "gap:0.5rem 0.75rem",
         "padding:0.5rem 1rem",
         "min-height:" + ROW_MIN_HEIGHT,
-        "font:600 0.8rem/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.45;font-weight:600",
       ].join(";") + ";";
 
     el.appendChild(
@@ -460,7 +460,7 @@
           "background:rgba(255,255,255,0.7);font-weight:700;white-space:nowrap;",
       ),
     );
-    el.appendChild(span(TEXT_ID, "font-weight:500;flex:1 1 16rem;min-width:12rem;"));
+    el.appendChild(span(TEXT_ID, "font-weight:500;flex:1 1 16rem;min-width:12rem;max-width:80ch;"));
     el.appendChild(span(MODIFIERS_ID, "font-weight:600;opacity:0.85;white-space:nowrap;"));
     // publish-button.js owns everything inside this slot.
     el.appendChild(
@@ -505,7 +505,7 @@
     // A new tab: following it must not unload the editor.
     a.setAttribute("target", "_blank");
     a.setAttribute("rel", "noopener noreferrer");
-    a.style.cssText = "color:inherit;text-decoration:underline;";
+    a.style.cssText = "color:inherit;font-weight:600;text-decoration:underline;";
     a.textContent = link.text;
     if (at > 0) el.appendChild(document.createTextNode(text.slice(0, at)));
     el.appendChild(a);

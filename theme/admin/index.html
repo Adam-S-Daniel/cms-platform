@@ -506,9 +506,9 @@
             'padding:0.15rem 0.45rem',
             'background:rgba(255,255,255,0.75)',
             'border:1px solid rgba(208,215,222,0.6)',
-            'border-radius:3px',
-            'color:#8c959f',
-            'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
+            'border-radius:var(--cms-ui-radius-sm)',
+            'color:var(--cms-ui-subtle)',
+            'font-family:var(--cms-ui-font-mono)',
             'font-size:0.65rem',
             'letter-spacing:0.03em',
             'text-decoration:none',
@@ -516,13 +516,13 @@
             'transition:opacity 0.15s,border-color 0.15s,color 0.15s'
           ].join(';') + ';';
           a.onmouseenter = function () {
-            a.style.borderColor = '#0969da';
-            a.style.color = '#24292f';
+            a.style.borderColor = 'var(--cms-ui-accent)';
+            a.style.color = 'var(--cms-ui-text)';
             a.style.opacity = '1';
           };
           a.onmouseleave = function () {
             a.style.borderColor = 'rgba(208,215,222,0.6)';
-            a.style.color = '#8c959f';
+            a.style.color = 'var(--cms-ui-subtle)';
             a.style.opacity = '0.7';
           };
           document.body.appendChild(a);
@@ -553,9 +553,9 @@
               'padding:0.15rem 0.45rem',
               'background:rgba(255,255,255,0.75)',
               'border:1px solid rgba(208,215,222,0.6)',
-              'border-radius:3px',
-              'color:#8c959f',
-              'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
+              'border-radius:var(--cms-ui-radius-sm)',
+              'color:var(--cms-ui-subtle)',
+              'font-family:var(--cms-ui-font-mono)',
               'font-size:0.65rem',
               'letter-spacing:0.03em',
               'text-decoration:none',
@@ -563,13 +563,13 @@
               'transition:opacity 0.15s,border-color 0.15s,color 0.15s'
             ].join(';') + ';';
             p.onmouseenter = function () {
-              p.style.borderColor = '#0969da';
-              p.style.color = '#24292f';
+              p.style.borderColor = 'var(--cms-ui-accent)';
+              p.style.color = 'var(--cms-ui-text)';
               p.style.opacity = '1';
             };
             p.onmouseleave = function () {
               p.style.borderColor = 'rgba(208,215,222,0.6)';
-              p.style.color = '#8c959f';
+              p.style.color = 'var(--cms-ui-subtle)';
               p.style.opacity = '0.7';
             };
             document.body.appendChild(p);

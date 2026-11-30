@@ -663,8 +663,8 @@ test.describe("publication destination host (#533)", () => {
       expect(doc.getElementById("cms-publish-state-actions").textContent).toContain(`Sending it to ${modelNoun}…`);
       await publishing;
       expect(doc.getElementById("cms-publish-state-actions").children[0].textContent).toBe(
-        `${destination} did not accept the publish just now (GitHub returned 503). ` +
-          "Nothing you typed has been lost — press Publish again in a moment.",
+        `${destination} did not accept the publish just now. Nothing you typed has been lost. ` +
+          "Wait a minute, then press Publish again.",
       );
     });
   }

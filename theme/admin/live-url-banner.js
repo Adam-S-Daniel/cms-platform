@@ -256,17 +256,21 @@
     b.id = BANNER_ID;
     b.style.cssText =
       [
-        "padding:0.55rem 0.85rem",
-        "margin:0.75rem 5rem 1rem",
-        "border:1px solid #1a2a5e",
-        "border-radius:6px",
-        "background:#060d1f",
-        "font-family:'Helvetica Neue',Arial,sans-serif",
-        "font-size:0.78rem",
-        "color:#a8b3c8",
+        "padding:var(--cms-ui-space-2) var(--cms-ui-space-3)",
+        // Left edge lines up with the form's fields (the pane already
+        // insets them); the right margin keeps clear of the preview
+        // pane's floating buttons on a phone.
+        "margin:var(--cms-ui-space-3) 5rem var(--cms-ui-space-4) 0",
+        "border:1px solid var(--cms-ui-info-line, #8fb8e8)",
+        "border-radius:var(--cms-ui-radius)",
+        "background:var(--cms-ui-info-bg, #e7f0fb)",
+        "font-family:var(--cms-ui-font)",
+        "font-size:var(--cms-ui-text-sm)",
+        "line-height:1.4",
+        "color:var(--cms-ui-info-text, #10345f)",
         "display:flex",
         "align-items:baseline",
-        "gap:0.5em",
+        "gap:0.25em 0.5em",
         "flex-wrap:wrap",
       ].join(";") + ";";
     pane.insertBefore(b, pane.firstChild);
@@ -311,16 +315,16 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
     var labelHTML =
-      "<span style=\"font-weight:600;color:#8ab0e8;text-transform:uppercase;letter-spacing:0.08em;font-size:0.7rem;font-family:'SF Mono','Fira Code',monospace;\">View page on " +
+      "<span style=\"font-weight:600;\">View page on " +
       safeHost +
       ":</span>";
     if (data.published === false) {
       // No destination → render plain spans, no anchor. An anchor with
       // no href would be misleading; the row is informational here.
-      nextHTML = labelHTML + ' <span style="font-style:italic;">Not yet published.</span>';
+      nextHTML = labelHTML + ' <span>Hidden — “Show on site” is off.</span>';
     } else if (!data.url) {
       nextHTML =
-        labelHTML + ' <span style="font-style:italic;">Add a title to see its address.</span>';
+        labelHTML + ' <span>Add a title to see its address.</span>';
     } else {
       // Live URL state: wrap the *entire row* in a single anchor so any
       // click in the banner opens the live URL. The URL span keeps the
@@ -333,7 +337,7 @@
         return { "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
       });
       var urlSpanHTML =
-        '<span style="color:#7bb3ff;text-decoration:underline;word-break:break-all;">' +
+        '<span style="color:var(--cms-ui-accent, #0969da);text-decoration:underline;overflow-wrap:anywhere;min-width:0;">' +
         safeURL +
         "</span>";
       nextHTML =
@@ -341,7 +345,7 @@
         'target="_blank" rel="noopener" href="' +
         safeURL +
         '" ' +
-        'style="display:flex;align-items:baseline;gap:0.5em;flex-wrap:wrap;color:inherit;text-decoration:none;width:100%;">' +
+        'style="display:flex;align-items:baseline;gap:0.25em 0.5em;flex-wrap:wrap;color:inherit;text-decoration:none;width:100%;">' +
         labelHTML +
         urlSpanHTML +
         "</a>";

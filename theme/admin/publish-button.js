@@ -421,9 +421,8 @@
       mode = "";
       lastError =
         ((window.CMSHostname && window.CMSHostname.destination()) || "The destination") +
-        " did not accept the publish just now (" +
-        (err && err.message ? err.message : "unknown error") +
-        "). Nothing you typed has been lost — press Publish again in a moment.";
+        " did not accept the publish just now. Nothing you typed has been lost. " +
+        "Wait a minute, then press Publish again.";
     }
     render();
   }
@@ -603,20 +602,20 @@
   function styleButton(b, primary) {
     b.style.cssText =
       [
-        "font:600 0.8rem/1 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "font-family:var(--cms-ui-font);font-size:0.8rem;line-height:1;font-weight:600",
         "padding:0.45rem 0.9rem",
-        "border-radius:5px",
+        "border-radius:var(--cms-ui-radius)",
         "cursor:pointer",
         "white-space:nowrap",
         primary
-          ? "background:#1f7a3d;color:#fff;border:1px solid #1a6733"
-          : "background:#fff;color:#3d3115;border:1px solid #c9ae63",
+          ? "background:var(--cms-ui-success, #1a7f37);color:var(--cms-ui-on-accent, #fff);border:1px solid var(--cms-ui-success)"
+          : "background:var(--cms-ui-surface, #fff);color:var(--cms-ui-warn-text, #5c4813);border:1px solid var(--cms-ui-warn-line)",
       ].join(";") + ";";
   }
 
   function disabledNote(slot, text) {
     var note = document.createElement("span");
-    note.style.cssText = "font:500 0.75rem/1.35 inherit;color:#6b5a20;";
+    note.style.cssText = "font-weight:500;font-size:var(--cms-ui-text-xs);line-height:1.35;color:var(--cms-ui-warn-text);";
     note.textContent = text;
     slot.appendChild(note);
   }
@@ -881,7 +880,7 @@
       disabled.disabled = true;
       disabled.textContent = "Publish";
       styleButton(disabled, true);
-      disabled.style.opacity = "0.45";
+      disabled.style.cssText += "background:var(--cms-ui-bg, #f6f8fa);color:var(--cms-ui-muted, #57606a);border-color:var(--cms-ui-line);";
       disabled.style.cursor = "not-allowed";
       slot.appendChild(disabled);
       hideDecapPublish();

@@ -55,7 +55,7 @@
     .reject-form textarea::placeholder { color: var(--cms-ui-muted); }
     .reject-form-actions { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); margin-top: var(--cms-ui-space-2); }
 
-    .empty-state p:first-child { font-size: 2rem; margin-bottom: var(--cms-ui-space-2); opacity: 0.4; }
+    .empty-state p:first-child { font-size: 2rem; line-height: 1; opacity: 0.4; }
 
     .stat-grid {
       display: grid;
@@ -83,6 +83,7 @@
 </head>
 <body>
   <div class="container">
+    <a id="back-to-cms" href="/admin/" class="page-back">&larr; Back to the website editor</a>
     <div id="auth-screen" style="display:none">
       <h2>Visual Regression Reviews</h2>
       <p>Sign in with GitHub to review pending visual regressions.</p>
@@ -97,7 +98,6 @@
         </div>
         <div class="header-actions">
           <a id="sibling-dashboard" href="/admin/reviews/health.html" class="btn">QA health</a>
-          <a id="back-to-cms" href="/admin/" class="btn">Back to CMS</a>
           <button class="btn" id="refresh-btn">Refresh</button>
         </div>
       </header>

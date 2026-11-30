@@ -32,6 +32,7 @@
       {
         name: "html",
         label: "HTML / JS / CSS",
+        hint: "Paste the embed code another site gives you for a video, form or similar.",
         widget: "code",
         default_language: "html",
         allow_language_selection: false,

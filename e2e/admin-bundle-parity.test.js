@@ -372,6 +372,12 @@ test.describe("#17 isInjectedShell classifies the window.CMS_*-injected admin sh
     expect(isInjectedShell("reviews/index.html")).toBe(true);
     expect(isInjectedShell("reviews/health.html")).toBe(true);
   });
+  test("media-search.html is an injected shell too (both render paths glob it)", () => {
+    // Hashed raw, its injected identity would read as preview-vs-source drift.
+    expect(isInjectedShell("media-search.html")).toBe(true);
+    expect(isInjectedShell("reviews/media-search.html")).toBe(true);
+    expect(isInjectedShell("sub/media-search.html")).toBe(false);
+  });
   test("non-injected machinery files are NOT injected shells", () => {
     expect(isInjectedShell("posts-list-enhance.js")).toBe(false);
     expect(isInjectedShell("preview-bridge.js")).toBe(false);

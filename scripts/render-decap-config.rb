@@ -188,6 +188,7 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
 js = %{<script>window.CMS_REPO=#{repo.inspect};window.CMS_SITE_ORIGIN=#{url.inspect};window.CMS_ADMIN_ORIGIN=#{admin_origin.inspect};window.CMS_APEX=#{apex.inspect};window.CMS_OAUTH_BASE_URL=#{oauth.inspect};window.CMS_SITE_TITLE=#{title.inspect};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{prod_branch.inspect};window.CMS_CROSS_POST=#{cross_post_js};</script>}
+# e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
 shells = Dir.glob(File.join(admin_out, 'index*.html')) +
          Dir.glob(File.join(admin_out, 'reviews', '*.html')) +
          Dir.glob(File.join(admin_out, 'media-search.html'))

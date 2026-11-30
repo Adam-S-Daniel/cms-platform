@@ -18,7 +18,6 @@
      * admin-pages.css. Sized for reading on a phone: 17px body text. */
     body { font-size: 1.0625rem; line-height: 1.55; }
     .ms-wrap { max-width: 42rem; margin: 0 auto; padding: var(--cms-ui-space-5) var(--cms-ui-space-4) 4rem; }
-    .ms-back { display: inline-block; margin-bottom: var(--cms-ui-space-5); }
     h1 { font-size: 1.75rem; margin-bottom: var(--cms-ui-space-1); }
     .ms-intro { margin: 0 0 var(--cms-ui-space-1); color: var(--cms-ui-muted); }
     .ms-searched { margin: 0 0 var(--cms-ui-space-5); color: var(--cms-ui-muted); min-height: 1.55em; }
@@ -82,25 +81,25 @@
       .ms-actions { flex-direction: column; }
       .ms-btn { width: 100%; white-space: normal; }
     }
-    .ms-empty { text-align: center; padding: 3.5rem var(--cms-ui-space-4); color: var(--cms-ui-muted); }
-    .ms-empty-title { font-size: var(--cms-ui-text-lg); color: var(--cms-ui-text); margin: 0 0 var(--cms-ui-space-2); font-weight: 600; }
-    .ms-empty-text { margin: 0; }
-    .ms-center { text-align: center; padding: 3rem 0; color: var(--cms-ui-muted); }
+    /* The empty, loading, signed-out and problem states take their frame
+     * from admin-pages.css (.ms-empty, .ms-center, .page-loading). */
+    .ms-empty-title { font-size: var(--cms-ui-text-lg); color: var(--cms-ui-text); font-weight: 600; }
     .ms-center strong { color: var(--cms-ui-text); }
     .ms-center .ms-btn { margin-top: var(--cms-ui-space-4); }
   </style>
 </head>
 <body>
   <div class="ms-wrap" id="ms-app">
-    <a class="ms-back ms-link" href="/admin/">&larr; Back to the website editor</a>
+    <a class="page-back ms-link" href="/admin/">&larr; Back to the website editor</a>
     <h1>New mentions</h1>
     <p class="ms-intro">Found on the web. Add the ones you want to your site.</p>
     <p class="ms-searched" id="ms-searched"></p>
 
     <p id="ms-status" role="status" aria-live="polite" tabindex="-1"></p>
 
-    <section id="ms-loading" aria-label="Loading">
-      <p class="ms-center">Loading&hellip;</p>
+    <section id="ms-loading" class="page-loading" aria-label="Loading">
+      <div class="spinner"></div>
+      <p>Loading&hellip;</p>
     </section>
 
     <section id="ms-signin" class="ms-center" hidden>

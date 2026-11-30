@@ -324,10 +324,7 @@
         "data-confirm-wrap-local-backup-toast",
         // Bottom-right and narrow, for a few seconds: a centered 560px toast
         // for 14s sat over the form fields the owner had just come back to.
-        "position:fixed;bottom:16px;right:16px;" +
-          "background:#1f2937;color:#fff;padding:12px 16px;border-radius:8px;" +
-          "font:14px/1.4 system-ui,sans-serif;max-width:min(340px,calc(100vw - 32px));z-index:2147483647;" +
-          "box-shadow:0 8px 24px rgba(0,0,0,.3);",
+        "position:fixed;bottom:16px;right:16px;max-width:min(340px,calc(100vw - 32px));",
         TOAST_MS,
       );
     }

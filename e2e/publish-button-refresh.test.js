@@ -238,7 +238,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
         expect(armPosts(fetchCalls)).toEqual([]);
         expect(fetchCalls.map((c) => c.method)).toEqual(method === "GET" ? ["GET"] : ["GET", "DELETE"]);
         expect(warnings).toEqual([[`publish-button: label re-arm failed (HTTP ${status})`]]);
-        expect(api.lastError()).toContain("Could not re-arm publishing");
+        expect(api.lastError()).toContain("did not accept the publish just now");
+        expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
         expect(api.lastError()).not.toContain("private");
         expect(refreshCalls).toEqual([]);
       });
@@ -251,7 +252,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(armPosts(fetchCalls)).toEqual([]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP unknown)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
       expect(api.lastError()).not.toContain("private");
     });
 
@@ -263,7 +265,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(armPosts(fetchCalls)).toEqual([]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP unknown)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
       expect(api.lastError()).not.toContain("private");
     });
   }
@@ -276,7 +279,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP 200)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
     });
   }
 
@@ -287,7 +291,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
     await api.doPublish();
     expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
     expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP 200)"]]);
-    expect(api.lastError()).toContain("Could not re-arm publishing");
+    expect(api.lastError()).toContain("did not accept the publish just now");
+    expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
     expect(api.lastError()).not.toContain("private");
   });
 });

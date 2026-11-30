@@ -493,7 +493,8 @@ shell.
 `theme/admin/not-found.html` is not the site's 404. It is what a site that
 serves its editor from its own origin (`AdminDomainName`, see
 `docs/ADMIN-AUTH-SECURITY.md`) answers every miss on that host with, so it
-shares an origin with the editor's tokens: plain HTML, no script, no style, no
+shares an origin with the editor's tokens: plain HTML, no script, no style
+attribute, one inline `<style>` that loads nothing (no `url()`, no `@import`), no
 external resource, no layout or include, and no `window.CMS_*` injection (the
 render paths only touch `index*.html`, `reviews/*.html` and `media-search.html`).
 `theme/spec/admin_not_found_page_test.rb` parses it against an allowlist.

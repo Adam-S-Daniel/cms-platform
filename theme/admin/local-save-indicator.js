@@ -134,22 +134,27 @@
     // text diff.
     el.setAttribute("data-visreg-ignore", "");
     // Same visual register as deploy-status-pill.js's pills — small,
-    // monospace, muted border, rounded 3px — but always visible (never
-    // display:none) and with no fixed-viewport positioning at all: it
-    // lives in the toolbar row, not floating over the page.
+    // muted border, rounded — but always visible (never display:none) and
+    // with no fixed-viewport positioning at all: it lives in the toolbar
+    // row, not floating over the page. `align-self:center` and
+    // `justify-self:start` keep it a pill that hugs its text: as a flex
+    // item (desktop) it stretched to the toolbar's full height with its
+    // text pinned to the top, and as a grid item (phone) to the full row.
     el.style.cssText =
       [
         "display:inline-block",
         "order:-1",
-        "margin-right:0.5rem",
-        "padding:0.2rem 0.55rem",
-        "background:rgba(255,255,255,0.95)",
-        "border:1px solid #d0d7de",
-        "border-radius:3px",
-        "color:#57606a",
-        "font-family:ui-monospace,SFMono-Regular,Menlo,monospace",
-        "font-size:0.7rem",
-        "letter-spacing:0.03em",
+        "align-self:center",
+        "justify-self:start",
+        "margin:0 var(--cms-ui-space-2)",
+        "padding:0.125rem var(--cms-ui-space-2)",
+        "background:var(--cms-ui-surface, #fff)",
+        "border:1px solid var(--cms-ui-line)",
+        "border-radius:999px",
+        "color:var(--cms-ui-muted, #57606a)",
+        "font-family:var(--cms-ui-font)",
+        "font-size:var(--cms-ui-text-xs)",
+        "line-height:1.4",
         "vertical-align:middle",
         "white-space:nowrap",
       ].join(";") + ";";
@@ -173,19 +178,26 @@
     return el;
   }
 
+  var IDLE_COLOR = "var(--cms-ui-muted, #57606a)";
+  var IDLE_BORDER = "var(--cms-ui-line, #d0d7de)";
+  var SAVED_COLOR = "var(--cms-ui-success, #1a7f37)";
+  var SAVED_BORDER = "var(--cms-ui-ok-line, #8fcfa4)";
+
   // Calm neutral idle tone — this is the default state and should not
   // read as an alert of any kind.
   function applyIdleStyle(el) {
-    if (el.style.color !== "rgb(87, 96, 106)") el.style.color = "#57606a";
-    if (el.style.borderColor !== "rgb(208, 215, 222)") el.style.borderColor = "#d0d7de";
+    // An inline var() reads back exactly as written, so the guard compares
+    // the same string it writes.
+    if (el.style.color !== IDLE_COLOR) el.style.color = IDLE_COLOR;
+    if (el.style.borderColor !== IDLE_BORDER) el.style.borderColor = IDLE_BORDER;
   }
 
   // "It worked" tone — reuses the same green posts-list-enhance.js uses
   // for its "Published" state label, so a save reads as unambiguously
   // positive without inventing a second green in this codebase.
   function applySavedStyle(el) {
-    if (el.style.color !== "rgb(26, 127, 55)") el.style.color = "#1a7f37";
-    if (el.style.borderColor !== "rgb(143, 209, 158)") el.style.borderColor = "#8fd19e";
+    if (el.style.color !== SAVED_COLOR) el.style.color = SAVED_COLOR;
+    if (el.style.borderColor !== SAVED_BORDER) el.style.borderColor = SAVED_BORDER;
   }
 
   // WRITE-ONLY-ON-CHANGE, and this is load-bearing — do not "simplify" it

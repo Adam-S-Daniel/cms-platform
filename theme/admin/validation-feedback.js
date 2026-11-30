@@ -377,9 +377,11 @@
         (atTop ? "top:12px;" : "bottom:24px;") +
         "left:0;right:0;margin:0 auto;width:fit-content;pointer-events:none;" +
         "display:flex;align-items:flex-start;gap:12px;" +
-        "background:#7f1d1d;color:#fff;padding:14px 12px 14px 20px;border-radius:8px;" +
-        "font:14px/1.4 system-ui,sans-serif;max-width:min(560px,calc(100vw - 32px));z-index:2147483647;" +
-        "box-shadow:0 8px 24px rgba(0,0,0,.3);";
+        "background:var(--cms-ui-danger-solid,#7f1d1d);color:var(--cms-ui-toast-text,#fff);" +
+        "padding:var(--cms-ui-space-3) var(--cms-ui-space-3) var(--cms-ui-space-3) var(--cms-ui-space-4);" +
+        "border-radius:var(--cms-ui-radius-lg);font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);" +
+        "line-height:1.4;max-width:min(560px,calc(100vw - 32px));z-index:2147483647;" +
+        "box-shadow:0 8px 24px var(--cms-ui-scrim);";
       var text = document.createElement("span");
       text.textContent = msg;
       var close = document.createElement("button");
@@ -396,7 +398,7 @@
       var pull = Math.round((size - 20) / 2);
       close.style.cssText =
         "pointer-events:auto;cursor:pointer;background:none;border:0;color:inherit;" +
-        "font:20px/1 system-ui,sans-serif;padding:0;flex:none;" +
+        "font-family:var(--cms-ui-font);font-size:20px;line-height:1;padding:0;flex:none;" +
         "display:inline-flex;align-items:center;justify-content:center;" +
         "min-width:" + size + "px;min-height:" + size + "px;" +
         "margin:-" + pull + "px -6px -" + pull + "px 0;";

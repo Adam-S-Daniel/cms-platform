@@ -258,7 +258,7 @@ Every entry, in the list and in the editor, carries exactly one badge:
 |---|---|---|
 | **Live** | On the public site right now | No open `cms/*` PR for it, and the last deploy carrying it succeeded |
 | **Draft — not on the site yet** | Saved, not on the site | Open `cms/*` PR, auto-merge not armed |
-| **Going live… (about 10 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
+| **Going live… (about 5 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
 | **Needs attention** | Something stopped it | A required check failed, a merge conflict, or a park on the review gate |
 
 Two **modifiers** sit alongside the badge and are never merged into it,
@@ -346,7 +346,7 @@ Which origin each surface uses:
 
 | Surface | Origin |
 |---|---|
-| Publication links (Posts list "published ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
+| Publication links (Posts list "View ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
 | Other callers | `publicOrigin()`: the configured public site on a separate admin origin, else this tab's origin. |
 | New-post slug-collision `HEAD` probe | the tab's own origin, since a cross-origin answer blocked by CORS would read an occupied address as free; best-effort with its timeout. |
 | Live Preview; branch-binding banner | the tab (`current()`): BroadcastChannel is same-origin, and the banner names the preview the editor opened. |
