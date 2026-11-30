@@ -83,57 +83,70 @@ function write(root, rel, content) {
   fs.writeFileSync(abs, content);
 }
 
+const SCRATCH = [];
+test.afterAll(() => {
+  for (const dir of SCRATCH.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 // A consumer + canonical dir holding the given { name: [canonical, consumer] }.
 // A null side means "that side has no such file".
 function fixture(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cms-secrets-consumer-"));
   const canon = fs.mkdtempSync(path.join(os.tmpdir(), "cms-secrets-canon-"));
+  SCRATCH.push(root, canon);
   write(root, "platform.lock", `platform_repo: ${SLUG}\nplatform_ref: ${V}\n`);
   write(root, SENTINEL_REL, fs.readFileSync(SENTINEL_SRC));
   for (const [name, [c, s]] of Object.entries(files)) {
     if (c !== null) write(canon, name, c);
     if (s !== null) write(root, `.github/workflows/${name}`, s);
   }
-  return { root, canon, wf: (name) => path.join(root, ".github/workflows", name) };
+  const wf = (name) => path.join(root, ".github/workflows", name);
+  return { root, canon, wf, read: (name) => fs.readFileSync(wf(name), "utf8") };
 }
 
-function reconcile({ root, canon }) {
-  return spawnSync(
-    process.execPath,
-    [RECONCILE, "--canonical-dir", canon, "--workflows-dir", path.join(root, ".github/workflows")],
-    { encoding: "utf8" },
-  );
-}
-
-function checker({ root, canon }) {
-  return spawnSync(
-    process.execPath,
-    [CHECKER, "--root", root, "--owner", OWNER, "--repo", REPO, "--canonical-workflows", canon, "--require-canonical"],
-    { encoding: "utf8" },
-  );
-}
-
+const node = (args) => spawnSync(process.execPath, args, { encoding: "utf8" });
+const reconcile = ({ root, canon }) => node([RECONCILE, "--canonical-dir", canon, "--workflows-dir", path.join(root, ".github/workflows")]);
+const checker = ({ root, canon }) =>
+  node([CHECKER, "--root", root, "--owner", OWNER, "--repo", REPO, "--canonical-workflows", canon, "--require-canonical"]);
 const out = (r) => `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`;
+
+// Assert the pin-consistency checker passes (`ok`) or fails on `fx`.
+function expectChecker(fx, ok, stderrMatch) {
+  const r = checker(fx);
+  if (ok) expect(r.status, out(r)).toBe(0);
+  else expect(r.status, out(r)).not.toBe(0);
+  if (stderrMatch) expect(r.stderr).toMatch(stderrMatch);
+}
+
+// Reconcile caller `name` from `consumer` toward `canonical`, asserting the exit
+// status; returns the fixture, the run and the caller's text afterwards.
+function reconcileOne(name, canonical, consumer, status = 0) {
+  const fx = fixture({ [name]: [canonical, consumer] });
+  const r = reconcile(fx);
+  expect(r.status, out(r)).toBe(status);
+  return { fx, r, text: fx.read(name) };
+}
+
+// A second run changes nothing.
+function expectIdempotent(fx, name, text) {
+  const again = reconcile(fx);
+  expect(again.status, out(again)).toBe(0);
+  expect(again.stdout).not.toMatch(/^UPDATED/m);
+  expect(fx.read(name)).toBe(text);
+}
 
 test.describe("reconcile-caller-secrets.js — the v0.1.113 incident", () => {
   test("a caller missing a secrets key the template gained is reconciled, and pin-consistency then passes", () => {
     const fx = fixture({ "dependabot-rearm-sweep.yml": [CANON_REARM, CONSUMER_REARM] });
-
     // RED baseline: exactly the incident's failure.
-    const before = checker(fx);
-    expect(before.status, out(before)).not.toBe(0);
-    expect(before.stderr).toMatch(/job `rearm` secrets: map \(canonical .*app_private_key.* vs null\)/);
-
+    expectChecker(fx, false, /job `rearm` secrets: map \(canonical .*app_private_key.* vs null\)/);
     const r = reconcile(fx);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toMatch(/^UPDATED dependabot-rearm-sweep\.yml job rearm: added app_private_key$/m);
-
-    const after = checker(fx);
-    expect(after.status, out(after)).toBe(0);
-
+    expectChecker(fx, true);
     // The consumer's own tuning and comments survive; the template's comment
     // for the new key comes with it.
-    const text = fs.readFileSync(fx.wf("dependabot-rearm-sweep.yml"), "utf8");
+    const text = fx.read("dependabot-rearm-sweep.yml");
     expect(text).toContain("    # Site-tuned: runs after our nightly deploy.\n    - cron: '42 9 * * *'\n");
     expect(text).toContain("      # Site note: keep the dry run off.\n");
     expect(text).toContain(
@@ -145,13 +158,8 @@ test.describe("reconcile-caller-secrets.js — the v0.1.113 incident", () => {
   });
 
   test("running it twice is a no-op the second time", () => {
-    const fx = fixture({ "dependabot-rearm-sweep.yml": [CANON_REARM, CONSUMER_REARM] });
-    expect(reconcile(fx).status).toBe(0);
-    const once = fs.readFileSync(fx.wf("dependabot-rearm-sweep.yml"), "utf8");
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
-    expect(r.stdout).not.toMatch(/^UPDATED/m);
-    expect(fs.readFileSync(fx.wf("dependabot-rearm-sweep.yml"), "utf8")).toBe(once);
+    const { fx, text } = reconcileOne("dependabot-rearm-sweep.yml", CANON_REARM, CONSUMER_REARM);
+    expectIdempotent(fx, "dependabot-rearm-sweep.yml", text);
   });
 });
 
@@ -167,55 +175,32 @@ ${secretsBlock}`;
 
   test("a key the template DROPPED is removed, the kept key and its site comment stay byte-identical", () => {
     // The v0.1.103 shape: `gh_token` left the reusable's interface.
-    const canonical = caller(
-      "    secrets:\n      app_private_key: ${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}\n",
-    );
-    const consumer = caller(
-      "    secrets:\n" +
-        "      # Site: the App key lives in the org secret store.\n" +
-        "      app_private_key: ${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}\n" +
-        "      # Old PAT fallback.\n" +
-        "      gh_token: ${{ secrets.CMS_PLATFORM_PAT }}\n",
-    );
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
+    const kept =
+      "    secrets:\n      # Site: the App key lives in the org secret store.\n" +
+      "      app_private_key: ${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}\n";
+    const canonical = caller("    secrets:\n      app_private_key: ${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}\n");
+    const consumer = caller(`${kept}      # Old PAT fallback.\n      gh_token: \${{ secrets.CMS_PLATFORM_PAT }}\n`);
+    const { fx, r, text } = reconcileOne("platform-bump.yml", canonical, consumer);
     expect(r.stdout).toMatch(/^UPDATED platform-bump\.yml job bump: removed gh_token$/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(
-      caller(
-        "    secrets:\n" +
-          "      # Site: the App key lives in the org secret store.\n" +
-          "      app_private_key: ${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}\n",
-      ),
-    );
-    expect(checker(fx).status, out(checker(fx))).toBe(0);
+    expect(text).toBe(caller(kept));
+    expectChecker(fx, true);
   });
 
   test("a key whose value the template CHANGED takes the template's value", () => {
     const canonical = caller("    secrets:\n      token: ${{ secrets.NEW_NAME }}\n");
-    const consumer = caller("    secrets:\n      token: ${{ secrets.OLD_NAME }}\n");
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
+    const { r, text } = reconcileOne("platform-bump.yml", canonical, caller("    secrets:\n      token: ${{ secrets.OLD_NAME }}\n"));
     expect(r.stdout).toMatch(/^UPDATED platform-bump\.yml job bump: changed token$/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(canonical);
+    expect(text).toBe(canonical);
   });
 
   test("a whole secrets map the template no longer has is removed", () => {
-    const canonical = caller("");
     const consumer = caller("    secrets:\n      gh_token: ${{ secrets.CMS_PLATFORM_PAT }}\n");
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(canonical);
+    expect(reconcileOne("platform-bump.yml", caller(""), consumer).text).toBe(caller(""));
   });
 
   test("`secrets: inherit` is replaced by the template's explicit map", () => {
     const canonical = caller("    secrets:\n      app_private_key: ${{ secrets.K }}\n");
-    const consumer = caller("    secrets: inherit\n");
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(canonical);
+    expect(reconcileOne("platform-bump.yml", canonical, caller("    secrets: inherit\n")).text).toBe(canonical);
   });
 
   test("a new map is inserted after the key it follows in the template, not dumped at the end", () => {
@@ -233,9 +218,7 @@ ${secretsBlock}`;
     with:
       platform_ref: ${V}
 `;
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(canonical);
+    expect(reconcileOne("platform-bump.yml", canonical, consumer).text).toBe(canonical);
   });
 
   test("the consumer's indentation wins over the template's", () => {
@@ -249,11 +232,7 @@ ${secretsBlock}`;
     bump:
         uses: ${SLUG}/.github/workflows/platform-bump.yml@${V}
 `;
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(
-      consumer + "        secrets:\n            k: ${{ secrets.K }}\n",
-    );
+    expect(reconcileOne("platform-bump.yml", canonical, consumer).text).toBe(consumer + "        secrets:\n            k: ${{ secrets.K }}\n");
   });
 
   test("a matching caller, a site-authored workflow, and a caller the consumer lacks are all untouched", () => {
@@ -267,27 +246,22 @@ ${secretsBlock}`;
     const r = reconcile(fx);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).not.toMatch(/^UPDATED/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(same);
-    expect(fs.readFileSync(fx.wf("site-own.yml"), "utf8")).toBe(siteOwn);
+    expect(fx.read("platform-bump.yml")).toBe(same);
+    expect(fx.read("site-own.yml")).toBe(siteOwn);
     expect(fs.existsSync(fx.wf("seeded-elsewhere.yml"))).toBe(false);
   });
 
   test("a flow-style secrets map is swapped for the template's block map", () => {
     const canonical = caller("    secrets:\n      a: ${{ secrets.A }}\n      b: ${{ secrets.B }}\n");
-    const consumer = caller("    secrets: { a: '${{ secrets.A }}' }\n");
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(canonical);
+    expect(reconcileOne("platform-bump.yml", canonical, caller("    secrets: { a: '${{ secrets.A }}' }\n")).text).toBe(canonical);
   });
 
   test("a flow-style JOB it cannot splice safely is reported MANUAL and left unchanged", () => {
     const canonical = caller("    secrets:\n      a: ${{ secrets.A }}\n");
     const consumer = `jobs:\n  bump: { uses: '${SLUG}/.github/workflows/platform-bump.yml@${V}' }\n`;
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(3);
+    const { r, text } = reconcileOne("platform-bump.yml", canonical, consumer, 3);
     expect(r.stdout).toMatch(/^MANUAL platform-bump\.yml: job bump is not a block map — left unchanged$/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(consumer);
+    expect(text).toBe(consumer);
   });
 });
 
@@ -334,45 +308,21 @@ jobs:
 
   test("a caller lacking candidate_sha gets the dispatch input AND the with: line, and pin-consistency passes", () => {
     const fx = fixture({ "platform-bump.yml": [BUMP_NEW, BUMP_OLD] });
-    const before = checker(fx);
-    expect(before.status, out(before)).not.toBe(0);
-    expect(before.stderr).toMatch(/job `bump` with: keys \(canonical \[candidate_sha\] vs \[\]\)/);
-
+    expectChecker(fx, false, /job `bump` with: keys \(canonical \[candidate_sha\] vs \[\]\)/);
     const r = reconcile(fx);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toMatch(/^UPDATED platform-bump\.yml job bump with: added candidate_sha$/m);
     expect(r.stdout).toMatch(/^UPDATED platform-bump\.yml workflow_dispatch inputs: added candidate_sha$/m);
-    const text = fs.readFileSync(fx.wf("platform-bump.yml"), "utf8");
-    // Template text and comments arrive; the consumer's site comments stay.
-    expect(text).toBe(`name: Platform bump
-on:
-  # Site note: dispatched by the release fanout.
-  workflow_dispatch:
-    inputs:
-      # Empty: the normal bump.
-      candidate_sha:
-        description: 'Release candidate only.'
-        type: string
-        required: false
-        default: ''
-permissions:
-  contents: write
-  pull-requests: write
-jobs:
-  bump:
-    uses: ${SLUG}/.github/workflows/platform-bump.yml@${V}
-    with:
-      candidate_sha: \${{ inputs.candidate_sha }}
-    secrets:
-      # Site note: the App key.
-      app_private_key: \${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}
-`);
-    const after = checker(fx);
-    expect(after.status, out(after)).toBe(0);
-    // Idempotent.
-    const again = reconcile(fx);
-    expect(again.stdout).not.toMatch(/^UPDATED/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(text);
+    const text = fx.read("platform-bump.yml");
+    // Template text and comments arrive; the consumer's two site comments stay.
+    expect(text).toBe(
+      BUMP_NEW.replace("on:\n", "on:\n  # Site note: dispatched by the release fanout.\n").replace(
+        "    secrets:\n",
+        "    secrets:\n      # Site note: the App key.\n",
+      ),
+    );
+    expectChecker(fx, true);
+    expectIdempotent(fx, "platform-bump.yml", text);
   });
 
   test("the real examples/site platform-bump caller, as consumers have it, becomes the template byte for byte", () => {
@@ -390,39 +340,23 @@ jobs:
       })
       .join("\n");
     expect(require("yaml").parse(consumer)).toEqual(doc.toJS());
-    const fx = fixture({ "platform-bump.yml": [template, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(template);
+    expect(reconcileOne("platform-bump.yml", template, consumer).text).toBe(template);
   });
 
   test("a stale with: key the template dropped is removed with its comment; kept keys and comments stay", () => {
-    const canonical = BUMP_NEW;
-    const consumer = BUMP_NEW.replace(
-      "    with:\n      candidate_sha: ${{ inputs.candidate_sha }}\n",
-      "    with:\n      # Site note: forwarded.\n      candidate_sha: ${{ inputs.candidate_sha }}\n      # Retired in a later release.\n      stale_key: true\n",
-    );
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
+    const WITH = "    with:\n      candidate_sha: ${{ inputs.candidate_sha }}\n";
+    const kept = "    with:\n      # Site note: forwarded.\n      candidate_sha: ${{ inputs.candidate_sha }}\n";
+    const consumer = BUMP_NEW.replace(WITH, `${kept}      # Retired in a later release.\n      stale_key: true\n`);
+    const { fx, r, text } = reconcileOne("platform-bump.yml", BUMP_NEW, consumer);
     expect(r.stdout).toMatch(/^UPDATED platform-bump\.yml job bump with: removed stale_key$/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(
-      BUMP_NEW.replace(
-        "    with:\n      candidate_sha: ${{ inputs.candidate_sha }}\n",
-        "    with:\n      # Site note: forwarded.\n      candidate_sha: ${{ inputs.candidate_sha }}\n",
-      ),
-    );
-    expect(checker(fx).status).toBe(0);
+    expect(text).toBe(BUMP_NEW.replace(WITH, kept));
+    expectChecker(fx, true);
   });
 
   test("a with: map that only held stale keys goes away whole, and a stale dispatch input is dropped", () => {
     const consumer = BUMP_OLD.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      old_flag:\n        type: boolean\n")
       .replace("    secrets:\n", "    with:\n      stale_key: true\n    secrets:\n");
-    const canonical = BUMP_OLD;
-    const fx = fixture({ "platform-bump.yml": [canonical, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(BUMP_OLD);
+    expect(reconcileOne("platform-bump.yml", BUMP_OLD, consumer).text).toBe(BUMP_OLD);
   });
 
   test("a caller already matching is byte-identical, with optional keys (deploy-production) left alone", () => {
@@ -434,26 +368,23 @@ jobs:
     const r = reconcile(fx);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).not.toMatch(/^UPDATED/m);
-    expect(fs.readFileSync(fx.wf("platform-bump.yml"), "utf8")).toBe(BUMP_NEW);
-    expect(fs.readFileSync(fx.wf("deploy-production.yml"), "utf8")).toBe(consumer);
+    expect(fx.read("platform-bump.yml")).toBe(BUMP_NEW);
+    expect(fx.read("deploy-production.yml")).toBe(consumer);
   });
 
   test("an added platform_ref takes the job's own uses: ref; a site-identity placeholder is MANUAL", () => {
     const tpl = (withBlock) => `on:\n  workflow_dispatch:\njobs:\n  probe:\n    uses: ${SLUG}/.github/workflows/canary-prod.yml@${V}\n${withBlock}`;
     const pinned = "0123456789abcdef0123456789abcdef01234567";
+    const canonical = tpl(`    with:\n      apex: example.com\n      platform_ref: ${V}\n`);
     const consumerRef = tpl("    with:\n      apex: site.test\n").replace(`@${V}`, `@${pinned}`);
-    const fx = fixture({ "canary-prod.yml": [tpl(`    with:\n      apex: example.com\n      platform_ref: ${V}\n`), consumerRef] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf("canary-prod.yml"), "utf8")).toBe(
+    expect(reconcileOne("canary-prod.yml", canonical, consumerRef).text).toBe(
       tpl(`    with:\n      apex: site.test\n      platform_ref: ${pinned}\n`).replace(`@${V}`, `@${pinned}`),
     );
 
     const lacking = tpl("    with:\n      platform_ref: v0.1.114\n");
-    const fx2 = fixture({ "canary-prod.yml": [tpl(`    with:\n      apex: example.com\n      platform_ref: ${V}\n`), lacking] });
-    const r2 = reconcile(fx2);
-    expect(r2.status, out(r2)).toBe(3);
-    expect(r2.stdout).toMatch(/^MANUAL canary-prod\.yml: job probe: the template's `with: apex` is a site-identity placeholder; set it by hand — left unchanged$/m);
-    expect(fs.readFileSync(fx2.wf("canary-prod.yml"), "utf8")).toBe(lacking);
+    const { r, text } = reconcileOne("canary-prod.yml", canonical, lacking, 3);
+    expect(r.stdout).toMatch(/^MANUAL canary-prod\.yml: job probe: the template's `with: apex` is a site-identity placeholder; set it by hand — left unchanged$/m);
+    expect(text).toBe(lacking);
   });
 });
 
@@ -502,35 +433,23 @@ ${tail}`;
   test("a permission the template gained is added, site comments stay, and pin-consistency then passes", () => {
     const consumer = withPerms("  contents: read\n  # Site note: checks stay read-only.\n  checks: read\n  issues: write\n");
     const fx = fixture({ [NAME]: [CANON, consumer] });
-
-    const before = checker(fx);
-    expect(before.status, out(before)).not.toBe(0);
-    expect(before.stderr).toMatch(/top-level `permissions`/);
-
+    expectChecker(fx, false, /top-level `permissions`/);
     const r = reconcile(fx);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toMatch(/^UPDATED publish-watchdog\.yml permissions: added statuses$/m);
-
-    const after = checker(fx);
-    expect(after.status, out(after)).toBe(0);
-    const text = fs.readFileSync(fx.wf(NAME), "utf8");
-    expect(text).toContain("  # Site note: checks stay read-only.\n  checks: read\n  statuses: read\n  issues: write\n");
+    expectChecker(fx, true);
+    expect(fx.read(NAME)).toContain("  # Site note: checks stay read-only.\n  checks: read\n  statuses: read\n  issues: write\n");
   });
 
   test("a permission whose level the template changed takes the template's, and a second run is a no-op", () => {
     const consumer = withPerms("  contents: read\n  checks: read\n  statuses: write\n  issues: write\n");
-    const fx = fixture({ [NAME]: [CANON, consumer] });
-    const r = reconcile(fx);
-    expect(r.status, out(r)).toBe(0);
-    expect(fs.readFileSync(fx.wf(NAME), "utf8")).toBe(CANON);
-    const again = reconcile(fx);
-    expect(again.stdout).not.toMatch(/^UPDATED/m);
+    const { fx, text } = reconcileOne(NAME, CANON, consumer);
+    expect(text).toBe(CANON);
+    expectIdempotent(fx, NAME, text);
   });
 
   test("a permission the template dropped is removed", () => {
     const consumer = withPerms("  contents: read\n  checks: read\n  statuses: read\n  issues: write\n  actions: write\n");
-    const fx = fixture({ [NAME]: [CANON, consumer] });
-    expect(reconcile(fx).status).toBe(0);
-    expect(fs.readFileSync(fx.wf(NAME), "utf8")).toBe(CANON);
+    expect(reconcileOne(NAME, CANON, consumer).text).toBe(CANON);
   });
 });

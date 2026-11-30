@@ -33,29 +33,22 @@
 //     the context is required);
 //   - the context is in `consumer-main`'s required set (sequencing step 3).
 //
-// PLATFORM-INTERNAL, registered in PLATFORM_META_SPECS: it reads this repo's
-// own workflow definitions and the examples/site templates, which a consumer
-// does not ship. The CONSUMER-side coverage of the pair a site actually
-// carries is consumer-required-context-cancellable.test.js, once the context
-// is required there.
-//
-// Parses YAML through workflow-yaml-utils — never a line scan (house rule).
+// PLATFORM-INTERNAL (PLATFORM_META_SPECS): it reads this repo's workflows and
+// examples/site templates. The CONSUMER-side coverage of the pair a site
+// carries is consumer-required-context-cancellable.test.js. YAML is parsed
+// through workflow-yaml-utils, never line-scanned (house rule).
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml, readWorkflow, listWorkflows, events } = require("./workflow-yaml-utils");
-const {
-  cancellationHazards,
-  reusableBasename,
-  requiredContexts,
-} = require("./required-context-cancellable-utils");
+const { cancellationHazards, reusableBasename, requiredContexts } = require("./required-context-cancellable-utils");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const REUSABLE = "site-verify.yml";
-const CALLER_PATH = path.join(REPO_ROOT, "examples", "site", ".github", "workflows", REUSABLE);
-const E2E_CALLER_PATH = path.join(REPO_ROOT, "examples", "site", ".github", "workflows", "e2e-tests.yml");
+const CALLER_PATH = path.join(REPO_ROOT, "examples/site/.github/workflows", REUSABLE);
+const E2E_CALLER_PATH = path.join(REPO_ROOT, "examples/site/.github/workflows/e2e-tests.yml");
 const MANIFEST_PATH = path.join(REPO_ROOT, "repo-settings.yml");
 
 // The conventions the reusable keys on. Fixed paths, so there is no input.
@@ -79,23 +72,17 @@ const findStep = (steps, pred, what) => {
 const isCheckout = (s) => /^actions\/checkout@/.test(String(s.uses || ""));
 const isDetect = (s) => s.id === "detect";
 const isSetupNode = (s) => /^actions\/setup-node@/.test(String(s.uses || ""));
-const isRoute = (s) =>
-  s.id === "route" && s.uses === "./.cms-platform/.github/actions/content-route";
+const isRoute = (s) => s.id === "route" && s.uses === "./.cms-platform/.github/actions/content-route";
 const isSetupRuby = (s) => /^ruby\/setup-ruby@/.test(String(s.uses || ""));
 const isBuild = (s) => /\bjekyll build\b/.test(stepRun(s));
 const isRunVerifier = (s) => stepRun(s).includes(`ruby ${VERIFIER_PATH}`);
 const isRunSelfTests = (s) => s.name === "Run the site's verifier self-tests";
 const ESCAPE_LINT_PATH = "scripts/liquid-escape-lint.rb";
 const ADDRESS_CHECK_PATH = "scripts/destination-conflicts.rb";
-const isAddressCheck = (s) => stepRun(s).includes(`ruby .cms-platform/${ADDRESS_CHECK_PATH} .`);
 const LIQUID_CHECK_PATH = "scripts/liquid-expressions-in-content.rb";
-const isLiquidCheck = (s) => stepRun(s).includes(`ruby .cms-platform/${LIQUID_CHECK_PATH} .`);
 const OUTSIDE_CHECK_PATH = "scripts/outside-resources.rb";
-const isOutsideCheck = (s) => stepRun(s).includes(`ruby .cms-platform/${OUTSIDE_CHECK_PATH} .`);
-const isEscapeLint = (s) => stepRun(s).includes(`ruby .cms-platform/${ESCAPE_LINT_PATH} --all .`);
 const isResolveSelf = (s) => s.id === "self";
-const isFetchPlatform = (s) =>
-  isCheckout(s) && s.with && s.with.path === ".cms-platform";
+const isFetchPlatform = (s) => isCheckout(s) && s.with && s.with.path === ".cms-platform";
 
 // Every scratch dir this file makes, reaped in afterAll — this runs in the
 // REQUIRED lane on every developer machine and CI runner, forever.
@@ -109,9 +96,8 @@ function scratch() {
   return dir;
 }
 
-// Run a step's `run:` script under bash exactly as the runner would (the
-// script's own `set -euo pipefail` is inside it), in `cwd`, with `env` on top
-// of a minimal environment. Returns { status, stdout }.
+// Run a step's `run:` script under bash as the runner would (its own `set -euo
+// pipefail` is inside it), in `cwd`, `env` over a minimal environment.
 function runScript(script, { cwd, env }) {
   const scriptPath = path.join(scratch(), "step.sh");
   fs.writeFileSync(scriptPath, script);
@@ -134,9 +120,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
       "the reusable must exist — the consumer cannot own this workflow (workflow-SET parity)",
     ).toContain(REUSABLE);
     const on = reusable().on || {};
-    expect(Object.keys(on), "a reusable: the caller owns trigger and run-name").toEqual([
-      "workflow_call",
-    ]);
+    expect(Object.keys(on), "a reusable: the caller owns trigger and run-name").toEqual(["workflow_call"]);
     const call = on.workflow_call || {};
     expect(
       call.inputs,
@@ -144,9 +128,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
         "is no input a consumer can misconfigure",
     ).toBeUndefined();
     expect(call.secrets, "and it needs no credential of any kind").toBeUndefined();
-    expect(reusable().permissions, "read-only: it builds and reads, never writes").toEqual({
-      contents: "read",
-    });
+    expect(reusable().permissions, "read-only: it builds and reads, never writes").toEqual({ contents: "read" });
   });
 
   test("is a WORK job plus a GATE job, and nothing else", () => {
@@ -158,19 +140,14 @@ test.describe("#377 site-verify — the reusable's contract", () => {
         "runaway build is bounded there",
     ).toBe("number");
     expect(work.needs, "the work job depends on nothing").toBeUndefined();
-    expect(
-      work.permissions,
-      "no job-level permissions: the top-level `contents: read` is the whole grant",
-    ).toBeUndefined();
+    expect(work.permissions, "no job-level permissions: the top-level `contents: read` is the whole grant").toBeUndefined();
   });
 
   test("the gate is clean against EVERY cancellation cause the guard can see", () => {
     const reusableDoc = reusable();
     const callerDoc = caller();
     const gate = reusableDoc.jobs[GATE_JOB];
-    expect(gate.needs, "the gate translates the work job's result and nothing else").toBe(
-      WORK_JOB,
-    );
+    expect(gate.needs, "the gate translates the work job's result and nothing else").toBe(WORK_JOB);
     const hazards = cancellationHazards({
       callerDoc,
       callerJob: (callerDoc.jobs || {})[CALLER_JOB],
@@ -183,9 +160,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
         "no `concurrency` at any of the four sites, no `timeout-minutes` on the gate, " +
         "`if: always()` beside its `needs:`",
     ).toEqual([]);
-    // The gate must publish a real red on a non-success, never a skip: the
-    // `always()` above is what keeps it from being skipped, and this is what
-    // makes the un-skipped run go red.
+    // `always()` keeps the gate from being skipped; this makes it go red.
     const run = (gate.steps || []).map(stepRun).join("\n");
     expect(run, "the gate reads the work job's result").toContain("VERIFY_RESULT");
     expect(
@@ -207,9 +182,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
         `a work-job result of ${JSON.stringify(bad)} must red the gate — a gate that passes ` +
           `on a skipped or cancelled work job is a green light wired to nothing`,
       ).toBe(1);
-      expect(r.stdout, "with a ::error:: annotation so the failure is visible on the PR").toContain(
-        "::error::",
-      );
+      expect(r.stdout, "with a ::error:: annotation so the failure is visible on the PR").toContain("::error::");
     }
   });
 
@@ -218,10 +191,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     const checkout = findStep(steps, (s) => isCheckout(s) && !isFetchPlatform(s), "a checkout of the CALLER's tree");
     // `fetch-depth: 2` is the merge commit plus both parents, which the route
     // step diffs; nothing else may be set, above all no `repository:`.
-    expect(
-      checkout.with,
-      "the checkout names no `repository:` — the tree under test is the caller's own",
-    ).toEqual({ "fetch-depth": 2 });
+    expect(checkout.with, "the checkout names no `repository:` — the tree under test is the caller's own").toEqual({ "fetch-depth": 2 });
     const detect = findStep(steps, isDetect, "a step with id `detect`");
     const ruby = findStep(steps, isSetupRuby, "a ruby/setup-ruby step");
     const selfTests = findStep(steps, isRunSelfTests, "a verifier self-test step");
@@ -229,32 +199,20 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     const verifier = findStep(steps, isRunVerifier, `a \`ruby ${VERIFIER_PATH}\` step`);
     const self = findStep(steps, isResolveSelf, "a step with id `self` resolving the platform commit");
     const fetch = findStep(steps, isFetchPlatform, "a checkout of the platform into .cms-platform");
-    const escapeLint = findStep(
-      steps,
-      isEscapeLint,
-      `a \`ruby .cms-platform/${ESCAPE_LINT_PATH} --all .\` step`,
-    );
+    // A `ruby .cms-platform/<script> <args>` step.
+    const platformRuby = (script, args) => {
+      const cmd = `ruby .cms-platform/${script} ${args}`;
+      return findStep(steps, (s) => stepRun(s).includes(cmd), `a \`${cmd}\` step`);
+    };
+    const escapeLint = platformRuby(ESCAPE_LINT_PATH, "--all .");
     const node = findStep(steps, isSetupNode, "an actions/setup-node step");
     const route = findStep(steps, isRoute, "a step with id `route` using the content-route composite");
-    const addressCheck = findStep(
-      steps,
-      isAddressCheck,
-      `a \`ruby .cms-platform/${ADDRESS_CHECK_PATH} .\` step`,
+    const addressCheck = platformRuby(ADDRESS_CHECK_PATH, ".");
+    const liquidCheck = platformRuby(LIQUID_CHECK_PATH, ".");
+    const outsideCheck = platformRuby(OUTSIDE_CHECK_PATH, ".");
+    const order = [checkout, detect, self, fetch, node, route, ruby, selfTests, build, verifier, addressCheck, liquidCheck, outsideCheck, escapeLint].map(
+      (s) => steps.indexOf(s),
     );
-    const liquidCheck = findStep(
-      steps,
-      isLiquidCheck,
-      `a \`ruby .cms-platform/${LIQUID_CHECK_PATH} .\` step`,
-    );
-    const outsideCheck = findStep(
-      steps,
-      isOutsideCheck,
-      `a \`ruby .cms-platform/${OUTSIDE_CHECK_PATH} .\` step`,
-    );
-    const order = [
-      checkout, detect, self, fetch, node, route, ruby, selfTests, build, verifier, addressCheck, liquidCheck, outsideCheck,
-      escapeLint,
-    ].map((s) => steps.indexOf(s));
     expect(order, "and they run in dependency order").toEqual([...order].sort((a, b) => a - b));
 
     // Ruby supports either script independently. The build and verifier need
@@ -280,9 +238,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     }
     expect(addressCheck["continue-on-error"], "a shared address must fail the work job").toBeUndefined();
     expect(stepRun(addressCheck), "it runs through the site's own bundle").toContain("bundle exec ruby");
-    expect(addressCheck.env, "published and future filtering as the deploy builds it").toEqual({
-      JEKYLL_ENV: "production",
-    });
+    expect(addressCheck.env, "published and future filtering as the deploy builds it").toEqual({ JEKYLL_ENV: "production" });
     // The outside-resource check reads what the build step wrote, so it comes
     // after it; it is about the content too, so it is unconditional (a site
     // with no verifier built nothing, and the script says so and succeeds).
@@ -290,10 +246,9 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     expect(stepRun(outsideCheck), "Nokogiri comes from the site's own bundle").toContain("bundle exec ruby");
     // The content route skips the verifier's SELF-TESTS and nothing else: the
     // build, the verifier and the escaping lint are the checks about content.
-    expect(
-      String(selfTests.if || ""),
-      "the self-tests are the one step a content-only pull request skips",
-    ).toBe("steps.route.outputs.route != 'content'");
+    expect(String(selfTests.if || ""), "the self-tests are the one step a content-only pull request skips").toBe(
+      "steps.route.outputs.route != 'content'",
+    );
     expect(selfTests["continue-on-error"], "self-test failures must fail the work job").toBeUndefined();
     // The verifier step tells the site's script the self-tests are dealt with
     // (run above, or not needed on the content route), so a verifier whose
@@ -302,19 +257,11 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     // The route rule and everything it requires must be in the sparse fetch,
     // or the composite fails to load and every pull request takes `full`.
     const sparse = String(fetch.with["sparse-checkout"]).split("\n").map((l) => l.trim()).filter(Boolean);
+    // The package.json pair: Node takes the module type from the platform, not
+    // from a site package.json that may say `"type": "module"`.
     for (const needed of [
-      ESCAPE_LINT_PATH,
-      ADDRESS_CHECK_PATH,
-      LIQUID_CHECK_PATH,
-      OUTSIDE_CHECK_PATH,
-      // So Node takes the module type from the platform, not from a site
-      // package.json that may say `"type": "module"`.
-      "package.json",
-      "e2e/package.json",
-      "scripts/content-pr-guard.js",
-      "e2e/content-route.js",
-      "e2e/trusted-yaml.js",
-      "e2e/visual-regression-salient.js",
+      ...[ESCAPE_LINT_PATH, ADDRESS_CHECK_PATH, LIQUID_CHECK_PATH, OUTSIDE_CHECK_PATH, "package.json", "e2e/package.json"],
+      ...["scripts/content-pr-guard.js", "e2e/content-route.js", "e2e/trusted-yaml.js", "e2e/visual-regression-salient.js"],
       ".github/actions/content-route/action.yml",
     ]) {
       expect(sparse, `the platform fetch must include ${needed}`).toContain(needed);
@@ -322,53 +269,46 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     expect(steps.length, "no other step: there is nothing else this job should do").toBe(14);
   });
 
-  test("the detect script BEHAVES: false + notice when absent, true when present (executed)", () => {
-    const detect = findStep(workSteps(), isDetect, "a step with id `detect`");
-    const script = stepRun(detect);
-    expect(script, "the detect step keys on the one conventional path").toContain(VERIFIER_PATH);
+  // Run the detect step in a scratch site holding `files`; returns the run and
+  // what it wrote to GITHUB_OUTPUT.
+  function runDetect(files) {
+    const cwd = scratch();
+    fs.mkdirSync(path.join(cwd, "scripts"));
+    for (const [rel, body] of Object.entries(files)) fs.writeFileSync(path.join(cwd, rel), body);
+    const out = path.join(cwd, "github_output");
+    const r = runScript(stepRun(findStep(workSteps(), isDetect, "a step with id `detect`")), { cwd, env: { GITHUB_OUTPUT: out } });
+    expect(r.status, `the detect step must not fail the job. Output:\n${r.stdout}`).toBe(0);
+    return { ...r, output: fs.readFileSync(out, "utf8") };
+  }
 
+  test("the detect script BEHAVES: false + notice when absent, true when present (executed)", () => {
+    const script = stepRun(findStep(workSteps(), isDetect, "a step with id `detect`"));
+    expect(script, "the detect step keys on the one conventional path").toContain(VERIFIER_PATH);
     // ABSENT — a site with neither script. Must succeed, must say so.
-    const absent = scratch();
-    const absentOut = path.join(absent, "github_output");
-    const a = runScript(script, { cwd: absent, env: { GITHUB_OUTPUT: absentOut } });
-    expect(a.status, `absent verifier must not fail the job. Output:\n${a.stdout}`).toBe(0);
-    expect(fs.readFileSync(absentOut, "utf8")).toContain("verifier=false");
-    expect(fs.readFileSync(absentOut, "utf8")).toContain("selftests=false");
+    const a = runDetect({});
+    expect(a.output).toContain("verifier=false");
+    expect(a.output).toContain("selftests=false");
     expect(
       a.stdout,
-      "and it must SAY it found nothing — a silent no-op is indistinguishable from a run that " +
-        "verified something",
+      "and it must SAY it found nothing — a silent no-op is indistinguishable from a run that verified something",
     ).toContain("::notice");
-
     // PRESENT — jodidaniel.com's shape. Must flip the output.
-    const present = scratch();
-    fs.mkdirSync(path.join(present, "scripts"));
-    fs.writeFileSync(path.join(present, VERIFIER_PATH), "#!/usr/bin/env ruby\nexit 0\n");
-    const presentOut = path.join(present, "github_output");
-    const p = runScript(script, { cwd: present, env: { GITHUB_OUTPUT: presentOut } });
-    expect(p.status).toBe(0);
-    expect(fs.readFileSync(presentOut, "utf8")).toContain("verifier=true");
-    expect(fs.readFileSync(presentOut, "utf8")).not.toContain("verifier=false");
-    expect(fs.readFileSync(presentOut, "utf8")).toContain("selftests=false");
+    const p = runDetect({ [VERIFIER_PATH]: "#!/usr/bin/env ruby\nexit 0\n" });
+    expect(p.output).toContain("verifier=true");
+    expect(p.output).not.toContain("verifier=false");
+    expect(p.output).toContain("selftests=false");
   });
 
   test("self-test detection is independent of verifier presence", () => {
-    const script = stepRun(findStep(workSteps(), isDetect, "a detect step"));
     for (const hasVerifier of [false, true]) {
-      const cwd = scratch();
-      fs.mkdirSync(path.join(cwd, "scripts"));
-      fs.writeFileSync(path.join(cwd, SELF_TEST_PATH), "# self-test fixture\n");
-      if (hasVerifier) fs.writeFileSync(path.join(cwd, VERIFIER_PATH), "# verifier fixture\n");
-      const output = path.join(cwd, "github_output");
-      const result = runScript(script, { cwd, env: { GITHUB_OUTPUT: output } });
-      expect(result.status, result.stdout).toBe(0);
-      expect(fs.readFileSync(output, "utf8").trim().split("\n")).toEqual([
-        `verifier=${hasVerifier}`, "selftests=true",
-      ]);
+      const files = { [SELF_TEST_PATH]: "# self-test fixture\n" };
+      if (hasVerifier) files[VERIFIER_PATH] = "# verifier fixture\n";
+      expect(runDetect(files).output.trim().split("\n")).toEqual([`verifier=${hasVerifier}`, "selftests=true"]);
     }
   });
 
-  function selfTestFixture(hasSelfTests) {
+  // A scratch site with a stub `bundle` that logs its args; runs the self-test step.
+  function runSelfTests(hasSelfTests, bundleExit) {
     const cwd = scratch();
     fs.mkdirSync(path.join(cwd, "scripts"));
     // An unrelated script must not expand the fixed self-test list.
@@ -376,37 +316,33 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     if (hasSelfTests) fs.writeFileSync(path.join(cwd, SELF_TEST_PATH), "# self-test fixture\n");
     const bin = path.join(cwd, "bin");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "bundle"),
+    fs.writeFileSync(
+      path.join(bin, "bundle"),
       '#!/bin/bash\nset -euo pipefail\nprintf "%s\\n" "$@" >> "$BUNDLE_CALLS"\nexit "${BUNDLE_EXIT:-0}"\n',
-      { mode: 0o755 });
-    return { cwd, env: { PATH: `${bin}:${process.env.PATH}`, BUNDLE_CALLS: path.join(cwd, "bundle_calls") } };
+      { mode: 0o755 },
+    );
+    const calls = path.join(cwd, "bundle_calls");
+    const env = { PATH: `${bin}:${process.env.PATH}`, BUNDLE_CALLS: calls, ...(bundleExit ? { BUNDLE_EXIT: bundleExit } : {}) };
+    const r = runScript(stepRun(findStep(workSteps(), isRunSelfTests, "a verifier self-test step")), { cwd, env });
+    return { ...r, calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : null };
   }
 
   test("absent self-tests skip with a notice without invoking bundle", () => {
-    const fixture = selfTestFixture(false);
-    const script = stepRun(findStep(workSteps(), isRunSelfTests, "a verifier self-test step"));
-    const result = runScript(script, fixture);
+    const result = runSelfTests(false);
     expect(result.status, result.stdout).toBe(0);
     expect(result.stdout).toContain("::notice");
-    expect(fs.existsSync(fixture.env.BUNDLE_CALLS)).toBe(false);
+    expect(result.calls).toBe(null);
   });
 
   test("present self-tests run the fixed script with bundle exec ruby", () => {
-    const fixture = selfTestFixture(true);
-    const script = stepRun(findStep(workSteps(), isRunSelfTests, "a verifier self-test step"));
-    const result = runScript(script, fixture);
+    const result = runSelfTests(true);
     expect(result.status, result.stdout).toBe(0);
-    expect(fs.readFileSync(fixture.env.BUNDLE_CALLS, "utf8").trim().split("\n")).toEqual([
-      "exec", "ruby", SELF_TEST_PATH,
-    ]);
+    expect(result.calls).toEqual(["exec", "ruby", SELF_TEST_PATH]);
     expect(result.stdout).not.toContain("::notice");
   });
 
   test("a self-test failure propagates its nonzero exit", () => {
-    const fixture = selfTestFixture(true);
-    fixture.env.BUNDLE_EXIT = "43";
-    const script = stepRun(findStep(workSteps(), isRunSelfTests, "a verifier self-test step"));
-    const result = runScript(script, fixture);
+    const result = runSelfTests(true, "43");
     expect(result.status, result.stdout).toBe(43);
   });
 
@@ -422,14 +358,10 @@ test.describe("#377 site-verify — the reusable's contract", () => {
       "the verifier asserts on a tree built by THIS Ruby; the deploys build with " +
         "deploy-preview's default. A site pins no Ruby in its lockfile, so the two must not drift",
     ).toBe(String(previewRuby));
-    expect(ruby.with["bundler-cache"], "cached bundle, keyed on the caller's Gemfile.lock").toBe(
-      true,
-    );
+    expect(ruby.with["bundler-cache"], "cached bundle, keyed on the caller's Gemfile.lock").toBe(true);
 
     const production = parseYaml(readWorkflow("deploy-production.yml")) || {};
-    const prodBuild = Object.values(production.jobs || {})
-      .flatMap((j) => j.steps || [])
-      .find(isBuild);
+    const prodBuild = Object.values(production.jobs || {}).flatMap((j) => j.steps || []).find(isBuild);
     expect(prodBuild, "deploy-production must still build with jekyll").toBeTruthy();
     expect(
       (build.env || {}).JEKYLL_ENV,
@@ -443,10 +375,7 @@ test.describe("#377 site-verify — the reusable's contract", () => {
     // both or neither).
     const previewSteps = Object.values(preview.jobs || {}).flatMap((j) => j.steps || []);
     const pinOf = (list, pred) => String(list.find(pred).uses).split("@")[1];
-    for (const [pred, what] of [
-      [isCheckout, "actions/checkout"],
-      [isSetupRuby, "ruby/setup-ruby"],
-    ]) {
+    for (const [pred, what] of [[isCheckout, "actions/checkout"], [isSetupRuby, "ruby/setup-ruby"]]) {
       const sha = pinOf(steps, pred);
       expect(sha, `${what} is pinned to a full 40-hex SHA`).toMatch(/^[0-9a-f]{40}$/);
       expect(sha, `${what} pin equals deploy-preview.yml's`).toBe(pinOf(previewSteps, pred));
@@ -468,22 +397,19 @@ test.describe("#377 site-verify — the reusable's contract", () => {
 
 test.describe("#377 site-verify — the dictated thin caller", () => {
   test("exists, calls the reusable, and passes NOTHING", () => {
-    expect(fs.existsSync(CALLER_PATH), "the caller is platform-dictated (examples/site), so " +
-      "platform-bump seeds it into every consumer (#315) and workflow-SET parity accepts it").toBe(
-      true,
-    );
-    const jobs = caller().jobs || {};
     expect(
-      Object.keys(jobs),
-      `one job named ${JSON.stringify(CALLER_JOB)}, so the published context is exactly ` +
-        `\`${CONTEXT}\``,
-    ).toEqual([CALLER_JOB]);
+      fs.existsSync(CALLER_PATH),
+      "the caller is platform-dictated (examples/site), so platform-bump seeds it into every consumer (#315) and workflow-SET parity accepts it",
+    ).toBe(true);
+    const jobs = caller().jobs || {};
+    expect(Object.keys(jobs), `one job named ${JSON.stringify(CALLER_JOB)}, so the published context is exactly \`${CONTEXT}\``).toEqual([
+      CALLER_JOB,
+    ]);
     const job = jobs[CALLER_JOB];
     expect(reusableBasename(job.uses), "it must call THIS reusable").toBe(REUSABLE);
-    expect(
-      String(job.uses),
-      "on the platform's release tag (the one carve-out from SHA pinning)",
-    ).toMatch(/^Adam-S-Daniel\/cms-platform\/\.github\/workflows\/site-verify\.yml@v\d+\.\d+\.\d+$/);
+    expect(String(job.uses), "on the platform's release tag (the one carve-out from SHA pinning)").toMatch(
+      /^Adam-S-Daniel\/cms-platform\/\.github\/workflows\/site-verify\.yml@v\d+\.\d+\.\d+$/,
+    );
     expect(job.with, "no `with:` — the reusable declares no inputs").toBeUndefined();
     expect(job.secrets, "no `secrets:` — the reusable declares none").toBeUndefined();
     expect(caller().permissions).toEqual({ contents: "read" });
@@ -491,51 +417,37 @@ test.describe("#377 site-verify — the dictated thin caller", () => {
 
   test("fires on pull_request only, on the canonical types, with NO path filter", () => {
     const doc = caller();
-    expect(events(doc.on), "a PR check, nothing scheduled and nothing dispatched").toEqual([
-      "pull_request",
-    ]);
+    expect(events(doc.on), "a PR check, nothing scheduled and nothing dispatched").toEqual(["pull_request"]);
     const pr = doc.on.pull_request || {};
     const e2ePr = (parseYaml(fs.readFileSync(E2E_CALLER_PATH, "utf8")).on || {}).pull_request || {};
-    expect(
-      pr.types,
-      "the same `types:` every other required-context caller uses — no `edited` (#222), " +
-        "`reopened` kept (#285)",
-    ).toEqual(e2ePr.types);
+    expect(pr.types, "the same `types:` every other required-context caller uses — no `edited` (#222), `reopened` kept (#285)").toEqual(
+      e2ePr.types,
+    );
     expect(pr.branches).toEqual(["main"]);
     // THE DECISION. jodidaniel.com's verifier globs `**/*.pdf` over the WHOLE
-    // tree, so a docs-only PR can break it exactly as a layout PR can — every
-    // path is salient, and a `paths-ignore` here would blind the check for the
-    // ignored paths. It would also arm the missing-check trap (a required
-    // context that never reports on a filtered PR) the moment this becomes
-    // required, which only a stub twin escapes. Always-run is the honest
-    // filter for a whole-tree assertion.
+    // tree, so every path is salient; a `paths-ignore` would blind the check
+    // and arm the missing-check trap on a required context. Always-run is the
+    // honest filter for a whole-tree assertion.
     expect(pr.paths, "no `paths:` — every path is salient to a whole-tree verifier").toBeUndefined();
     expect(pr["paths-ignore"], "no `paths-ignore:` — see the comment in the caller").toBeUndefined();
   });
 
   test("declares a dynamic run-name (the reusable never displays its own)", () => {
-    // workflow-run-name.test.js lints only this repo's .github/workflows, and
-    // it exempts a workflow_call-only reusable BECAUSE the caller carries the
-    // title. So the caller's run-name is asserted here, by the same rules.
+    // workflow-run-name.test.js exempts a workflow_call-only reusable BECAUSE
+    // the caller carries the title, so it is asserted here by the same rules.
     const runName = caller()["run-name"];
     expect(typeof runName === "string" && runName.trim() !== "").toBe(true);
     expect(runName).toContain("${{");
-    expect(runName, "balanced — a `#` in an unquoted single-line run-name truncates it").toContain(
-      "}}",
-    );
+    expect(runName, "balanced — a `#` in an unquoted single-line run-name truncates it").toContain("}}");
   });
 
   // Step 3 of #377's sequencing, landed 2026-09-01 after BOTH consumers
   // published the context on their v0.1.98 bump PRs (jodidaniel.com#236,
-  // adamdaniel.ai#3464 — the verify job ran the real script on the first and
-  // printed the no-op notice on the second). Until then this file carried a
-  // SEQUENCING test that redded any PR adding the context to the manifest,
-  // because a required context nothing publishes blocks every PR forever
-  // (#371). Now the positive half holds: the context IS required, so the
-  // caller, the reusable and the ruleset cannot drift apart silently.
-  // cms-automerge-nudge.test.js holds the nudge template's list equal to the
-  // ruleset; ruleset-context-publishable.test.js holds every required context
-  // to a real publisher.
+  // adamdaniel.ai#3464). Before that a required context nothing publishes
+  // would have blocked every PR forever (#371). cms-automerge-nudge.test.js
+  // holds the nudge template's list equal to the ruleset;
+  // ruleset-context-publishable.test.js holds every required context to a
+  // real publisher.
   test("the context is required by consumer-main (sequencing step 3 landed)", () => {
     const manifest = parseYaml(fs.readFileSync(MANIFEST_PATH, "utf8")) || {};
     expect(
