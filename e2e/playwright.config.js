@@ -35,6 +35,9 @@ const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 // basenames; the regex below matches them anywhere under the testDir.
 const CONSUMER = !!process.env.SITE_ROOT;
 const PLATFORM_META_SPECS = [
+  // Reads the platform's own docs/, skills/ and README.md: every relative link
+  // and #anchor resolves. A consumer has none of those files.
+  "docs-links-resolve.test.js",
   // Page-frame alert (#1070): unit tests of scripts/page-frame-alert.js, which
   // lives only in the platform; runs in self-ci node-unit-lints.
   "page-frame-alert.test.js",
