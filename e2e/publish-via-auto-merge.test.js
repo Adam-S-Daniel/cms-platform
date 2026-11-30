@@ -548,6 +548,6 @@ for (const [access, destination] of [
     });
     expect(response.status).toBe(422);
     expect(appended).toHaveLength(1);
-    expect(appended[0].textContent).toContain(`the entry appears on ${destination} automatically.`);
+    expect(appended[0].textContent).toContain(`It appears on ${destination} in about 5 minutes`);
   });
 }

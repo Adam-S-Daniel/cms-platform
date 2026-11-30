@@ -320,7 +320,7 @@
       nextHTML = labelHTML + ' <span style="font-style:italic;">Not yet published.</span>';
     } else if (!data.url) {
       nextHTML =
-        labelHTML + ' <span style="font-style:italic;">Set a title to see the URL.</span>';
+        labelHTML + ' <span style="font-style:italic;">Add a title to see its address.</span>';
     } else {
       // Live URL state: wrap the *entire row* in a single anchor so any
       // click in the banner opens the live URL. The URL span keeps the

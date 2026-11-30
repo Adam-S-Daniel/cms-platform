@@ -213,7 +213,7 @@
       pointer.target = "_blank";
       pointer.rel = "noopener";
       pointer.title =
-        "No preview address is built for drafts saved here. " +
+        "Drafts saved here have no preview link. " +
         "Live Preview shows this entry each time you Save.";
       pointer.textContent = "Use Live Preview";
     }
