@@ -113,8 +113,7 @@ test.describe(
     });
 
     test("global search results show no slug either, and keep the DRAFT mark", async ({ page }) => {
-      await loadTestAdmin(page, { seed: SEED });
-      await page.goto("/admin/index-test.html#/search/slug");
+      await loadTestAdmin(page, { seed: SEED, route: "#/search/slug" });
 
       const titles = await visibleTitles(page);
       expectNoCarriedFrontMatter(titles);

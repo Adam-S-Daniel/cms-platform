@@ -187,11 +187,16 @@ With both candidate PR inputs empty and `prerelease` off, `release.yml`:
    drafts at the dispatched commit;
 3. runs `wait-for-candidates`
    ([`scripts/release-candidate-wait.js`](../scripts/release-candidate-wait.js)): it polls
-   each draft's head checks and runs the gate once they have completed or one failed. It
+   each draft's head checks every 20 seconds and runs the gate once they have completed or one failed. It
    stops at the first refusal waiting cannot change (a failed, cancelled, skipped or
    neutral result, or a pin/revision problem), naming each context with its PR and job
    link; it keeps waiting only on missing or running results, for up to 90 minutes, then
-   runs the gate once more. Report: the `release-candidate-wait-results` artifact;
+   runs the gate once more. While the gate's verdict is pending on a context not yet
+   posted, it re-runs the gate only when a poll sees the heads' check runs or statuses
+   change, or every five minutes. Worst case (a required context that never posts) is
+   about 1,950 reads/hour on each consumer's `BUMP_DISPATCH_*` token: ~540 from polls
+   plus ~12 gate runs of ~117 reads, inside a 5,000/hour limit even when both tokens
+   share one, so the wait ends at 90 minutes naming the context. Report: the `release-candidate-wait-results` artifact;
 4. only then runs the `release` job with the two draft numbers: the gate, the
    `release-candidate-results` artifact, the tag, the GitHub Release and the
    `platform-bump` fanout. Every job before `release` has `contents: read`.
@@ -249,6 +254,10 @@ candidate e2e matrix work job and site-verifier work job.
   closed.
 - A sanitized `release-candidate-results` artifact records the revisions and passing
   contexts before tagging; a failed gate blocks the tag and the fanout.
+- It validates both consumers at once, with at most eight reads in flight: ~240 GETs
+  (every workflow file at both revisions, every work job) took 46-95 s one at a time
+  and run twice per one-dispatch release. The final re-read of both heads and both
+  `main`s still starts only after both consumers have been validated.
 
 **Credentials.** `BUMP_DISPATCH_ADAMDANIEL_AI` and `BUMP_DISPATCH_JODIDANIEL_COM` need
 Contents, Pull requests and Checks read on their consumer, plus Actions read/write for

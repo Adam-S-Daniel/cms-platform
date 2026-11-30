@@ -121,7 +121,7 @@ const ADMIN_WRITE_GUARDS = {
   // PER-TEST guard: only the preview-hostname test calls guard(); the file's
   // other tests drive index-test.html (fixed config-test.yml, NOT subject to the
   // keep-list) and keep running on an opted-out consumer.
-  "cms-editorial-workflow.spec.js": optOut("posts", "the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and waits for the Posts sidebar link that never renders; the index-test.html tests in this file still run (#33)"),
+  "cms-editorial-workflow.spec.js": optOut("posts", "the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and opens a Posts entry route that never renders; the index-test.html tests in this file still run (#33)"),
   "cms-scheduled-publish-loop.spec.js": optOut("posts", "the scheduled-publish loop seeds a _posts/ draft and asserts the /blog/ surface, absent on a base_collections:[] bio (#33) (#21)"),
 };
 

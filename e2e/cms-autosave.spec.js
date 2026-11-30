@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo (editorial_workflow) backend; never touches real GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // Autosave-on-hide + idle DOM coupling (#161 Part B). The riskiest change in
 // the batch: the shim (theme/admin/autosave-on-hide.js) finds the toolbar Save
@@ -90,13 +91,7 @@ async function seedAdmin(page, idleMs) {
 }
 
 async function loginAndOpenEntry(page) {
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-
-  await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+  await signInAt(page, `#/collections/posts/entries/${SEED_POST_SLUG}`);
   const titleField = page.getByLabel(/^Title$/);
   await expect(titleField).toBeVisible({ timeout: 60_000 });
   return titleField;

@@ -6,6 +6,7 @@ const { EPHEMERAL_DATE, TEST_POST_MARKERS } = require("./prod-mutate-fixture");
 const YAML = require("yaml");
 const path = require("node:path");
 const { guard } = require("./base-collections-guards");
+const { signInAt } = require("./cms-test-backend");
 const cap = require("./site-capabilities");
 // SITE_ROOT for the #33 base_collections guard (build-INDEPENDENT source signal).
 const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
@@ -87,7 +88,8 @@ function buildSeed({ postContent = SEED_POST_CONTENT } = {}) {
   };
 }
 
-async function loadAdmin(page, options) {
+// Seeds the backend and signs in on `route`; the caller waits for its screen.
+async function loadAdmin(page, { route, ...options }) {
   const seed = buildSeed(options);
   // Run BEFORE any document scripts — Decap reads window.repoFiles
   // at backend-initialise time. addInitScript fires on each new
@@ -103,17 +105,7 @@ async function loadAdmin(page, options) {
     if (msg.type() === "error") console.log(`[console.error] ${msg.text()}`);
   });
 
-  await page.goto("/admin/index-test.html");
-
-  // test-repo backend renders a "Login" button identical to local_backend.
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-
-  // Collections sidebar mounts when the repo is ready.
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({
-    timeout: 30_000,
-  });
+  await signInAt(page, route);
 }
 
 function asTestRepoConfig(source, shellOrigin) {
@@ -207,14 +199,9 @@ async function loadPreviewPdfEditor(page, baseURL, configSource, collection) {
     window.repoFilesUnpublished = [];
   }, JSON.stringify(repoFiles));
 
-  await page.goto(`${shellOrigin}/admin/index.html`);
+  // The entry route before signing in: Decap boots once and lands there.
+  await page.goto(`${shellOrigin}/admin/index.html#/collections/${collection.name}/entries/${slug}`);
   await page.getByRole("button", { name: /login/i }).click();
-  await expect(page.locator(`a[href="#/collections/${collection.name}"]`)).toBeVisible({
-    timeout: 30_000,
-  });
-  await page.goto(
-    `${shellOrigin}/admin/index.html#/collections/${collection.name}/entries/${slug}`,
-  );
   return { currentHost: new URL(shellOrigin).hostname };
 }
 
@@ -266,14 +253,9 @@ async function loadPreviewProductionAdmin(page, baseURL) {
     window.repoFilesUnpublished = parsed.repoFilesUnpublished;
   }, JSON.stringify(seed));
 
-  await page.goto(`${shellOrigin}/admin/index.html`);
+  // The entry route before signing in: Decap boots once and lands there.
+  await page.goto(`${shellOrigin}/admin/index.html#/collections/posts/entries/${SEED_POST_SLUG}`);
   await page.getByRole("button", { name: /login/i }).click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({
-    timeout: 30_000,
-  });
-  await page.goto(
-    `${shellOrigin}/admin/index.html#/collections/posts/entries/${SEED_POST_SLUG}`,
-  );
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   return { shellOrigin, currentHost: new URL(shellOrigin).hostname };
 }
@@ -310,10 +292,8 @@ test.describe(
     test("opening an existing post renders all fields editable + Delete button enabled", async ({
       page,
     }) => {
-      await loadAdmin(page);
-
       // Drive directly to the entry URL the user reported the bug on.
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadAdmin(page, { route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
 
       // Title is the canary — if Decap can't mount the form for this
       // entry at all, this fails fast with a clear message.
@@ -391,8 +371,7 @@ test.describe(
     // form, saves, then asserts the change landed in the test backend
     // (workflow draft) — which is exactly what production would do.
     test("editing an existing post and saving creates a workflow draft", async ({ page }) => {
-      await loadAdmin(page);
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadAdmin(page, { route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
 
       const titleField = page.getByLabel(/^Title$/);
       await expect(titleField).toBeVisible({ timeout: 60_000 });
@@ -435,8 +414,7 @@ test.describe(
     test("editing a title preserves an existing explicit website path", async ({ page }) => {
       const explicitSlug = "kept-explicit-website-path";
       const postContent = SEED_POST_CONTENT.replace("slug: ''", `slug: ${explicitSlug}`);
-      await loadAdmin(page, { postContent });
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadAdmin(page, { postContent, route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
 
       const titleField = page.getByLabel(/^Title$/);
       await expect(titleField).toBeVisible({ timeout: 60_000 });
@@ -639,8 +617,7 @@ test.describe(
     test("a UI-created disposable post saves robots noindex, sitemap:false and test_fixture:true (#531)", async ({
       page,
     }) => {
-      await loadAdmin(page);
-      await page.goto("/admin/index-test.html#/collections/posts/new");
+      await loadAdmin(page, { route: "#/collections/posts/new" });
       const title = "E2E Marker Probe 531";
       const titleField = page.getByRole("textbox", { name: /^Title$/i });
       await expect(titleField).toBeVisible({ timeout: 60_000 });
@@ -688,8 +665,8 @@ test.describe(
         .join("\n");
       await loadAdmin(page, {
         postContent: SEED_POST_CONTENT.replace("published: true\n", `published: true\n${markerLines}\n`),
+        route: `#/collections/posts/entries/${SEED_POST_SLUG}`,
       });
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
       const titleField = page.getByRole("textbox", { name: /^Title$/i });
       await expect(titleField).toBeVisible({ timeout: 60_000 });
       const editedTitle = "Replacement test post 1, edited";
@@ -723,8 +700,7 @@ test.describe(
     // so we use it for the speed; the persistEntry code path is shared
     // across all collections.
     test("creating a new tag through the editorial workflow", async ({ page }) => {
-      await loadAdmin(page);
-      await page.goto("/admin/index-test.html#/collections/tags/new");
+      await loadAdmin(page, { route: "#/collections/tags/new" });
 
       const NEW_TAG_NAME = "Editorial Workflow Smoke";
       const NEW_TAG_SLUG = "editorial-workflow-smoke";
@@ -766,8 +742,7 @@ test.describe(
     test("Status dropdown cycles Draft → In Review → Ready on the saved draft", async ({
       page,
     }) => {
-      await loadAdmin(page);
-      await page.goto("/admin/index-test.html#/collections/tags/new");
+      await loadAdmin(page, { route: "#/collections/tags/new" });
       const NEW_TAG_NAME = "Status Cycle Tag";
       const NEW_TAG_SLUG = "status-cycle-tag";
       const nameField = page.getByLabel(/^Name$/);
@@ -813,8 +788,7 @@ test.describe(
     // that visually appears fine but disables widgets — the exact
     // mode of the read-only bug — the banner must catch it.
     test("diagnostic banner reports EDITABLE on the seeded post", async ({ page }) => {
-      await loadAdmin(page);
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadAdmin(page, { route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
 
       const titleField = page.getByLabel(/^Title$/);
       await expect(titleField).toBeVisible({ timeout: 60_000 });
@@ -836,8 +810,8 @@ test.describe(
 // lists the draft's copy: "No images found", where the same picker opened
 // after the collection list lists every upload. theme/admin/
 // media-library-draft-sync.js holds the draft until the library has loaded.
-// Every other test in this file opens the dashboard first (loadAdmin), which
-// hides the bug, so these navigate STRAIGHT to the editor route.
+// These seed uploads and an open draft, then navigate STRAIGHT to the editor
+// route and open the picker, which is the case the bug needs.
 const PICKER_UPLOADS = ["picker-alpha.png", "picker-beta.png"];
 const PICKER_DRAFT_SLUG = "2026-05-01-open-draft";
 const PICKER_DRAFT_CONTENT = `---
@@ -894,10 +868,7 @@ async function openEditorDirectly(page, route) {
   );
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto(`/admin/index-test.html${route}`);
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
+  await signInAt(page, route);
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
 }
 
