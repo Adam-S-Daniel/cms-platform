@@ -116,9 +116,10 @@ TARGET=prod PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
   npx playwright test --project=chromium-light --reporter=line ./*.test.js
 ```
 
-Run the WHOLE set: the lints cross-reference each other. Expected local reds: the
-build-dependent specs on `self-ci.yml`'s DENY list, and anything needing Jekyll on a box
-without it.
+Run the WHOLE set: the lints cross-reference each other. It passes on a fresh checkout
+after `npm ci`, shallow clone included: a spec that needs a Jekyll build, gitleaks or
+another absent tool skips itself. A red is a real failure, so do not write one off as the
+environment.
 
 ## Install the e2e fixture's gems into the fixture, not the system gem path
 

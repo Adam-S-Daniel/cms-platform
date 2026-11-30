@@ -240,8 +240,7 @@ const RENDER_FANOUT_PATTERNS = [
   /^Gemfile/,
   // Custom site-wide Atom feed source (replaces jekyll-feed's /feed.xml).
   // A change here alters the deployed feed for every post, so fan out the
-  // full matrix — feeds-and-share.spec.js + e2e-posts-public-exclusion.test.js
-  // need to re-run.
+  // full matrix — feeds-and-share.spec.js needs to re-run.
   /^feed\.xml$/,
 ];
 
