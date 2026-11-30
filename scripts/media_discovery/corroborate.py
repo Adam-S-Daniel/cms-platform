@@ -169,23 +169,23 @@ def verify(candidate: Candidate, pages: dict[str, FetchedPage], cfg: Config) -> 
     qualified: list[bool] = []
     clusters: list[tuple[str, set, int]] = []  # (domain, shingles, id) of each cluster seed
 
+    def unchecked(url, domain, reason, code):
+        sources.append(SourceResult(url, domain, None, False, False, -1))
+        qualified.append(False)
+        reasons.append(reason)
+        problems.append(Problem(code, url))
+
     for url in urls:
         page = pages.get(url)
         is_primary = url == candidate.primary_url
         if page is None:
-            sources.append(SourceResult(url, _domain(url), None, False, False, -1))
-            qualified.append(False)
-            reasons.append(f"not fetched: {url}")
-            problems.append(Problem("not-fetched", url))
+            unchecked(url, _domain(url), f"not fetched: {url}", "not-fetched")
             continue
         final = page.final_url or url
         domain = _domain(final, url)
         if not _domain(final) or not _domain(url):
             # Never echo a hostless address: name the candidate's own URL instead.
-            sources.append(SourceResult(url, domain, None, False, False, -1))
-            qualified.append(False)
-            reasons.append(f"{url}: unusable address")
-            problems.append(Problem("unusable-address", url))
+            unchecked(url, domain, f"{url}: unusable address", "unusable-address")
             continue
         blocked = (_blocked(url, cfg.sources.blocked_domains)
                    or _blocked(final, cfg.sources.blocked_domains))

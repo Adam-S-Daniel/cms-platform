@@ -57,10 +57,7 @@ _PLACEHOLDER_RE = re.compile(r":(\w+)")
 _WS_RE = re.compile(r"\s+")
 
 
-# --------------------------------------------------------------------------
-# 1. parse_post
-# --------------------------------------------------------------------------
-
+# --- 1. parse_post ---
 
 def parse_post(text: str) -> tuple[dict, str]:
     """Split `text` into (front-matter dict, body). Missing front matter -> ({}, text)."""
@@ -74,10 +71,7 @@ def parse_post(text: str) -> tuple[dict, str]:
     return meta, body
 
 
-# --------------------------------------------------------------------------
-# 2. slugify / slug_for
-# --------------------------------------------------------------------------
-
+# --- 2. slugify / slug_for ---
 
 def slugify(name: str) -> str:
     """Port of Jekyll::Utils.slugify, "default" mode: runs of anything that is
@@ -85,15 +79,12 @@ def slugify(name: str) -> str:
     trimmed, and it is lowercased per character (Ruby's downcase has no Greek
     final-sigma rule). Tested case for case against the real Jekyll in
     e2e/jekyll-slugify-golden.json. Not a slug library: those transliterate."""
-    chars = []
-    for ch in name:
+    def keep(ch):
         category = unicodedata.category(ch)
-        if category[0] in ("L", "M") or category == "Nd":
-            chars.append(ch.lower())
-        else:
-            chars.append("-")
-    collapsed = re.sub(r"-+", "-", "".join(chars))
-    return collapsed.strip("-")
+        return category[0] in ("L", "M") or category == "Nd"
+
+    chars = "".join(ch.lower() if keep(ch) else "-" for ch in name)
+    return re.sub(r"-+", "-", chars).strip("-")
 
 
 def slug_for(path: str, meta: dict) -> str:
@@ -107,10 +98,7 @@ def slug_for(path: str, meta: dict) -> str:
     return slugify(name)
 
 
-# --------------------------------------------------------------------------
-# 3. site_settings / post_url
-# --------------------------------------------------------------------------
-
+# --- 3. site_settings / post_url ---
 
 @dataclasses.dataclass
 class SiteSettings:
@@ -134,10 +122,7 @@ def post_url(settings: SiteSettings, slug: str) -> str:
     return settings.url.rstrip("/") + path
 
 
-# --------------------------------------------------------------------------
-# 4. is_fixture / is_published
-# --------------------------------------------------------------------------
-
+# --- 4. is_fixture / is_published ---
 
 def is_published(meta: dict) -> bool:
     """`published` absent means published (Jekyll default)."""
@@ -149,10 +134,7 @@ def is_fixture(meta: dict, slug: str) -> bool:
     return bool(meta.get("test_fixture")) or slug.startswith("e2e-")
 
 
-# --------------------------------------------------------------------------
-# 5. newly_published
-# --------------------------------------------------------------------------
-
+# --- 5. newly_published ---
 
 def newly_published(before: str | None, after: str | None, path: str) -> bool:
     if after is None:
@@ -167,10 +149,7 @@ def newly_published(before: str | None, after: str | None, path: str) -> bool:
     return not is_published(before_meta)
 
 
-# --------------------------------------------------------------------------
-# 6. detect_from_git
-# --------------------------------------------------------------------------
-
+# --- 6. detect_from_git ---
 
 def _git_show(run, sha: str, path: str) -> str | None:
     result = run(["git", "show", f"{sha}:{path}"], capture_output=True, text=True)
@@ -185,22 +164,8 @@ def detect_from_git(before_sha, after_sha, run=subprocess.run) -> list[str]:
 
     # -z: without it core.quotePath C-quotes a non-ASCII path ("_posts/...\342\200\231s-x.md"),
     # which `git show <sha>:<path>` cannot find, so the post would be silently skipped.
-    result = run(
-        [
-            "git",
-            "diff",
-            "-z",
-            "--name-status",
-            "--no-renames",
-            "--diff-filter=AM",
-            before_sha,
-            after_sha,
-            "--",
-            "_posts/",
-        ],
-        capture_output=True,
-        text=True,
-    )
+    diff = ["git", "diff", "-z", "--name-status", "--no-renames", "--diff-filter=AM"]
+    result = run(diff + [before_sha, after_sha, "--", "_posts/"], capture_output=True, text=True)
 
     # --no-renames + --diff-filter=AM make every record exactly STATUS NUL PATH NUL.
     fields = result.stdout.split("\0")
@@ -219,10 +184,7 @@ def detect_from_git(before_sha, after_sha, run=subprocess.run) -> list[str]:
     return newly
 
 
-# --------------------------------------------------------------------------
-# 7. describe_post
-# --------------------------------------------------------------------------
-
+# --- 7. describe_post ---
 
 def _collapse_ws(text: str) -> str:
     return _WS_RE.sub(" ", text).strip()
@@ -257,73 +219,57 @@ def _inline_plain(inline_token) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _blocks_plain(tokens) -> list[str]:
-    """Top-level blocks of a token stream as plain-text paragraphs, in order."""
-    blocks: list[str] = []
+def _top_level(tokens):
+    """Yield each top-level block of a token stream: an open..close run, or one leaf token."""
     i = 0
     while i < len(tokens):
-        tok = tokens[i]
-        if tok.nesting == 1:
-            depth, j = 1, i + 1
+        j = i + 1
+        if tokens[i].nesting == 1:
+            depth = 1
             while depth:
                 depth += tokens[j].nesting
                 j += 1
-            inner = tokens[i + 1 : j - 1]
-            if tok.type == "blockquote_open":
-                quoted = _blocks_plain(inner)
-                if quoted and not (
-                    quoted[0].startswith(("“", '"')) and quoted[-1].endswith(("”", '"'))
-                ):
-                    quoted[0] = '"' + quoted[0]
-                    quoted[-1] = quoted[-1] + '"'
-                blocks.extend(quoted)
-            elif tok.type in ("bullet_list_open", "ordered_list_open"):
-                items = []
-                k = 0
-                while k < len(inner):
-                    if inner[k].type == "list_item_open":
-                        d, m = 1, k + 1
-                        while d:
-                            d += inner[m].nesting
-                            m += 1
-                        text = "\n".join(_blocks_plain(inner[k + 1 : m - 1]))
-                        if text:
-                            items.append("\u2022 " + text)
-                        k = m
-                    else:
-                        k += 1
-                if items:
-                    blocks.append("\n".join(items))
-            elif tok.type == "paragraph_open":
-                text = _inline_plain(inner[0]) if inner else ""
-                if text:
-                    blocks.append(text)
-            i = j
-        else:
+        yield tokens[i:j]
+        i = j
+
+
+def _blocks_plain(tokens) -> list[str]:
+    """Top-level blocks of a token stream as plain-text paragraphs, in order."""
+    blocks: list[str] = []
+    for block in _top_level(tokens):
+        tok, inner = block[0], block[1:-1]
+        if tok.nesting != 1:
             if tok.type in ("fence", "code_block") and tok.content.strip():
                 blocks.append(tok.content.strip())
-            i += 1
+        elif tok.type == "blockquote_open":
+            quoted = _blocks_plain(inner)
+            if quoted and not (
+                quoted[0].startswith(("“", '"')) and quoted[-1].endswith(("”", '"'))
+            ):
+                quoted[0] = '"' + quoted[0]
+                quoted[-1] = quoted[-1] + '"'
+            blocks.extend(quoted)
+        elif tok.type in ("bullet_list_open", "ordered_list_open"):
+            items = []
+            for item in _top_level(inner):
+                if item[0].type == "list_item_open":
+                    text = "\n".join(_blocks_plain(item[1:-1]))
+                    if text:
+                        items.append("\u2022 " + text)
+            if items:
+                blocks.append("\n".join(items))
+        elif tok.type == "paragraph_open":
+            text = _inline_plain(inner[0]) if inner else ""
+            if text:
+                blocks.append(text)
     return blocks
 
 
 def _first_block_tokens(tokens):
     """Tokens of the first top-level block worth excerpting (headings, raw HTML, rules skipped)."""
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok.nesting == 1:
-            depth, j = 1, i + 1
-            while depth:
-                depth += tokens[j].nesting
-                j += 1
-            block = tokens[i:j]
-            if tok.type not in _SKIPPED_BLOCKS and _blocks_plain(block):
-                return block
-            i = j
-        else:
-            if tok.type not in _SKIPPED_BLOCKS and _blocks_plain([tok]):
-                return [tok]
-            i += 1
+    for block in _top_level(tokens):
+        if block[0].type not in _SKIPPED_BLOCKS and _blocks_plain(block):
+            return block
     return []
 
 
@@ -338,12 +284,9 @@ def _first_paragraph(body: str) -> str:
 
 
 def _excerpt_for(meta: dict, body: str) -> str:
-    excerpt = meta.get("excerpt")
-    if excerpt:
-        return markdown_to_plain(str(excerpt))
-    description = meta.get("description")
-    if description:
-        return markdown_to_plain(str(description))
+    for key in ("excerpt", "description"):
+        if meta.get(key):
+            return markdown_to_plain(str(meta[key]))
     return _first_paragraph(body)
 
 
@@ -369,60 +312,46 @@ def describe_post(path: str, text: str, settings: SiteSettings) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
-# 8. mastodon_status
-# --------------------------------------------------------------------------
-
+# --- 8. mastodon_status ---
 
 def _hashtag(tag: str) -> str:
     parts = [p.capitalize() for p in re.split(r"[^0-9A-Za-z]+", tag) if p]
-    if not parts:
-        return ""
-    return "#" + "".join(parts)
+    return "#" + "".join(parts) if parts else ""
 
 
-def _hashtags(tags: list[str]) -> list[str]:
-    seen: list[str] = []
-    for tag in tags:
-        h = _hashtag(tag)
-        if h and h not in seen:
-            seen.append(h)
-    return seen
+def _hashtag_line(tags, to_tag) -> str:
+    """Each tag through `to_tag`, empties and duplicates dropped, joined by spaces."""
+    return " ".join(dict.fromkeys(h for h in map(to_tag, tags or []) if h))
+
+
+def _fit(build, excerpt: str, max_chars: int) -> str:
+    """build(excerpt, True), dropping the excerpt's last word (with "…") until it fits;
+    build("", False) (no excerpt, no hashtags) when even an empty excerpt does not."""
+    current = excerpt
+    text = build(current, True)
+    while len(text) > max_chars and current:
+        stripped = current[:-1].rstrip() if current.endswith("…") else current
+        words = stripped.split(" ")
+        current = "" if len(words) <= 1 else " ".join(words[:-1]) + "…"
+        text = build(current, True)
+    return text if len(text) <= max_chars else build("", False)
 
 
 def mastodon_status(post: dict, max_chars: int = 500) -> str:
     title = post.get("title", "")
     url = post.get("url", "")
-    excerpt = post.get("excerpt") or ""
-    hashtag_line = " ".join(_hashtags(post.get("tags") or []))
+    hashtag_line = _hashtag_line(post.get("tags"), _hashtag)
 
     def build(excerpt_text: str, include_hashtags: bool) -> str:
-        parts = [title]
-        if excerpt_text:
-            parts.append(excerpt_text)
-        parts.append(url)
+        parts = [title] + ([excerpt_text] if excerpt_text else []) + [url]
         if include_hashtags and hashtag_line:
             parts.append(hashtag_line)
         return "\n\n".join(parts)
 
-    current = excerpt
-    status = build(current, True)
-    while len(status) > max_chars and current:
-        stripped = current[:-1].rstrip() if current.endswith("…") else current
-        words = stripped.split(" ")
-        current = "" if len(words) <= 1 else " ".join(words[:-1]) + "…"
-        status = build(current, True)
-
-    if len(status) > max_chars:
-        status = build("", False)
-
-    return status
+    return _fit(build, post.get("excerpt") or "", max_chars)
 
 
-# --------------------------------------------------------------------------
-# 9. substack_markdown
-# --------------------------------------------------------------------------
-
+# --- 9. substack_markdown ---
 
 def _strip_blank_edges(text: str) -> str:
     lines = text.split("\n")
@@ -488,10 +417,7 @@ def substack_html(post: dict, body: str) -> str:
     )
 
 
-# --------------------------------------------------------------------------
-# 10. render
-# --------------------------------------------------------------------------
-
+# --- 10. render ---
 
 def _post_meta_dict(post: dict) -> dict:
     return {
@@ -523,28 +449,14 @@ def render(posts, out_dir, read_body, max_chars, summary_path=None) -> None:
         (out_dir / f"{slug}.substack.html").write_text(
             substack_html(post, body), encoding="utf-8"
         )
-        (out_dir / f"{slug}.meta.json").write_text(
-            json.dumps(meta, indent=2) + "\n", encoding="utf-8"
-        )
+        _write_json(out_dir, f"{slug}.meta.json", meta)
 
         if summary_path:
-            lines = [f"## {post.get('title', '')}", "", "**Mastodon status**", "", "```"]
-            lines.append(status)
-            lines.append("```")
-            lines.append("")
-            lines.append("**Meta**")
-            lines.append("")
-            for key, value in meta.items():
-                lines.append(f"- {key}: {value}")
-            lines.append("")
-            lines.append("<details><summary>Substack Markdown</summary>")
-            lines.append("")
-            lines.append("```markdown")
-            lines.append(substack)
-            lines.append("```")
-            lines.append("")
-            lines.append("</details>")
-            lines.append("")
+            lines = [f"## {post.get('title', '')}", "", "**Mastodon status**", "", "```", status]
+            lines += ["```", "", "**Meta**", ""]
+            lines += [f"- {key}: {value}" for key, value in meta.items()]
+            lines += ["", "<details><summary>Substack Markdown</summary>", "", "```markdown"]
+            lines += [substack, "```", "", "</details>", ""]
             summary_chunks.append("\n".join(lines))
 
     if summary_path and summary_chunks:
@@ -552,10 +464,7 @@ def render(posts, out_dir, read_body, max_chars, summary_path=None) -> None:
             handle.write("\n" + "\n\n".join(summary_chunks) + "\n")
 
 
-# --------------------------------------------------------------------------
-# 11. verify_live
-# --------------------------------------------------------------------------
-
+# --- 11. verify_live ---
 
 def verify_live(urls, fetch, attempts: int = 20, sleep=lambda s: None) -> list[str]:
     pending = list(dict.fromkeys(urls))
@@ -568,21 +477,46 @@ def verify_live(urls, fetch, attempts: int = 20, sleep=lambda s: None) -> list[s
     return pending
 
 
-# --------------------------------------------------------------------------
-# 12. post_mastodon
-# --------------------------------------------------------------------------
+# --- 12. post_mastodon ---
+
+def _http(method: str, url: str, headers: dict, data: bytes | None, timeout: int):
+    """(status, lowercased headers, body); status 0 when the request never got an answer."""
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            resp_headers = {k.lower(): v for k, v in response.headers.items()}
+            return response.status, resp_headers, response.read()
+    except urllib.error.HTTPError as err:
+        resp_headers = {k.lower(): v for k, v in (err.headers or {}).items()}
+        return err.code, resp_headers, err.read()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, {}, b""
 
 
 def urllib_transport(method: str, url: str, headers: dict, data: bytes | None):
-    """Real HTTP transport -- the only place in the module that touches the network."""
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.status, response.read()
-    except urllib.error.HTTPError as err:
-        return err.code, err.read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return 0, b""
+    """Real HTTP transport for the Mastodon leg: (status, body)."""
+    status, _, body = _http(method, url, headers, data, timeout=10)
+    return status, body
+
+
+def _skip_leg(leg: str, env_name: str, posts) -> list[dict]:
+    """`env_name` is the NAME of the unset variable, never a value."""
+    print(f"::warning::{leg} leg skipped: {env_name} is not set")
+    return [{"slug": post["slug"], "skipped": "no-token"} for post in posts]
+
+
+def _dry_run(what: str, slug: str, *lines: str) -> dict:
+    print(f"::group::{what} (dry run) for {slug}")
+    for line in lines:
+        print(line)
+    print("::endgroup::")
+    return {"slug": slug, "dry_run": True}
+
+
+def _write_json(out_dir, name: str, data) -> None:
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    (out_path / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def _resolve_account_id(instance: str, headers: dict, transport) -> str:
@@ -633,14 +567,12 @@ def post_mastodon(
     out_dir=None,
 ) -> list[dict]:
     if not token:
-        print("::warning::Mastodon leg skipped: MASTODON_ACCESS_TOKEN is not set")
-        return [{"slug": post["slug"], "skipped": "no-token"} for post in posts]
+        return _skip_leg("Mastodon", "MASTODON_ACCESS_TOKEN", posts)
 
     auth_headers = {"Authorization": f"Bearer {token}"}
     account_id = _resolve_account_id(instance, auth_headers, transport)
 
     results: list[dict] = []
-    failed_slugs: list[str] = []
 
     for post in posts:
         slug = post["slug"]
@@ -652,10 +584,7 @@ def post_mastodon(
         status_text = mastodon_status(post)
 
         if dry_run:
-            print(f"::group::Mastodon status (dry run) for {slug}")
-            print(status_text)
-            print("::endgroup::")
-            results.append({"slug": slug, "dry_run": True})
+            results.append(_dry_run("Mastodon status", slug, status_text))
             continue
 
         payload = json.dumps(
@@ -672,28 +601,20 @@ def post_mastodon(
         if status_code in (200, 201, 202):
             data = json.loads(body.decode("utf-8"))
             print(f"Posted: {data.get('url')}")
-            result = {"slug": slug, "url": data.get("url"), "id": data.get("id")}
             if out_dir:
-                out_path = Path(out_dir)
-                out_path.mkdir(parents=True, exist_ok=True)
-                (out_path / f"{slug}.mastodon.json").write_text(
-                    json.dumps(data, indent=2) + "\n", encoding="utf-8"
-                )
-            results.append(result)
+                _write_json(out_dir, f"{slug}.mastodon.json", data)
+            results.append({"slug": slug, "url": data.get("url"), "id": data.get("id")})
         else:
             print(f"::error::Mastodon POST failed for {slug}: HTTP {status_code}")
-            failed_slugs.append(slug)
             results.append({"slug": slug, "error": status_code})
 
-    if failed_slugs:
+    if any("error" in result for result in results):
         raise SystemExit(1)
 
     return results
 
 
-# --------------------------------------------------------------------------
-# 13. LinkedIn: commentary, token age, post_linkedin
-# --------------------------------------------------------------------------
+# --- 13. LinkedIn: commentary, token age, post_linkedin ---
 
 # LinkedIn's versioned REST API (YYYYMM). A sunset version answers HTTP 426;
 # bump this constant when that happens.
@@ -721,44 +642,19 @@ def little_text_escape(text: str) -> str:
 def linkedin_hashtag(tag: str) -> str:
     """`{hashtag|\\#|Word}` little-text hashtag template, or "" for a tag with no alphanumerics."""
     plain = _hashtag(tag)
-    if not plain:
-        return ""
-    return "{hashtag|\\#|" + plain[1:] + "}"
-
-
-def _linkedin_hashtags(tags: list[str]) -> list[str]:
-    seen: list[str] = []
-    for tag in tags:
-        h = linkedin_hashtag(tag)
-        if h and h not in seen:
-            seen.append(h)
-    return seen
+    return "{hashtag|\\#|" + plain[1:] + "}" if plain else ""
 
 
 def linkedin_commentary(post: dict, max_chars: int = 2900) -> str:
     """Title, excerpt and hashtags as escaped little text; no URL (the article card carries it)."""
     title = little_text_escape(post.get("title", ""))
-    excerpt = post.get("excerpt") or ""
-    hashtag_line = " ".join(_linkedin_hashtags(post.get("tags") or []))
+    hashtag_line = _hashtag_line(post.get("tags"), linkedin_hashtag)
 
     def build(excerpt_text: str, include_hashtags: bool) -> str:
-        parts = [title]
-        if excerpt_text:
-            parts.append(little_text_escape(excerpt_text))
-        if include_hashtags and hashtag_line:
-            parts.append(hashtag_line)
-        return "\n\n".join(parts)
+        parts = [little_text_escape(excerpt_text), hashtag_line if include_hashtags else ""]
+        return "\n\n".join([title] + [p for p in parts if p])
 
-    current = excerpt
-    commentary = build(current, True)
-    while len(commentary) > max_chars and current:
-        stripped = current[:-1].rstrip() if current.endswith("…") else current
-        words = stripped.split(" ")
-        current = "" if len(words) <= 1 else " ".join(words[:-1]) + "…"
-        commentary = build(current, True)
-
-    if len(commentary) > max_chars:
-        commentary = build("", False)
+    commentary = _fit(build, post.get("excerpt") or "", max_chars)
     if len(commentary) > max_chars:
         title_prefix = []
         escaped_budget = max(0, max_chars - 1)
@@ -825,16 +721,7 @@ def check_linkedin_token(minted, today: datetime.date) -> int:
 
 def linkedin_transport(method: str, url: str, headers: dict, data: bytes | None):
     """Real HTTP transport for the LinkedIn leg: (status, lowercased headers, body)."""
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            resp_headers = {k.lower(): v for k, v in response.headers.items()}
-            return response.status, resp_headers, response.read()
-    except urllib.error.HTTPError as err:
-        resp_headers = {k.lower(): v for k, v in (err.headers or {}).items()}
-        return err.code, resp_headers, err.read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return 0, {}, b""
+    return _http(method, url, headers, data, timeout=20)
 
 
 def _linkedin_rest_headers(token: str) -> dict:
@@ -950,8 +837,7 @@ def post_linkedin(
 ) -> list[dict]:
     """Share each post to the token owner's profile as an article. Never retried: no dedupe exists."""
     if not token:
-        print("::warning::LinkedIn leg skipped: LINKEDIN_ACCESS_TOKEN is not set")
-        return [{"slug": post["slug"], "skipped": "no-token"} for post in posts]
+        return _skip_leg("LinkedIn", "LINKEDIN_ACCESS_TOKEN", posts)
 
     if today is not None:
         age = linkedin_token_age(minted, today)
@@ -966,7 +852,6 @@ def post_linkedin(
     author = _resolve_linkedin_author(token, transport)
 
     results: list[dict] = []
-    failed_slugs: list[str] = []
 
     for post in posts:
         slug = post["slug"]
@@ -978,11 +863,8 @@ def post_linkedin(
         }
 
         if dry_run:
-            print(f"::group::LinkedIn post (dry run) for {slug}")
-            print(commentary)
-            print(f"article: {json.dumps(article)}")
-            print("::endgroup::")
-            results.append({"slug": slug, "dry_run": True})
+            results.append(_dry_run("LinkedIn post", slug, commentary,
+                                    f"article: {json.dumps(article)}"))
             continue
 
         image_url = post.get("featured_image") or ""
@@ -1017,27 +899,19 @@ def post_linkedin(
             url = f"https://www.linkedin.com/feed/update/{urn}/"
             print(f"Posted: {url}")
             if out_dir:
-                out_path = Path(out_dir)
-                out_path.mkdir(parents=True, exist_ok=True)
-                (out_path / f"{slug}.linkedin.json").write_text(
-                    json.dumps({"urn": urn, "url": url}, indent=2) + "\n", encoding="utf-8"
-                )
+                _write_json(out_dir, f"{slug}.linkedin.json", {"urn": urn, "url": url})
             results.append({"slug": slug, "urn": urn, "url": url})
         else:
             _report_linkedin_post_error(slug, status_code)
-            failed_slugs.append(slug)
             results.append({"slug": slug, "error": status_code})
 
-    if failed_slugs:
+    if any("error" in result for result in results):
         raise SystemExit(1)
 
     return results
 
 
-# --------------------------------------------------------------------------
-# 14. CLI
-# --------------------------------------------------------------------------
-
+# --- 14. CLI ---
 
 def _write_github_output(pairs: dict) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
@@ -1052,13 +926,25 @@ def _read_config() -> SiteSettings:
     return site_settings(Path("_config.yml").read_text(encoding="utf-8"))
 
 
-def _cmd_detect(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="cross_post detect")
-    parser.add_argument("--before")
-    parser.add_argument("--after")
-    parser.add_argument("--post", action="append", default=[])
+def _parse(prog: str, argv: list[str], *args) -> argparse.Namespace:
+    """Parse `argv` for subcommand `prog`; each of `args` is (flags, kwargs); --out is implied."""
+    parser = argparse.ArgumentParser(prog=f"cross_post {prog}")
+    for flags, kwargs in args:
+        parser.add_argument(*flags, **kwargs)
     parser.add_argument("--out", default="cross-post-out")
-    ns = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def _load_posts(out: str) -> tuple[Path, list[dict]]:
+    out_dir = Path(out)
+    return out_dir, json.loads((out_dir / "posts.json").read_text(encoding="utf-8"))
+
+
+def _cmd_detect(argv: list[str]) -> int:
+    ns = _parse(
+        "detect", argv, (["--before"], {}), (["--after"], {}),
+        (["--post"], {"action": "append", "default": []}),
+    )
 
     settings = _read_config()
     posts: list[dict] = []
@@ -1075,9 +961,7 @@ def _cmd_detect(argv: list[str]) -> int:
             text = Path(post_path).read_text(encoding="utf-8")
             posts.append(describe_post(post_path, text, settings))
 
-    out_dir = Path(ns.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "posts.json").write_text(json.dumps(posts, indent=2) + "\n", encoding="utf-8")
+    _write_json(ns.out, "posts.json", posts)
 
     for post in posts:
         print(post["slug"])
@@ -1087,13 +971,8 @@ def _cmd_detect(argv: list[str]) -> int:
 
 
 def _cmd_render(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="cross_post render")
-    parser.add_argument("--max-chars", type=int, default=500)
-    parser.add_argument("--out", default="cross-post-out")
-    ns = parser.parse_args(argv)
-
-    out_dir = Path(ns.out)
-    posts = json.loads((out_dir / "posts.json").read_text(encoding="utf-8"))
+    ns = _parse("render", argv, (["--max-chars"], {"type": int, "default": 500}))
+    out_dir, posts = _load_posts(ns.out)
 
     def read_body(post: dict) -> str:
         text = Path(post["path"]).read_text(encoding="utf-8")
@@ -1106,30 +985,22 @@ def _cmd_render(argv: list[str]) -> int:
 
 
 def _fetch_head_then_get(url: str) -> int:
+    """HEAD, falling back to GET on any HTTP or network error; 0 when GET gets no answer."""
     for method in ("HEAD", "GET"):
         try:
             request = urllib.request.Request(url, method=method)
             with urllib.request.urlopen(request, timeout=10) as response:
                 return response.status
         except urllib.error.HTTPError as err:
-            if method == "HEAD":
-                continue
-            return err.code
+            status = err.code
         except urllib.error.URLError:
-            if method == "HEAD":
-                continue
-            return 0
-    return 0
+            status = 0
+    return status
 
 
 def _cmd_verify_live(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="cross_post verify-live")
-    parser.add_argument("--attempts", type=int, default=20)
-    parser.add_argument("--out", default="cross-post-out")
-    ns = parser.parse_args(argv)
-
-    out_dir = Path(ns.out)
-    posts = json.loads((out_dir / "posts.json").read_text(encoding="utf-8"))
+    ns = _parse("verify-live", argv, (["--attempts"], {"type": int, "default": 20}))
+    _, posts = _load_posts(ns.out)
     urls = [post["url"] for post in posts]
 
     failed = verify_live(urls, _fetch_head_then_get, attempts=ns.attempts, sleep=time.sleep)
@@ -1139,22 +1010,19 @@ def _cmd_verify_live(argv: list[str]) -> int:
     return 0
 
 
+_DRY_RUN = (["--dry-run"], {"action": "store_true"})
+
+
 def _cmd_post_mastodon(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="cross_post post-mastodon")
-    parser.add_argument("--instance", required=True)
-    parser.add_argument("--visibility", default="public")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--out", default="cross-post-out")
-    ns = parser.parse_args(argv)
-
-    out_dir = Path(ns.out)
-    posts = json.loads((out_dir / "posts.json").read_text(encoding="utf-8"))
-    token = os.environ.get("MASTODON_ACCESS_TOKEN", "")
-
+    ns = _parse(
+        "post-mastodon", argv, (["--instance"], {"required": True}),
+        (["--visibility"], {"default": "public"}), _DRY_RUN,
+    )
+    out_dir, posts = _load_posts(ns.out)
     post_mastodon(
         posts,
         ns.instance,
-        token,
+        os.environ.get("MASTODON_ACCESS_TOKEN", ""),
         urllib_transport,
         visibility=ns.visibility,
         dry_run=ns.dry_run,
@@ -1168,13 +1036,8 @@ def _utc_today() -> datetime.date:
 
 
 def _cmd_post_linkedin(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="cross_post post-linkedin")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--out", default="cross-post-out")
-    ns = parser.parse_args(argv)
-
-    out_dir = Path(ns.out)
-    posts = json.loads((out_dir / "posts.json").read_text(encoding="utf-8"))
+    ns = _parse("post-linkedin", argv, _DRY_RUN)
+    out_dir, posts = _load_posts(ns.out)
 
     post_linkedin(
         posts,

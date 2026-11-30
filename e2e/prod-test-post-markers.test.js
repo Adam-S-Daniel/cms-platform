@@ -1,27 +1,20 @@
 // @lane: local — pure-fs AST lint + vm unit test for the disposable-test-post markers (#531)
 //
 // A real-lane spec that creates a post through Decap's "+ New Post" form
-// publishes it on a live site (production, or a PR preview). The `posts`
-// collection has no `robots`/`sitemap` widget and its `test_fixture` is a
-// hidden `false`, so the form alone lands a born-published post with no
-// robots noindex tag — the cms-media-roundtrip.spec.js and
-// cms-publish-loop-prod-mutate.spec.js gap. Both now call
-// `markEphemeralTestPost` (e2e/cms-editor-ui.js) before their first Save,
-// which stamps TEST_POST_MARKERS (e2e/prod-mutate-fixture.js) through a Decap
-// `preSave` listener.
+// publishes it on a live site. The `posts` form has no `robots`/`sitemap`
+// widget and a hidden `test_fixture: false`, so it lands a born-published post
+// with no noindex (the cms-media-roundtrip / cms-publish-loop-prod-mutate gap).
+// Both now call `markEphemeralTestPost` (e2e/cms-editor-ui.js) before their
+// first Save, which stamps TEST_POST_MARKERS through a Decap `preSave` listener.
 //
-// This file locks that, by AST (acorn), never regex: the admin URL is a
-// VARIABLE inside a template literal (`${PROD_ADMIN}#/collections/posts/new`),
-// and a regex scan would also match the same text in a comment. The analysis
-// lives in e2e/prod-test-post-markers-lint.js and FAILS CLOSED — see its
-// header. Each evasion it closes has its own test below, and a lint that cannot
-// prove a post is marked is not a pass.
-//
-// Two more locks: both production UI specs fetch the created file from the
-// create PR's head and assert all three keys (the listener silently no-ops when
-// the collection or title does not match), and the listener installed by the
-// REAL markEphemeralTestPost stamps exactly TEST_POST_MARKERS (a helper that
-// passed `markers: {}` would satisfy every other pure-fs check).
+// Locked by AST (acorn), never regex: the admin URL is a VARIABLE inside a
+// template literal, and a regex would also match a comment. The analysis lives
+// in e2e/prod-test-post-markers-lint.js and FAILS CLOSED; each evasion it closes
+// has its own test below. Two more locks: both production UI specs assert all
+// three keys on the file at the create PR's head (the listener silently no-ops
+// on a collection/title mismatch), and the REAL markEphemeralTestPost's listener
+// stamps exactly TEST_POST_MARKERS (a helper passing `markers: {}` would satisfy
+// every other pure-fs check).
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -91,17 +84,21 @@ class FakeMap {
   }
 }
 
-// Run installTestPostMarkers exactly as Playwright does — from its source text,
-// in a fresh context that has only `window` — and return the handlers it
-// registered.
-function installInSandbox(arg, { withCms = true } = {}) {
+// A fake `window` with Decap's CMS API, and a runner that evaluates an
+// in-page function exactly as Playwright does: from its source text, in a
+// fresh context that has only `window`.
+function fakeCms({ withCms = true } = {}) {
   const registered = [];
-  const window = withCms
-    ? { CMS: { registerEventListener: (listener) => registered.push(listener) } }
-    : {};
-  const result = vm.runInNewContext(`(${installTestPostMarkers.toString()})(arg)`, { window, arg });
-  return { result, registered };
+  const window = withCms ? { CMS: { registerEventListener: (listener) => registered.push(listener) } } : {};
+  const run = (fn, arg) => vm.runInNewContext(`(${fn.toString()})(arg)`, { window, arg });
+  return { registered, run };
 }
+function installInSandbox(arg, opts) {
+  const { registered, run } = fakeCms(opts);
+  return { result: run(installTestPostMarkers, arg), registered };
+}
+const fakePost = (title, collection = "posts") =>
+  new FakeMap({ collection, data: new FakeMap({ title, published: true, test_fixture: false }) });
 
 test.describe("disposable test posts carry noindex, sitemap:false, test_fixture (#531)", () => {
   test("every real-lane spec that opens a posts new-entry form marks the post before Save", () => {
@@ -234,22 +231,18 @@ test.describe("disposable test posts carry noindex, sitemap:false, test_fixture 
   test("evasion: a helper in another module opens the form", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "post-markers-"));
     try {
-      fs.writeFileSync(
-        path.join(dir, "post-helper.js"),
-        'async function openNewPost(page) { await page.goto("https://example.com/admin/#/collections/posts/new"); }\nmodule.exports = { openNewPost };\n',
-      );
-      fs.writeFileSync(
-        path.join(dir, "wraps.js"),
-        'const { openNewPost } = require("./post-helper");\nasync function startPost(page) { await openNewPost(page); }\nmodule.exports = { startPost };\n',
-      );
+      const write = (name, src) => fs.writeFileSync(path.join(dir, name), src);
+      write("post-helper.js", 'async function openNewPost(page) { await page.goto("https://example.com/admin/#/collections/posts/new"); }\nmodule.exports = { openNewPost };\n');
+      write("wraps.js", 'const { openNewPost } = require("./post-helper");\nasync function startPost(page) { await openNewPost(page); }\nmodule.exports = { startPost };\n');
       const spec = (m) =>
         `const { startPost } = require("./wraps");\ntest("x", async ({ page }) => { await startPost(page); ${m} await saveEntry(page); });\n`;
-      fs.writeFileSync(path.join(dir, "x.spec.js"), spec(""));
-      const external = helperCreators(requiredModuleSources(path.join(dir, "x.spec.js")));
+      write("x.spec.js", spec(""));
+      const externalCreators = helperCreators(requiredModuleSources(path.join(dir, "x.spec.js")));
       // The wrapper is a creator too: the fixed point sees through a second hop.
-      expect([...external].sort()).toEqual(["openNewPost", "startPost"]);
-      expect(analyze(spec(""), { externalCreators: external }).sites.map((s) => s.marked)).toEqual([false]);
-      expect(analyze(spec(MARKED), { externalCreators: external }).sites.map((s) => s.marked)).toEqual([true]);
+      expect([...externalCreators].sort()).toEqual(["openNewPost", "startPost"]);
+      const flags = (m) => analyze(spec(m), { externalCreators }).sites.map((s) => s.marked);
+      expect(flags("")).toEqual([false]);
+      expect(flags(MARKED)).toEqual([true]);
       // Without module scanning the same spec reads as "no creation site" — the old blind spot.
       expect(analyze(spec("")).sites).toEqual([]);
     } finally {
@@ -268,12 +261,9 @@ test.describe("disposable test posts carry noindex, sitemap:false, test_fixture 
   test("a marker call must carry a title", () => {
     const flags = (call) =>
       markedFlags(`async function t(page){ await page.goto(${NEW_POST}); await ${call}; await saveEntry(page); }`);
-    expect(flags(`${MARK}(page)`)).toEqual([false]);
-    expect(flags(`${MARK}(page, {})`)).toEqual([false]);
-    expect(flags(`${MARK}(page, opts)`)).toEqual([false]);
-    expect(flags(`${MARK}(page, { title: undefined })`)).toEqual([false]);
-    expect(flags(`${MARK}(page, { title: "" })`)).toEqual([false]);
-    expect(flags(`${MARK}(page, { ...opts })`)).toEqual([false]);
+    for (const args of ["", ", {}", ", opts", ", { title: undefined }", ', { title: "" }', ", { ...opts }"]) {
+      expect(flags(`${MARK}(page${args})`), args).toEqual([false]);
+    }
     expect(flags(`${MARK}(page, { title })`)).toEqual([true]);
     expect(flags(`${MARK}(page, { title: "T" })`)).toEqual([true]);
     expect(analyze(`${HEAD}async function t(page){ await page.goto(${NEW_POST}); await ${MARK}(page); await saveEntry(page); }`).sites[0].note).toMatch(/no title/);
@@ -283,20 +273,17 @@ test.describe("disposable test posts carry noindex, sitemap:false, test_fixture 
     const wrap = (pre, post = "") =>
       `${HEAD}const OFF = false;\nasync function t(page){ await page.goto(${NEW_POST}); ${pre}${MARK_CALL}${post}; await saveEntry(page); }`;
     const flags = (src) => analyze(src).sites.map((s) => s.marked);
-    expect(flags(wrap("if (false) { ", " }"))).toEqual([false]);
-    expect(flags(wrap("if (0) { ", " }"))).toEqual([false]);
-    expect(flags(wrap("if (!true) { ", " }"))).toEqual([false]);
-    expect(flags(wrap("if (OFF) { ", " }"))).toEqual([false]);
-    expect(flags(wrap("if (true) {} else { ", " }"))).toEqual([false]);
-    expect(flags(wrap("false && ", ""))).toEqual([false]);
-    expect(flags(wrap("OFF ? 0 : ", ""))).toEqual([true]); // the else arm runs
-    expect(flags(wrap("OFF ? ", " : 0"))).toEqual([false]);
-    expect(flags(wrap("while (false) { ", " }"))).toEqual([false]);
+    // [pre, post, marked]: dead branches do not count; `OFF ? 0 : m` runs the
+    // else arm, and a live branch or an unknown condition counts.
+    for (const [pre, post, marked] of [
+      ["if (false) { ", " }", false], ["if (0) { ", " }", false], ["if (!true) { ", " }", false],
+      ["if (OFF) { ", " }", false], ["if (true) {} else { ", " }", false], ["false && ", "", false],
+      ["OFF ? 0 : ", "", true], ["OFF ? ", " : 0", false], ["while (false) { ", " }", false],
+      ["if (true) { ", " }", true], ["if (process.env.X) { ", " }", true], ["true && ", "", true],
+    ]) {
+      expect(flags(wrap(pre, post)), pre).toEqual([marked]);
+    }
     expect(analyze(wrap("if (false) { ", " }")).sites[0].note).toMatch(/can never run/);
-    // Controls: a live branch and an unknown condition count.
-    expect(flags(wrap("if (true) { ", " }"))).toEqual([true]);
-    expect(flags(wrap("if (process.env.X) { ", " }"))).toEqual([true]);
-    expect(flags(wrap("true && ", ""))).toEqual([true]);
   });
 
   test("a raw getByRole('button', { name: /save/ }).click() is a Save", () => {
@@ -322,33 +309,22 @@ test.describe("disposable test posts carry noindex, sitemap:false, test_fixture 
     expect(registered.map((l) => l.name)).toEqual(["preSave"]);
     const { handler } = registered[0];
 
-    const post = (title) =>
-      new FakeMap({ collection: "posts", data: new FakeMap({ title, published: true, test_fixture: false }) });
-    const stamped = await handler({ entry: post("E2E Run 7") });
+    const stamped = await handler({ entry: fakePost("E2E Run 7") });
     expect(stamped.obj).toEqual({ title: "E2E Run 7", published: true, ...TEST_POST_MARKERS });
 
     // Another post, or another collection with the same title, is untouched:
     // `undefined` is Decap's "no change".
-    expect(await handler({ entry: post("A real post") })).toBeUndefined();
-    const tag = new FakeMap({ collection: "tags", data: new FakeMap({ title: "E2E Run 7" }) });
-    expect(await handler({ entry: tag })).toBeUndefined();
+    expect(await handler({ entry: fakePost("A real post") })).toBeUndefined();
+    expect(await handler({ entry: fakePost("E2E Run 7", "tags") })).toBeUndefined();
   });
 
   test("the listener installed by the REAL markEphemeralTestPost stamps exactly TEST_POST_MARKERS", async () => {
-    const registered = [];
-    const window = { CMS: { registerEventListener: (listener) => registered.push(listener) } };
-    // The fake page runs the helper's in-page function the way Playwright does:
-    // from its source text, in a fresh context, with the helper's own argument.
-    const page = {
-      evaluate: async (fn, arg) => vm.runInNewContext(`(${fn.toString()})(arg)`, { window, arg }),
-    };
+    const { registered, run } = fakeCms();
+    // The fake page runs the helper's in-page function with the helper's own argument.
+    const page = { evaluate: async (fn, arg) => run(fn, arg) };
     await markEphemeralTestPost(page, { title: "E2E Run 9" });
     expect(registered.map((l) => l.name)).toEqual(["preSave"]);
-    const post = new FakeMap({
-      collection: "posts",
-      data: new FakeMap({ title: "E2E Run 9", published: true, test_fixture: false }),
-    });
-    const stamped = await registered[0].handler({ entry: post });
+    const stamped = await registered[0].handler({ entry: fakePost("E2E Run 9") });
     // A helper that passed `markers: {}` (or any subset) fails this.
     expect(stamped.obj).toEqual({ title: "E2E Run 9", published: true, ...TEST_POST_MARKERS });
     await expect(markEphemeralTestPost(page, {})).rejects.toThrow(/requires the post's unique title/);
@@ -425,20 +401,23 @@ test.describe("disposable test posts carry noindex, sitemap:false, test_fixture 
       "}",
     ].join("\n");
     expect(provesMarkersOnPrHead(good)).toBeNull();
+    const CHECK = "  expect(missingTestPostMarkers(created)).toEqual([]);";
     const without = (needle, repl = "") => good.replace(needle, repl);
-    expect(provesMarkersOnPrHead(without("  expect(missingTestPostMarkers(created)).toEqual([]);\n"))).toMatch(/no expect/);
     // Moved after the serve wait.
-    const late = good
-      .replace("  expect(missingTestPostMarkers(created)).toEqual([]);\n", "")
-      .replace("  await waitForChangeReflected({});\n", "  await waitForChangeReflected({});\n  expect(missingTestPostMarkers(created)).toEqual([]);\n");
+    const late = without(`${CHECK}\n`).replace("  await waitForChangeReflected({});\n", `  await waitForChangeReflected({});\n${CHECK}\n`);
     expect(late).not.toBe(good);
-    expect(provesMarkersOnPrHead(late)).toMatch(/no expect/);
-    // Weakened: not an empty-list match, wrong source, wrong ref, dead branch, no PR wait.
-    expect(provesMarkersOnPrHead(without("toEqual([])", 'toEqual(["robots"])'))).toMatch(/no expect/);
-    expect(provesMarkersOnPrHead(without("toEqual([])", "toBeDefined()"))).toMatch(/no expect/);
-    expect(provesMarkersOnPrHead(without("await getFileTextAtRef({ filePath, ref: pr.head.sha })", "fixtureText"))).toMatch(/no expect/);
-    expect(provesMarkersOnPrHead(without("ref: pr.head.sha", 'ref: "main"'))).toMatch(/no expect/);
-    expect(provesMarkersOnPrHead(without("  expect(missingTestPostMarkers(created)).toEqual([]);", "  if (false) { expect(missingTestPostMarkers(created)).toEqual([]); }"))).toMatch(/no expect/);
+    // Missing, late, not an empty-list match, wrong source, wrong ref, dead branch.
+    for (const src of [
+      without(`${CHECK}\n`),
+      late,
+      without("toEqual([])", 'toEqual(["robots"])'),
+      without("toEqual([])", "toBeDefined()"),
+      without("await getFileTextAtRef({ filePath, ref: pr.head.sha })", "fixtureText"),
+      without("ref: pr.head.sha", 'ref: "main"'),
+      without(CHECK, `  if (false) { ${CHECK.trim()} }`),
+    ]) {
+      expect(provesMarkersOnPrHead(src)).toMatch(/no expect/);
+    }
     expect(provesMarkersOnPrHead(without("waitForCmsPullRequest", "somethingElse"))).toMatch(/no waitForCmsPullRequest/);
   });
 

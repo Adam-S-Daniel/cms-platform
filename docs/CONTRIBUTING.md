@@ -297,6 +297,24 @@ Make it `on: workflow_call` with site identity as `inputs`/`secrets`; keep
 (a dot-dir Jekyll ignores) at `inputs.platform_ref` and run from there (see
 `deploy-preview.yml`).
 
+## Most scripts cannot share a module
+
+Many `scripts/*.js` reach the runner as ONE file: `platform-bump.yml` fetches
+them with `gh api .../contents/scripts/<name>`, and other workflows
+sparse-check-out a single path. A `require("./lib/...")` in one of those fails
+at run time, on a consumer, with nothing red here. So each keeps its own
+`loadYaml` and argument helpers; that repetition is deliberate.
+
+Before extracting anything shared, find how every script involved is delivered:
+
+```bash
+grep -rn "contents/scripts/\|sparse-checkout" -A4 .github/workflows
+```
+
+Only scripts that all run from a full checkout may share a file. Test-side
+helpers are different: `e2e/` always ships whole, so lints share
+`e2e/test-support.js`, `e2e/spec-ast.js` and `e2e/workflow-yaml-utils.js`.
+
 ## Code-shape lints parse an AST, never a regex
 
 The fleet guidance carries the general rule; this is this repo's implementation. Parse JS

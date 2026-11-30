@@ -1,46 +1,29 @@
 // @lane: local — PURE-FS single-version guard for the SCAFFOLD TEMPLATE's
 // platform pins (NO Jekyll build, NO browser, NO network, no child process).
-// Runs in self-ci.yml's node-unit-lints lane (picked up automatically — that
-// lane builds its spec list by EXCLUSION, so only a build-dependent lint ever
-// needs registering).
+// Runs in self-ci.yml's node-unit-lints lane (built by EXCLUSION, so no registration).
 //
-// ── WHAT ROTTED ───────────────────────────────────────────────────────────
-// `examples/site` is the tree `scaffold/create-site.js` copies into every NEW
-// site: 33 files — 32 thin workflow callers plus `dependabot.yml`. The callers
-// carry 54 platform version REFERENCES: 32 `uses: Adam-S-Daniel/cms-platform/
-// …@vX.Y.Z` and 22 `with: platform_ref: vX.Y.Z`. Measured on the pre-fix tree,
-// those 54 held NINE DISTINCT versions (v0.1.1 ×40, v0.1.59 ×2, v0.1.52,
-// v0.1.46 ×2, v0.1.0, v0.1.6 ×2, v0.1.8 ×2, v0.1.3 ×2, v0.1.58 ×2) — up to 83
-// releases stale. Nothing read those values: check-platform-pin-consistency.js
-// NORMALISES `@vX.Y.Z` → `@vREF` before comparing (so it can compare pin SHAPES
-// across a repo), which makes it structurally blind to them, and both real
-// consumers passed at v0.1.84 against the fully-rotted template.
+// WHAT ROTTED: `examples/site` is the tree `scaffold/create-site.js` copies into
+// every NEW site (32 thin callers + `dependabot.yml`), carrying 54 platform
+// version REFERENCES (32 `uses: …@vX.Y.Z`, 22 `platform_ref:`). Measured on the
+// pre-fix tree they held NINE DISTINCT versions (v0.1.1 ×40, v0.1.59 ×2, v0.1.52,
+// v0.1.46 ×2, v0.1.0, v0.1.6 ×2, v0.1.8 ×2, v0.1.3 ×2, v0.1.58 ×2), up to 83
+// releases stale, and nothing read them: check-platform-pin-consistency.js
+// NORMALIZES `@vX.Y.Z` → `@vREF` (to compare pin SHAPES), so both consumers
+// passed at v0.1.84 against the fully-rotted template. The victim is a human:
+// docs/SYNC.md says to re-copy callers FROM this tree, importing a v0.1.1 pin
+// that the consumer's own gate then reds, far from the cause.
 //
-// The rot's victim is a human: docs/SYNC.md tells a maintainer to re-copy thin
-// callers FROM this tree when adopting a new workflow. Hand-copy one and you
-// import a v0.1.1 pin into a live consumer, which that consumer's own pin gate
-// then reds — far from the cause.
-//
-// ── WHAT THIS GUARD PROVES, EXACTLY ───────────────────────────────────────
-// Not "every version token a new site inherits" — a claim two earlier rounds
-// made and measurement refuted twice. What it proves is one thing, and it is
-// the thing that matters:
-//
-//   Every template WORKFLOW file — as written, AND as `substitute()` would
-//   rewrite it into a new site — is clean under the SAME rules the consumer's
-//   own `scripts/verify-consumer-pins.sh` applies. Not equivalent rules. The
-//   same code: RULE A is `scripts/stale-platform-refs.js`, the module that
-//   script's stale-pin check literally runs, `require`d here; RULE B parses,
-//   mirroring the checker that script shells out to.
-//
-// The consequence is the property that was missing: a drift shape that would
-// red a scaffolded site's gate reds THIS lint first, on the platform PR that
-// introduced it. Rounds 1 and 2 shipped a re-derived parse-only detector and
-// each time a NEW spelling split the two — a composite's trailing comment, then
-// a reusable's, then a `platform_ref:` line's. See e2e/template-pin-rules.js for
-// why two rules replace that enumeration, and
-// examples-site-scaffold-agreement.test.js for the end-to-end proof (it
-// scaffolds from a DRIFTED template and runs the real shell gate on the result).
+// WHAT THIS PROVES (not "every version token a new site inherits": two earlier
+// rounds claimed that and measurement refuted it twice): every template
+// WORKFLOW, as written AND as `substitute()` rewrites it, is clean under the
+// SAME code the consumer's `scripts/verify-consumer-pins.sh` runs — RULE A is
+// `scripts/stale-platform-refs.js`, `require`d; RULE B parses, mirroring the
+// checker that script shells out to. So a drift shape that would red a
+// scaffolded site reds THIS lint first. Rounds 1 and 2 each shipped a
+// re-derived detector that a NEW spelling split (a composite's trailing
+// comment, then a reusable's, then a `platform_ref:` line's): see
+// e2e/template-pin-rules.js, and examples-site-scaffold-agreement.test.js for
+// the end-to-end proof (a DRIFTED template through the real shell gate).
 //
 // ── THE CONTRACTS ─────────────────────────────────────────────────────────
 //   1. `plugin.json` and `.claude-plugin/plugin.json` versions agree.
@@ -58,77 +41,45 @@
 //      sentence names the canonical version in BOTH positions.
 //
 // Contract 3 also rejects a MIS-CASED platform slug (`adam-s-daniel/…`, which
-// GitHub happily resolves) outright, with "fix the casing" rather than a version
-// remedy. That is a rule about ref IDENTITY, not another version position: every
-// case-sensitive tool downstream — the pin checker's classifyUses(), the
-// consumer gate's slug test, platform-bump.yml's `\Q…\E` rewrite — silently
-// stops version-checking such a ref, so the one tree we own must refuse it. It
-// replaces the accidental coverage the old "no third-party @vX.Y.Z" test gave
-// this shape, and it closes it for `@main` / `@v1` too, which that test never
-// reached.
+// GitHub resolves) with "fix the casing": every case-sensitive tool downstream
+// (classifyUses(), the consumer gate's slug test, platform-bump.yml's `\Q…\E`
+// rewrite) silently stops version-checking such a ref, for `@main` / `@v1` too.
 //
-// ── (4) AND (5): THE sub() HAZARD, FIXED AT THE TRANSFORM ─────────────────
-// `substitute()`'s pin rule used to be version-shaped rather than
-// cms-platform-scoped, so it clobbered ANY `@vX.Y.Z` in the file text —
-// `- run: pip install some-tool@v2.3.4` shipped as `some-tool@v0.1.84` into
-// every new site, seen by nothing (measured: guard 0, actionlint 0, new site's
-// own gate 0, and the site broken). Round 2 answered it with a lint listing the
-// positions where that could happen; `run:` was not on the list. The transform
-// is now anchored, which removes the hazard rather than enumerating it, and
-// contract 5 tests the TRANSFORM's behaviour instead of the template's contents
-// — so it stays true no matter what a future caller contains.
+// (4) AND (5), THE sub() HAZARD: `substitute()`'s pin rule used to be
+// version-shaped, so it clobbered ANY `@vX.Y.Z` — `- run: pip install
+// some-tool@v2.3.4` shipped as `some-tool@v0.1.84` into every new site, seen by
+// nothing (measured: guard 0, actionlint 0, new site's gate 0, site broken).
+// Round 2 listed the positions where that could happen and missed `run:`. The
+// transform is now anchored, and contract 5 tests the TRANSFORM, not the
+// template, so it holds whatever a future caller contains.
 //
-// ── WHY plugin.json IS THE CANONICAL SOURCE ───────────────────────────────
-// It is already locked at both ends: to its twin manifest by
-// plugin-manifests.test.js, and to the git tag by release.yml (which REFUSES to
-// cut a tag disagreeing with the manifests). AGENTS.md's "Current release:" line
-// is PROSE, so it is a guarded COPY of that value (contract 8), never the
-// anchor itself.
+// plugin.json IS CANONICAL: locked to its twin by plugin-manifests.test.js and
+// to the tag by release.yml. AGENTS.md's "Current release:" line is PROSE, a
+// guarded COPY (contract 8), never the anchor.
 //
-// ── WHY THIS CANNOT DEADLOCK A RELEASE ────────────────────────────────────
-// It compares IN-REPO VALUES ONLY and never resolves a ref, so a release PR may
-// legitimately pin a tag that does not exist yet: bump the manifests, the
-// template and the scaffolder together in that one PR and this lint goes green
-// BEFORE the tag is cut (verified against an unpublished version). The
-// deadlocking alternative — asserting against the LATEST PUBLISHED release — is
-// deliberately rejected: vNEXT would be unpublishable and the lint would take a
-// network dependency and stop being deterministic.
+// NO RELEASE DEADLOCK: IN-REPO VALUES ONLY, never resolving a ref, so a release
+// PR bumping manifests, template and scaffolder together goes green BEFORE the
+// tag exists (verified against an unpublished version). Asserting against the
+// LATEST PUBLISHED release is deliberately rejected: vNEXT would be
+// unpublishable, and the lint would need the network.
 //
-// ── NON-DEGRADATION ───────────────────────────────────────────────────────
-// A lint that silently finds NOTHING passes vacuously — the failure mode
-// `--require-canonical` was added to check-platform-pin-consistency.js to close.
-// So contract 2 asserts a structural FLOOR, and contract 3 additionally asserts
-// it walked a non-zero number of refs.
+// NON-DEGRADATION: a lint that finds NOTHING passes vacuously (why
+// `--require-canonical` exists), so contract 2 is a structural FLOOR and
+// contract 3 also asserts a non-zero ref count.
 //
-// ── OUTSIDE THE CONTRACT (measured; deliberate; NOT claimed complete) ──────
-// This list is what has been MEASURED to fall outside, not a proof that nothing
-// else does — the last two rounds each shipped a "complete" gap list that the
-// next measurement refuted, so it is not claimed again here. Both entries are
-// outside the CONSUMER GATE too, which is why they do not split the two:
-//
-//   • `examples/site/.github/dependabot.yml` — not a workflow, so neither this
-//     lint's read set nor `verify-consumer-pins.sh`'s scan set (platform.lock /
-//     Gemfile* / .github/workflows) covers it. Its three tokens are incident
-//     prose today; `substitute()` rewrites neither shape it uses, so a stale
-//     `versions:` entry would reach a new site unrewritten and unseen at both
-//     ends.
-//   • A THIRD-PARTY `uses:` pinned to a full semver is no longer an offence
-//     here, and that is a deliberate substitution rather than a lost control.
-//     It was only ever an offence because `substitute()`'s version-shaped rule
-//     would clobber it; the rule is anchored now, so `actions/checkout@v5.0.0`
-//     ships verbatim (measured) and there is nothing left to catch. Contract 5
-//     replaced it by testing the TRANSFORM directly — which also covers the
-//     `run:`-line position the old template-content test structurally could not
-//     see, and is the reason the hazard is closed rather than enumerated.
+// OUTSIDE THE CONTRACT (measured, deliberate, NOT claimed complete: two rounds
+// of "complete" gap lists were refuted; all are outside the CONSUMER GATE too):
+//   • `examples/site/.github/dependabot.yml` — not a workflow, so outside this
+//     read set and `verify-consumer-pins.sh`'s scan set; `substitute()` rewrites
+//     neither shape it uses, so a stale `versions:` entry reaches a new site unseen.
+//   • A THIRD-PARTY `uses:` at full semver is deliberately no longer an offense:
+//     the anchored rule ships `actions/checkout@v5.0.0` verbatim (measured), and
+//     contract 5 tests the TRANSFORM, covering the `run:` position too.
 //   • Rule A's LINE predicate is slug-cased (its `platform_ref` /
-//     `cms-platform-theme` / `tag:` clauses are not), inherited from the
-//     consumer gate it is shared with. Contract 3 refusing a mis-cased `uses:`
-//     covers the shape that matters; a mis-cased slug in some OTHER line
-//     position, carrying a stale token, would be seen by neither. Unmeasured
-//     shapes may exist — two rounds of "these are the gaps" were refuted by the
-//     next measurement, so this list is what has been measured, not a proof of
-//     completeness. The end-to-end table in
-//     examples-site-scaffold-agreement.test.js is what actually holds the line.
+//     `cms-platform-theme` / `tag:` clauses are not), inherited from the gate; a
+//     mis-cased slug in a non-`uses:` position with a stale token is seen by
+//     neither. examples-site-scaffold-agreement.test.js's end-to-end table is
+//     what holds the line.
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
@@ -144,32 +95,19 @@ const { PLATFORM_REPO, substitute } = require("../scaffold/create-site.js");
 
 const rel = (p) => path.relative(REPO_ROOT, p);
 
-function readVersion(file) {
-  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-  return String(doc.version || "");
-}
+const readVersion = (file) => String(JSON.parse(fs.readFileSync(file, "utf8")).version || "");
+const canonicalRef = () => `v${readVersion(ROOT_MANIFEST)}`;
+const templateFiles = () => fs.readdirSync(TEMPLATE_WORKFLOWS).filter((f) => /\.ya?ml$/.test(f)).sort();
+const readTemplate = (file) => fs.readFileSync(path.join(TEMPLATE_WORKFLOWS, file), "utf8");
+const pinCount = (text) => {
+  const n = pinNodes(text);
+  return n.uses.length + n.platformRefs.length;
+};
 
-function templateFiles() {
-  return fs
-    .readdirSync(TEMPLATE_WORKFLOWS)
-    .filter((f) => /\.ya?ml$/.test(f))
-    .sort();
-}
-
-function readTemplate(file) {
-  return fs.readFileSync(path.join(TEMPLATE_WORKFLOWS, file), "utf8");
-}
-
-// The bytes a scaffolded site receives for this file. Uses the REAL transform,
-// with the REAL canonical version — the default domain, so the identity
-// rewrites are an identity and only the pin rules move.
-function asScaffolded(text, canonical) {
-  return substitute(text, {
-    prefix: "example-com",
-    domain: "example.com",
-    platformVersion: canonical,
-  });
-}
+// The bytes a scaffolded site receives: the REAL transform, with the default
+// domain (an identity rewrite) so only the pin rules move.
+const asScaffolded = (text, platformVersion) =>
+  substitute(text, { prefix: "example-com", domain: "example.com", platformVersion });
 
 const REPORT_TAIL =
   `\n\nEach line names its own remedy — follow it rather than generalising. EVERY ` +
@@ -235,13 +173,13 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
   });
 
   test("every template workflow AS WRITTEN is clean under the consumer gate's own rules", () => {
-    const canonical = `v${readVersion(ROOT_MANIFEST)}`;
+    const canonical = canonicalRef();
     const found = [];
     let refs = 0;
 
     for (const file of templateFiles()) {
       const text = readTemplate(file);
-      refs += pinNodes(text).uses.length + pinNodes(text).platformRefs.length;
+      refs += pinCount(text);
       for (const o of offences(text, { canonical, file })) {
         found.push(`${file} ${formatOffence(o, canonical)}`);
       }
@@ -262,7 +200,7 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
   });
 
   test("every template workflow AS SCAFFOLDED is clean under those same rules", () => {
-    const canonical = `v${readVersion(ROOT_MANIFEST)}`;
+    const canonical = canonicalRef();
     const found = [];
     let before = 0;
     let after = 0;
@@ -270,21 +208,15 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
     for (const file of templateFiles()) {
       const template = readTemplate(file);
       const scaffolded = asScaffolded(template, canonical);
-      const count = (t) => {
-        const n = pinNodes(t);
-        return n.uses.length + n.platformRefs.length;
-      };
-      before += count(template);
-      after += count(scaffolded);
+      before += pinCount(template);
+      after += pinCount(scaffolded);
       for (const o of offences(scaffolded, { canonical, file })) {
         found.push(`${file} ${formatOffence(o, canonical)}`);
       }
     }
 
-    // FLOOR, mirroring the one on the AS-WRITTEN test: an empty or ref-less
-    // scaffolded text would make every assertion below pass vacuously. The
-    // equality is the sharper half — substitute() rewrites VALUES, so it must
-    // never add or drop a `uses:` / `platform_ref:` node.
+    // FLOOR, as on the AS-WRITTEN test; the equality is the sharper half:
+    // substitute() rewrites VALUES, so it never adds or drops a pin node.
     expect(
       after,
       `substitute() changed the NUMBER of pin nodes: ${before} in the template, ${after} in the ` +
@@ -309,17 +241,12 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
 
   test("substitute() rewrites ONLY a platform @ref (the sub() hazard, fixed at the source)", () => {
     const V = "v9.9.9";
-    const sub = (s) =>
-      substitute(s, { prefix: "example-com", domain: "example.com", platformVersion: V });
+    const sub = (s) => asScaffolded(s, V);
 
     // Platform refs — every subpath shape, plus the bare repo — are rewritten.
-    expect(sub(`uses: ${PLATFORM_REPO}/.github/workflows/e2e-tests.yml@v0.1.1`)).toBe(
-      `uses: ${PLATFORM_REPO}/.github/workflows/e2e-tests.yml@${V}`,
-    );
-    expect(sub(`uses: ${PLATFORM_REPO}/.github/actions/recursion-gate@v0.1.1`)).toBe(
-      `uses: ${PLATFORM_REPO}/.github/actions/recursion-gate@${V}`,
-    );
-    expect(sub(`uses: ${PLATFORM_REPO}@v0.1.1`)).toBe(`uses: ${PLATFORM_REPO}@${V}`);
+    for (const suffix of ["/.github/workflows/e2e-tests.yml", "/.github/actions/recursion-gate", ""]) {
+      expect(sub(`uses: ${PLATFORM_REPO}${suffix}@v0.1.1`)).toBe(`uses: ${PLATFORM_REPO}${suffix}@${V}`);
+    }
     expect(sub("      platform_ref: v0.1.1")).toBe(`      platform_ref: ${V}`);
 
     // …and NOTHING else is. Each of these was rewritten by the version-shaped
@@ -345,7 +272,7 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
   });
 
   test("the scaffolder's offline PLATFORM_VERSION fallback is the canonical version", () => {
-    const canonical = `v${readVersion(ROOT_MANIFEST)}`;
+    const canonical = canonicalRef();
     const { PLATFORM_VERSION } = require("../scaffold/create-site.js");
 
     expect(
@@ -359,7 +286,7 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
   });
 
   test("scaffold/README.md names no platform version but the canonical one", () => {
-    const canonical = `v${readVersion(ROOT_MANIFEST)}`;
+    const canonical = canonicalRef();
     const text = fs.readFileSync(SCAFFOLD_README, "utf8");
     const stale = (text.match(/\bv\d+\.\d+\.\d+\b/g) || []).filter((v) => v !== canonical);
 
@@ -383,7 +310,7 @@ test.describe("examples/site template pins the CANONICAL platform version", () =
   });
 
   test("AGENTS.md's 'Current release' sentence names the canonical version twice", () => {
-    const canonical = `v${readVersion(ROOT_MANIFEST)}`;
+    const canonical = canonicalRef();
     const text = fs.readFileSync(AGENTS_MD, "utf8");
     // One lexical token of prose, which wraps across a line break: the bolded
     // current version, then the upper end of the "`v0.1.0`–`vX.Y.Z` are tagged"
