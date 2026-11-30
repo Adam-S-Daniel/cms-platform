@@ -839,6 +839,10 @@ expect to find them in layers.
   run on Playwright's 30 s default and a build is ~4 s).
   `e2e/jekyll-build.test.js` proves the lock holds, releases on a failed build,
   breaks a stale one, credits the wait, and that no spec builds directly.
+  The same lock covers deleting an upload from the SOURCE tree (`withBuildLock`):
+  Jekyll lists static files on read and stats them on write, so cms-inline-image's
+  cleanup failed other workers' builds with `Errno::ENOENT` (3 of 8 flaky legs,
+  2026-11). The five image specs' cleanups run under it.
 
 * **Reading a file another process is writing.** Specs waited with
   `expect.poll(() => fs.existsSync(file))` and then read — but decap-server
