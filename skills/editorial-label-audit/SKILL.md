@@ -62,7 +62,7 @@ branch prefix (default `cms/`). It is HEALTHY iff it carries exactly one
   > self-heal's label-apply calls 403, and the job falls back to failing loud
   > with a grant-the-permission hint. The example caller
   > `examples/site/.github/workflows/editorial-label-audit.yml` already grants
-  > `permissions: contents: read, pull-requests: write` at the job level for
+  > `permissions: contents: read, pull-requests: write` at the workflow level for
   > this reason.
 - **`e2e/cms-editorial-label-migration.spec.js`** — regression guard. Drives the
   in-browser test-repo backend and asserts the dialog is ABSENT — or, if shown,
