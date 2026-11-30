@@ -11,6 +11,8 @@ const {
   computeAll,
   safeFileName,
 } = require("./compute-visual-diffs");
+// The reviews dashboard's before/after viewer, which reads this script's output.
+const { shotName, viewablePages } = require("../theme/admin/reviews/compare.js");
 
 // Pure unit tests for the visual-diff classification. Runs in any
 // project (no browser needed) — Playwright launches it just because
@@ -260,6 +262,45 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.pages.find((p) => p.path === "/blog/post-a/").status).toBe("different");
     expect(summary.totals.different).toBe(1);
     expect(summary.totals.visuallyDifferent).toBe(1);
+    // One picture is not a pair: the viewer has nothing to switch between.
+    expect(summary.pages[0].shots).toBeUndefined();
+  });
+
+  test("computeAll: marks a page with both pictures, and the viewer offers only the ones that differ", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-shots-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    const black = [0, 0, 0, 255];
+    const white = [255, 255, 255, 255];
+    const shoot = (pagePath, prFill, prodFill) => {
+      writePNG(makePNG(8, 8, prFill), prDir, `${safeFileName(pagePath)}.png`);
+      writePNG(makePNG(8, 8, prodFill), prodDir, `${safeFileName(pagePath)}.png`);
+    };
+    shoot("/same/", black, black);
+    shoot("/moved/", black, white);
+    shoot("/added/", black, white); // prod side is the New Page placeholder
+
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", {
+        changed: ["/same/", "/moved/"],
+        new: ["/added/"],
+        unchanged: [],
+      }),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+
+    expect(summary.pages.map((p) => p.shots)).toEqual([true, true, true]);
+    expect(viewablePages(summary).map((p) => p.path)).toEqual(["/moved/", "/added/"]);
+    // A page marked by anything but a literal `true` is not offered.
+    expect(viewablePages({ pages: [{ path: "/x/", status: "different", shots: "true" }] })).toEqual([]);
+  });
+
+  test("the viewer names a picture the way the capture did", () => {
+    for (const p of ["/", "/blog/", "/blog/a-post/", "/admin/reviews/", "/tools/x.y/", "no-slashes"]) {
+      expect(shotName(p)).toBe(safeFileName(p));
+    }
   });
 });
 

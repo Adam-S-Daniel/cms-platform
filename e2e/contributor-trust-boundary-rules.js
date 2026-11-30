@@ -80,6 +80,7 @@ const YAML = require("yaml");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { ANY, interpolations, contextPaths } = require("./gha-expression-lexer");
+const { events } = require("./workflow-yaml-utils");
 
 // PRIVILEGED: runs in the base repo's context with its secrets and a token
 // that can write, and an untrusted party can fire it.
@@ -103,22 +104,11 @@ const { ANY, interpolations, contextPaths } = require("./gha-expression-lexer");
 //                        schedule) to fire, which is already trust.
 //   merge_group          only for PRs a writer queued.
 const PRIVILEGED = [
-  "pull_request_target",
-  "workflow_run",
-  "issue_comment",
-  "issues",
-  "discussion",
-  "discussion_comment",
-  "fork",
-  "watch",
+  ...["pull_request_target", "workflow_run", "issue_comment", "issues"],
+  ...["discussion", "discussion_comment", "fork", "watch"],
 ];
 // Triggers an outside contributor can cause, privileged or not.
-const CONTRIBUTOR_REACHABLE = [
-  "pull_request",
-  "pull_request_review",
-  "pull_request_review_comment",
-  ...PRIVILEGED,
-];
+const CONTRIBUTOR_REACHABLE = ["pull_request", "pull_request_review", "pull_request_review_comment", ...PRIVILEGED];
 
 // Context paths whose value is chosen by whoever pushed the PR or the run
 // that triggered a `workflow_run`. Folded segments; ANY matches any name.
@@ -135,12 +125,7 @@ const HEAD_ROOTS = [
 const PR_HEAD_SHA = ["github", "event", "pull_request", "head", "sha"];
 
 // The REST methods that list or fetch workflow-run artifacts.
-const ARTIFACT_METHODS = new Set([
-  "listworkflowrunartifacts",
-  "listartifactsforrepo",
-  "getartifact",
-  "downloadartifact",
-]);
+const ARTIFACT_METHODS = new Set(["listworkflowrunartifacts", "listartifactsforrepo", "getartifact", "downloadartifact"]);
 
 // Action refs are matched case-insensitively: GitHub resolves
 // `Actions/Checkout@…` to the same action. Any action whose name carries
@@ -185,13 +170,6 @@ function headRefs(value) {
 
 const samePath = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
 
-function events(onValue) {
-  if (onValue == null) return [];
-  if (typeof onValue === "string") return [onValue];
-  if (Array.isArray(onValue)) return onValue.map(String);
-  return Object.keys(onValue);
-}
-
 // `yaml` parses a bare `on:` key as the string "on" (YAML 1.2), but guard
 // against a 1.1 boolean key anyway.
 function onOf(wf) {
@@ -235,17 +213,10 @@ function effectiveEvents(loaded, platformRepo) {
       if (target && target.own.includes("workflow_call")) edges.push([w, target]);
     }
   }
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const [from, to] of edges) {
-      for (const e of eff.get(from)) {
-        if (!eff.get(to).has(e)) {
-          eff.get(to).add(e);
-          changed = true;
-        }
-      }
-    }
+  const total = () => [...eff.values()].reduce((n, s) => n + s.size, 0);
+  for (let size = -1; size !== total(); ) {
+    size = total();
+    for (const [from, to] of edges) for (const e of eff.get(from)) eff.get(to).add(e);
   }
   const callers = new Map();
   for (const [from, to] of edges) {
@@ -271,27 +242,25 @@ function scriptProperties(body) {
     allowReturnOutsideFunction: true,
   });
   const names = [];
-  const staticName = (node) => {
-    const p = node.property;
-    if (!node.computed && p.type === "Identifier") return p.name.toLowerCase();
+  // A member property or pattern key's folded name, or null when computed.
+  const staticName = (computed, p) => {
+    if (!computed && p.type === "Identifier") return p.name.toLowerCase();
     if (p.type === "Literal" && typeof p.value === "string") return p.value.toLowerCase();
     return null;
   };
   walk.full(ast, (node) => {
     if (node.type === "MemberExpression") {
-      const n = staticName(node);
+      const n = staticName(node.computed, node.property);
       if (n !== null) names.push(n);
     } else if (node.type === "ObjectPattern") {
       for (const prop of node.properties) {
-        if (prop.type !== "Property") continue;
-        if (!prop.computed && prop.key.type === "Identifier") names.push(prop.key.name.toLowerCase());
-        else if (prop.key.type === "Literal" && typeof prop.key.value === "string") names.push(prop.key.value.toLowerCase());
-        else names.push(ANY);
+        if (prop.type === "Property") names.push(staticName(prop.computed, prop.key) ?? ANY);
       }
     } else if (node.type === "CallExpression") {
       let n = null;
       if (node.callee.type === "MemberExpression") {
-        n = staticName(node.callee);
+        n = staticName(node.callee.computed, node.callee.property);
+
         if (n === null) names.push(ANY);
       } else if (node.callee.type === "Identifier") {
         n = node.callee.name.toLowerCase();
@@ -309,6 +278,7 @@ function scriptProperties(body) {
 }
 
 const fmtPath = (p) => (p ? p.map((s) => (s === ANY ? "*" : s)).join(".") : "(unreadable)");
+const fmtRef = (h) => (h.unreadable ? `an unreadable expression ${h.text}` : fmtPath(h.path));
 
 /**
  * Lint a set of workflow files. `files`: [{ file, name, text, origin }], where
@@ -326,6 +296,7 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
   for (const w of loaded) {
     const ev = eff.get(w);
     const privileged = PRIVILEGED.filter((e) => ev.has(e));
+    const under = `under ${privileged.join(", ")}`;
     const reachable = CONTRIBUTOR_REACHABLE.some((e) => ev.has(e));
     const jobs = (w.wf && w.wf.jobs) || {};
 
@@ -334,10 +305,8 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
     }
 
     const perms = w.wf.permissions;
-    if (reachable && (perms === undefined || perms === null || typeof perms !== "object")) {
-      if (perms !== "read-all") {
-        add("permissions-declared", w, "permissions", `a contributor-reachable workflow needs a top-level permissions map (found ${JSON.stringify(perms)})`);
-      }
+    if (reachable && (perms == null || typeof perms !== "object") && perms !== "read-all") {
+      add("permissions-declared", w, "permissions", `a contributor-reachable workflow needs a top-level permissions map (found ${JSON.stringify(perms)})`);
     }
     const scopes = [["(top level)", perms], ...Object.entries(jobs).map(([jn, j]) => [`job ${jn}`, j && j.permissions])];
     for (const [where, p] of scopes) {
@@ -345,7 +314,7 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
       if (privileged.length && p && typeof p === "object") {
         for (const [scope, level] of Object.entries(p)) {
           if (level === "write") {
-            add("privileged-read-only-token", w, `${where} permissions.${scope}`, `\`${scope}: write\` under ${privileged.join(", ")}`);
+            add("privileged-read-only-token", w, `${where} permissions.${scope}`, `\`${scope}: write\` ${under}`);
           }
         }
       }
@@ -359,7 +328,7 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
       if (privileged.length && job.uses && job.with && typeof job.with === "object") {
         for (const [k, v] of Object.entries(job.with)) {
           for (const h of headRefs(v)) {
-            add("privileged-no-head-ref", w, `job ${jn} with.${k}`, `passes ${h.unreadable ? `an unreadable expression ${h.text}` : fmtPath(h.path)} to a reusable under ${privileged.join(", ")}`);
+            add("privileged-no-head-ref", w, `job ${jn} with.${k}`, `passes ${fmtRef(h)} to a reusable ${under}`);
           }
         }
       }
@@ -375,23 +344,22 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
             const refs = headRefs(v);
             if (privileged.length) {
               for (const h of refs) {
-                add("privileged-no-head-ref", w, `${where} with.${key}`, `checks out ${h.unreadable ? `an unreadable expression ${h.text}` : fmtPath(h.path)} under ${privileged.join(", ")}`);
+                add("privileged-no-head-ref", w, `${where} with.${key}`, `checks out ${fmtRef(h)} ${under}`);
               }
               if (typeof v === "string" && v.includes("refs/pull/")) {
-                add("privileged-no-head-ref", w, `${where} with.${key}`, `checks out a refs/pull/ ref under ${privileged.join(", ")}`);
+                add("privileged-no-head-ref", w, `${where} with.${key}`, `checks out a refs/pull/ ref ${under}`);
               }
             }
-            if (key === "ref") {
-              for (const h of refs) {
-                if (h.unreadable || !samePath(h.path, PR_HEAD_SHA)) {
-                  add("head-checkout-by-sha", w, `${where} with.ref`, `checks out ${h.unreadable ? `an unreadable expression ${h.text}` : fmtPath(h.path)}; pin github.event.pull_request.head.sha`);
-                }
+            if (key !== "ref") continue;
+            for (const h of refs) {
+              if (h.unreadable || !samePath(h.path, PR_HEAD_SHA)) {
+                add("head-checkout-by-sha", w, `${where} with.ref`, `checks out ${fmtRef(h)}; pin github.event.pull_request.head.sha`);
               }
             }
           }
         }
         if (privileged.length && DOWNLOAD_ARTIFACT.test(uses)) {
-          add("privileged-no-run-artifacts", w, where, `downloads artifacts under ${privileged.join(", ")}`);
+          add("privileged-no-run-artifacts", w, where, `downloads artifacts ${under}`);
         }
         if (privileged.length && GITHUB_SCRIPT.test(uses) && typeof withMap.script === "string") {
           let props;
@@ -403,8 +371,15 @@ function lintWorkflows(files, { platformRepo = null } = {}) {
           }
           const hit = props.find((n) => n === ANY || n === "route:artifacts" || ARTIFACT_METHODS.has(n));
           if (hit !== undefined) {
-            add("privileged-no-run-artifacts", w, `${where} with.script`, `github-script ${hit === ANY ? "uses a computed member (unresolvable)" : `${hit === "route:artifacts" ? "requests an artifacts route, or a route it cannot read" : `calls the artifact API (${hit})`}`} under ${privileged.join(", ")}`);
+            const what =
+              hit === ANY
+                ? "uses a computed member (unresolvable)"
+                : hit === "route:artifacts"
+                  ? "requests an artifacts route, or a route it cannot read"
+                  : `calls the artifact API (${hit})`;
+            add("privileged-no-run-artifacts", w, `${where} with.script`, `github-script ${what} ${under}`);
           }
+
         }
       });
     }

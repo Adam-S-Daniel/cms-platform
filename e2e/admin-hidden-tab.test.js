@@ -281,7 +281,7 @@ function loadShim(file, hidden) {
     getElementById: query(null),
   };
   const sandbox = {
-    window: { CMS_REPO: "owner/repo", addEventListener() {}, location },
+    window: { CMS_REPO: "owner/repo", CMS_MEDIA_SEARCH: true, addEventListener() {}, location },
     document,
     location,
     MutationObserver: class {

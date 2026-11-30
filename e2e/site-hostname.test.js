@@ -380,6 +380,48 @@ test("binding() reads the config file the shell names, once, past the HTTP cache
   expect(prod.fetchCalls.map((c) => c.url)).toEqual(["https://www.example.com/admin/config.yml"]);
 });
 
+// An unreadable read is not kept for the page's life: the next call reads
+// again, and the first read that answers is then kept. Callers asking at the
+// same time still share one request.
+test("binding() reads again after a failed or timed-out read, then keeps the first good one", async () => {
+  for (const firstFails of ["error", "timeout"]) {
+    const pending = [];
+    const calls = [];
+    const location = new URL("https://preview-pr7.example.com/admin/");
+    const sandbox = {
+      window: { location, CMS_SITE_ORIGIN: "https://example.com", CMS_APEX: "example.com", CMS_ADMIN_ORIGIN: "" },
+      document: { readyState: "loading", body: null, baseURI: location.href, addEventListener() {} },
+      URL,
+      Promise,
+      AbortController,
+      MutationObserver: class {},
+      NodeFilter: { SHOW_TEXT: 4 },
+      setTimeout: (fn, ms) => pending.push({ fn, ms }),
+      clearTimeout: () => {},
+      fetch: () => {
+        calls.push(1);
+        if (calls.length === 1) {
+          return firstFails === "error" ? Promise.reject(new Error("offline")) : new Promise(() => {});
+        }
+        const body = servedConfig({ branch: "claude/x", siteURL: "https://preview-pr7.example.com" });
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(body) });
+      },
+    };
+    runInSandbox(readAdmin("site-hostname.js"), sandbox);
+    const names = sandbox.window.CMSHostname;
+    const a = names.binding();
+    const b = names.binding();
+    expect(a, `${firstFails}: concurrent callers share the in-flight read`).toBe(b);
+    if (firstFails === "timeout") pending[0].fn();
+    expect((await a).branch, `${firstFails}: the first read is unreadable`).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect((await names.binding()).branch, `${firstFails}: the next call reads again`).toBe("claude/x");
+    await names.binding();
+    expect(calls, `${firstFails}: a good read is kept`).toHaveLength(2);
+    expect(names.destination()).toBe("preview-pr7.example.com");
+  }
+});
+
 test("binding() reports the served branch, slashes kept, and null for anything that is not a plain ref", async () => {
   const preview = load({ config: servedConfig({ branch: "claude/issue-528/x", siteURL: "https://preview-pr0.example.com" }) });
   expect(await preview.binding()).toEqual({ branch: "claude/issue-528/x", destination: "preview-pr0.example.com", destinationOrigin: "https://preview-pr0.example.com" });

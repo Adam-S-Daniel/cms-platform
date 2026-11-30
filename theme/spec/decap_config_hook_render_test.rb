@@ -211,6 +211,22 @@ class DecapConfigHookRenderTest < Minitest::Test
     assert_includes html, "window.CMS_CROSS_POST=[];"
   end
 
+  # "New mentions" shows only on a site that runs the search, i.e. one with
+  # `.github/media-discovery.yml`.
+  def test_injects_media_search_false_without_the_site_config_file
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
+    assert_includes html, "window.CMS_MEDIA_SEARCH=false;"
+  end
+
+  def test_injects_media_search_true_with_the_site_config_file
+    FileUtils.mkdir_p(File.join(@site.source, ".github"))
+    File.write(File.join(@site.source, ".github", "media-discovery.yml"), "name: Example\n")
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
+    assert_includes html, "window.CMS_MEDIA_SEARCH=true;"
+  end
+
   # #517 — `cms.admin_origin` reaches every shell as window.CMS_ADMIN_ORIGIN,
   # lowercased with any trailing slash dropped so admin/site-hostname.js can compare it to
   # location.origin. Unset (every site that has not opted in) injects "".

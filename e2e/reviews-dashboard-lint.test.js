@@ -63,6 +63,7 @@ test("each pending review has its own named, labeled rejection comment", async (
     REPO_NAME: "reviews",
     APEX_DOMAIN: "example.com",
     decidedRuns: new Set(),
+    renderedList: "",
     document: { getElementById: () => list },
     escapeHtml: (text) => String(text),
     ghFetch: async (url) => ({

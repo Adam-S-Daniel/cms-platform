@@ -597,8 +597,8 @@ test.describe("#33 base_collections guard registry — no silent drift", () => {
   test("detector flags the production-shell class (the cms-editorial-workflow gap)", () => {
     expect(
       baseCollectionClasses(readSpec("cms-editorial-workflow.spec.js")),
-      "cms-editorial-workflow.spec.js navigates `${shellOrigin}/admin/index.html` and waits " +
-        "for the Posts sidebar link — the detector MUST flag it (" + PROD_SHELL_CLASS + ")",
+      "cms-editorial-workflow.spec.js navigates `${shellOrigin}/admin/index.html` and opens " +
+        "a Posts entry route — the detector MUST flag it (" + PROD_SHELL_CLASS + ")",
     ).toContain(PROD_SHELL_CLASS);
   });
 

@@ -162,6 +162,10 @@ cross_post = cfg['cross_post']
 profiles = cross_post.is_a?(Hash) ? cross_post['profiles'] : nil
 cross_post_js = CmsPlatformTheme::ScriptSafe.js(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
 
+# Whether the site uses the weekly search for new mentions (it has
+# `.github/media-discovery.yml`) — see decap_config_hook.rb's matching block.
+media_search = File.exist?(File.join(site_root, '.github', 'media-discovery.yml'))
+
 # The branch the config was RENDERED with (`backend.branch` of the config.yml
 # written above, read back with a real YAML parse) — see decap_config_hook.rb's
 # matching block. deploy-preview.yml patches the SERVED copy to the PR branch;
@@ -188,7 +192,7 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    instead of hardcoding it, so the platform stays site-agnostic.
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
-js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};</script>}
+js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};</script>}
 # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
 shells = Dir.glob(File.join(admin_out, 'index*.html')) +
          Dir.glob(File.join(admin_out, 'reviews', '*.html')) +

@@ -21,6 +21,7 @@
  */
 const { test, expect } = require("./base");
 const { expectReachable } = require("./ui-visibility");
+const { signInAt } = require("./cms-test-backend");
 
 const IPHONE_16 = { width: 393, height: 852 };
 const DESKTOP = { width: 1400, height: 900 };
@@ -235,10 +236,7 @@ async function login(page, { collectionLabel = "Posts", publishMode = "editorial
 
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto(`/admin/index-test.html${route}`);
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
+  await signInAt(page, route);
   if (route) {
     await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
     return;
@@ -415,9 +413,11 @@ test.describe(
     // backend in a fresh page and writes no file, so no test depends on another.
     test.describe.configure({ timeout: 180_000 });
 
-    // Three read-only checks of one freshly opened iPhone 16 editor share its
-    // Decap boot; each step carries the title it had as its own test.
-    test("iPhone 16 editor: fits the viewport, ≥16px inputs, Save and Delete on-screen", async ({ page }) => {
+    // Four checks of one freshly opened iPhone 16 editor share its Decap boot;
+    // each step carries the title it had as its own test.
+    test("iPhone 16 editor: fits the viewport, ≥16px inputs, Save and Delete on-screen, eye preview", async ({
+      page,
+    }) => {
       await page.setViewportSize(IPHONE_16);
       await openEditor(page);
 
@@ -500,6 +500,23 @@ test.describe(
           expect(box.x, `Toolbar control ${name} is off the left edge`).toBeGreaterThanOrEqual(-1);
         }
       });
+
+      // Last: it toggles the preview, and ends back on the form.
+      await test.step("#645: the eye shows a full-width preview; the eye or Back returns to the form", async () => {
+        await expectFormView(page);
+
+        const eye = page.getByRole("button", { name: "Toggle preview" });
+        await eye.click();
+        const back = await expectPreviewView(page);
+
+        await back.click();
+        await expectFormView(page);
+
+        await eye.click();
+        await expectPreviewView(page);
+        await eye.click();
+        await expectFormView(page);
+      });
     });
 
     test("742px: no empty band above the toolbar; list reserves room for the floating stamps", async ({
@@ -540,6 +557,37 @@ test.describe(
       expect(padding, "CollectionMain bottom clearance (px)").toBeGreaterThanOrEqual(64);
     });
 
+    test("iPhone 16 list: the cards, status bar and header share one right edge, with a gap under Collections", async ({
+      page,
+    }) => {
+      // Decap's card grid is offset 12px, so the cards and the status bar
+      // stopped 12px short of the header card, and the stacked Collections
+      // card touched the header with no gap.
+      await page.setViewportSize(IPHONE_16);
+      await login(page);
+      await expect(page.locator(NEW_BUTTON)).toBeVisible({ timeout: 60_000 });
+      const card = page.locator('[class*="CardsGrid"] > li').first();
+      await expect(card).toBeVisible({ timeout: 30_000 });
+      // posts-list-enhance.js adds the bar after the list renders.
+      await expect(page.locator("#cms-ple-bar")).toBeVisible({ timeout: 30_000 });
+      const box = await page.evaluate(() => {
+        const rect = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.getBoundingClientRect().toJSON() : null;
+        };
+        return {
+          aside: rect('aside[class*="SidebarContainer"]'),
+          header: rect('[class*="CollectionTopContainer"]'),
+          card: rect('[class*="CardsGrid"] > li'),
+          bar: rect("#cms-ple-bar"),
+        };
+      });
+      expect(Math.abs(box.card.right - box.header.right), "card right edge vs header").toBeLessThanOrEqual(1);
+      expect(Math.abs(box.card.left - box.header.left), "card left edge vs header").toBeLessThanOrEqual(1);
+      expect(Math.abs(box.bar.right - box.header.right), "status bar right edge vs header").toBeLessThanOrEqual(1);
+      expect(box.header.top - box.aside.bottom, "gap under the Collections card").toBeGreaterThanOrEqual(8);
+    });
+
     // #645 — the eye ("Toggle preview") used to toggle a pane rule 4 hides, so
     // it did nothing on a phone. It now switches to a full-width preview, and
     // the eye or "Back to editing" returns to the form.
@@ -566,26 +614,6 @@ test.describe(
       await expect(page.getByRole("button", { name: "Back to editing" })).toBeHidden();
     }
 
-    test("#645: the eye shows a full-width preview; the eye or Back returns to the form", async ({
-      page,
-    }) => {
-      await page.setViewportSize(IPHONE_16);
-      await openEditor(page);
-      await expectFormView(page);
-
-      const eye = page.getByRole("button", { name: "Toggle preview" });
-      await eye.click();
-      const back = await expectPreviewView(page);
-
-      await back.click();
-      await expectFormView(page);
-
-      await eye.click();
-      await expectPreviewView(page);
-      await eye.click();
-      await expectFormView(page);
-    });
-
     test("#645: one tap previews even when Decap's preview was switched off", async ({ page }) => {
       // A stored `cms.right-pane=none` (the eye turned off on a desktop; Decap
       // 3.17.x keeps one right-pane mode, i18n/notes/preview/none, under that
@@ -609,7 +637,9 @@ test.describe(
 
     // #757.1 — on a 390px phone the fixed bottom-right "Live Preview" button
     // floated over the Markdown / Rich Text toggle label and the Published
-    // toggle while an editor scrolled the form. The button lives in the SHELLS
+    // toggle while an editor scrolled the form, and as a bare eye circle it
+    // looked like Decap's own eye (the in-page preview). On a phone it now
+    // sits in normal flow with its label visible. The button lives in the SHELLS
     // (admin/index.html, admin/index-local.html), not in the test-repo shell
     // this spec drives, so the shell's own element and inline styles are lifted
     // into the editor page with the real HTML parser; admin-mobile.css (linked
@@ -641,7 +671,8 @@ test.describe(
               document.head.appendChild(document.importNode(style, true));
             }
           }
-          document.body.appendChild(document.importNode(link, true));
+          // First in <body>, where the shells put it (it is in flow on a phone).
+          document.body.insertBefore(document.importNode(link, true), document.body.firstChild);
           return true;
         }, shell);
         expect(lifted, `admin/${shell} must carry #live-preview-link`).toBe(true);
@@ -649,9 +680,7 @@ test.describe(
         const button = page.getByRole("link", { name: "Live Preview" });
         await expect(button).toBeVisible();
 
-        // The label is visually clipped to a 1px box inside the circle, yet it
-        // stays in the accessible name (getByRole above). An unwrapped text
-        // node would spill "Live Preview" out of the 44px circle.
+        // The label is visible text, so it cannot be mistaken for Decap's eye.
         const label = await button.evaluate((link) => {
           const span = link.querySelector(".floating-link-label");
           const r = span ? span.getBoundingClientRect() : null;
@@ -669,8 +698,12 @@ test.describe(
         expect(label.hasSpan, "the label must sit in .floating-link-label").toBe(true);
         expect(label.bareTextNodes, "label text outside .floating-link-label spills out").toBe(0);
         expect(label.text).toBe("Live Preview");
-        expect(label.width, "label box is clipped to <= 1px").toBeLessThanOrEqual(1);
-        expect(label.height, "label box is clipped to <= 1px").toBeLessThanOrEqual(1);
+        expect(label.width, "the label is visible on a phone").toBeGreaterThan(1);
+        expect(label.height, "the label is visible on a phone").toBeGreaterThan(1);
+        expect(
+          await button.evaluate((link) => getComputedStyle(link).position),
+          "on a phone the link is in normal flow, not floating over the form",
+        ).toBe("static");
 
         // Reachable and tappable: fully inside the viewport, >= 44 CSS px.
         const box = await button.boundingBox();
@@ -721,14 +754,6 @@ test.describe(
           expect.arrayContaining(["modeToggle", "switch", "publishedLabel"]),
         );
         expect(overlaps.hits, "Live Preview overlaps an editor toggle").toEqual([]);
-
-        // With a text field focused (keyboard up) the button steps aside, and
-        // comes back on blur. It keeps its accessible name either way.
-        const title = page.getByLabel(/^Title$/);
-        await title.focus();
-        await expect(button).toBeHidden();
-        await title.blur();
-        await expect(button).toBeVisible();
 
         // Desktop keeps the labeled pill.
         await page.setViewportSize(DESKTOP);

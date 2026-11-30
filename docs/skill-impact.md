@@ -125,6 +125,13 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ## 2026-11-30 — cms-platform/admin-config-render — edit
 
+- Change: the injected-globals list gains `CMS_MEDIA_SEARCH`, matching both render paths (PR pending)
+- Eval: wording-only: corrects a list to match `decap_config_hook.rb` and `render-decap-config.rb`; no rule, command or trigger changed
+
+---
+
+## 2026-11-30 — cms-platform/admin-config-render — edit
+
 - Change: the injected-globals list gains `CMS_CROSS_POST` and the shell list gains `media-search.html`, matching both render paths (PR pending)
 - Eval: wording-only: corrects a list to match `decap_config_hook.rb` and `render-decap-config.rb`; no rule, command or trigger changed
 

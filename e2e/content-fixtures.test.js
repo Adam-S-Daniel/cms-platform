@@ -10,14 +10,8 @@
 // skipped with "no published posts" on the fixture site and on real sites.
 const { test, expect } = require("./base");
 const {
-  pickPostLink,
-  decodeEntities,
-  normalizeTitle,
-  feedHasTitle,
-  hrefParamStartsWith,
-  visibleTitleLocator,
-  discoverTags,
-  duplicateTagSlugs,
+  pickPostLink, decodeEntities, normalizeTitle, feedHasTitle,
+  hrefParamStartsWith, visibleTitleLocator, discoverTags, duplicateTagSlugs,
 } = require("./content-fixtures");
 
 // Lexical token extraction only (`<a ... href="...">text</a>`): the helper
@@ -83,17 +77,8 @@ test("returns null when the page lists no posts (nav, tags and feed links only)"
 
 test("ignores listing and non-permalink shapes under /blog/", () => {
   for (const href of [
-    "/blog/",
-    "/blog",
-    "/blog//",
-    "/blog/page2/",
-    "/blog/page/",
-    "/blog/page/2/",
-    "/blog/tags/x/",
-    "/blog/hello-world/#comments",
-    "/blog/hello-world/?utm=x",
-    "/blog/hello-world",
-    "",
+    "/blog/", "/blog", "/blog//", "/blog/page2/", "/blog/page/", "/blog/page/2/", "/blog/tags/x/",
+    "/blog/hello-world/#comments", "/blog/hello-world/?utm=x", "/blog/hello-world", "",
   ]) {
     expect(pickPostLink([{ href, text: "t" }]), `href ${JSON.stringify(href)}`).toBeNull();
   }
@@ -102,9 +87,7 @@ test("ignores listing and non-permalink shapes under /blog/", () => {
 });
 
 test("accepts a slug that merely starts with 'page' and percent-encoded slugs", () => {
-  expect(pickPostLink([{ href: "/blog/pages-of-history/", text: "x" }]).slug).toBe(
-    "pages-of-history",
-  );
+  expect(pickPostLink([{ href: "/blog/pages-of-history/", text: "x" }]).slug).toBe("pages-of-history");
   expect(pickPostLink([{ href: "/blog/quoting-anthropic%E2%80%99s-note/", text: " T " }])).toEqual({
     url: "/blog/quoting-anthropic%E2%80%99s-note/",
     slug: "quoting-anthropic%E2%80%99s-note",
@@ -136,9 +119,7 @@ test("pickPostLink keeps the rendered title text verbatim for special characters
 });
 
 test("decodeEntities decodes once, named and numeric", () => {
-  expect(decodeEntities("A &amp; B &lt;i&gt; &quot;q&quot; it&#39;s &#x2019;")).toBe(
-    "A & B <i> \"q\" it's \u2019",
-  );
+  expect(decodeEntities("A &amp; B &lt;i&gt; &quot;q&quot; it&#39;s &#x2019;")).toBe("A & B <i> \"q\" it's \u2019");
   expect(decodeEntities("&amp;amp;")).toBe("&amp;");
   expect(decodeEntities("&bogus; &#0; &#x110000;")).toBe("&bogus; &#0; &#x110000;");
 });
@@ -177,10 +158,14 @@ test("feedHasTitle matches the smartified, entity-escaped feed spelling", () => 
 });
 
 test("feedHasTitle also matches plain single- and unescaped spellings", () => {
-  expect(feedHasTitle(feedWith("Q&amp;A time"), "Q&A time")).toBe(true);
-  expect(feedHasTitle(feedWith("He said &quot;hi&quot;"), 'He said "hi"')).toBe(true);
-  expect(feedHasTitle(feedWith("Don&#39;t stop"), "Don't stop")).toBe(true);
-  expect(feedHasTitle(feedWith("<![CDATA[Q&A time]]>"), "Q&A time")).toBe(true);
+  for (const [spelled, title] of [
+    ["Q&amp;A time", "Q&A time"],
+    ["He said &quot;hi&quot;", 'He said "hi"'],
+    ["Don&#39;t stop", "Don't stop"],
+    ["<![CDATA[Q&A time]]>", "Q&A time"],
+  ]) {
+    expect(feedHasTitle(feedWith(spelled), title), spelled).toBe(true);
+  }
 });
 
 test("feedHasTitle is false for an absent title, an empty title and a non-title element", () => {
@@ -203,11 +188,11 @@ test("feedHasTitle ignores the feed's own site title (a post titled like the sit
 });
 
 test("feedHasTitle needs the FULL entry title, not a substring of it", () => {
-  expect(feedHasTitle(feedWith("Notes on shipping"), "Notes")).toBe(false);
-  expect(feedHasTitle(feedWith("Notes on shipping"), "on shipping")).toBe(false);
-  expect(feedHasTitle(feedWith("Notes on shipping"), "Notes on shipping")).toBe(true);
+  const feed = feedWith("Notes on shipping");
   // Case is not folded: the feed carries the title's case unchanged.
-  expect(feedHasTitle(feedWith("Notes on shipping"), "notes on shipping")).toBe(false);
+  for (const [title, found] of [["Notes", false], ["on shipping", false], ["Notes on shipping", true], ["notes on shipping", false]]) {
+    expect(feedHasTitle(feed, title), title).toBe(found);
+  }
 });
 
 test("feedHasTitle reads each entry's own title and skips a <title> inside its body", () => {
@@ -215,10 +200,9 @@ test("feedHasTitle reads each entry's own title and skips a <title> inside its b
   <entry><title type="html">First post</title>
     <content type="html"><![CDATA[<title>Hidden gem</title>]]></content></entry>
   <entry><title type="html">Second post</title></entry></feed>`;
-  expect(feedHasTitle(body, "First post")).toBe(true);
-  expect(feedHasTitle(body, "Second post")).toBe(true);
-  expect(feedHasTitle(body, "Hidden gem")).toBe(false);
-  expect(feedHasTitle(body, "Site")).toBe(false);
+  for (const [title, found] of [["First post", true], ["Second post", true], ["Hidden gem", false], ["Site", false]]) {
+    expect(feedHasTitle(body, title), title).toBe(found);
+  }
 });
 
 test("feedHasTitle reads RSS <item> titles and not the channel title", () => {
@@ -232,14 +216,15 @@ test("hrefParamStartsWith decodes url_encode output (+ for space, %27, %26, %E2%
   const x = "https://twitter.com/intent/tweet?text=Don%27t+stop&url=https%3A%2F%2Fexample.com%2Fblog%2Fx%2F";
   expect(hrefParamStartsWith(x, "text", "Don't stop")).toBe(true);
   expect(hrefParamStartsWith(x, "text", "Dont stop")).toBe(false);
-  const bsky = "https://bsky.app/intent/compose?text=Q%26A+time%20https%3A%2F%2Fexample.com%2F";
-  expect(hrefParamStartsWith(bsky, "text", "Q&A time")).toBe(true);
-  expect(hrefParamStartsWith("?text=%22hi%22+there", "text", '"hi" there')).toBe(true);
-  expect(
-    hrefParamStartsWith("?text=Anthropic%E2%80%99s+note", "text", "Anthropic\u2019s note"),
-  ).toBe(true);
-  expect(hrefParamStartsWith("?text=a%2Bb", "text", "a+b")).toBe(true);
-  expect(hrefParamStartsWith("?text=Less+%3C+more", "text", "Less < more")).toBe(true);
+  for (const [href, needle] of [
+    ["https://bsky.app/intent/compose?text=Q%26A+time%20https%3A%2F%2Fexample.com%2F", "Q&A time"],
+    ["?text=%22hi%22+there", '"hi" there'],
+    ["?text=Anthropic%E2%80%99s+note", "Anthropic\u2019s note"],
+    ["?text=a%2Bb", "a+b"],
+    ["?text=Less+%3C+more", "Less < more"],
+  ]) {
+    expect(hrefParamStartsWith(href, "text", needle), href).toBe(true);
+  }
 });
 
 test("hrefParamStartsWith tolerates a malformed escape and an empty needle", () => {
@@ -254,19 +239,16 @@ test("hrefParamStartsWith tolerates a malformed escape and an empty needle", () 
 // "Quoting") was true for both hrefs below); the real share-row.html shapes.
 test("hrefParamStartsWith is not satisfied by the title's words appearing in the slug", () => {
   const title = "Quoting Anthropic\u2019s \u201Csomewhat less robust\u201D";
-  const url = encodeURIComponent(
-    "https://adamdaniel.ai/blog/quoting-anthropics-somewhat-less-robust/",
-  );
-  const xNoTitle = `https://twitter.com/intent/tweet?text=&url=${url}`;
-  const xOtherTitle = `https://twitter.com/intent/tweet?text=Unrelated+words&url=${url}`;
-  const bskyNoTitle = `https://bsky.app/intent/compose?text=%20${url}`;
-  for (const href of [xNoTitle, xOtherTitle, bskyNoTitle]) {
+  const url = encodeURIComponent("https://adamdaniel.ai/blog/quoting-anthropics-somewhat-less-robust/");
+  // No title, another title, and only the title's first word in text=.
+  for (const href of [
+    `https://twitter.com/intent/tweet?text=&url=${url}`,
+    `https://twitter.com/intent/tweet?text=Unrelated+words&url=${url}`,
+    `https://bsky.app/intent/compose?text=%20${url}`,
+    `https://twitter.com/intent/tweet?text=Quoting&url=${url}`,
+  ]) {
     expect(hrefParamStartsWith(href, "text", title), href).toBe(false);
   }
-  // Only the first word of the title in text= is not the title either.
-  expect(
-    hrefParamStartsWith(`https://twitter.com/intent/tweet?text=Quoting&url=${url}`, "text", title),
-  ).toBe(false);
   // The shapes share-row.html emits for the full title do pass.
   const enc = encodeURIComponent(title).replace(/%20/g, "+");
   expect(hrefParamStartsWith(`https://twitter.com/intent/tweet?text=${enc}&url=${url}`, "text", title)).toBe(true);
@@ -289,10 +271,7 @@ test("visibleTitleLocator hands the raw title to getByText (no selector interpol
       },
     };
     expect(visibleTitleLocator(page, title)).toBe("LOCATOR");
-    expect(calls).toEqual([
-      ["getByText", title, { exact: true }],
-      ["filter", { visible: true }],
-    ]);
+    expect(calls).toEqual([["getByText", title, { exact: true }], ["filter", { visible: true }]]);
   }
 });
 
@@ -328,9 +307,7 @@ test("discoverTags returns the stored tag name, not the CSS-uppercased one", asy
 // tags.spec.js runs on what discoverTags read from the live index.
 test("duplicateTagSlugs flags two cards that share one /tags/<slug>/ (#754)", async () => {
   const card = (name, slug) => ({ name, slug, count: 1 });
-  expect(duplicateTagSlugs([card("quotes", "quotes"), card("Quotes", "quotes"), card("RAG", "rag")])).toEqual([
-    "quotes",
-  ]);
+  expect(duplicateTagSlugs([card("quotes", "quotes"), card("Quotes", "quotes"), card("RAG", "rag")])).toEqual(["quotes"]);
   expect(duplicateTagSlugs([card("Quotes", "quotes"), card("RAG", "rag")])).toEqual([]);
   expect(duplicateTagSlugs([])).toEqual([]);
   // A slug is lowercase by construction, but the check must not depend on it.

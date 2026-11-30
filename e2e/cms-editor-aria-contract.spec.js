@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo backend; never touches real GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 const { publishedSwitch } = require("./cms-editor-ui");
 
 // Accessibility-snapshot CONTRACT for the Decap entry editor (#1769,
@@ -100,13 +101,7 @@ async function loadDraftEditor(page) {
   );
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-
-  await page.goto(`/admin/index-test.html#/collections/posts/entries/${SLUG}`);
+  await signInAt(page, `#/collections/posts/entries/${SLUG}`);
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   // Gate on the Published widget being live before snapshotting, so the
   // aria tree is fully hydrated (guards the rare double-mount too).

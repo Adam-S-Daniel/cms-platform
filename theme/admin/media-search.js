@@ -807,6 +807,11 @@
   // ═══ The page ═══════════════════════════════════════════════════════
   // Below this line is DOM only. It runs just on /admin/media-search.html.
   if (typeof document === "undefined" || !document.getElementById("ms-app")) return;
+  // A site that does not run the search has nothing here: back to the editor.
+  if (window.CMS_MEDIA_SEARCH !== true) {
+    window.location.replace(EDITOR_PATH);
+    return;
+  }
 
   var root = document.getElementById("ms-app");
   var state = {

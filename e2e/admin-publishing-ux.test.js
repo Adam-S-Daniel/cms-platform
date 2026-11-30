@@ -474,6 +474,18 @@ test.describe("#412 — the branch binding is stated once, from the config", () 
     }
   });
 
+  test("both render paths inject window.CMS_MEDIA_SEARCH", () => {
+    for (const p of [
+      path.join(REPO_ROOT, "scripts", "render-decap-config.rb"),
+      path.join(REPO_ROOT, "theme", "lib", "cms-platform-theme", "decap_config_hook.rb"),
+    ]) {
+      expect(
+        fs.readFileSync(p, "utf8").includes("window.CMS_MEDIA_SEARCH="),
+        `${path.relative(REPO_ROOT, p)} must inject window.CMS_MEDIA_SEARCH`,
+      ).toBe(true);
+    }
+  });
+
   test("both render paths inject window.CMS_CROSS_POST", () => {
     for (const p of [
       path.join(REPO_ROOT, "scripts", "render-decap-config.rb"),

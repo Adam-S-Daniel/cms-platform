@@ -1,5 +1,6 @@
 // @lane: local — drives the local Decap admin shell; no real GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // A1 runtime check — Decap's native "View Live" toolbar anchor is HIDDEN
 // at runtime by admin/native-preview-href.js (CSS-hide, not removeChild).
@@ -52,7 +53,8 @@ function buildSeed() {
   };
 }
 
-async function loadAdmin(page) {
+// Seeds the backend and signs in on `route`; the caller waits for its screen.
+async function loadAdmin(page, route) {
   const seed = buildSeed();
   await page.addInitScript((seedJson) => {
     const s = JSON.parse(seedJson);
@@ -65,13 +67,7 @@ async function loadAdmin(page) {
     if (msg.type() === "error") console.log(`[console.error] ${msg.text()}`);
   });
 
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({
-    timeout: 30_000,
-  });
+  await signInAt(page, route);
 }
 
 test.describe(
@@ -98,12 +94,10 @@ test.describe(
           "or against the production OAuth admin once a parity-target " +
           "switch lands (G3 in the plan).",
       );
-      await loadAdmin(page);
-
       // Drive directly to the canary entry — same one cms-banner-clickable
       // and cms-editorial-workflow specs use, so all three lock the same
       // surface against the same fixture.
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadAdmin(page, `#/collections/posts/entries/${SEED_POST_SLUG}`);
       await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
 
       // Wait for the editor toolbar to render — its presence proves

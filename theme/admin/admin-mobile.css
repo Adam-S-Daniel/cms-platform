@@ -435,6 +435,30 @@
     padding-bottom: 5rem !important;
   }
 
+  /* ── 9b. One left and right edge, even gaps, on the entries list ────────
+   * Stacked, the Collections card touched the list header with no gap, the
+   * header and the controls each kept a 22px margin (a 44px hole above
+   * "Filter by"), and Decap's cards sit in a grid offset by 12px, so the
+   * status bar and the cards stopped 12px short of the header's right edge. */
+  aside[class*="SidebarContainer"] {
+    margin-bottom: 12px !important;
+  }
+  [class*="CollectionContainer"] [class*="CollectionControlsContainer"] {
+    margin-top: 0 !important;
+  }
+  [class*="CollectionContainer"] [class*="CardsGrid"] {
+    margin-left: 0 !important;
+  }
+  [class*="CollectionContainer"] [class*="CardsGrid"] > li {
+    margin-left: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  [class*="CollectionContainer"] #cms-ple-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
   /* ── 10. Empty band above the editor header (cms-platform#625.11) ───────
    * Decap reserves the height of its absolutely-positioned toolbar with a
    * top margin on the editor box. Rule 3 makes the toolbar and the editor
@@ -457,54 +481,24 @@
     row-gap: 0.4rem;
   }
 
-  /* ── 12. Live Preview is a small round icon button (cms-platform#757.1) ──
-   * Rule 8's bottom clearance only helps once the form is scrolled to its
-   * end: mid-form, the ~135px-wide "Live Preview" pill (fixed, bottom-right,
-   * z-index 10000) sat over the Markdown / Rich Text toggle's label and the
-   * Published row. Shrink it to a 44px circle (the tap-target minimum) tucked
-   * into the corner. The visible label becomes visually hidden, not removed,
-   * so the link keeps its accessible name; the shells' `title` stays too.
-   * While a text field has focus (the on-screen keyboard is up, and Android
-   * Chrome floats fixed elements just above it, over what is being typed) the
-   * button is hidden; `visibility` rather than `display` because the shells'
-   * route gate owns `display`. Checkboxes and the Published switch do not
-   * raise a keyboard, so they leave it alone. `:has()` is unsupported before
-   * Safari 15.4 / Chrome 105; there the rule is dropped and the button just
-   * stays visible. Scoped to #live-preview-link: #reviews-link is already
-   * hidden by rule 9. Source order beats admin-chrome.css and the shells'
-   * inline `#live-preview-link { bottom }`, which come first in <head>. */
+  /* ── 12. Live Preview sits in the page, not over it (cms-platform#757.1) ──
+   * Fixed bottom-right (z-index 10000), the ~135px "Live Preview" pill sat
+   * over the Markdown / Rich Text toggle and the Published row mid-scroll; a
+   * 44px eye circle in its place still covered field corners and looked just
+   * like Decap's own eye ("Toggle preview", the in-page preview, see rule 13)
+   * at the top right. Here it is an ordinary link in normal flow at the top
+   * of the page, above the editor, with its "Live Preview" label visible, so
+   * it covers nothing and reads as "open in a new tab", not as the eye. The
+   * shells' route gate still owns `display`; this only sets the position.
+   * Source order beats admin-chrome.css and the shells' inline
+   * `#live-preview-link { bottom }`, which come first in <head>. */
   #live-preview-link {
+    position: static;
     box-sizing: border-box;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    gap: 0;
-    justify-content: center;
-    border-radius: 50%;
-    right: 0.75rem;
-  }
-  #live-preview-link svg {
-    width: 20px;
-    height: 20px;
-  }
-  #live-preview-link .floating-link-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
-  }
-  body:has(
-      input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="file"]):focus,
-      textarea:focus,
-      select:focus,
-      [contenteditable="true"]:focus
-    )
-    #live-preview-link {
-    visibility: hidden;
+    width: max-content;
+    min-height: 44px;
+    margin: var(--cms-ui-space-2) var(--cms-ui-space-4);
+    box-shadow: none;
   }
 
   /* ── 13. The eye shows the preview full-width (cms-platform#645) ────────

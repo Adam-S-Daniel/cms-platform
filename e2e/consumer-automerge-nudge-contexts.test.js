@@ -3,108 +3,57 @@
 // `cms-automerge-nudge.yml` `required_contexts` to the required-status-check
 // set its OWN `main` ruleset declares.
 //
-// WHY THIS EXISTS (#284)
-// ---------------------
-// `required_contexts` is the nudge's entire notion of "green": the reusable
-// builds a `REQUIRED` set out of it and gates on every member being green
-// before it calls `pulls.merge()`. A list SHORTER than the repo's real required
-// set therefore asks for a merge it has not established.
+// WHY (#284): `required_contexts` is the nudge's entire notion of "green": the
+// reusable gates `pulls.merge()` on every member being green, so a list SHORTER
+// than the repo's real required set asks for a merge it has not established.
+// jodidaniel.com's caller passed ONE context (`editorial / validate-content`)
+// while its live `main` ruleset required six, since the value was seeded (every
+// commit touching it since was a `chore: bump cms-platform to vX`) — harmless
+// only because that site is gated and `pulls.merge()` answered 405: safe by
+// accident. Fixed in jodidaniel.com#156. The guidance only ever warned about the
+// other direction: a WRONG entry makes the nudge wait forever, silently
+// disabling stuck-PR recovery.
 //
-// That is not hypothetical. jodidaniel.com's caller passed exactly ONE context
-// (`editorial / validate-content`) while its live `main` ruleset required six,
-// and had done since the value was seeded — every one of the six commits that
-// touched the file in between is a `chore: bump cms-platform to vX`. It was
-// harmless only because that site is gated (no editorial traffic) and because
-// `pulls.merge()` itself respects branch protection and answered 405. A guard
-// that requests a merge on evidence it has not gathered is safe by accident,
-// and only for as long as the ruleset holds. Fixed in jodidaniel.com#156.
+// WHY NOTHING CAUGHT IT: `e2e/cms-automerge-nudge.test.js` locks the list on the
+// platform TEMPLATE only (a consumer may legitimately differ: "DERIVE THESE,
+// don't copy them"); consumer pin-consistency compares `with:` KEY-SETS, not
+// values; and a consumer keeps no authoritative copy (a `.github/rulesets/main.json`
+// in one consumer is a dead vestige nothing reads).
 //
-// The failure has two directions and the platform's guidance only ever warned
-// about one of them. A WRONG entry makes the nudge wait forever for a context
-// no run will ever report — the documented hazard, which silently disables
-// stuck-PR recovery. A SHORT list is the inverse: acting too early rather than
-// never. Nothing warned about it, and nothing checked for it.
+// THE ORACLE: the platform's `repo-settings.yml` — `repos[<owner/repo>].rulesets.main`
+// names a `ruleset_library` entry whose `required_status_checks` the applier PUTs
+// live. Every lane running this harness against a site checks the WHOLE platform
+// out to `.cms-platform` and exports `SITE_ROOT` and `CMS_REPO`, so a site can
+// look ITSELF up.
 //
-// WHY NOTHING CAUGHT IT
-// ---------------------
-//   - `e2e/cms-automerge-nudge.test.js` locks the same list, but against the
-//     platform TEMPLATE only, and a consumer's list is legitimately allowed to
-//     differ from the template's (the template's own comment says "DERIVE
-//     THESE, don't copy them"). Both files live in the platform, so that lock
-//     is entirely platform-side and never looks at a site.
-//   - the consumer pin-consistency check DOES compare a consumer's workflows
-//     against the canonical template, but its structural comparison
-//     deliberately compares `with:` KEY-SETS, not values — so this value is
-//     explicitly outside what it looks at.
-//   - the consumer keeps no local copy of the authoritative list. A
-//     `.github/rulesets/main.json` exists in exactly one consumer and is a dead
-//     vestige nothing reads.
+// TWO OBJECTIONS, RESOLVED:
+// 1. THE MANIFEST IS PINNED, NOT LIVE: the copy at the site's `platform_ref`
+//    lags in the false-GREEN direction. Accepted and stated (a live read needs
+//    the network). The window is one release wide (a bump moves `platform_ref`
+//    and every `uses:@` together, and the template lock tracks the manifest),
+//    and it WOULD have caught jodidaniel.com#156: the manifest converged that
+//    site onto `consumer-main` on 2026-07-22, months before the caller was fixed.
+// 2. A SITE ABSENT FROM `repos:` FAILS rather than skipping: rulesets change
+//    ONLY through a `repo-settings.yml` PR, so such a site has no MANAGED
+//    ruleset and its nudge's green is anchored to nothing — exactly what this
+//    lint makes loud. The message names the fix.
 //
-// THE ORACLE, AND WHERE IT COMES FROM
-// -----------------------------------
-// The authoritative per-repo declaration is the platform's own
-// `repo-settings.yml`: `repos[<owner/repo>].rulesets.main` names an entry in
-// `ruleset_library`, and THAT entry's `required_status_checks` is the list the
-// applier PUTs live. A consumer checkout does not carry that file — but a
-// consumer e2e LANE does. `e2e-tests.yml`'s project job checks the WHOLE
-// platform out (no `sparse-checkout:`) into `.cms-platform` and exports
-// `SITE_ROOT` = `github.workspace` and `CMS_REPO` = `github.repository`. Every
-// other lane that runs this harness against a site checks the platform out the
-// same full way. So `<SITE_ROOT>/.cms-platform/repo-settings.yml` is readable
-// here, `repos:` is keyed by `owner/repo`, and a site can look ITSELF up.
+// CONSUMER ONLY, deliberately NOT in PLATFORM_META_SPECS: `playwright.config.js`
+// testIgnores registered names on a CONSUMER lane, which would void it where it
+// matters (the cms-platform#244 lesson, as with
+// `e2e/consumer-required-check-mirrors.test.js`, whose shape this follows, and
+// `e2e/dependabot-theme-gem-ignored.test.js`). Checked, not assumed:
+// `e2e/admin-spec-source-read-lint.test.js` scans only `*.spec.js` and forbids
+// `theme/admin` / `../admin`, not `.cms-platform`; and the meta-spec registry's
+// `workflows-def` detector flags a `.github` + `workflows` join unless EVERY
+// such join is SITE_ROOT-rooted, and any require of the shared workflow-YAML
+// helper, so the one join below is SITE_ROOT-rooted and `yaml` is required
+// directly (as `e2e/dependabot-config-utils.js` does).
 //
-// TWO OBJECTIONS THAT HELD THIS BACK, AND HOW THEY ARE RESOLVED
-// -------------------------------------------------------------
-// 1. THE MANIFEST A CONSUMER READS IS PINNED, NOT LIVE — it is the copy at the
-//    site's own `platform_ref`, so it lags, and it lags in the false-GREEN
-//    direction: a consumer pinned behind a manifest change that ADDED a context
-//    agrees with its own stale copy. Accepted deliberately, and stated rather
-//    than hidden. Reading the live ruleset means a network call, which this
-//    suite forbids. What is left is still a real, monotone lower bound: the
-//    window is one release wide, because a platform bump moves `platform_ref`
-//    and every `uses:@` ref together, and the platform-side template lock keeps
-//    the template equal to the current manifest — so the next bump both
-//    refreshes the manifest a site reads AND drags the template list past it. A
-//    pinned-manifest check WOULD have caught jodidaniel.com#156: the manifest
-//    converged that site onto `consumer-main` on 2026-07-22, months before the
-//    caller was fixed.
-//
-// 2. A SITE ABSENT FROM `repos:` HAS NO DECLARED LIST TO COMPARE AGAINST. The
-//    objection was that this needs an "absent from the manifest" SKIP, and that
-//    a soft path would land on precisely the sites with the least review behind
-//    them. That is the argument for FAILING, not for skipping. The fleet
-//    contract is that rulesets change ONLY through a `repo-settings.yml` PR, so
-//    a site missing from `repos:` has no MANAGED ruleset at all and its nudge's
-//    notion of green is anchored to nothing — which is the exact condition this
-//    lint exists to make loud. The failure message names the fix.
-//
-// CONSUMER ONLY, never platform, and deliberately NOT in PLATFORM_META_SPECS.
-// `playwright.config.js` testIgnores every registered name on a CONSUMER lane,
-// so registering this one would silently void it on the exact repos it exists
-// to protect — the cms-platform#244 lesson that also keeps
-// `e2e/consumer-required-check-mirrors.test.js` and
-// `e2e/dependabot-theme-gem-ignored.test.js` off that list. This file follows
-// the first of those two byte-for-byte in shape.
-//
-// Two lints had to be checked rather than assumed before this could be written:
-//   - `e2e/admin-spec-source-read-lint.test.js` polices consumer-facing specs
-//     for platform-SOURCE admin reads. It does not object, on two independent
-//     counts: it scans only `*.spec.js` files (this is a `*.test.js`), and its
-//     forbidden patterns are `theme/admin` and the legacy vendored `../admin`,
-//     neither of which a `.cms-platform` read matches.
-//   - the meta-spec registry's `workflows-def` detector treats a `.github` +
-//     `workflows` path join as platform-internal UNLESS EVERY such join in the
-//     file is rooted at SITE_ROOT, and treats a require of the shared
-//     workflow-YAML helper as an unconditional platform signal. Both are
-//     respected below: the one workflows-dir join is SITE_ROOT-rooted, and the
-//     `yaml` library is required directly rather than through the helper — the
-//     same reason `e2e/dependabot-config-utils.js` reaches for it directly.
-//
-// Skip semantics: `test.skip()` fires ONLY when SITE_ROOT is unset (the
-// platform's own self-CI, where `e2e/cms-automerge-nudge.test.js` is this
-// invariant's template-side coverage). A genuinely SITE_ROOT-having run whose
-// site is missing the caller, or whose lane is missing the platform checkout,
-// FAILS — an input that vanished is not a finding of "nothing wrong".
+// Skip semantics: `test.skip()` fires ONLY when SITE_ROOT is unset (platform
+// self-CI, covered by `e2e/cms-automerge-nudge.test.js`). A SITE_ROOT run
+// missing the caller or the platform checkout FAILS: an input that vanished is
+// not a finding of "nothing wrong".
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = require("yaml");
@@ -113,20 +62,11 @@ const { test, expect } = require("./base");
 const CONSUMER = !!process.env.SITE_ROOT;
 const SITE_ROOT = process.env.SITE_ROOT || null;
 
-// The consumer's own thin caller. This is the ONE workflows-dir join in the
-// file and it is SITE_ROOT-rooted, which is what keeps the registry's
-// `workflows-def` detector from misreading this consumer spec as
-// platform-internal (see the header).
-const CALLER_PATH = CONSUMER
-  ? path.join(SITE_ROOT, ".github", "workflows", "cms-automerge-nudge.yml")
-  : null;
-
-// The platform manifest as the consumer's own lane checked it out — the copy
-// pinned at this site's `platform_ref`, which is the honest oracle available
-// without a network call (header, objection 1).
+// The consumer's own thin caller: the ONE workflows-dir join, SITE_ROOT-rooted (header).
+const CALLER_PATH = CONSUMER ? path.join(SITE_ROOT, ".github", "workflows", "cms-automerge-nudge.yml") : null;
+// The platform manifest pinned at this site's `platform_ref` (header, objection 1).
 const MANIFEST_PATH = CONSUMER ? path.join(SITE_ROOT, ".cms-platform", "repo-settings.yml") : null;
-
-// The site's own Jekyll config, used only as the last-resort identity source.
+// The site's own Jekyll config, the last-resort identity source.
 const SITE_CONFIG_PATH = CONSUMER ? path.join(SITE_ROOT, "_config.yml") : null;
 
 const NUDGE_REUSABLE_MARKER = "cms-automerge-nudge.yml@";
@@ -136,10 +76,8 @@ const SKIP_REASON =
   ".cms-platform checkout are present here; see e2e/cms-automerge-nudge.test.js for the " +
   "platform-mode coverage of this same invariant against the examples template caller.";
 
-// Read + parse one YAML file, asserting it parses to a real MAPPING. The read
-// sits OUTSIDE any try/catch on purpose: an ENOENT or a permissions failure
-// must surface as the error it is, never be folded into a "malformed input we
-// decided to tolerate" branch.
+// Read + parse one YAML file, asserting a real MAPPING. No try/catch: an
+// ENOENT surfaces as itself, never as tolerated malformed input.
 function parseMapping(label, file, missingHint) {
   expect(fs.existsSync(file), `${file} does not exist. ${missingHint}`).toBe(true);
   const doc = YAML.parse(fs.readFileSync(file, "utf8"), { merge: true });
@@ -174,12 +112,10 @@ function manifestDoc() {
   );
 }
 
-// `owner/repo` for the site under test. `CMS_REPO` is exported by every lane
-// that runs this harness against a site (`github.repository`);
-// `GITHUB_REPOSITORY` is the same value under its stock name; the site's own
-// `cms.repository` is the site-owned last resort, which also makes a local run
-// against a plain site checkout work. No default — guessing an identity here
-// would silently compare a site against some OTHER repo's ruleset.
+// `owner/repo` for the site under test: `CMS_REPO` (every lane exports
+// `github.repository`), `GITHUB_REPOSITORY`, then the site's own
+// `cms.repository` (which makes a local run work). No default — a guess would
+// compare the site against some OTHER repo's ruleset.
 function siteSlug() {
   const fromEnv = process.env.CMS_REPO || process.env.GITHUB_REPOSITORY;
   if (fromEnv && fromEnv.includes("/")) return String(fromEnv).trim();
@@ -191,14 +127,12 @@ function siteSlug() {
   return null;
 }
 
-// The newline-separated `required_contexts` block the site actually passes,
-// normalised the way the reusable itself normalises it: split on newlines,
-// trim, drop blanks.
+// The `required_contexts` block the site passes, normalized as the reusable
+// does: split on newlines, trim, drop blanks.
 function passedContexts(doc) {
   const jobs = (doc && doc.jobs) || {};
   const nudgeJobs = Object.keys(jobs).filter(
-    (name) =>
-      jobs[name] && typeof jobs[name].uses === "string" && jobs[name].uses.includes(NUDGE_REUSABLE_MARKER),
+    (name) => jobs[name] && typeof jobs[name].uses === "string" && jobs[name].uses.includes(NUDGE_REUSABLE_MARKER),
   );
   expect(
     nudgeJobs,
@@ -214,11 +148,9 @@ function passedContexts(doc) {
     .filter(Boolean);
 }
 
-// The required-status-check contexts this repo's OWN `main` ruleset declares,
-// resolved through the manifest's two-level indirection: `repos[slug]
-// .rulesets.main` names a `ruleset_library` entry, and that entry's `rules`
-// array carries the `required_status_checks` rule KEYED BY TYPE, not by
-// position. Every step is a navigation of PARSED YAML.
+// The contexts this repo's OWN `main` ruleset declares: `repos[slug].rulesets.main`
+// names a `ruleset_library` entry whose `required_status_checks` rule is found
+// BY TYPE, not position. Every step navigates PARSED YAML.
 function declaredContexts(manifest, slug) {
   const repos = manifest.repos || {};
   const entry = repos[slug];
@@ -248,9 +180,7 @@ function declaredContexts(manifest, slug) {
       `does not define. The mapping and the library must move together.`,
   ).toBeTruthy();
 
-  const rule = ((ruleset.rules || []).filter(Boolean)).find(
-    (r) => r && r.type === "required_status_checks",
-  );
+  const rule = (ruleset.rules || []).filter(Boolean).find((r) => r && r.type === "required_status_checks");
   expect(
     rule,
     `ruleset_library.${rulesetName} carries no \`required_status_checks\` rule. With none, ` +
@@ -258,16 +188,12 @@ function declaredContexts(manifest, slug) {
       `either — the nudge would be free to merge on no evidence at all.`,
   ).toBeTruthy();
 
-  const contexts = ((rule.parameters || {}).required_status_checks || [])
-    .filter(Boolean)
-    .map((c) => String(c && c.context));
+  const contexts = ((rule.parameters || {}).required_status_checks || []).filter(Boolean).map((c) => String(c && c.context));
   return { rulesetName, contexts };
 }
 
 test.describe("consumer auto-merge nudge: required_contexts equals this repo's own main ruleset", () => {
-  // Fail-on-zero. A lint that silently examines nothing looks exactly like a
-  // lint that found nothing wrong — so make the count an assertion whose only
-  // source is what actually parsed.
+  // Fail-on-zero: the count's only source is what actually parsed.
   test("this consumer's nudge caller and the pinned platform manifest both parsed", () => {
     test.skip(!CONSUMER, SKIP_REASON);
 
@@ -307,15 +233,11 @@ test.describe("consumer auto-merge nudge: required_contexts equals this repo's o
     ).toBeGreaterThan(0);
   });
 
-  // The SILENT case. The reusable matches a required context by EXACT name
-  // against the head sha's check-runs, falling back to a legacy commit status
-  // of the same name; a mangled entry matches neither, so it can never go
-  // green and the nudge waits on it forever. A GitHub Actions check-run context
-  // is always `<workflow name> / <job name>`, which is the shape every entry a
-  // managed ruleset declares for these repos takes today. A legacy commit
-  // status genuinely has no slash — if one is ever REQUIRED, the manifest and
-  // this expectation move together, deliberately and in one PR, rather than
-  // this lint quietly widening to admit whatever it is shown.
+  // The SILENT case: the reusable matches by EXACT name (check-run, then a
+  // legacy status), so a mangled entry never goes green and the nudge waits
+  // forever. A check-run context is always `<workflow> / <job>`; if a slashless
+  // legacy status is ever REQUIRED, the manifest and this expectation move
+  // together in one PR, never by this lint quietly widening.
   test("every required_contexts entry is ` / `-shaped", () => {
     test.skip(!CONSUMER, SKIP_REASON);
 
@@ -346,10 +268,8 @@ test.describe("consumer auto-merge nudge: required_contexts equals this repo's o
 
     const passed = passedContexts(callerDoc());
 
-    // SET, not sequence: neither the ruleset body nor the nudge's matcher cares
-    // in what order the contexts are listed, so ordering churn must not red
-    // this lint. A DUPLICATE would, and should — a repeated context is a
-    // hand-edit accident, and the reusable's own Set silently swallows it.
+    // SET, not sequence: order churn must not red this lint. A DUPLICATE does,
+    // deliberately: a hand-edit accident the reusable's Set silently swallows.
     expect(
       [...passed].sort(),
       `${slug}'s \`required_contexts\` must equal the \`required_status_checks\` contexts its ` +

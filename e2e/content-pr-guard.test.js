@@ -6,19 +6,18 @@
 // escape hatch (the `content-guard/override` label). No new required
 // check, no ruleset change.
 //
-// This file covers two layers:
-//   1. UNIT — scripts/content-pr-guard.js's pure decision logic, driven
-//      directly with synthetic PR/file/YAML fixtures. The Decap branch
-//      prefix is derived from e2e/cms-fixture-pr.js's FIXTURE_BRANCH_PREFIX
-//      exactly as cms-editorial-workflow.yml's guard step does, so a
-//      change to that constant can't silently desync the two.
-//   2. WIRING — cms-editorial-workflow.yml actually calls the module the
-//      way the unit tests assume: workflow_call inputs exist with the
-//      right defaults, validate-content still has NO `concurrency` key
-//      (#1815), the platform-module checkout + github-script steps are
-//      present, action pins match the rest of the file byte-for-byte, and
-//      the override label name is NOT duplicated as a literal in the
-//      workflow (it must come from the module, not be re-typed).
+// Two layers:
+//   1. UNIT — scripts/content-pr-guard.js's pure decision logic on synthetic
+//      fixtures. The Decap branch prefix is derived from e2e/cms-fixture-pr.js's
+//      FIXTURE_BRANCH_PREFIX exactly as cms-editorial-workflow.yml's guard step
+//      does, so a change to that constant can't silently desync the two.
+//   2. WIRING — cms-editorial-workflow.yml calls the module the way the unit
+//      tests assume: workflow_call inputs and defaults, validate-content has NO
+//      `concurrency` key (#1815), the platform-module checkout + github-script
+//      steps, action pins identical across the file, and the override label
+//      NOT re-typed as a literal in the workflow.
+const fs = require("node:fs");
+const path = require("node:path");
 const { test, expect } = require("./base");
 const { readWorkflow, parseYaml, jobs, githubScriptBlocks } = require("./workflow-yaml-utils");
 const { parse: parseJs, subtreeHasCall } = require("./spec-ast");
@@ -34,8 +33,6 @@ const {
   evaluateContentGuard,
 } = require("../scripts/content-pr-guard.js");
 const { FIXTURE_BRANCH_PREFIX } = require("./cms-fixture-pr.js");
-const fs = require("node:fs");
-const path = require("node:path");
 
 // Derived exactly as the workflow's "Content PR conformance guard" step
 // derives it — the lockstep proof.
@@ -46,165 +43,93 @@ const ADMIN_URL = "https://example.test/admin/";
 function pr({ ref = "feature/some-branch", body = "", labels = [], sha = "abc1234" } = {}) {
   return { number: 42, head: { ref, sha }, body, labels };
 }
+// evaluateContentGuard on one PR shape and changed-file list.
+const evaluate = (prOpts, changedFiles, extra = {}) =>
+  evaluateContentGuard({
+    pr: pr(prOpts),
+    changedFiles,
+    seamYamlText: null,
+    decapBranchPrefix: DECAP_BRANCH_PREFIX,
+    adminUrl: ADMIN_URL,
+    ...extra,
+  });
+const POST = ["_posts/2026-01-01-hello.md"];
 
 test.describe("content-pr-guard unit — decision logic", () => {
   test("non-cms branch + _posts change fails, with a complete comment", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix", body: "manual edit" }),
-      changedFiles: ["_posts/2026-01-01-hello.md", "README.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
-
+    const result = evaluate({ ref: "claude/some-fix", body: "manual edit" }, [...POST, "README.md"]);
     expect(result.verdict).toBe("fail");
     expect(result.reason).toBe("non-decap-content-change");
-    expect(result.contentFiles).toEqual(["_posts/2026-01-01-hello.md"]);
+    expect(result.contentFiles).toEqual(POST);
     expect(result.commentBody.startsWith(COMMENT_MARKER)).toBe(true);
-    expect(result.commentBody).toContain("_posts/2026-01-01-hello.md");
-    expect(result.commentBody).toContain(ADMIN_URL);
-    expect(result.commentBody).toContain(OVERRIDE_LABEL);
+    for (const text of [POST[0], ADMIN_URL, OVERRIDE_LABEL]) expect(result.commentBody).toContain(text);
   });
 
-  test("cms/-prefixed head branch passes as decap-shaped", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: `${DECAP_BRANCH_PREFIX}posts/hello`, body: "" }),
-      changedFiles: ["_posts/2026-01-01-hello.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
+  for (const [title, prOpts, reason] of [
+    ["cms/-prefixed head branch passes as decap-shaped", { ref: `${DECAP_BRANCH_PREFIX}posts/hello` }, "decap-shaped"],
+    ["Decap body-marker-only PR passes as decap-shaped", { ref: "some-random-branch", body: `${DECAP_BODY_MARKER}\n\nrest of body` }, "decap-shaped"],
+    ["decap-cms/draft label passes as decap-shaped", { ref: "some-random-branch", labels: [{ name: "decap-cms/draft" }] }, "decap-shaped"],
+    ["content-guard/override label passes with reason override", { ref: "some-random-branch", labels: [{ name: OVERRIDE_LABEL }] }, "override"],
+  ]) {
+    test(title, () => {
+      const result = evaluate(prOpts, POST);
+      expect(result.verdict).toBe("pass");
+      expect(result.reason).toBe(reason);
     });
-    expect(result.verdict).toBe("pass");
-    expect(result.reason).toBe("decap-shaped");
-  });
-
-  test("Decap body-marker-only PR passes as decap-shaped", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "some-random-branch", body: `${DECAP_BODY_MARKER}\n\nrest of body` }),
-      changedFiles: ["_posts/2026-01-01-hello.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
-    expect(result.verdict).toBe("pass");
-    expect(result.reason).toBe("decap-shaped");
-  });
-
-  test("decap-cms/draft label passes as decap-shaped", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "some-random-branch", body: "", labels: [{ name: "decap-cms/draft" }] }),
-      changedFiles: ["_posts/2026-01-01-hello.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
-    expect(result.verdict).toBe("pass");
-    expect(result.reason).toBe("decap-shaped");
-  });
-
-  test("content-guard/override label passes with reason override", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "some-random-branch", body: "", labels: [{ name: OVERRIDE_LABEL }] }),
-      changedFiles: ["_posts/2026-01-01-hello.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
-    expect(result.verdict).toBe("pass");
-    expect(result.reason).toBe("override");
-  });
+  }
 
   test("a non-content diff passes regardless of provenance", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix", body: "" }),
-      changedFiles: ["README.md", "scripts/foo.js"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
+    const result = evaluate({ ref: "claude/some-fix" }, ["README.md", "scripts/foo.js"]);
     expect(result.verdict).toBe("pass");
     expect(result.reason).toBe("no-content-changes");
     expect(result.contentFiles).toEqual([]);
   });
 
-  test("uploaded media path counts as content", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix" }),
-      changedFiles: ["assets/images/uploads/photo.png"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
+  const seamNotes = [
+    "  - name: notes",
+    "    label: Notes",
+    "    folder: _notes",
+    "    fields:",
+    "      - { name: title, label: Title, widget: string, required: true }",
+    "",
+  ].join("\n");
+  for (const [title, file, extra, before] of [
+    ["uploaded media path counts as content", "assets/images/uploads/photo.png", {}],
+    [
+      "a site's seam-derived collection folder is flagged as content",
+      "_notes/a.md",
+      { seamYamlText: seamNotes },
+      () => expect(seamContentDirs(seamNotes)).toEqual(["_notes/"]),
+    ],
+    ["extraContentDirs is honored", "docs/x.md", { extraContentDirs: ["docs/"] }],
+  ]) {
+    test(title, () => {
+      if (before) before();
+      const result = evaluate({ ref: "claude/some-fix" }, [file], extra);
+      expect(result.verdict).toBe("fail");
+      expect(result.contentFiles).toEqual([file]);
     });
-    expect(result.verdict).toBe("fail");
-    expect(result.contentFiles).toEqual(["assets/images/uploads/photo.png"]);
-  });
-
-  test("a site's seam-derived collection folder is flagged as content", () => {
-    const seamYamlText = [
-      "  - name: notes",
-      "    label: Notes",
-      "    folder: _notes",
-      "    fields:",
-      "      - { name: title, label: Title, widget: string, required: true }",
-      "",
-    ].join("\n");
-    expect(seamContentDirs(seamYamlText)).toEqual(["_notes/"]);
-
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix" }),
-      changedFiles: ["_notes/a.md"],
-      seamYamlText,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
-    expect(result.verdict).toBe("fail");
-    expect(result.contentFiles).toEqual(["_notes/a.md"]);
-  });
+  }
 
   test("seamContentDirs returns [] for null/empty input", () => {
     expect(seamContentDirs(null)).toEqual([]);
     expect(seamContentDirs("")).toEqual([]);
   });
 
-  test("extraContentDirs is honored", () => {
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix" }),
-      changedFiles: ["docs/x.md"],
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      extraContentDirs: ["docs/"],
-      adminUrl: ADMIN_URL,
-    });
-    expect(result.verdict).toBe("fail");
-    expect(result.contentFiles).toEqual(["docs/x.md"]);
-  });
-
   test("file list caps at 20 with a '+N more' suffix", () => {
     const changedFiles = Array.from({ length: 25 }, (_, i) => `_posts/post-${i}.md`);
-    const result = evaluateContentGuard({
-      pr: pr({ ref: "claude/some-fix" }),
-      changedFiles,
-      seamYamlText: null,
-      decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      adminUrl: ADMIN_URL,
-    });
+    const result = evaluate({ ref: "claude/some-fix" }, changedFiles);
     expect(result.verdict).toBe("fail");
     expect(result.contentFiles.length).toBe(25);
-    for (let i = 0; i < 20; i++) {
-      expect(result.commentBody).toContain(`_posts/post-${i}.md`);
-    }
-    for (let i = 20; i < 25; i++) {
-      expect(result.commentBody).not.toContain(`\`_posts/post-${i}.md\``);
-    }
+    for (let i = 0; i < 20; i++) expect(result.commentBody).toContain(`_posts/post-${i}.md`);
+    for (let i = 20; i < 25; i++) expect(result.commentBody).not.toContain(`\`_posts/post-${i}.md\``);
     expect(result.commentBody).toMatch(/\+5 more/);
   });
 
   test("isDecapShaped mirrors the label-non-decap-prs.yml triad", () => {
     expect(isDecapShaped(pr({ ref: `${DECAP_BRANCH_PREFIX}posts/x` }), DECAP_BRANCH_PREFIX)).toBe(true);
     expect(isDecapShaped(pr({ body: DECAP_BODY_MARKER }), DECAP_BRANCH_PREFIX)).toBe(true);
-    expect(
-      isDecapShaped(pr({ labels: [{ name: "decap-cms/pending_review" }] }), DECAP_BRANCH_PREFIX),
-    ).toBe(true);
+    expect(isDecapShaped(pr({ labels: [{ name: "decap-cms/pending_review" }] }), DECAP_BRANCH_PREFIX)).toBe(true);
     expect(isDecapShaped(pr({ ref: "claude/x", body: "" }), DECAP_BRANCH_PREFIX)).toBe(false);
   });
 });
@@ -226,25 +151,10 @@ test.describe("content-pr-guard unit — draft label decision", () => {
   });
 
   test("isContentPath classifies content versus code and instruction files", () => {
-    const yes = [
-      "_posts/a.md",
-      "_experience/a.md",
-      "_data/header.yml",
-      "_brandnew/x.md",
-      "_drafts/x.md",
-      "assets/images/uploads/p.png",
-    ];
+    const yes = ["_posts/a.md", "_experience/a.md", "_data/header.yml", "_brandnew/x.md", "_drafts/x.md", "assets/images/uploads/p.png"];
     const no = [
-      "_includes/x.html",
-      "_layouts/x.html",
-      "_sass/x.scss",
-      "_config.yml",
-      "CLAUDE.md",
-      "AGENTS.md",
-      "docs/a.md",
-      "scripts/x.js",
-      ".github/workflows/x.yml",
-      "assets/css/x.css",
+      "_includes/x.html", "_layouts/x.html", "_sass/x.scss", "_config.yml", "CLAUDE.md",
+      "AGENTS.md", "docs/a.md", "scripts/x.js", ".github/workflows/x.yml", "assets/css/x.css",
     ];
     for (const f of yes) expect(isContentPath(f), f).toBe(true);
     for (const f of no) expect(isContentPath(f), f).toBe(false);
@@ -257,50 +167,23 @@ test.describe("content-pr-guard unit — draft label decision", () => {
     expect(isContentPath("extra/a.md", { extraContentDirs: ["extra/"] })).toBe(true);
   });
 
-  test("shouldApplyDraftLabel: instruction-only non-Decap PR gets no label", () => {
-    expect(
-      shouldApplyDraftLabel({
-        pr: pr({ ref: "claude/x" }),
-        changedFiles: ["CLAUDE.md", "AGENTS.md"],
-        decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      }),
-    ).toBe(false);
-  });
-
-  test("shouldApplyDraftLabel: agent content PR on a non-Decap branch is labeled", () => {
-    expect(
-      shouldApplyDraftLabel({
-        pr: pr({ ref: "claude/x" }),
-        changedFiles: ["_posts/x.md"],
-        decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      }),
-    ).toBe(true);
-  });
-
-  test("shouldApplyDraftLabel: Decap-shaped PR is labeled even with no content files", () => {
-    expect(
-      shouldApplyDraftLabel({
-        pr: pr({ ref: "cms/posts/x" }),
-        changedFiles: [],
-        decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      }),
-    ).toBe(true);
-  });
-
-  test("shouldApplyDraftLabel: dependabot Gemfile.lock PR gets no label", () => {
-    expect(
-      shouldApplyDraftLabel({
-        pr: pr({ ref: "dependabot/bundler/x" }),
-        changedFiles: ["Gemfile.lock"],
-        decapBranchPrefix: DECAP_BRANCH_PREFIX,
-      }),
-    ).toBe(false);
-  });
+  for (const [title, ref, changedFiles, labeled] of [
+    ["shouldApplyDraftLabel: instruction-only non-Decap PR gets no label", "claude/x", ["CLAUDE.md", "AGENTS.md"], false],
+    ["shouldApplyDraftLabel: agent content PR on a non-Decap branch is labeled", "claude/x", ["_posts/x.md"], true],
+    ["shouldApplyDraftLabel: Decap-shaped PR is labeled even with no content files", "cms/posts/x", [], true],
+    ["shouldApplyDraftLabel: dependabot Gemfile.lock PR gets no label", "dependabot/bundler/x", ["Gemfile.lock"], false],
+  ]) {
+    test(title, () => {
+      expect(shouldApplyDraftLabel({ pr: pr({ ref }), changedFiles, decapBranchPrefix: DECAP_BRANCH_PREFIX })).toBe(labeled);
+    });
+  }
 });
 
 test.describe("content-pr-guard wiring — cms-editorial-workflow.yml", () => {
   const raw = readWorkflow("cms-editorial-workflow.yml");
   const parsed = parseYaml(raw);
+  const validateContent = () => jobs(raw).find((j) => j.name === "validate-content");
+  const steps = () => validateContent().value.steps || [];
 
   test("workflow_call declares platform_repo/platform_ref with the expected defaults", () => {
     const inputs = parsed.on.workflow_call.inputs;
@@ -312,24 +195,20 @@ test.describe("content-pr-guard wiring — cms-editorial-workflow.yml", () => {
   });
 
   test("validate-content has NO concurrency key (#1815 invariant)", () => {
-    const job = jobs(raw).find((j) => j.name === "validate-content");
+    const job = validateContent();
     expect(job).toBeTruthy();
     expect(Object.prototype.hasOwnProperty.call(job.value, "concurrency")).toBe(false);
   });
 
   test("validate-content checks out the platform module into .cms-platform", () => {
-    const job = jobs(raw).find((j) => j.name === "validate-content");
-    const step = (job.value.steps || []).find(
-      (s) => s.with && s.with.repository === "${{ inputs.platform_repo }}",
-    );
+    const step = steps().find((s) => s.with && s.with.repository === "${{ inputs.platform_repo }}");
     expect(step).toBeTruthy();
     expect(step.with.ref).toBe("${{ inputs.platform_ref }}");
     expect(step.with.path).toBe(".cms-platform");
   });
 
   test("validate-content has a github-script step requiring content-pr-guard.js and cms-fixture-pr.js", () => {
-    const job = jobs(raw).find((j) => j.name === "validate-content");
-    const step = (job.value.steps || []).find(
+    const step = steps().find(
       (s) =>
         s.uses &&
         s.uses.startsWith("actions/github-script@") &&
@@ -345,16 +224,13 @@ test.describe("content-pr-guard wiring — cms-editorial-workflow.yml", () => {
   test("Apply draft label step requires content-pr-guard.js and calls shouldApplyDraftLabel", () => {
     // Locate the step by its name via the YAML parser, then inspect its script
     // with an AST: a call node, not a substring, so a comment cannot satisfy it.
-    const job = jobs(raw).find((j) => j.name === "validate-content");
-    const step = (job.value.steps || []).find((s) => s.name === "Apply draft label on new PR");
+    const step = steps().find((s) => s.name === "Apply draft label on new PR");
     expect(step).toBeTruthy();
     const block = githubScriptBlocks(raw).find((b) => b.script === step.with.script);
     expect(block).toBeTruthy();
     // Wrapped in an async function: github-script bodies use top-level await/return.
     const ast = parseJs(`(async () => {\n${block.script}\n})`);
-    expect(
-      subtreeHasCall(ast, ({ name, args }) => name === "shouldApplyDraftLabel" && args.length === 1),
-    ).toBe(true);
+    expect(subtreeHasCall(ast, ({ name, args }) => name === "shouldApplyDraftLabel" && args.length === 1)).toBe(true);
     expect(
       subtreeHasCall(
         ast,
@@ -384,41 +260,27 @@ test.describe("content-pr-guard wiring — cms-editorial-workflow.yml", () => {
   });
 
   test("the guard's action pins are byte-identical to the rest of the file", () => {
-    const usesLines = [...raw.matchAll(/^\s*uses:\s*(actions\/(?:checkout|github-script)@\S+(?:\s+#.*)?)\s*$/gm)].map(
-      (m) => m[1].trim(),
-    );
-    const checkoutPins = new Set(usesLines.filter((u) => u.startsWith("actions/checkout@")));
-    const scriptPins = new Set(usesLines.filter((u) => u.startsWith("actions/github-script@")));
-    expect(checkoutPins.size).toBe(1);
-    expect(scriptPins.size).toBe(1);
+    // Every step `uses:` in every job, from the parsed YAML (not a line scan).
+    const uses = Object.values(parsed.jobs || {}).flatMap((j) => (j.steps || []).map((s) => String(s.uses || "")));
+    const pins = (action) => new Set(uses.filter((u) => u.startsWith(`actions/${action}@`)));
+    expect(pins("checkout").size).toBe(1);
+    expect(pins("github-script").size).toBe(1);
   });
 
   test("the raw workflow text does not hardcode the override label literal", () => {
-    // Forces the label name to be sourced from scripts/content-pr-guard.js
-    // (via the destructured OVERRIDE_LABEL) rather than re-typed, so the
-    // two can never drift.
+    // The label name comes from scripts/content-pr-guard.js (the destructured
+    // OVERRIDE_LABEL), never re-typed, so the two can never drift.
     expect(raw).not.toContain("content-guard/override");
   });
 });
 
 test.describe("content-pr-guard wiring — example caller", () => {
   test("examples/site pins platform_ref to match its uses: ref", () => {
-    const callerPath = path.resolve(
-      __dirname,
-      "..",
-      "examples",
-      "site",
-      ".github",
-      "workflows",
-      "cms-editorial-workflow.yml",
-    );
-    const raw = fs.readFileSync(callerPath, "utf8");
-    const parsed = parseYaml(raw);
-    const job = parsed.jobs.editorial;
+    const callerPath = path.resolve(__dirname, "..", "examples", "site", ".github", "workflows", "cms-editorial-workflow.yml");
+    const job = parseYaml(fs.readFileSync(callerPath, "utf8")).jobs.editorial;
     const usesMatch = job.uses.match(/@([^@]+)$/);
     expect(usesMatch).toBeTruthy();
-    const pinnedRef = usesMatch[1];
     expect(job.with).toBeTruthy();
-    expect(job.with.platform_ref).toBe(pinnedRef);
+    expect(job.with.platform_ref).toBe(usesMatch[1]);
   });
 });

@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves (UX round 4 triage package 6: ad A4, jd F13) ─────────
 // Decap raises its toasts in a react-toastify container fixed at the top
@@ -34,12 +35,7 @@ async function openEmptyPage(page, width = 390) {
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
   await page.setViewportSize({ width, height: 844 });
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^pages$/i })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/admin/index-test.html#/collections/pages/new");
+  await signInAt(page, "#/collections/pages/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
 }
 

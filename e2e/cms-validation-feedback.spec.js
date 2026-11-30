@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves (cms-platform#730) ───────────────────────────────────
 // A field `pattern` failure blocks Save, and Decap raises its toast only for
@@ -86,10 +87,7 @@ async function openNewPage(page, { body, extraFields = false, simple = false }) 
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
   // Open the new-entry route before signing in, so Decap boots once and
   // renders no collection list (whose shims would decorate the page).
-  await page.goto("/admin/index-test.html#/collections/pages/new");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
+  await signInAt(page, "#/collections/pages/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(/^Title$/).fill("Validation feedback check");
   await setPermalink(page, "bad");

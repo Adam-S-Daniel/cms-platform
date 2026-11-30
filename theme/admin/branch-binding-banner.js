@@ -104,7 +104,7 @@
     // site-hostname.js (loaded first) already reads the same config, at the
     // same anchor and with the same ref-name rule; reuse its one read rather
     // than fetching config.yml again. Without it, or when its read settled
-    // unknown (it keeps that for the page's life), read the file here.
+    // unknown, read the file here.
     var names = window.CMSHostname;
     if (names && typeof names.binding === "function") {
       return Promise.resolve(names.binding()).then(
