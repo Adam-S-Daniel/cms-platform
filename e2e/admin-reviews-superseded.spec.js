@@ -128,16 +128,21 @@ test.describe("/admin/reviews/ superseded runs", { tag: ["@admin-read"] }, () =>
 
     // On a 393px phone "Back to CMS" used to break onto three lines and
     // "QA health" onto two (2026-10-06 screenshot). Each label must be one line.
+    // Count the label's own line boxes (a Range over the button's text), not
+    // the button's height: a touch screen's 44px tap minimum makes the box
+    // taller than one line of text without the label wrapping.
     for (const btn of await page.locator("header .header-actions .btn").all()) {
-      const { height, lineHeight } = await btn.evaluate((el) => {
-        const cs = getComputedStyle(el);
-        return {
-          height: el.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
-            - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
-          lineHeight: parseFloat(cs.fontSize) * 1.6,
-        };
+      const lines = await btn.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const tops = [];
+        for (const r of range.getClientRects()) {
+          if (r.width === 0 || r.height === 0) continue;
+          if (!tops.some((t) => Math.abs(t - r.top) < 2)) tops.push(r.top);
+        }
+        return tops.length;
       });
-      expect(height, await btn.textContent()).toBeLessThan(lineHeight);
+      expect(lines, await btn.textContent()).toBe(1);
     }
   });
 
