@@ -194,8 +194,11 @@ test.beforeAll(() => {
   binDir = path.join(scratch, "bin");
   for (const d of [stubDir, binDir, path.join(scratch, "home"), path.join(scratch, "tmp")]) fs.mkdirSync(d);
   for (const tool of TOOLS) {
-    const dir = SAFE_DIRS.find((d) => fs.existsSync(path.join(d, tool)));
-    if (!dir) throw new Error(`${tool} not found in ${SAFE_DIRS.join(" or ")}`);
+    // Each tool is linked by name, so a tool installed outside SAFE_DIRS (ruby
+    // under /usr/local/bin or a version manager) adds nothing else to the PATH.
+    const dirs = [...SAFE_DIRS, ...(process.env.PATH || "").split(path.delimiter).filter(Boolean)];
+    const dir = dirs.find((d) => fs.existsSync(path.join(d, tool)));
+    if (!dir) throw new Error(`${tool} not found in ${SAFE_DIRS.join(" or ")} or on PATH`);
     fs.symlinkSync(path.join(dir, tool), path.join(binDir, tool));
   }
   bash = path.join(binDir, "bash");
