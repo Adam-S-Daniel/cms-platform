@@ -87,13 +87,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 function loadYaml() {
-  const candidates = [
-    undefined,
-    path.resolve(__dirname, "..", "e2e", "node_modules"),
-    path.resolve(__dirname, "..", "node_modules"),
-    path.resolve(process.cwd(), "node_modules"),
-  ];
-  for (const base of candidates) {
+  for (const base of [undefined, path.resolve(__dirname, "..", "e2e", "node_modules"),
+    path.resolve(__dirname, "..", "node_modules"), path.resolve(process.cwd(), "node_modules")]) {
     try {
       return require(base ? require.resolve("yaml", { paths: [base] }) : require.resolve("yaml"));
     } catch {
@@ -262,11 +257,8 @@ function gemfilePins(src, slug) {
 }
 
 function isPlatformRemote(remote, slug) {
-  return (
-    remote === `https://github.com/${slug}` ||
-    remote === `https://github.com/${slug}.git` ||
-    remote.replace(/\.git$/, "").endsWith(`/${slug}`)
-  );
+  return [`https://github.com/${slug}`, `https://github.com/${slug}.git`].includes(remote) ||
+    remote.replace(/\.git$/, "").endsWith(`/${slug}`);
 }
 
 // Gemfile.lock: the platform GIT block's `tag:` or `ref:` (a pin) and
@@ -369,10 +361,8 @@ function rewriteText(kind, src, opts) {
 }
 
 function listTargets(root) {
-  const out = [];
-  if (fs.existsSync(path.join(root, "platform.lock"))) out.push({ rel: "platform.lock", kind: "yaml" });
-  if (fs.existsSync(path.join(root, "Gemfile"))) out.push({ rel: "Gemfile", kind: "gemfile" });
-  if (fs.existsSync(path.join(root, "Gemfile.lock"))) out.push({ rel: "Gemfile.lock", kind: "gemfile.lock" });
+  const out = [["platform.lock", "yaml"], ["Gemfile", "gemfile"], ["Gemfile.lock", "gemfile.lock"]]
+    .filter(([rel]) => fs.existsSync(path.join(root, rel))).map(([rel, kind]) => ({ rel, kind }));
   const wf = path.join(root, ".github", "workflows");
   const found = [];
   (function walk(d) {
@@ -435,10 +425,6 @@ function relockCommands(bundlerVersion) {
   return cmds;
 }
 
-function restore(originals) {
-  for (const o of originals) fs.writeFileSync(o.abs, o.text);
-}
-
 // Runs relockCommands() in `root` and checks the result. Returns null on
 // success, or the one-line reason it failed (which always names the command).
 function relock({ root, to, newSha, slug }) {
@@ -488,40 +474,28 @@ function relock({ root, to, newSha, slug }) {
 }
 
 function cli(argv) {
+  const usage = (msg) => (process.stderr.write(`rewrite-platform-pins: ${msg}\n`), 2);
   const args = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!["--from", "--to", "--new-sha", "--slug", "--root"].includes(a) || i + 1 >= argv.length) {
-      process.stderr.write(`rewrite-platform-pins: bad argument '${a}'\n`);
-      return 2;
+      return usage(`bad argument '${a}'`);
     }
     args[a.slice(2)] = argv[++i];
   }
   const { from, to } = args;
   let newSha = args["new-sha"] || "";
   if (!from || !to || !REF_RE.test(from) || !REF_RE.test(to)) {
-    process.stderr.write(
-      "rewrite-platform-pins: --from and --to are required release refs (letters, digits, '.', '_', '-')\n",
-    );
-    return 2;
+    return usage("--from and --to are required release refs (letters, digits, '.', '_', '-')");
   }
-  if (newSha && !SHA_RE.test(newSha)) {
-    process.stderr.write("rewrite-platform-pins: --new-sha must be a 40-character lowercase commit SHA\n");
-    return 2;
-  }
+  if (newSha && !SHA_RE.test(newSha)) return usage("--new-sha must be a 40-character lowercase commit SHA");
   // A candidate's lock revision IS the commit it pins; a second SHA could only
   // disagree with it.
-  if (to && SHA_RE.test(to)) {
-    if (newSha && newSha !== to) {
-      process.stderr.write("rewrite-platform-pins: --new-sha must equal a commit-SHA --to\n");
-      return 2;
-    }
+  if (SHA_RE.test(to)) {
+    if (newSha && newSha !== to) return usage("--new-sha must equal a commit-SHA --to");
     newSha = to;
   }
-  if (args.slug && !/^[\w.-]+\/[\w.-]+$/.test(args.slug)) {
-    process.stderr.write("rewrite-platform-pins: --slug must be OWNER/REPO\n");
-    return 2;
-  }
+  if (args.slug && !/^[\w.-]+\/[\w.-]+$/.test(args.slug)) return usage("--slug must be OWNER/REPO");
   if (from === to) {
     process.stdout.write(`SUMMARY: --from equals --to (${from}); nothing to move\n`);
     return 0;
@@ -537,9 +511,8 @@ function cli(argv) {
   if (changed.some((c) => c.rel === "Gemfile.lock") && process.env[NO_RELOCK_ENV] !== "1") {
     const err = relock({ root: args.root, to, newSha, slug: args.slug || DEFAULT_SLUG });
     if (err) {
-      restore(originals);
-      process.stdout.write(`ERROR ${err}\n`);
-      process.stdout.write(`::error::${err}\n`);
+      for (const o of originals) fs.writeFileSync(o.abs, o.text);
+      process.stdout.write(`ERROR ${err}\n::error::${err}\n`);
       process.stdout.write("SUMMARY: the Gemfile.lock relock failed; every file was restored, NOTHING was written\n");
       return 1;
     }

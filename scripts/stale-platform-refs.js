@@ -68,32 +68,22 @@ const VERSION_TOKEN = /v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g;
 // read as the same predicate. `tag:` is deliberately position-anchored (a
 // Gemfile/Gemfile.lock git-source tag) rather than a substring test.
 function mentionsPlatform(line, slug) {
-  if (line.includes(slug)) return true;
-  if (line.includes("platform_ref")) return true;
-  if (line.includes("cms-platform-theme")) return true;
-  if (/^[ \t\v\f\r]*tag:[ \t\v\f\r]/.test(line)) return true;
-  return false;
+  return [slug, "platform_ref", "cms-platform-theme"].some((s) => line.includes(s)) ||
+    /^[ \t\v\f\r]*tag:[ \t\v\f\r]/.test(line);
 }
 
-/**
- * Every stale platform version token in `text`.
- * @param {string} text file contents
- * @param {{ref: string, slug?: string, file?: string}} opts
- * @returns {{file: string, line: number, found: string, expected: string}[]}
- */
+// Every stale platform version token in `text`, as { file, line, found, expected };
+// `opts` is { ref, slug?, file? }.
 function scanStalePlatformRefs(text, opts) {
-  const ref = opts.ref;
+  const { ref, file = "<text>" } = opts;
   const slug = opts.slug || PLATFORM_SLUG;
-  const file = opts.file === undefined ? "<text>" : opts.file;
   const out = [];
-  const lines = String(text).split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!mentionsPlatform(line, slug)) continue;
+  String(text).split("\n").forEach((line, i) => {
+    if (!mentionsPlatform(line, slug)) return;
     for (const token of line.match(VERSION_TOKEN) || []) {
       if (token !== ref) out.push({ file, line: i + 1, found: token, expected: ref });
     }
-  }
+  });
   return out;
 }
 
@@ -105,9 +95,7 @@ function formatFinding(f) {
 
 function usage(msg) {
   process.stderr.write(`stale-platform-refs: ${msg}\n`);
-  process.stderr.write(
-    "usage: node scripts/stale-platform-refs.js --ref vX.Y.Z [--slug OWNER/REPO] [--] FILE...\n",
-  );
+  process.stderr.write("usage: node scripts/stale-platform-refs.js --ref vX.Y.Z [--slug OWNER/REPO] [--] FILE...\n");
   return 2;
 }
 
@@ -147,11 +135,4 @@ function cli(argv) {
 
 if (require.main === module) process.exit(cli(process.argv.slice(2)));
 
-module.exports = {
-  PLATFORM_SLUG,
-  VERSION_TOKEN,
-  mentionsPlatform,
-  scanStalePlatformRefs,
-  formatFinding,
-  cli,
-};
+module.exports = { PLATFORM_SLUG, VERSION_TOKEN, mentionsPlatform, scanStalePlatformRefs, formatFinding, cli };
