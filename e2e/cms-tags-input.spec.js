@@ -12,7 +12,7 @@ const { test, expect } = require("./base");
 //
 // Harness: index-test.html (Decap's in-browser test-repo backend,
 // editorial_workflow); a Save lands as an editorial draft whose
-// `diffs[0].content` is the exact file text Decap would commit. Seed/login
+// `diffs[0].content` is the exact file text Decap would commit. The seed
 // pattern mirrors cms-slug-pin.spec.js.
 
 // A site's tags index (`/tags/`): the page tags-input.js reads for the tags that
@@ -45,17 +45,18 @@ async function openNewPost(page) {
     console.log(`[pageerror] ${err.name}: ${err.message}`);
     pageErrors.push(`${err.name}: ${err.message}`);
   });
-  await page.goto("/admin/index-test.html");
+  // Open the new-entry route before signing in, so Decap boots once and
+  // renders no collection list (whose shims would decorate the page).
+  await page.goto("/admin/index-test.html#/collections/posts/new");
   const loginBtn = page.getByRole("button", { name: /login/i });
   await expect(loginBtn).toBeVisible({ timeout: 60_000 });
   await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/admin/index-test.html#/collections/posts/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(/^Title$/).fill("Tags input check");
   const body = page.locator('[role="textbox"][contenteditable="true"]').last();
   await body.click();
-  await body.pressSequentially("Body text.");
+  // The Body is required, not under test: one input event, not a keystroke each.
+  await page.keyboard.insertText("Body text.");
 }
 
 async function savedTags(page) {
