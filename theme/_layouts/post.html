@@ -1,23 +1,10 @@
 ---
 layout: default
 ---
-{% assign words = content | number_of_words %}
-{% assign reading_time = words | divided_by: 200 | plus: 1 %}
-
 <div class="container">
   <article class="post">
     <header class="post-header">
-      <div class="post-meta">
-        <time class="post-date" datetime="{{ page.date | date_to_xmlschema }}">
-          {{ page.date | date: "%B %-d, %Y" }}
-        </time>
-        <span class="post-reading-time">{{ reading_time | escape }} min read</span>
-        {% if page.tags %}
-        <div class="post-tags">
-          {% include tag-pills.html tags=page.tags %}
-        </div>
-        {% endif %}
-      </div>
+      {% include post-meta.html post=page content=content %}
       <h1>{{ page.title | escape }}</h1>
       {% if page.featured_image and page.featured_image != "" %}
       {%- comment -%}

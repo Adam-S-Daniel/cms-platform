@@ -67,10 +67,25 @@ class PostTagPillUrlTest < Minitest::Test
     found
   end
 
+  # Includes a template reaches, following theme includes (post-meta.html
+  # renders the pills for post.html and post-list-item.html).
+  def reachable_includes(source)
+    seen = []
+    queue = includes_in(Liquid::Template.parse(File.read(source)).root)
+    until queue.empty?
+      name = queue.shift
+      next if seen.include?(name)
+
+      seen << name
+      path = File.expand_path("../_includes/#{name}", __dir__)
+      queue.concat(includes_in(Liquid::Template.parse(File.read(path)).root)) if File.exist?(path)
+    end
+    seen
+  end
+
   def test_post_layout_and_site_blog_use_shared_tag_include
     [LAYOUT, BLOG].each do |source|
-      root = Liquid::Template.parse(File.read(source)).root
-      assert_includes includes_in(root), 'tag-pills.html', source
+      assert_includes reachable_includes(source), 'tag-pills.html', source
     end
   end
 

@@ -522,10 +522,15 @@ const SEED_INDEX = `---
 layout: default
 title: Home
 ---
-<h1>{{ site.title | escape }}</h1>
-<ul>
-{% for post in site.posts %}<li><a href="{{ post.url | relative_url | escape }}">{{ post.title | escape }}</a></li>{% endfor %}
-</ul>
+<div class="container">
+  <h1>{{ site.title | escape }}</h1>
+  {%- comment -%} feed_exclude keeps e2e canaries off the listing. {%- endcomment %}
+  <ul class="post-list">
+    {% for post in site.posts %}{% unless post.feed_exclude %}
+    {% include post-list-item.html post=post %}
+    {% endunless %}{% endfor %}
+  </ul>
+</div>
 `;
 // The admin "Live Preview" surface (issue #23). Front-matter ONLY — the gem
 // theme/_layouts/preview.html IS the shell (it hosts the hidden post/page/
