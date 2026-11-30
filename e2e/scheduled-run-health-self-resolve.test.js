@@ -231,6 +231,15 @@ const SHA = "a1b2c3d4".repeat(5); // 40 hex chars
 function jobContextFor({ repo = PLATFORM_REPO_SLUG, sha = SHA, wref }) {
   return JSON.stringify({ workflow_repository: repo, workflow_sha: sha, workflow_ref: wref });
 }
+// The job context of a call to this reusable at `at` (a tag/branch ref or a sha).
+const calledAt = (at) => jobContextFor({ wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@${at}` });
+const TAG_CALL = calledAt("refs/tags/v0.1.108");
+// The resolve step, asserted to exit 0.
+function resolvesOk(opts) {
+  const res = runResolveStep(opts);
+  expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
+  return res;
+}
 
 test.describe("#424 scheduled-run-health.yml — the resolve step's bash, executed", () => {
   test("jq is on PATH — required to run this file's coverage of the resolve step for real", () => {
@@ -242,11 +251,7 @@ test.describe("#424 scheduled-run-health.yml — the resolve step's bash, execut
   });
 
   test("tag call: resolves repository/sha/ref, no warning", () => {
-    const jobContext = jobContextFor({
-      wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@refs/tags/v0.1.108`,
-    });
-    const res = runResolveStep({ jobContext });
-    expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
+    const res = resolvesOk({ jobContext: TAG_CALL });
     expect(res.output).toContain(`repository=${PLATFORM_REPO_SLUG}`);
     expect(res.output).toContain(`sha=${SHA}`);
     expect(res.output).toContain("ref=v0.1.108");
@@ -254,28 +259,15 @@ test.describe("#424 scheduled-run-health.yml — the resolve step's bash, execut
   });
 
   test("branch call: ref resolves to the bare branch name", () => {
-    const jobContext = jobContextFor({
-      wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@refs/heads/main`,
-    });
-    const res = runResolveStep({ jobContext });
-    expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
-    expect(res.output).toContain("ref=main");
+    expect(resolvesOk({ jobContext: calledAt("refs/heads/main") }).output).toContain("ref=main");
   });
 
   test("sha call: ref resolves to the bare sha itself", () => {
-    const jobContext = jobContextFor({
-      wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@${SHA}`,
-    });
-    const res = runResolveStep({ jobContext });
-    expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
-    expect(res.output).toContain(`ref=${SHA}`);
+    expect(resolvesOk({ jobContext: calledAt(SHA) }).output).toContain(`ref=${SHA}`);
   });
 
   test("platform_ref agreeing with the resolved ref warns never; disagreeing warns and does NOT change sha", () => {
-    const jobContext = jobContextFor({
-      wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@refs/tags/v0.1.108`,
-    });
-
+    const jobContext = TAG_CALL;
     const agree = runResolveStep({ jobContext, platformRef: "v0.1.108" });
     expect(agree.status).toBe(0);
     expect(agree.stdout).not.toContain("::warning::");
@@ -293,10 +285,7 @@ test.describe("#424 scheduled-run-health.yml — the resolve step's bash, execut
   });
 
   test("platform_repo agreeing warns never; disagreeing warns", () => {
-    const jobContext = jobContextFor({
-      wref: `${PLATFORM_REPO_SLUG}/.github/workflows/${WORKFLOW}@refs/tags/v0.1.108`,
-    });
-
+    const jobContext = TAG_CALL;
     const agree = runResolveStep({ jobContext, platformRepo: PLATFORM_REPO_SLUG });
     expect(agree.status).toBe(0);
     expect(agree.stdout).not.toContain("::warning::");
@@ -344,6 +333,8 @@ function daysAgoIso(days) {
 function release({ tag, publishedAt, draft = false, prerelease = false }) {
   return { tag_name: tag, published_at: publishedAt, draft, prerelease };
 }
+// A published release `days` old.
+const rel = (tag, days, extra) => release({ tag, publishedAt: daysAgoIso(days), ...extra });
 
 // Captures out/err through injected writers — never monkeypatches
 // process.stdout/stderr — so a failing expectation can never leak a patched
@@ -396,15 +387,15 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
   test("current: the pin IS the latest release → exit 0", () => {
     const res = runCurrency(
       ["--platform-repo", PLATFORM_REPO_SLUG, "--ref", "v0.1.93", "--behind-days", "21"],
-      { fetchReleases: () => [release({ tag: "v0.1.93", publishedAt: daysAgoIso(30) })] },
+      { fetchReleases: () => [rel("v0.1.93", 30)] },
     );
     expect(res.code, res.output).toBe(0);
   });
 
   test("within window: first newer release is 5 days old (window 21) → exit 0", () => {
     const releases = [
-      release({ tag: "v0.1.92", publishedAt: daysAgoIso(40) }),
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(5) }),
+      rel("v0.1.92", 40),
+      rel("v0.1.93", 5),
     ];
     const res = runCurrency(BASE_ARGS, { fetchReleases: () => releases });
     expect(res.code, res.output).toBe(0);
@@ -412,9 +403,9 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
 
   test("behind: first newer release is 22 days old (window 21) → exit 1, names the pin, first-newer, and latest", () => {
     const releases = [
-      release({ tag: "v0.1.92", publishedAt: daysAgoIso(60) }),
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(22) }),
-      release({ tag: "v0.1.94", publishedAt: daysAgoIso(10) }),
+      rel("v0.1.92", 60),
+      rel("v0.1.93", 22),
+      rel("v0.1.94", 10),
     ];
     const res = runCurrency(BASE_ARGS, { fetchReleases: () => releases });
     expect(res.code, res.output).toBe(1);
@@ -425,8 +416,8 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
 
   test("boundary: exactly 21 days old with a 21-day window is NOT behind → exit 0", () => {
     const releases = [
-      release({ tag: "v0.1.92", publishedAt: daysAgoIso(60) }),
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(21) }),
+      rel("v0.1.92", 60),
+      rel("v0.1.93", 21),
     ];
     const res = runCurrency(BASE_ARGS, { fetchReleases: () => releases });
     expect(res.code, res.output).toBe(0);
@@ -434,9 +425,9 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
 
   test("firstNewer is the LOWEST newer version even when the API lists releases newest-first", () => {
     const releases = [
-      release({ tag: "v0.1.95", publishedAt: daysAgoIso(1) }),
-      release({ tag: "v0.1.94", publishedAt: daysAgoIso(22) }),
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(30) }), // lowest newer, oldest — must drive the verdict
+      rel("v0.1.95", 1),
+      rel("v0.1.94", 22),
+      rel("v0.1.93", 30), // lowest newer, oldest — must drive the verdict
     ];
     const res = runCurrency(BASE_ARGS, { fetchReleases: () => releases });
     expect(res.code, res.output).toBe(1);
@@ -448,9 +439,9 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
 
   test("drafts and prereleases are ignored — a newer draft/prerelease alone keeps current", () => {
     const releases = [
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(90), draft: true }),
-      release({ tag: "v0.1.94", publishedAt: daysAgoIso(90), prerelease: true }),
-      release({ tag: "v0.1.95-rc.1", publishedAt: daysAgoIso(90) }),
+      rel("v0.1.93", 90, { draft: true }),
+      rel("v0.1.94", 90, { prerelease: true }),
+      rel("v0.1.95-rc.1", 90),
     ];
     const res = runCurrency(BASE_ARGS, { fetchReleases: () => releases });
     expect(res.code, res.output).toBe(0);
@@ -502,7 +493,7 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
   });
 
   test("GITHUB_ACTIONS=true adds the ::error title=cms-platform caller behind:: annotation; absent otherwise", () => {
-    const releases = [release({ tag: "v0.1.93", publishedAt: daysAgoIso(22) })];
+    const releases = [rel("v0.1.93", 22)];
 
     const withCI = runCurrency(BASE_ARGS, {
       fetchReleases: () => releases,
@@ -522,7 +513,7 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
     const file = path.join(dir, "releases.json");
     fs.writeFileSync(
       file,
-      JSON.stringify([release({ tag: "v0.1.93", publishedAt: daysAgoIso(5) })]),
+      JSON.stringify([rel("v0.1.93", 5)]),
     );
     const res = runCurrency(
       ["--platform-repo", PLATFORM_REPO_SLUG, "--ref", "v0.1.93", "--releases-file", file],
@@ -539,7 +530,7 @@ test.describe("#424 check-platform-currency.js — CLI contract", () => {
 test.describe("#424 check-platform-currency.js — pure helper unit coverage", () => {
   test("validateReleases drops structurally malformed entries and keeps well-formed ones", () => {
     const raw = [
-      release({ tag: "v0.1.93", publishedAt: daysAgoIso(5) }),
+      rel("v0.1.93", 5),
       { tag_name: "v0.1.94" }, // no published_at / draft / prerelease
       { tag_name: 42, published_at: daysAgoIso(1), draft: false, prerelease: false },
       null,

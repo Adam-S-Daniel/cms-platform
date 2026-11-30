@@ -7,12 +7,10 @@
  * hyphens. The analysis is pure (no DOM), exposed as window.__tagsInput; the
  * real-editor half is cms-tags-input.spec.js.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/tags-input.js"), "utf8");
+const SRC = readAdmin("tags-input.js");
 
 function load() {
   const sandbox = {
@@ -20,8 +18,7 @@ function load() {
     document: { addEventListener() {} },
     Promise,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   return sandbox.window.__tagsInput;
 }
 
@@ -124,8 +121,7 @@ test.describe("tags-input.js existing-tag suggestions (#735)", () => {
       },
       Promise,
     };
-    vm.createContext(sandbox);
-    vm.runInContext(SRC, sandbox);
+    runInSandbox(SRC, sandbox);
     function fireInput(el) {
       const ev = {
         type: "input",

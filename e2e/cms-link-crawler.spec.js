@@ -192,13 +192,18 @@ function shouldSkip(rawHref, adminOrigin) {
 async function openCollectionEditor(page, collection) {
   await page.goto(`${ADMIN_PATH}#/collections/${collection}`);
 
-  // Decap renders entry links as <a href="…#/collections/<name>/entries/<slug>">.
-  // Wait briefly for any to appear; if none do, route into the New form
-  // to still mount the editor surface.
+  // Decap renders entry links as <a href="…#/collections/<name>/entries/<slug>">,
+  // or its "No Entries" message once an empty collection has loaded. Wait
+  // for whichever comes first (an empty folder used to sit out the whole
+  // 15 s); with no entry link, route into the New form to still mount the
+  // editor surface.
   const entryLink = page.locator(`a[href*="#/collections/${collection}/entries/"]`).first();
+  const noEntries = page.locator('[class*="NoEntriesMessage"]');
   const haveEntry = await entryLink
+    .or(noEntries)
+    .first()
     .waitFor({ timeout: 15_000 })
-    .then(() => true)
+    .then(() => entryLink.isVisible())
     .catch(() => false);
 
   if (haveEntry) {

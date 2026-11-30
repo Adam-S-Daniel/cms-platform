@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Only aggregate Playwright counts belong in the public Actions log. The JSON
-// report and raw output can contain rendered page content and stay in artifacts.
+// Only aggregate Playwright counts, plus where each flaky test lives, belong in
+// the public Actions log. Titles and errors can contain rendered page content
+// (docs/CI-INVARIANTS.md #539), so they stay in the JSON report and artifacts.
 const fs = require("node:fs");
 
 const UNAVAILABLE = "Playwright summary unavailable; inspect artifacts.";
@@ -18,13 +19,57 @@ function summarize(report) {
     `${report.errors.length} fatal errors.`;
 }
 
-function summarizeFile(file) {
+// Workflow-command data escaping, so a hostile file name stays one log line.
+function escapeData(value) {
+  return String(value).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+// CI retries a failed test once, and a pass on retry turns the leg green with
+// only "N flaky" to show for it. Name each one by its source location (spec
+// file, line, project), never its title or error, so it can be fixed.
+function flakyTests(report) {
+  const found = [];
+  const walk = (suite) => {
+    if (!suite || typeof suite !== "object") return;
+    for (const spec of Array.isArray(suite.specs) ? suite.specs : []) {
+      for (const t of Array.isArray(spec && spec.tests) ? spec.tests : []) {
+        if (!t || t.status !== "flaky") continue;
+        const results = Array.isArray(t.results) ? t.results : [];
+        found.push({
+          file: String(spec.file || suite.file || "unknown"),
+          line: Number.isSafeInteger(spec.line) ? spec.line : 0,
+          project: String(t.projectName || ""),
+          failed: results.filter((r) => r && r.status !== "passed" && r.status !== "skipped").length,
+        });
+      }
+    }
+    for (const child of Array.isArray(suite.suites) ? suite.suites : []) walk(child);
+  };
+  for (const suite of Array.isArray(report && report.suites) ? report.suites : []) walk(suite);
+  return found;
+}
+
+function flakyLines(report, annotate) {
+  return flakyTests(report).map(({ file, line, project, failed }) => {
+    const text = escapeData(`${file}:${line} [${project}] failed ${failed} ` +
+      `attempt(s), then passed on retry; fix it, do not ignore it`);
+    return annotate ? `::warning title=Flaky test (passed on retry)::${text}`
+      : `Flaky test (passed on retry): ${text}`;
+  });
+}
+
+// The summary line, then one line per flaky test.
+function summarizeFile(file, annotate = false) {
+  let report;
   try {
-    return summarize(JSON.parse(fs.readFileSync(file, "utf8")));
+    report = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (_) {
     // Do not print the parse error or its input: either may contain page data.
     return UNAVAILABLE;
   }
+  const summary = summarize(report);
+  if (summary === UNAVAILABLE) return summary;
+  return [summary, ...flakyLines(report, annotate)].join("\n");
 }
 
 // A loop that ran no test proved nothing. Playwright counts a self-skipped
@@ -54,7 +99,7 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const requireRan = args[0] === "--require-ran";
   const file = requireRan ? args[1] : args[0];
-  process.stdout.write(summarizeFile(file) + "\n");
+  process.stdout.write(summarizeFile(file, Boolean(process.env.GITHUB_ACTIONS)) + "\n");
   if (requireRan) {
     const reason = nothingRanFile(file);
     // An empty CMS_E2E_PAT is the specs' documented self-skip only for Dependabot
@@ -74,4 +119,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { summarize, nothingRan, UNAVAILABLE };
+module.exports = { summarize, summarizeFile, flakyTests, nothingRan, UNAVAILABLE };

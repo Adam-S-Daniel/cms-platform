@@ -10,12 +10,10 @@
  * clock. The Decap selectors the shim keys on (Decap 3.15.1) are listed below
  * and proven against the real bundle by cms-route-focus.spec.js.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM = fs.readFileSync(path.resolve(__dirname, "../theme/admin/route-focus.js"), "utf8");
+const SHIM = readAdmin("route-focus.js");
 
 const EDITOR = '[class*="EditorContainer"]';
 const CONTROL = '[class*="ControlContainer"]';
@@ -114,8 +112,7 @@ function load({ hash = "#/collections/posts", readyState = "complete" } = {}) {
     document,
     location: { hash },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM, sandbox);
+  runInSandbox(SHIM, sandbox);
   // A fake element in this document.
   const make = (tag, props) => {
     const e = fakeEl(tag, { ownerDoc: document, ...props });
@@ -162,7 +159,7 @@ test.describe("route-focus.js", () => {
     expect(styles).toHaveLength(1);
     expect(styles[0].textContent).toContain("#cms-skip-link:focus{top:8px}");
     // A second load (the shell included twice) installs nothing more.
-    vm.runInContext(SHIM, sandbox);
+    runInSandbox(SHIM, sandbox);
     expect(body.children).toHaveLength(1);
   });
 

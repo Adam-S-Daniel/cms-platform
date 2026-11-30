@@ -10,28 +10,16 @@
 // assets/images/logo.svg (shadows the gem asset) so its /admin shows a generic
 // mark until the owner drops in their real logo.
 const { test, expect } = require("./base");
+const { scaffoldSite } = require("./test-support");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
-
-const REPO_ROOT = path.resolve(__dirname, "..");
-const SCAFFOLDER = path.join(REPO_ROOT, "scaffold", "create-site.js");
 
 test.describe("scaffolder seeds a neutral placeholder logo (#25)", () => {
   let target;
   let logoText;
 
   test.beforeAll(() => {
-    target = fs.mkdtempSync(path.join(os.tmpdir(), "cms25-scaffold-"));
-    // Empty-dir guard in create-site.js rejects a non-empty target; mkdtemp gives
-    // a fresh empty dir, so run the scaffolder straight into it.
-    // --platform-ref pins the version so this test never hits the network.
-    execFileSync(
-      "node",
-      [SCAFFOLDER, target, "--yes", "--domain", "test.local", "--repo", "test", "--owner", "test-owner", "--platform-ref", "v0.1.52"],
-      { stdio: "pipe" },
-    );
+    target = scaffoldSite("cms25-scaffold-");
     const logoPath = path.join(target, "assets", "images", "logo.svg");
     expect(fs.existsSync(logoPath), `scaffolder must seed ${logoPath}`).toBe(true);
     logoText = fs.readFileSync(logoPath, "utf8");

@@ -7,12 +7,10 @@
  * Publish dropdown. Tiny fake DOM, no browser, no timers (the interval callback
  * is captured and driven by hand).
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM = fs.readFileSync(path.resolve(__dirname, "../theme/admin/publish-button.js"), "utf8");
+const SHIM = readAdmin("publish-button.js");
 
 class El {
   constructor(tag, attrs = {}, children = []) {
@@ -89,8 +87,7 @@ function load() {
     setTimeout() {},
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM, sandbox);
+  runInSandbox(SHIM, sandbox);
   return { published, publish, tick: () => intervals.forEach((fn) => fn()) };
 }
 

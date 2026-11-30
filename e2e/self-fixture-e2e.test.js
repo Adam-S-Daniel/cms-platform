@@ -38,8 +38,11 @@ const GATE = "fixture-e2e";
 const HARNESS = __dirname;
 const REPO_ROOT = path.resolve(__dirname, "..");
 
+// Parsed once per worker; tests read it and copy any step they edit.
+let parsed;
 function workflow() {
-  return parseYaml(readWorkflow(FILE));
+  parsed ??= parseYaml(readWorkflow(FILE));
+  return parsed;
 }
 
 function job(id) {
@@ -156,7 +159,7 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
     return p.grep !== undefined;
   }
 
-  // 2026-10-22: the admin legs are `--shard`ed exactly as e2e-tests.yml shards
+  // 2026-10-22: the admin legs are sharded exactly as e2e-tests.yml shards
   // them for consumers (ci-matrix.js's ADMIN_SHARDS). A dropped, duplicated or
   // renumbered shard silently stops running part of a project, so the
   // expected set is DERIVED, not copied.
@@ -243,7 +246,7 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
   });
 
   // What the run step hands Playwright, with a stub `npx` recording each call.
-  function runInvocations(shard) {
+  function runInvocations(shard, specs = "a.spec.js\nb.spec.js") {
     const sb = createSandbox("fixture-e2e-run-");
     try {
       const s = { ...step(WORK, "Run the local-lane specs against the fixture") };
@@ -258,10 +261,11 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
         cwd: sb.root,
         scratch: path.join(sb.root, "run"),
         env: { ...sb.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PW_PROJECT: "webkit-iphone16", PW_SHARD: shard },
-        stepEnv: { SITE_ROOT: sb.root, PW_SPECS: "a.spec.js b.spec.js", PW_WORKERS: "6", DISABLE_PER_TEST_VIDEOS: "1" },
+        stepEnv: { SITE_ROOT: sb.root, PW_SPECS: specs, PW_WORKERS: "6", DISABLE_PER_TEST_VIDEOS: "1" },
       });
       expect(r.status, r.stderr).toBe(0);
-      return fs.readFileSync(calls, "utf8").trim().split("\n").map((l) => l.trim());
+      if (!fs.existsSync(calls)) return { calls: [], stdout: r.stdout };
+      return { calls: fs.readFileSync(calls, "utf8").trim().split("\n").map((l) => l.trim()), stdout: r.stdout };
     } finally {
       sb.cleanup();
     }
@@ -305,16 +309,63 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
     }
   });
 
-  test("a shard leg runs its own shard, after listing every shard for the proof owner", () => {
-    expect(runInvocations("2/3")).toEqual([
-      "playwright test --list --project=webkit-iphone16 --shard=1/3 --reporter=json a.spec.js b.spec.js",
-      "playwright test --list --project=webkit-iphone16 --shard=2/3 --reporter=json a.spec.js b.spec.js",
-      "playwright test --list --project=webkit-iphone16 --shard=3/3 --reporter=json a.spec.js b.spec.js",
-      "playwright test --project=webkit-iphone16 --shard=2/3 --reporter=list,html,json a.spec.js b.spec.js",
-    ]);
-    expect(runInvocations("")).toEqual([
+  test("a leg runs exactly the files select picked; an empty bin runs nothing", () => {
+    expect(runInvocations("2/3").calls).toEqual([
       "playwright test --project=webkit-iphone16 --reporter=list,html,json a.spec.js b.spec.js",
     ]);
+    expect(runInvocations("").calls).toEqual([
+      "playwright test --project=webkit-iphone16 --reporter=list,html,json a.spec.js b.spec.js",
+    ]);
+    // No file arguments would make Playwright run EVERY spec: skip, green.
+    const empty = runInvocations("3/3", "");
+    expect(empty.calls).toEqual([]);
+    expect(empty.stdout).toContain("::notice::");
+  });
+
+  // The select step on an admin shard leg: one `--list` (stubbed), then the
+  // duration bins of ci-matrix.js, every bin written for the proof assertion.
+  test("a shard leg selects its duration bin from ONE --list, and the bins partition the project", () => {
+    const sb = createSandbox("fixture-e2e-bin-");
+    try {
+      const { shardSpecs } = require("./ci-matrix");
+      const local = filterByLane(fs.readdirSync(HARNESS).filter((f) => f.endsWith(".spec.js")), "local", { repoRoot: HARNESS });
+      const project = "webkit-iphone16";
+      const inProject = local.filter((_, i) => i % 2 === 0);
+      const report = {
+        suites: local.map((file, i) => ({
+          title: file, file, specs: [{ title: "t", tests: [{ projectName: inProject.includes(file) ? project : "x" }] }],
+        })),
+      };
+      fs.writeFileSync(path.join(sb.root, "report.json"), JSON.stringify(report));
+      const calls = path.join(sb.root, "calls");
+      const bin = writeStubs(path.join(sb.root, "bin"), {
+        npx: `echo "$*" >> "${calls}"; cp "${sb.root}/report.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"`,
+      });
+      const dir = path.join(sb.root, "shards");
+      const s = { ...stepWithId(WORK, "select") };
+      s.run = s.run.replaceAll("/tmp/fixture-e2e.log.shards", dir);
+      const picked = [];
+      for (const i of [1, 2, 3]) {
+        const r = runStep(s, {
+          cwd: HARNESS,
+          scratch: path.join(sb.root, `select-${i}`),
+          env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PW_PROJECT: project, PW_SHARD: `${i}/3` },
+          stepEnv: { SITE_ROOT: sb.root },
+        });
+        expect(r.status, r.stderr).toBe(0);
+        const m = /^specs<<(\w+)\n([\s\S]*?)^\1$/m.exec(r.output);
+        const files = m[2].split("\n").filter(Boolean);
+        expect(files).toEqual(shardSpecs(project, inProject, i, 3));
+        expect(fs.readFileSync(path.join(dir, `${i}.txt`), "utf8").split("\n").filter(Boolean)).toEqual(files);
+        picked.push(...files);
+      }
+      expect(picked.sort()).toEqual([...inProject].sort());
+      const lines = fs.readFileSync(calls, "utf8").trim().split("\n");
+      expect(lines, "one --list per leg").toHaveLength(3);
+      for (const l of lines) expect(l).toBe(`playwright test --list --project=${project} --reporter=json ${local.join(" ")}`);
+    } finally {
+      sb.cleanup();
+    }
   });
 
   test("each fixture's Gemfile.lock is committed, not ignored (frozen install)", () => {
@@ -339,13 +390,16 @@ test.describe("self-fixture-e2e.yml: the lane filter excludes `@lane: real` (#52
       const r = runStep(stepWithId(WORK, "select"), {
         cwd: HARNESS,
         scratch: path.join(sb.root, "select"),
-        env: { ...process.env, PW_PROJECT: "chromium-desktop-3k" },
+        env: { ...process.env, PW_PROJECT: "chromium-desktop-3k", PW_SHARD: "" },
+        stepEnv: { SITE_ROOT: sb.root },
       });
       expect(r.status, r.stderr).toBe(0);
+      const m = /^specs<<(\w+)\n([\s\S]*?)^\1\n/m.exec(r.output);
+      expect(m, r.output).toBeTruthy();
       const out = Object.fromEntries(
-        r.output.trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+        r.output.slice(m.index + m[0].length).trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
       );
-      const picked = out.specs.split(" ").filter(Boolean).sort();
+      const picked = m[2].split("\n").filter(Boolean).sort();
       const all = fs.readdirSync(HARNESS).filter((f) => f.endsWith(".spec.js"));
       const real = filterByLane(all, "real", { repoRoot: HARNESS });
       expect(real.length, "the real-lane set this filter must exclude").toBeGreaterThan(0);
@@ -450,20 +504,23 @@ test.describe("self-fixture-e2e.yml: each leg's proof test must have PASSED (#52
     };
   }
 
-  // `lists` (sharded legs only): shard index -> that shard's `--list` report,
-  // or a string written verbatim; an index left out has no list file.
-  function assertStep(json, { shard = "", lists = {} } = {}) {
+  // Sharded legs only: `list` is the project's `--list` report (list.json),
+  // `bins` maps a bin index to its spec files (<i>.txt); either may be a string
+  // written verbatim, and a bin left out has no file.
+  function assertStep(json, { shard = "", list, bins = {} } = {}) {
     const s = step(WORK, "Assert the leg's proof test passed");
     expect(s.env.REQUIRED_SPEC_FILE).toBe("${{ matrix.proof_spec }}");
     expect(s.env.REQUIRED_TEST_TITLE).toBe("${{ matrix.proof_title }}");
     const sb = createSandbox("fixture-e2e-assert-");
     try {
       const file = path.join(sb.root, "results.json");
-      if (json !== undefined) fs.writeFileSync(file, typeof json === "string" ? json : JSON.stringify(json));
+      const put = (f, v) => fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v));
+      if (json !== undefined) put(file, json);
       const listsDir = path.join(sb.root, "shards");
       fs.mkdirSync(listsDir);
-      for (const [i, list] of Object.entries(lists)) {
-        fs.writeFileSync(path.join(listsDir, `${i}.json`), typeof list === "string" ? list : JSON.stringify(list));
+      if (list !== undefined) put(path.join(listsDir, "list.json"), list);
+      for (const [i, files] of Object.entries(bins)) {
+        fs.writeFileSync(path.join(listsDir, `${i}.txt`), typeof files === "string" ? files : files.map((f) => `${f}\n`).join(""));
       }
       return runStep(s, {
         cwd: sb.root,
@@ -494,41 +551,45 @@ test.describe("self-fixture-e2e.yml: each leg's proof test must have PASSED (#52
     }
   });
 
-  // A `--list` report holds the test with no results; the other shards' lists
-  // hold other tests only.
-  const listed = report([{ projectName: "webkit-iphone16", status: "skipped", results: [] }]);
-  const elsewhere = { suites: [{ title: "other.spec.js", file: "other.spec.js", specs: [] }] };
+  // The project's `--list` holds the test with no results; bin 2 holds its spec.
+  const list = report([{ projectName: "webkit-iphone16", status: "skipped", results: [] }]);
+  const bins = { 1: ["other.spec.js"], 2: ["a.spec.js", SPEC], 3: [] };
 
-  test("a shard leg asserts the proof test only where `--list` puts it", () => {
+  test("a shard leg asserts the proof test only where its bin puts it", () => {
     // The owning shard asserts it passed (also after a retry).
-    expect(assertStep(report([passed]), { shard: "2/3", lists: { 1: elsewhere, 2: listed, 3: elsewhere } }).status).toBe(0);
+    expect(assertStep(report([passed]), { shard: "2/3", list, bins }).status).toBe(0);
     const flaky = { ...passed, status: "flaky", results: [{ status: "failed" }, { status: "passed" }] };
-    expect(assertStep(report([flaky]), { shard: "2/3", lists: { 1: elsewhere, 2: listed, 3: elsewhere } }).status).toBe(0);
-    // Another shard owns it: this one passes without its own report holding it.
-    expect(assertStep(report([]), { shard: "1/3", lists: { 1: elsewhere, 2: listed, 3: elsewhere } }).status).toBe(0);
-    expect(assertStep(report([]), { shard: "3/3", lists: { 1: elsewhere, 2: listed, 3: elsewhere } }).status).toBe(0);
+    expect(assertStep(report([flaky]), { shard: "2/3", list, bins }).status).toBe(0);
+    // Another shard owns it: this one passes without its own report holding it
+    // (or any report at all: an empty bin runs nothing).
+    expect(assertStep(report([]), { shard: "1/3", list, bins }).status).toBe(0);
+    expect(assertStep(undefined, { shard: "3/3", list, bins }).status).toBe(0);
   });
 
   test("a shard leg fails when the owner did not pass, no shard owns it, or a list is missing", () => {
-    const lists = { 1: elsewhere, 2: listed, 3: elsewhere };
     const failed = { ...passed, status: "unexpected", results: [{ status: "failed" }] };
-    expect(assertStep(report([failed]), { shard: "2/3", lists }).status).toBe(1);
+    expect(assertStep(report([failed]), { shard: "2/3", list, bins }).status).toBe(1);
     const skipped = { ...passed, status: "skipped", results: [{ status: "skipped" }] };
-    expect(assertStep(report([skipped]), { shard: "2/3", lists }).status).toBe(1);
-    expect(assertStep(report([]), { shard: "2/3", lists }).status).toBe(1);
-    expect(assertStep(undefined, { shard: "2/3", lists }).status).toBe(1);
-    // In NO shard: every shard goes red, so the gate cannot read green.
-    for (const shard of ["1/3", "2/3", "3/3"]) {
-      expect(assertStep(report([passed]), { shard, lists: { 1: elsewhere, 2: elsewhere, 3: elsewhere } }).status).toBe(1);
-    }
-    // Listed only for another project, in two shards, or a list missing/unreadable.
+    expect(assertStep(report([skipped]), { shard: "2/3", list, bins }).status).toBe(1);
+    expect(assertStep(report([]), { shard: "2/3", list, bins }).status).toBe(1);
+    expect(assertStep(undefined, { shard: "2/3", list, bins }).status).toBe(1);
+    // In NO bin, or not in the project's list: every shard goes red, so the
+    // gate cannot read green.
+    const nowhere = { 1: ["other.spec.js"], 2: ["a.spec.js"], 3: [] };
     const otherProject = report([{ projectName: "chromium-desktop-3k", status: "skipped", results: [] }]);
-    expect(assertStep(report([passed]), { shard: "2/3", lists: { 1: elsewhere, 2: otherProject, 3: elsewhere } }).status).toBe(1);
-    expect(assertStep(report([passed]), { shard: "2/3", lists: { 1: listed, 2: listed, 3: elsewhere } }).status).toBe(1);
-    expect(assertStep(report([passed]), { shard: "1/3", lists: { 1: elsewhere, 2: listed } }).status).toBe(1);
-    expect(assertStep(report([passed]), { shard: "1/3", lists: { 1: elsewhere, 2: listed, 3: "{not json" } }).status).toBe(1);
+    for (const shard of ["1/3", "2/3", "3/3"]) {
+      expect(assertStep(report([passed]), { shard, list, bins: nowhere }).status).toBe(1);
+      expect(assertStep(report([passed]), { shard, list: otherProject, bins }).status).toBe(1);
+      expect(assertStep(report([passed]), { shard, list: { suites: [] }, bins }).status).toBe(1);
+    }
+    // In two bins, or a bin list or the project list missing/unreadable.
+    expect(assertStep(report([passed]), { shard: "2/3", list, bins: { ...bins, 1: [SPEC] } }).status).toBe(1);
+    expect(assertStep(report([passed]), { shard: "1/3", list, bins: { 1: bins[1], 2: bins[2] } }).status).toBe(1);
+    expect(assertStep(report([passed]), { shard: "1/3", bins }).status).toBe(1);
+    expect(assertStep(report([passed]), { shard: "1/3", list: "{not json", bins }).status).toBe(1);
+    const lists = { list, bins };
     for (const shard of ["2", "0/3", "4/3", "x/y"]) {
-      expect(assertStep(report([passed]), { shard, lists }).status, shard).toBe(1);
+      expect(assertStep(report([passed]), { shard, ...lists }).status, shard).toBe(1);
     }
   });
 

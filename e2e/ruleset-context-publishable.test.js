@@ -66,13 +66,7 @@ const { parseYaml, events } = require("./workflow-yaml-utils");
 const REPO_ROOT = path.resolve(__dirname, "..");
 const MANIFEST_PATH = path.join(REPO_ROOT, "repo-settings.yml");
 const PLATFORM_WORKFLOWS = path.join(REPO_ROOT, ".github", "workflows");
-const CONSUMER_WORKFLOWS = path.join(
-  REPO_ROOT,
-  "examples",
-  "site",
-  ".github",
-  "workflows",
-);
+const CONSUMER_WORKFLOWS = path.join(REPO_ROOT, "examples", "site", ".github", "workflows");
 const PLATFORM_REPO = "Adam-S-Daniel/cms-platform";
 
 function readWorkflowDir(dir) {
@@ -109,6 +103,13 @@ function jobsOf(doc) {
   return doc && doc.jobs && typeof doc.jobs === "object" ? doc.jobs : {};
 }
 
+// [`<caller> / <called>` context, called job] for each job of a reusable.
+function joinedJobs(caller, reusable) {
+  return Object.entries(jobsOf(parseYaml(fs.readFileSync(reusable, "utf8")))).map(
+    ([rid, rjob]) => [`${caller} / ${jobLabel(rid, rjob)}`, rjob],
+  );
+}
+
 // Contexts a consumer's PRs can carry: the thin-caller set, each `uses:` joined
 // one level into the platform reusable it names.
 function consumerContexts() {
@@ -121,9 +122,8 @@ function consumerContexts() {
         out.set(caller, file);
         continue;
       }
-      const inner = parseYaml(fs.readFileSync(reusable, "utf8"));
-      for (const [rid, rjob] of Object.entries(jobsOf(inner))) {
-        out.set(`${caller} / ${jobLabel(rid, rjob)}`, `${file} → ${path.basename(reusable)}`);
+      for (const [context] of joinedJobs(caller, reusable)) {
+        out.set(context, `${file} → ${path.basename(reusable)}`);
       }
     }
   }
@@ -174,16 +174,9 @@ function platformPublishers() {
         // than resolving to a bare caller label that is never reported.
         const reusable = localReusableFor(job);
         if (!reusable) continue;
-        const inner = parseYaml(fs.readFileSync(reusable, "utf8"));
-        for (const [rid, rjob] of Object.entries(jobsOf(inner))) {
-          out.push({
-            context: `${caller} / ${jobLabel(rid, rjob)}`,
-            file: `${file} → ${path.basename(reusable)}`,
-            jobId,
-            job,
-            reusableJob: rjob,
-            on,
-          });
+        const via = `${file} → ${path.basename(reusable)}`;
+        for (const [context, reusableJob] of joinedJobs(caller, reusable)) {
+          out.push({ context, file: via, jobId, job, reusableJob, on });
         }
         continue;
       }
@@ -531,32 +524,28 @@ test.describe("platform-main: required contexts and PR-time jobs cannot drift ap
   // The detectors above must fire on every shape that leaves a PR unreported,
   // or the gate regresses to a no-op that still reads green.
   test("pullRequestTriggerGaps: clean on every-PR shapes, fires on each filter", () => {
-    expect(pullRequestTriggerGaps("pull_request")).toEqual([]);
-    expect(pullRequestTriggerGaps(["push", "pull_request"])).toEqual([]);
-    expect(pullRequestTriggerGaps({ pull_request: null })).toEqual([]);
-    expect(
-      pullRequestTriggerGaps({
-        pull_request: { types: ["opened", "synchronize", "reopened"], branches: ["main"] },
-      }),
-    ).toEqual([]);
-    expect(pullRequestTriggerGaps({ pull_request: { branches: ["**"] } })).toEqual([]);
-
+    for (const on of [
+      "pull_request",
+      ["push", "pull_request"],
+      { pull_request: null },
+      { pull_request: { types: ["opened", "synchronize", "reopened"], branches: ["main"] } },
+      { pull_request: { branches: ["**"] } },
+    ]) {
+      expect(pullRequestTriggerGaps(on), JSON.stringify(on)).toEqual([]);
+    }
     expect(pullRequestTriggerGaps({ push: { branches: ["main"] } })).toEqual([
       "no `pull_request` trigger",
     ]);
-    expect(pullRequestTriggerGaps({ pull_request: { paths: ["src/**"] } })[0]).toContain("paths");
-    expect(pullRequestTriggerGaps({ pull_request: { "paths-ignore": ["docs/**"] } })[0]).toContain(
-      "paths-ignore",
-    );
-    expect(pullRequestTriggerGaps({ pull_request: { branches: ["release/*"] } })[0]).toContain(
-      "does not match",
-    );
-    expect(pullRequestTriggerGaps({ pull_request: { branches: ["main", "!main"] } })[0]).toContain(
-      "negation",
-    );
-    expect(pullRequestTriggerGaps({ pull_request: { "branches-ignore": ["ma*"] } })[0]).toContain(
-      "branches-ignore",
-    );
+    // [pull_request config, a substring of the first gap]
+    for (const [cfg, gap] of [
+      [{ paths: ["src/**"] }, "paths"],
+      [{ "paths-ignore": ["docs/**"] }, "paths-ignore"],
+      [{ branches: ["release/*"] }, "does not match"],
+      [{ branches: ["main", "!main"] }, "negation"],
+      [{ "branches-ignore": ["ma*"] }, "branches-ignore"],
+    ]) {
+      expect(pullRequestTriggerGaps({ pull_request: cfg })[0], JSON.stringify(cfg)).toContain(gap);
+    }
     expect(pullRequestTriggerGaps({ pull_request: { types: ["opened"] } })).toEqual([
       "`on.pull_request.types` omits `synchronize`",
       "`on.pull_request.types` omits `reopened`",

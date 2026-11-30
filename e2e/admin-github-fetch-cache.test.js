@@ -25,16 +25,16 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
 const ADMIN = path.resolve(__dirname, "../theme/admin");
 const NO_CACHE = "no-cache";
 
 function loadProgressOnEntryRoute() {
-  const src = fs.readFileSync(path.join(ADMIN, "publish-progress.js"), "utf8");
+  const src = readAdmin("publish-progress.js");
   const fetchCalls = [];
   const sandbox = {
     window: { CMS_REPO: "owner/repo", addEventListener() {} },
@@ -51,8 +51,7 @@ function loadProgressOnEntryRoute() {
     console: { info() {}, warn() {} },
     Date,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   const api = sandbox.window.CMSPublishProgress;
   expect(api && typeof api.refresh, "publish-progress.js must export refresh()").toBe("function");
   return { api, fetchCalls };
@@ -115,7 +114,7 @@ test.describe("every admin shim's GitHub GET opts out of the HTTP cache (#386)",
   const shims = fs.readdirSync(ADMIN).filter((f) => f.endsWith(".js"));
   for (const f of shims) {
     test(`${f}`, () => {
-      const src = fs.readFileSync(path.join(ADMIN, f), "utf8");
+      const src = readAdmin(f);
       if (!/\bfetch\s*\(/.test(src)) return; // nothing to police
       const findings = uncachedGetFetches(src);
       expect(findings, `${f}: ${findings.join("; ")}`).toEqual([]);

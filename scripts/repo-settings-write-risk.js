@@ -47,7 +47,7 @@
 // Consumed by scripts/audit-repo-settings.js (--refuse-weakening and the
 // machine-readable plan line) and asserted by e2e/repo-settings-audit.test.js.
 
-// Local, so this module has no dependency on the 1900-line audit script it is
+// Local, so this module has no dependency on the audit script it is
 // required BY (a cycle would be silent until the day one of them is loaded
 // first).
 function deepEqual(a, b) {
@@ -485,26 +485,17 @@ function planWrites(plan) {
       // one body (`keys` + `liveByKey`); every other actions PUT carries one
       // (`key` + `live`). Each drifted key is classified on its own. The
       // echoed, undrifted field is not a change, so it is not a write.
-      if (Array.isArray(put.keys)) {
-        for (const key of put.keys) {
-          const live = (put.liveByKey || {})[key];
-          writes.push({
-            repo: p.repo,
-            kind: "actions-permission",
-            key,
-            live: live === undefined ? null : live,
-            desired: put.body[key],
-          });
-        }
-        continue;
+      const multi = Array.isArray(put.keys);
+      for (const key of multi ? put.keys : [put.key]) {
+        const live = multi ? (put.liveByKey || {})[key] : put.live;
+        writes.push({
+          repo: p.repo,
+          kind: "actions-permission",
+          key,
+          live: live === undefined ? null : live,
+          desired: put.body[key],
+        });
       }
-      writes.push({
-        repo: p.repo,
-        kind: "actions-permission",
-        key: put.key,
-        live: (put.live === undefined ? null : put.live),
-        desired: put.body[put.key],
-      });
     }
     for (const put of p.envPuts || [])
       writes.push({

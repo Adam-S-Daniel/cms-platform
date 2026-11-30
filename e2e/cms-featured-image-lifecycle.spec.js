@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const { contentOrEmpty } = require("./fs-poll");
-const { jekyllBuild } = require("./jekyll-build");
+const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
 
 // Verifies the contributor capability "Featured-image lifecycle on a post":
@@ -78,7 +78,10 @@ function findUploadsByPrefix(prefix) {
   return matches;
 }
 
-function cleanup() {
+// Under the build lock: an upload deleted while another worker builds fails
+// that build with ENOENT (jekyll-build.js, withBuildLock).
+const cleanup = () => withBuildLock(REPO_ROOT, removeFixtureFiles);
+function removeFixtureFiles() {
   if (fs.existsSync(POST_PATH)) fs.unlinkSync(POST_PATH);
   // Wipe both fixtures' on-disk uploads so a re-run starts clean.
   for (const prefix of ["tiny-pixel", "tiny-pixel-2"]) {

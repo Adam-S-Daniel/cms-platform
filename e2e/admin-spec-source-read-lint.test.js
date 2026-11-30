@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { stripComments } = require("./spec-ast");
 
 // WHY THIS LINT EXISTS
 // --------------------
@@ -43,12 +44,9 @@ function metaSpecs() {
   return new Set([...m[1].matchAll(/["'`]([^"'`]+\.(?:spec|test)\.js)["'`]/g)].map((x) => x[1]));
 }
 
-// Strip comments before scanning — a comment may legitimately MENTION
-// theme/admin (e.g. explaining why we DON'T read it). Block comments + line
-// comments; the `[^:]` guard on `//` spares URL schemes like `https://`.
-function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-}
+// Comments are stripped before scanning (tokenized, so a `//` in a string or
+// URL stays code): a comment may legitimately MENTION theme/admin, e.g.
+// explaining why we DON'T read it.
 
 // Source-tree admin reads (forbidden in consumer-facing specs). These match a
 // filesystem path into theme/admin or the legacy vendored ../admin — NOT a

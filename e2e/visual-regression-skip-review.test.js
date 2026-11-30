@@ -1,8 +1,6 @@
 // @lane: local — pure-fs unit tests on the visual-regression-skip-review helper
-const fs = require("node:fs");
-const path = require("node:path");
 const { test, expect } = require("./base");
-const { parseYaml, allStrings } = require("./workflow-yaml-utils");
+const { loadWorkflow, allStrings } = require("./workflow-yaml-utils");
 
 // Locks in the "skip manual review when no visual regressions" behavior of
 // .github/workflows/visual-regression.yml. The signal is the
@@ -17,11 +15,7 @@ const { parseYaml, allStrings } = require("./workflow-yaml-utils");
 // resolved string values — the tokens GitHub Actions actually evaluates,
 // minus any commented-out mention.
 
-const WORKFLOW = path.join(__dirname, "..", ".github", "workflows", "visual-regression.yml");
-
-function workflow() {
-  return parseYaml(fs.readFileSync(WORKFLOW, "utf8"));
-}
+const workflow = () => loadWorkflow("visual-regression.yml");
 
 function workflowStrings() {
   return allStrings(workflow()).join("\n");
