@@ -337,7 +337,7 @@ when one admin job runs ~20 s longer than its siblings. Download the admin
 legs' `fixture-e2e-report-*` artifacts from a green `main` run, then:
 
 ```bash
-cd e2e && TARGET=prod node ci-matrix.js --weights-from <dir>/*/tmp/fixture-e2e.log.json > shard-weights.json
+cd e2e && TARGET=prod node ci-matrix.js --weights-from <dir>/*shard*/tmp/fixture-e2e.log.json > shard-weights.json
 ```
 
 `e2e/ci-matrix.test.js` fails if the bins on the checked-in weights drift more

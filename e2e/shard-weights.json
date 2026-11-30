@@ -1,21 +1,4 @@
 {
-  "chromium-desktop-1080": {
-    "blog-post.spec.js": 25,
-    "cms-config.spec.js": 2,
-    "cms-permalink-contract.spec.js": 2,
-    "cms-preview-url.spec.js": 9,
-    "feeds-and-share.spec.js": 127,
-    "glow-banding.spec.js": 18,
-    "not-found.spec.js": 8,
-    "page-frame.spec.js": 8,
-    "public-a11y-polish.spec.js": 52,
-    "reduced-motion.spec.js": 12,
-    "responsive-overflow.spec.js": 20,
-    "site-link-crawler.spec.js": 0,
-    "sitemap.spec.js": 0,
-    "tags.spec.js": 34,
-    "visual-regression.spec.js": 22
-  },
   "chromium-desktop-3k": {
     "admin-no-occlusion.spec.js": 46,
     "admin-notheme.spec.js": 11,
