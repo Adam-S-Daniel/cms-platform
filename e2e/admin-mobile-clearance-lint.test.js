@@ -8,11 +8,11 @@
 // directly under them, half-covered and hard to tap. Fix: reserve blank
 // clearance at the end of the control pane.
 //
-// #329.6 — the collection sidebar is already touch-scrollable
-// (max-height + overflow-y:auto) once it has more entries than fit in
-// 35vh, but a hard-clipped 5th item gave no visual cue that scrolling
-// reveals more. Fix: an inset shadow at the bottom edge, the standard
-// "more content below" affordance.
+// #329.6 — the collection sidebar was touch-scrollable (max-height +
+// overflow-y:auto) once it had more entries than fit in 35vh, but a
+// hard-clipped 5th item gave no visual cue that scrolling reveals more.
+// Fix: an inset shadow at the scrolling edge. Since 2026-11-30 the list is
+// one sideways-scrolling row of chips; the shadow sits at its right edge.
 //
 // Parses the `@media (max-width: 768px)` block with a balanced-brace scan
 // (same technique admin-css-banned-patterns.test.js uses for @keyframes —
@@ -111,19 +111,23 @@ test.describe("admin-mobile.css — mobile clearance/affordance fixes", () => {
     expect(body).toMatch(/padding-top\s*:\s*0\s*!important/);
   });
 
-  test("#329.6: the collection sidebar carries a bottom scroll-affordance shadow", () => {
-    const body = extractRuleBody(mediaBlock, 'aside[class*="SidebarContainer"]');
-    expect(body, "the collection sidebar rule must still exist").not.toBeNull();
+  test("#329.6: the collection list scrolls (sideways) and carries a scroll-affordance shadow", () => {
+    // The list became one row of chips (2026-11-30): a vh-capped vertical list
+    // took half a phone screen and still cut a row in half. The property
+    // #329.6 guards is unchanged: more collections than fit stay reachable by
+    // touch scrolling, and an inset shadow at the scrolling edge says so.
+    const body = extractRuleBody(mediaBlock, 'aside[class*="SidebarContainer"] [class*="SidebarNavList"] {');
+    expect(body, "the collection nav list rule must still exist").not.toBeNull();
+    expect(body, "must stay touch-scrollable along its row").toMatch(/overflow-x\s*:\s*auto/);
+    expect(body, "must lay the links out as one row").toMatch(/display\s*:\s*flex/);
     expect(
       body,
-      "must still be touch-scrollable (the mechanism #329.6 says already worked) — " +
-        "this fix is additive, not a replacement",
-    ).toMatch(/overflow-y\s*:\s*auto/);
-    expect(
-      body,
-      "must carry an inset box-shadow — the standard 'more content below' affordance " +
-        "for a clipped, scrollable list",
+      "must carry an inset box-shadow at the scrolling edge — the standard 'more this way' " +
+        "affordance for a clipped, scrollable list",
     ).toMatch(/box-shadow\s*:\s*inset\b/);
+    const aside = extractRuleBody(mediaBlock, 'aside[class*="SidebarContainer"] {');
+    expect(aside, "the sidebar rule must still exist").not.toBeNull();
+    expect(aside, "no vh cap on the sidebar: it is what cut a row in half").not.toMatch(/max-height\s*:\s*\d+vh/);
   });
 });
 

@@ -245,22 +245,53 @@
   }
 
   /* Collection nav sidebar: was an inline rule in admin/index*.html.
-   * Stack it above the entries with a bounded height instead of letting
-   * it overlap the content as a side rail. `overflow-y: auto` already
-   * makes it touch-scrollable once there are more collections than fit in
-   * 35vh, but a hard-clipped 5th item gave no visual cue that scrolling
-   * reveals more — it just looked cut off, with no scroll affordance
-   * (cms-platform#329.6). An inset shadow at the bottom edge is the
-   * standard "more content below" cue; it costs nothing when the list
-   * already fits (no visible clipped edge, so nothing to shadow). */
+   * Stacked above the entries, a vertical list capped at 35vh took about
+   * half of a 393x852 phone's first screen and still cut its fifth row in
+   * half (cms-platform#329.6 added an inset shadow so the cut read as "more
+   * below"). The links are a single row of chips that scrolls sideways
+   * instead: one 44px row whatever the collection count, and the chip the
+   * edge cuts, plus the inset shadow at the right edge, says "more this
+   * way". Decap's own DOM and links are untouched; only their box changes. */
   aside[class*="SidebarContainer"] {
     position: static !important;
     width: 100% !important;
     height: auto !important;
-    max-height: 35vh;
-    overflow-y: auto;
     border-bottom: 1px solid var(--cms-ui-line);
-    box-shadow: inset 0 -10px 8px -8px rgba(0, 0, 0, 0.25);
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] {
+    display: flex;
+    gap: var(--cms-ui-space-2);
+    margin-top: var(--cms-ui-space-3);
+    padding: 0 var(--cms-ui-space-4) var(--cms-ui-space-1);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    box-shadow: inset -12px 0 10px -10px rgba(0, 0, 0, 0.25);
+  }
+  /* Room after the last chip, so it can scroll fully clear of the shadow
+   * (inline-end padding of a scroller is not honored everywhere). */
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"]::after {
+    content: "";
+    flex: 0 0 1px;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] > li {
+    flex: 0 0 auto;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a {
+    min-height: var(--cms-ui-tap);
+    padding: 0 var(--cms-ui-space-4);
+    border: 1px solid var(--cms-ui-line);
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a[aria-current="page"] {
+    border-color: currentColor;
+  }
+  /* Every folder collection gets the same icon, so on a chip it only costs
+   * width: without it about one more collection fits on the first screen. */
+  aside[class*="SidebarContainer"] [class*="SidebarNavList"] a > [class*="IconWrapper"] {
+    display: none;
   }
 
   /* ── 7. Media library modal ─────────────────────────────────────────
@@ -501,6 +532,12 @@
     flex: 1 1 0 !important;
     min-height: 0 !important;
     height: auto !important;
+  }
+  /* Decap's round eye / sync-scroll buttons are 40px; the phone minimum is
+   * 44px (admin-tokens.css --cms-ui-tap). */
+  [class*="ViewControls"] button[class*="EditorToggle"] {
+    width: var(--cms-ui-tap);
+    height: var(--cms-ui-tap);
   }
   /* The eye sits at the top-right of the editor (Decap's ViewControls), so
    * the bar keeps its right edge clear and the two never overlap. */
