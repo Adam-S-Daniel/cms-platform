@@ -5,104 +5,70 @@
  * `actions/github-script` `with.script` JS body.
  *
  * WHY IT IS A SUBSTITUTION SINK, NOT A VARIABLE. The runner expands
- * `${{ … }}` into the command TEXT before bash (or the github-script
- * eval) ever sees it. So the value is not data — it is source. Measured:
- * a `base.ref` of `evil$(id -un)x` interpolated into
+ * `${{ … }}` into the command TEXT before bash (or the github-script eval)
+ * sees it, so the value is source, not data. Measured: a `base.ref` of
+ * `evil$(id -un)x` interpolated into
  *
  *     git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}"
  *
  * renders as `git fetch --no-tags origin "evil$(id -un)x"` and bash runs
- * the `$(id -un)` — INSIDE the double quotes, no quote-breaking needed.
- * Binding the same value through `env:` and writing `"$BASE_REF"` leaves
- * the command text byte-identical whatever the value is, which is why
- * `env:` (shell) / `process.env` (github-script) is the fix and this lint
- * has no "quote it harder" escape hatch.
+ * the `$(id -un)` — INSIDE the double quotes. Binding the value through
+ * `env:` and writing `"$BASE_REF"` leaves the command text byte-identical
+ * whatever the value is, which is why `env:` (shell) / `process.env`
+ * (github-script) is the fix and this lint has no "quote it harder" escape.
  *
- * The charset really does permit it: `git check-ref-format` accepts
- * `$( )`, backticks, `;`, `|`, `&` in a branch name, and `${IFS}`
- * substitutes for the space that IS rejected. A PR `number` (integer) and
- * a `head.sha` (40 hex) cannot carry a metacharacter, so those sinks are
- * hygiene rather than a live hole — but they are indistinguishable from
- * the dangerous shape at review time, and all of them are one `env:` line
- * from being safe. Hence: default-deny on the SHAPE.
+ * `git check-ref-format` accepts `$( )`, backticks, `;`, `|`, `&` in a
+ * branch name, and `${IFS}` substitutes for the rejected space. A PR
+ * `number` and a `head.sha` cannot carry a metacharacter, so those sinks are
+ * hygiene rather than a live hole — but they look identical to the dangerous
+ * shape at review time and are one `env:` line from safe. Hence: default-deny
+ * on the SHAPE.
  *
  * ── ARM 1 — `run:` bodies ────────────────────────────────────────────
- * Red on any interpolation that REFERENCES `github.event`,
- * `github.head_ref` or `github.base_ref` — the attacker-authored free
- * strings — in ANY spelling. The question asked is structural ("does this
- * expression reference attacker-influenced context at all"), so the
- * matcher lexes expression PATHS rather than testing expression text
- * (see `contextPaths`). `github.event_name` is a closed enum the runner
- * sets, in use today (repo-settings-audit.yml, secrets-scan.yml and the
- * loop workflows), and must stay unflagged; segment-wise
- * comparison is what keeps it unflagged in every spelling, rather than
- * the trailing dot of a substring match.
- *
- * …plus `env.*` and `matrix.*`, the two LAUNDERING contexts — a value
- * bound there is whatever the workflow put in it, and `env:` is the fix
- * this very file recommends. See UNSAFE_ROOTS for the measurement.
+ * Red on any interpolation that REFERENCES `github.event`, `github.head_ref`
+ * or `github.base_ref` (the attacker-authored free strings) in ANY spelling,
+ * plus `env.*` and `matrix.*` (the LAUNDERING contexts; see UNSAFE_ROOTS).
+ * The matcher lexes expression PATHS rather than testing expression text
+ * (`contextPaths`). `github.event_name` is a closed runner-set enum in use
+ * today (repo-settings-audit.yml, secrets-scan.yml, the loop workflows) and
+ * stays unflagged by segment-wise comparison, not by a trailing dot.
  *
  * ── WHERE THE GUARANTEE ENDS — READ THIS BEFORE TRUSTING ARM 1 ───────
- *
- * ARM 1 MATCHES A ROOT **NAME SET**, NOT DATAFLOW. The runner's real
- * danger property is *"an expression result is substituted into text that
- * is then parsed as code"* — that is a dataflow question, and this lint
- * does not do dataflow and is not going to. Four rounds of adversarial
- * work closed WHERE the expression sits (parsed bodies, not source
- * lines), HOW it is spelled (lexed path segments, not expression text)
- * and WHERE it ends (a lexed occurrence boundary, not the first `}}`);
- * each of those three is now general by construction. THE ROOT SET IS THE
- * ONE AXIS THAT REMAINS AN APPROXIMATION, and adding two more names to it
- * keeps it a list of names.
- *
- * So, plainly: **a dangerous value laundered through a root outside the
- * set will not be caught here.** Deliberately outside it are
+ * ARM 1 MATCHES A ROOT **NAME SET**, NOT DATAFLOW, and is not going to do
+ * dataflow. Four adversarial rounds made WHERE the expression sits (parsed
+ * bodies), HOW it is spelled (lexed segments) and WHERE it ends (a lexed
+ * occurrence boundary) general by construction. THE ROOT SET IS THE ONE AXIS
+ * THAT REMAINS AN APPROXIMATION: **a dangerous value laundered through a root
+ * outside the set will not be caught here.** Deliberately outside it are
  * `github.run_id` and `github.repository` (runner-set), `needs.*`,
- * `inputs.*`, and `steps.*.outputs.*`. That is NOT a claim that those
- * classes are inherently safe — a step output is only ever as closed as
- * the step that produced it, and `e2e/select-specs.js` demonstrably does
- * `specs.add(f)` on a changed FILE NAME. Each current site was traced to a
- * closed value space individually (see docs/CI-INVARIANTS.md, "Workflow
- * interpolation sinks"), and `steps.*.outputs.*` keeps its own dedicated
- * coverage in deploy-preview-cms-slug.test.js, which this lint does NOT
- * subsume. Do not delete that guard.
- *
- * Why `env`/`matrix` were added and those five were not is a COST call,
- * not a principle: the two additions have zero live sites, so they close a
- * shape for free, and `env` is where the file's own HOWTO tells you to put
- * the dangerous value. The five have live, individually-traced sites. A
- * new site under any of them owes the trace again — this lint will not ask
- * for it. Widening further is legitimate; claiming the list is complete is
- * not.
+ * `inputs.*` and `steps.*.outputs.*` — NOT because those are inherently safe
+ * (`e2e/select-specs.js` does `specs.add(f)` on a changed FILE NAME), but
+ * because each current site was traced to a closed value space (see
+ * docs/CI-INVARIANTS.md, "Workflow interpolation sinks"). `steps.*.outputs.*`
+ * keeps its own coverage in deploy-preview-cms-slug.test.js, which this lint
+ * does NOT subsume. Do not delete that guard. `env`/`matrix` were added and
+ * those five were not as a COST call: the two have zero live sites. A new
+ * site under any of the five owes the trace again — this lint will not ask.
  *
  * ── ARM 2 — `actions/github-script` `with.script` bodies ─────────────
- * Red on ANY interpolation. A github-script body is JS handed to an eval;
- * every dynamic value it needs is already reachable through `process.env`
- * or `context`, which is how 18 of the repo's 20 github-script steps (and
- * all of the composite actions) already read theirs. There is no value
- * class that needs to arrive as source text, so this arm has no allowlist
- * of "safe" expressions — the shape itself is the defect.
+ * Red on ANY interpolation. Every dynamic value is reachable through
+ * `process.env` or `context`, which is how 18 of the repo's 20 github-script
+ * steps (and all composite actions) read theirs, so this arm has no allowlist.
  *
- * SCOPE. Only `run:` and `with.script` bodies. `if:`, `env:` and every
- * other `with:` key are runner-EXPRESSION contexts (the value never
- * becomes code), so binding a value there is the fix, not the bug — and
- * scanning them would make the fix un-expressible.
+ * SCOPE. Only `run:` and `with.script` bodies. `if:`, `env:` and every other
+ * `with:` key are runner-EXPRESSION contexts (the value never becomes code):
+ * binding there is the fix, and scanning them would make it un-expressible.
  *
- * WAIVER (default-deny + inline escape hatch). An occurrence is permitted
- * only when `# injection-allow: <reason>` sits on its own source line or
- * the line immediately above. The window is matched against ABSOLUTE FILE
- * lines, not the extracted body array: a one-line plain `run:` scalar puts
- * its interpolation at body offset 0, so a body-relative "line above"
- * check cannot see the comment at the only place it fits — above the
- * `run:` key — and the waiver would silently fail to apply (measured).
- * An `env:` binding READ BACK AS A SHELL VARIABLE needs no waiver: `"$NAME"`
- * removes the `${{ }}` from the body entirely, into a map this lint does
- * not scan. Reading it back as an EXPRESSION — `"${{ env.NAME }}"` — does
- * not; that is the sink again with an extra hop, and arm 1 flags it. The
- * distinction is the whole fix: `$` vs `${{`, not where the value came
- * from. (This sentence used to say a binding needs no waiver full stop.
- * That was FALSE whenever the body read it back, and the false version
- * shipped while the exact shape it blessed passed both gates at exit 0.)
+ * WAIVER. An occurrence is permitted only when `# injection-allow: <reason>`
+ * sits on its own source line or the line immediately above, matched against
+ * ABSOLUTE FILE lines: a one-line plain `run:` scalar puts its interpolation
+ * at body offset 0, so a body-relative "line above" cannot see a comment
+ * above the `run:` key and the waiver silently failed to apply (measured).
+ * An `env:` binding read back as `"$NAME"` needs no waiver; read back as
+ * `"${{ env.NAME }}"` it is the sink again with an extra hop, and arm 1 flags
+ * it — `$` vs `${{` is the whole fix. (An earlier wording said a binding
+ * needs no waiver full stop; that was FALSE whenever the body read it back,
+ * and the shape it blessed passed both gates at exit 0.)
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -111,44 +77,31 @@ const { listWorkflows, runScripts, githubScriptBlocks } = require("./workflow-ya
 
 const { ANY, interpolations, contextPaths } = require("./gha-expression-lexer");
 
-// The attacker-authored free strings, as folded segment paths — plus the two
-// LAUNDERING contexts, whose values are whatever the workflow bound into them.
+// The attacker-authored free strings, as folded segment paths, plus the two
+// LAUNDERING contexts.
 //
-// `env` is here because it is THE FIX THIS FILE RECOMMENDS, and the fix is the
-// `env:` KEY, not the `env` CONTEXT. Binding `BASE: ${{ …base.ref }}` and
-// reading `"$BASE"` leaves the command text byte-identical; binding the same
-// value and reading `${{ env.BASE }}` re-opens the identical sink, because the
-// runner substitutes the branch name into the command TEXT either way. Both
-// halves look individually blessed — the binding is the HOWTO, and reading it
-// back is "just a variable" — which is exactly why it is the shape the next
-// real sink will wear. Measured in `visual-regression.yml`'s `Fetch base ref`,
-// its `run:` respelled as `git fetch --no-tags origin "${{ env.BASE }}"`:
-// this lint exit 0 (`hits: []`) and actionlint v1.7.7 exit 0.
+// `env` is here because the fix is the `env:` KEY, not the `env` CONTEXT:
+// binding `BASE: ${{ …base.ref }}` and reading `${{ env.BASE }}` re-opens the
+// identical sink. Measured in `visual-regression.yml`'s `Fetch base ref`, its
+// `run:` respelled as `git fetch --no-tags origin "${{ env.BASE }}"`: this
+// lint exit 0 (`hits: []`) and actionlint v1.7.7 exit 0. ACTIONLINT IS NO
+// BACKSTOP: in that same step `run: … "${{ …pull_request.title }}"` exits 1
+// (*potentially untrusted*), while `env: {T: ${{ …title }}}` + `run: …
+// "${{ env.T }}"` exits 0 — it has no dataflow rule, so one `env:` hop
+// launders a value straight off its own list.
 //
-// AND ACTIONLINT IS NO BACKSTOP HERE EITHER — measured on a field on its OWN
-// untrusted-input list, in that same step: `run: … "${{ …pull_request.title }}"`
-// exits 1 (*"github.event.pull_request.title" is potentially untrusted*), while
-// `env: {T: ${{ …title }}}` + `run: … "${{ env.T }}"` exits 0 and says nothing.
-// It models `env` as a live resolvable context inside `run:` (`${{ env.ANY }}`
-// type-checks at exit 0), so the expansion is real; it simply has no dataflow
-// rule. One `env:` hop launders a value straight off its own list.
+// `matrix` is the same shape: a DYNAMIC matrix (`fromJSON(needs.x.outputs.y)`)
+// can carry anything. Included because it costs nothing, not because a sink
+// exists.
 //
-// `matrix` is the same laundering shape without the irony: a matrix value is
-// only as closed as whatever built it, and a DYNAMIC matrix
-// (`fromJSON(needs.x.outputs.y)`) can carry anything. It is not the fix this
-// file recommends, so it is the weaker of the two additions — included because
-// it costs nothing and closes the shape in advance, not because a sink exists.
-//
-// COST, MEASURED ON THE TREE, NOT ASSUMED: 42 files, 149 code bodies, 21
-// interpolations, and the root heads are `github.event_name` x2,
-// `github.repository` x2, `github.run_id` x2, `inputs.*` x7, `needs.generate`
-// x4, `steps.*` x5 — ZERO `env.*` and ZERO `matrix.*`. Both contexts DO appear
-// elsewhere in the tree (`e2e-tests.yml`'s `PW_PROJECT: ${{ matrix.project }}`,
-// `repo-settings-apply.yml`'s `OWNER: ${{ matrix.owner }}`), but only in `env:`
-// / `with:` / `name:` — runner-expression keys this lint does not scan, i.e.
-// the fix, which stays expressible. Every `env.` inside a code body is
-// JavaScript `process.env.X`, not a `${{ }}` span, so it never reaches the path
-// lexer at all (and would lex as head `process` if it did).
+// COST, MEASURED ON THE TREE: 42 files, 149 code bodies, 21 interpolations;
+// root heads `github.event_name` x2, `github.repository` x2, `github.run_id`
+// x2, `inputs.*` x7, `needs.generate` x4, `steps.*` x5 — ZERO `env.*` and ZERO
+// `matrix.*`. Both appear elsewhere (`e2e-tests.yml`'s `PW_PROJECT:
+// ${{ matrix.project }}`, `repo-settings-apply.yml`'s `OWNER:
+// ${{ matrix.owner }}`) only in `env:` / `with:` / `name:` keys this lint does
+// not scan. Every `env.` inside a code body is JavaScript `process.env.X`,
+// which never enters a `${{ }}` span.
 const UNSAFE_ROOTS = [
   ["github", "event"],
   ["github", "head_ref"],
@@ -159,20 +112,14 @@ const UNSAFE_ROOTS = [
 
 // A path is unsafe when it sits on the same branch as an unsafe root, in
 // EITHER direction. Descendant: `github.event.pull_request.base.ref`.
-// Ancestor: `toJSON(github.event)`, `toJSON(github)` and a bare
-// `${{ github }}` serialise the whole attacker payload into the body —
-// strictly worse than any single field — so referencing a node that
-// CONTAINS an unsafe root counts too. The text regex's trailing dot missed
-// all three (measured: `${{ toJSON(github.event) }}` passed it at exit 0,
-// and actionlint reports nothing for it either).
+// Ancestor: `toJSON(github.event)`, `toJSON(github)` and a bare `${{ github }}`
+// serialise the whole attacker payload into the body. The text regex's
+// trailing dot missed all three (measured: `${{ toJSON(github.event) }}`
+// passed it at exit 0, and actionlint reports nothing for it either).
 //
-// Comparison is SEGMENT-WISE, which is what preserves the
-// `github.event_name` carve-out structurally rather than by special case:
-// `event_name` is not the segment `event` in ANY spelling, so
-// `github['event_name']` and `GITHUB.EVENT_NAME` stay silent for the same
-// reason the dotted form does. A substring matcher has to re-encode that
-// distinction as a trailing dot, and the trailing dot is precisely what
-// made `toJSON(github.event)` invisible.
+// Comparison is SEGMENT-WISE, which keeps the `github.event_name` carve-out
+// structural: `event_name` is not the segment `event` in ANY spelling
+// (`github['event_name']`, `GITHUB.EVENT_NAME`).
 function onUnsafeBranch(path) {
   return UNSAFE_ROOTS.some((root) => {
     const shared = Math.min(path.length, root.length);
@@ -191,22 +138,16 @@ function runUnsafe(interpolation) {
 const WAIVER = /#\s*injection-allow:\s*\S/;
 
 function isWaived(fileLines, absLine) {
-  const own = fileLines[absLine - 1] || "";
-  const above = fileLines[absLine - 2] || "";
-  return WAIVER.test(own) || WAIVER.test(above);
+  return WAIVER.test(fileLines[absLine - 1] || "") || WAIVER.test(fileLines[absLine - 2] || "");
 }
 
-// `blocks` are {script, line} pairs where `line` is the 1-based FILE line
-// of the body's first line, so `block.line` plus the newline count before
-// a match is that match's absolute line — the anchor both the waiver
-// window and the failure message need.
+// `blocks` are {script, line} pairs where `line` is the 1-based FILE line of
+// the body's first line, so `block.line` plus the newlines before a match is
+// its absolute line — the anchor for the waiver window and the message.
 //
 // SCANNED OVER THE WHOLE PARSED BODY, NEVER LINE BY LINE. A `${{ … }}` may
-// legally straddle a source line break. The runner reads the span as ONE
-// expression and substitutes it exactly as if it had been written on one
-// line — actionlint's expression parser agrees, resolving contexts inside
-// the span — but a per-line scan sees `${{` and `}}` on different lines
-// and matches NEITHER, so the sink is invisible. Measured: `base.ref`
+// straddle a source line break and the runner substitutes it as ONE
+// expression, but a per-line scan matches neither half. Measured: `base.ref`
 // reinstated into visual-regression.yml's `Fetch base ref` as
 //
 //     run: |
@@ -214,19 +155,12 @@ function isWaived(fileLines, absLine) {
 //         github.event.pull_request.base.ref
 //       }}"
 //
-// passed the per-line form of this lint AND actionlint, both exit 0 — a
-// live, charset-injectable sink through the gate. The parser hands the
-// body back as one scalar, where the expression is contiguous again, so
-// matching there is both the structural read (house rule: parser, not
-// regex over raw source) and the text the runner actually substitutes
-// into. `abs` anchors to the line the `${{` OPENS on, which is also the
-// strict direction for the waiver window: a marker sitting above the
-// CLOSING `}}` — a line inside the expression itself — grants nothing.
+// passed the per-line form of this lint AND actionlint, both exit 0. `abs`
+// anchors to the line the `${{` OPENS on, the strict direction for the
+// waiver: a marker above the CLOSING `}}` grants nothing.
 //
 // An occurrence the boundary lexer could not read is unsafe on its own
-// account (see `interpolations`), so `isUnsafe` is consulted only for
-// spans the grammar could actually read. A waiver still applies: an
-// unreadable span is a defect to fix, not a hole to be un-waivable.
+// account (see `interpolations`); a waiver still applies to it.
 function scan(blocks, fileLines, isUnsafe, kind) {
   const hits = [];
   for (const block of blocks) {
@@ -242,9 +176,8 @@ function scan(blocks, fileLines, isUnsafe, kind) {
 }
 
 // Both arms over one workflow's text → the sorted offender list. The
-// per-file assertion below and the regression canary at the bottom BOTH
-// go through here, so the canary exercises the shipped detector rather
-// than a copy of it that could drift green while the real one rots.
+// per-file assertion and the regression canary BOTH go through here, so the
+// canary exercises the shipped detector, not a copy that could drift.
 function offenders(yaml) {
   const fileLines = yaml.split("\n");
   return [
@@ -261,11 +194,8 @@ const HOWTO =
   "preceding) `# injection-allow: <reason>` comment.";
 
 test.describe("workflow interpolation sinks are env-bound", () => {
-  // One test per FILE, asserting that file's offender list is empty. A
-  // test-per-OFFENDER design emits ZERO tests once the tree is clean, and
-  // Playwright exits 1 on "No tests found" — so the lint's own success
-  // state would fail its own verifier (measured). Per-file keeps the
-  // file+line detail in the message and always emits tests.
+  // One test per FILE, not per offender: per-offender emits ZERO tests once
+  // the tree is clean, and Playwright exits 1 on "No tests found" (measured).
   for (const file of listWorkflows()) {
     const base = path.basename(file);
     const hits = offenders(fs.readFileSync(file, "utf8"));
@@ -282,62 +212,42 @@ test.describe("workflow interpolation sinks are env-bound", () => {
   }
 });
 
-// ── PERMANENT REGRESSION CANARY — the three evasion axes ─────────────
+// ── PERMANENT REGRESSION CANARY — the evasion axes ───────────────────
 //
-// Synthetic workflow text driven through `offenders()`, the SHIPPED
-// detector rather than a copy of it. Pure string in / hits out: no fs,
-// no network, no clock.
+// Synthetic workflow text driven through `offenders()`. Each axis below let
+// the SAME live, charset-injectable `base.ref` sink in visual-regression.yml's
+// `Fetch base ref` step through BOTH this lint and actionlint at exit 0:
 //
-// It guards three defects that each shipped past an earlier version of
-// this spec, and each let the SAME live, charset-injectable `base.ref`
-// sink in visual-regression.yml's `Fetch base ref` step through BOTH this
-// lint and actionlint at exit 0:
+//   1. WHERE the expression sits: a `${{ }}` split across a line break.
+//      Reverting `scan()` to iterate body lines turns those cases green.
+//   2. HOW it is SPELLED: index syntax, mixed dot-and-index, whitespace and
+//      CASE are runtime-identical spellings the `/github\.event\./` regex
+//      missed. Reverting `runUnsafe` to that regex turns them green.
+//   3. WHERE it ENDS: a `}}` inside a single-quoted literal is DATA, so the
+//      non-greedy `/\$\{\{[\s\S]*?\}\}/g` cut the span short. Reverting
+//      `interpolations()` to that regex turns those cases green.
+//   4. THE ROOT: `env`/`matrix` read back as an expression.
 //
-//   1. WHERE the expression sits. A `${{ }}` written across a source line
-//      break substitutes at runtime exactly as if it sat on one line, but
-//      the per-line scan then in place matched neither half. Reverting
-//      `scan()` to iterate body lines turns those cases green again.
-//   2. HOW the expression is SPELLED. Index syntax, mixed dot-and-index,
-//      insignificant whitespace and CASE are documented, runtime-identical
-//      spellings of the same dot path, and the `/github\.event\./` text
-//      regex then in place saw none of them. Reverting `runUnsafe` to that
-//      regex turns those cases green again.
-//   3. WHERE the expression ENDS. A `}}` inside a single-quoted literal is
-//      DATA, so the non-greedy `/\$\{\{[\s\S]*?\}\}/g` then in place cut
-//      the span at the literal and never saw the reference behind it.
-//      Reverting `interpolations()` to that regex turns those cases green
-//      again.
+// The axes COMPOSE, which is the argument for parsed bodies and lexed
+// boundaries and segments over enumerating spellings: each enumeration lost
+// to the next spelling (the case form beat a draft closing only the three
+// spellings named in review — measured; the literal-brace form survived the
+// round that closed every spelling).
 //
-// All three axes COMPOSE — an index-form expression also split across
-// lines is a case of its own below, and so is a literal-brace one — which
-// is the argument for matching parsed bodies, lexed occurrence boundaries
-// and lexed path segments instead of enumerating spellings. Each
-// enumeration has lost to the next spelling; the case form below is the one
-// that a draft closing only the three spellings named in review still let
-// through (measured), and the literal-brace form is the one that survived
-// the round that closed every spelling.
-//
-// The control cases carry as much weight as the red ones: an `env:`-bound
-// value, a properly waived line, `github.event_name` in EVERY spelling, a
-// path quoted inside a string literal, a literal `}}` in front of a SAFE
-// reference, and the safe `github.*` members must all stay SILENT, or the
-// canary would also pass on a detector that just flagged everything.
+// The CONTROL cases carry as much weight as the red ones: they must stay
+// SILENT, or the canary would pass on a detector that flagged everything.
 function wf(stepLines) {
   return ["on: push", "jobs:", "  j:", "    runs-on: ubuntu-latest", "    steps:"]
     .concat(stepLines.map((l) => "      " + l))
     .join("\n");
 }
+// One step whose `run: |` body is `lines`; its first body line is file line 8.
+const runStep = (...lines) => wf(["- name: s", "  run: |", ...lines.map((l) => "    " + l)]);
 
 const CANARY = [
   {
     name: "a run: expression split across source lines is caught",
-    yaml: wf([
-      "- name: split",
-      "  run: |",
-      '    git fetch --no-tags origin "${{',
-      "      github.event.pull_request.base.ref",
-      '    }}"',
-    ]),
+    yaml: runStep('git fetch --no-tags origin "${{', "  github.event.pull_request.base.ref", '}}"'),
     hits: ["line 8 (run:): ${{ github.event.pull_request.base.ref }}"],
   },
   {
@@ -354,8 +264,7 @@ const CANARY = [
     hits: ["line 10 (with.script): ${{ github.event.pull_request.title }}"],
   },
   {
-    // A folded scalar rejoins the split expression with SPACES rather
-    // than newlines, so it is contiguous in the parsed value either way.
+    // A folded scalar rejoins the split with SPACES rather than newlines.
     name: "a split expression in a FOLDED (>) scalar is caught",
     yaml: wf([
       "- name: folded",
@@ -367,8 +276,7 @@ const CANARY = [
     hits: ["line 8 (run:): ${{ github.event.pull_request.base.ref }}"],
   },
   {
-    // CONTROL. `env:` is a runner-expression context, never scanned —
-    // binding is the fix, so it must not register as a hit.
+    // CONTROL. `env:` is a runner-expression context, never scanned.
     name: "an env-bound value is silent",
     yaml: wf([
       "- name: bound",
@@ -381,171 +289,85 @@ const CANARY = [
   {
     // CONTROL. The waiver window anchors to the line the `${{` OPENS on.
     name: "a waiver above the OPENING line still grants",
-    yaml: wf([
-      "- name: waived",
-      "  run: |",
-      "    # injection-allow: measured closed value space",
-      '    echo "${{',
-      "      github.event.pull_request.base.ref",
-      '    }}"',
-    ]),
+    yaml: runStep("# injection-allow: measured closed value space", 'echo "${{', "  github.event.pull_request.base.ref", '}}"'),
     hits: [],
   },
   {
-    // …and CANNOT be gained from an interior line of the split span. The
-    // most tempting placement — immediately above the closing `}}` —
-    // grants nothing, so splitting buys no waiver it could not already
-    // have had.
+    // …and an interior line of the split span (above the closing `}}`)
+    // grants nothing, so splitting buys no waiver.
     name: "a waiver above the CLOSING brace grants nothing",
-    yaml: wf([
-      "- name: sneaky",
-      "  run: |",
-      '    echo "${{',
-      "      github.event.pull_request.base.ref",
-      "    # injection-allow: interior line",
-      '    }}"',
-    ]),
-    hits: [
-      "line 8 (run:): ${{ github.event.pull_request.base.ref " +
-        "# injection-allow: interior line }}",
-    ],
+    yaml: runStep('echo "${{', "  github.event.pull_request.base.ref", "# injection-allow: interior line", '}}"'),
+    hits: ["line 8 (run:): ${{ github.event.pull_request.base.ref # injection-allow: interior line }}"],
   },
   {
-    // The waiver has no split-across-lines analogue to exploit: a YAML
-    // (or shell) comment cannot span lines, and WAIVER is matched per
-    // raw source line, so half a marker grants nothing.
+    // A comment cannot span lines and WAIVER is matched per raw line, so
+    // half a marker grants nothing.
     name: "a waiver marker split across two lines grants nothing",
-    yaml: wf([
-      "- name: split marker",
-      "  run: |",
-      "    # injection-",
-      "    # allow: marker split across lines",
-      '    echo "${{ github.head_ref }}"',
-    ]),
+    yaml: runStep("# injection-", "# allow: marker split across lines", 'echo "${{ github.head_ref }}"'),
     hits: ["line 10 (run:): ${{ github.head_ref }}"],
   },
   {
-    // GitHub documents index syntax as interchangeable with property
-    // dereference. This exact body, in the real `Fetch base ref` step,
-    // passed both this lint and actionlint at exit 0 before the lexer.
+    // Index syntax is documented as interchangeable with dereference. This
+    // exact body, in the real `Fetch base ref` step, passed both this lint
+    // and actionlint at exit 0 before the lexer.
     name: "an INDEX-syntax reference is caught",
-    yaml: wf([
-      "- name: index",
-      "  run: |",
-      "    git fetch --no-tags origin " +
-        "\"${{ github['event']['pull_request']['base']['ref'] }}\"",
-    ]),
+    yaml: runStep("git fetch --no-tags origin \"${{ github['event']['pull_request']['base']['ref'] }}\""),
     hits: ["line 8 (run:): ${{ github['event']['pull_request']['base']['ref'] }}"],
   },
   {
-    // Nothing forces one spelling per expression: dots and indexes mix
-    // freely, so enumerating whole spellings never closes the shape.
     name: "a MIXED dot-and-index reference is caught",
-    yaml: wf([
-      "- name: mixed",
-      "  run: |",
-      "    git fetch --no-tags origin \"${{ github.event['pull_request'].base['ref'] }}\"",
-    ]),
+    yaml: runStep("git fetch --no-tags origin \"${{ github.event['pull_request'].base['ref'] }}\""),
     hits: ["line 8 (run:): ${{ github.event['pull_request'].base['ref'] }}"],
   },
   {
-    // The two evasion axes COMPOSE: index syntax straddling a line break
-    // needs the parsed-body scan AND the path lexer to be seen at all.
+    // Axes 1 and 2 COMPOSE: index syntax straddling a line break.
     name: "an index reference SPLIT across source lines is caught",
-    yaml: wf([
-      "- name: index split",
-      "  run: |",
-      '    git fetch --no-tags origin "${{ github[',
-      "      'event']['pull_request']['base'][",
-      "      'ref'] }}\"",
-    ]),
+    yaml: runStep('git fetch --no-tags origin "${{ github[', "  'event']['pull_request']['base'][", "  'ref'] }}\""),
     hits: ["line 8 (run:): ${{ github[ 'event']['pull_request']['base'][ 'ref'] }}"],
   },
   {
-    // Whitespace is insignificant to the expression lexer.
     name: "a SPACED dot reference is caught",
-    yaml: wf([
-      "- name: spaced",
-      "  run: |",
-      '    echo "${{ github . event . pull_request . base . ref }}"',
-    ]),
+    yaml: runStep('echo "${{ github . event . pull_request . base . ref }}"'),
     hits: ["line 8 (run:): ${{ github . event . pull_request . base . ref }}"],
   },
   {
-    // …and TABS are whitespace too, so `/ /` would not have been enough.
+    // TABS are whitespace too, so `/ /` would not have been enough.
     name: "a TAB-separated reference is caught",
-    yaml: wf([
-      "- name: tabbed",
-      "  run: |",
-      '    echo "${{ github\t.\tevent\t.\tpull_request\t.\tbase\t.\tref }}"',
-    ]),
+    yaml: runStep('echo "${{ github\t.\tevent\t.\tpull_request\t.\tbase\t.\tref }}"'),
     hits: ["line 8 (run:): ${{ github . event . pull_request . base . ref }}"],
   },
   {
-    // THE FOURTH SPELLING. Context and property names are case-insensitive
-    // — actionlint resolves this to `github.event.pull_request.base.ref` —
-    // and a fix that closed only index/mixed/spaced still passed it
-    // (measured). Hence folding at the SEGMENT level, not one more pattern
-    // alternative.
+    // THE FOURTH SPELLING. Names are case-insensitive (actionlint resolves
+    // this to `github.event.pull_request.base.ref`), and a fix closing only
+    // index/mixed/spaced still passed it (measured). Hence folding segments.
     name: "a CASE-VARIED reference is caught",
-    yaml: wf([
-      "- name: cased",
-      "  run: |",
-      '    echo "${{ GitHub.Event.Pull_Request.Base.Ref }}"',
-    ]),
+    yaml: runStep('echo "${{ GitHub.Event.Pull_Request.Base.Ref }}"'),
     hits: ["line 8 (run:): ${{ GitHub.Event.Pull_Request.Base.Ref }}"],
   },
   {
-    // Case and index compose as freely as everything else, and this one
-    // reaches `github.base_ref` — a different unsafe root — in the same
-    // breath, so the fold must apply to index literals too.
+    // Case folds index literals too; this reaches `github.base_ref`.
     name: "a case-varied INDEX reference is caught",
-    yaml: wf([
-      "- name: cased index",
-      "  run: |",
-      "    echo \"${{ GITHUB['Event'].BASE_REF }}\"",
-    ]),
+    yaml: runStep("echo \"${{ GITHUB['Event'].BASE_REF }}\""),
     hits: ["line 8 (run:): ${{ GITHUB['Event'].BASE_REF }}"],
   },
   {
-    // An UNRESOLVABLE segment: the index is a context reference, so no
-    // matcher can know statically which member it lands on. Default-deny
-    // says treat it as possibly the unsafe one.
+    // An UNRESOLVABLE segment: default-deny treats it as the unsafe one.
     name: "a DYNAMIC index segment is caught",
-    yaml: wf([
-      "- name: dynamic",
-      "  run: |",
-      "    echo \"${{ github[inputs.key]['pull_request']['base']['ref'] }}\"",
-    ]),
+    yaml: runStep("echo \"${{ github[inputs.key]['pull_request']['base']['ref'] }}\""),
     hits: ["line 8 (run:): ${{ github[inputs.key]['pull_request']['base']['ref'] }}"],
   },
   {
-    // …and a function-computed index is the same class. `format('{0}',…)`
-    // is the readiest way to spell a name without writing it.
+    // `format('{0}',…)` is the readiest way to spell a name without writing it.
     name: "a function-computed index segment is caught",
-    yaml: wf([
-      "- name: fn index",
-      "  run: |",
-      "    echo \"${{ github[format('{0}', 'event')].pull_request.base.ref }}\"",
-    ]),
+    yaml: runStep("echo \"${{ github[format('{0}', 'event')].pull_request.base.ref }}\""),
     hits: ["line 8 (run:): ${{ github[format('{0}', 'event')].pull_request.base.ref }}"],
   },
   {
-    // A star filter is an unresolvable segment with its own syntax. BOTH
-    // positions are pinned on purpose, because they are not equally
-    // load-bearing: a star LATE in the path leaves the literal text
-    // `github.event.` standing in front of it, so the old regex caught that
-    // one by accident, while a star AT the position of `event` erased the
-    // only thing that regex could see (measured — old matcher green).
-    // Same class, and only the segment lexer covers both, which is the
-    // whole argument against trusting a text prefix.
+    // A star LATE in the path leaves `github.event.` standing, so the old
+    // regex caught it by accident; a star AT `event` erased the only thing
+    // that regex could see (measured — old matcher green). Both pinned.
     name: "a STAR filter segment is caught at any position",
-    yaml: wf([
-      "- name: star",
-      "  run: |",
-      '    echo "${{ github.*.pull_request.base.ref }}"',
-      '    echo "${{ github.event.pull_request.*.ref }}"',
-    ]),
+    yaml: runStep('echo "${{ github.*.pull_request.base.ref }}"', 'echo "${{ github.event.pull_request.*.ref }}"'),
     hits: [
       "line 8 (run:): ${{ github.*.pull_request.base.ref }}",
       "line 9 (run:): ${{ github.event.pull_request.*.ref }}",
@@ -553,76 +375,34 @@ const CANARY = [
   },
   {
     // An UNTERMINATED index literal must fall through to `ANY`, never
-    // resolve. A defect the adversarial pass over the lexer itself found,
-    // not one of the spellings under review: `endOfString` used to return
-    // end-of-input for an unclosed quote, indistinguishable from a quote
-    // that closed on the final character, so `github['ev` resolved to the
-    // segment `"ev }"` — swallowing the trailing interpolation text as a
-    // NAME the grammar cannot read, and calling it safe. Default-deny
-    // forbids exactly that direction, hence the -1 sentinel.
+    // resolve: `endOfString` used to return end-of-input for an unclosed
+    // quote, so `github['ev` resolved to the segment `"ev }"` and was called
+    // safe; hence the -1 sentinel. The FIRST line is the witness (unclosed
+    // QUOTE); the second is coverage only (just the `]` is missing).
     //
-    // The FIRST line is the witness (unclosed QUOTE); the second is
-    // coverage only (the quote closes, just the `]` is missing, so the
-    // trailing junk already defeated `indexLiteral` either way). Both are
-    // here because only one of them tests the guard and it is not the one
-    // that looks more broken.
-    //
-    // WHAT THE SENTINEL WITNESSES CHANGED when `interpolations()` began
-    // lexing occurrence boundaries with the same `endOfString`. It used to
-    // be the VERDICT: pre-sentinel, line 1 went green. Now the boundary
-    // lexer convicts any span it cannot terminate, so the verdict survives
-    // the mutation and the sentinel is witnessed by the SPAN EXTENT
-    // instead — reverting it to `return k` merges both lines into one
-    // occurrence running to end-of-body (measured: the two hits become
-    // `${{ github['ev }}" echo "${{ github['event' }}"`). Still a witness,
-    // still red, but for the occurrence count rather than the verdict —
-    // recorded because "the case is unchanged" would be false.
+    // Since `interpolations()` lexes boundaries with the same `endOfString`,
+    // the boundary lexer convicts any span it cannot terminate, so the
+    // sentinel is witnessed by SPAN EXTENT, not verdict: reverting it to
+    // `return k` merges both lines into one occurrence (measured: the hits
+    // become `${{ github['ev }}" echo "${{ github['event' }}"`).
     name: "an unterminated index literal is caught, not resolved",
-    yaml: wf([
-      "- name: unterminated",
-      "  run: |",
-      "    echo \"${{ github['ev }}\"",
-      "    echo \"${{ github['event' }}\"",
-    ]),
-    hits: [
-      "line 8 (run:): ${{ github['ev }}",
-      "line 9 (run:): ${{ github['event' }}",
-    ],
+    yaml: runStep("echo \"${{ github['ev }}\"", "echo \"${{ github['event' }}\""),
+    hits: ["line 8 (run:): ${{ github['ev }}", "line 9 (run:): ${{ github['event' }}"],
   },
   {
-    // Parenthesised grouping is yet another legal spelling of the same
-    // reference — actionlint normalises `(github).event.pull_request.title`
-    // to the dot path. The lexer stops the path at the `)`, so this is
-    // caught by the ANCESTOR half of the branch rule (it references
-    // `github`, which CONTAINS `github.event`) rather than by resolving the
-    // full path. Caught either way; pinned so a future "tighten the
-    // ancestor rule" change cannot quietly reopen it.
+    // Parenthesised grouping: the lexer stops the path at `)`, so the
+    // ANCESTOR half of the branch rule catches it. Pinned so a future
+    // "tighten the ancestor rule" cannot quietly reopen it.
     name: "a PARENTHESISED root reference is caught",
-    yaml: wf([
-      "- name: parens",
-      "  run: |",
-      '    echo "${{ (github).event.pull_request.base.ref }}"',
-    ]),
+    yaml: runStep('echo "${{ (github).event.pull_request.base.ref }}"'),
     hits: ["line 8 (run:): ${{ (github).event.pull_request.base.ref }}"],
   },
   {
-    // DELIBERATE WIDENING, decided rather than inherited. `toJSON(github)`
-    // and `toJSON(github.event)` serialise the WHOLE attacker payload into
-    // the body — strictly worse than any single field — yet the text
-    // regex's trailing dot passed all three of these. actionlint is a
-    // backstop for only ONE of them: the two `toJSON` forms pass it at exit
-    // 0, while a bare `${{ github }}` is rejected at exit 1 (*object,
-    // array, and null values should not be evaluated in template*) — all
-    // three measured. Segment matching counts a reference to an ANCESTOR of
-    // an unsafe root as unsafe, so this lint covers all three regardless.
+    // DELIBERATE WIDENING. The two `toJSON` forms pass actionlint at exit 0;
+    // a bare `${{ github }}` is rejected at exit 1 (*object, array, and null
+    // values should not be evaluated in template*) — all three measured.
     name: "toJSON of the event object, and a bare github, are caught",
-    yaml: wf([
-      "- name: dump",
-      "  run: |",
-      '    echo "${{ toJSON(github.event) }}"',
-      "    echo \"${{ toJSON(github['event']) }}\"",
-      '    echo "${{ github }}"',
-    ]),
+    yaml: runStep('echo "${{ toJSON(github.event) }}"', "echo \"${{ toJSON(github['event']) }}\"", 'echo "${{ github }}"'),
     hits: [
       "line 10 (run:): ${{ github }}",
       "line 8 (run:): ${{ toJSON(github.event) }}",
@@ -630,98 +410,51 @@ const CANARY = [
     ],
   },
   {
-    // CONTROL, and the load-bearing half of the widening.
-    // `github.event_name` is a closed enum the runner sets, live in
-    // repo-settings-audit.yml and secrets-scan.yml. Segment-wise
-    // comparison keeps it silent in EVERY spelling without a special case:
-    // `event_name` is simply not the segment `event`. A matcher that
-    // normalised index syntax by rewriting `['x']` to `.x` and then
-    // substring-tested `github.event` (no trailing dot) would flag all
-    // three of these and red those workflows.
+    // CONTROL. `github.event_name` is live in repo-settings-audit.yml and
+    // secrets-scan.yml; a matcher rewriting `['x']` to `.x` and
+    // substring-testing `github.event` would flag all three and red them.
     name: "github.event_name stays silent in every spelling",
-    yaml: wf([
-      "- name: enum",
-      "  run: |",
-      '    echo "${{ github.event_name }}"',
-      "    echo \"${{ github['event_name'] }}\"",
-      '    echo "${{ GITHUB . EVENT_NAME }}"',
-    ]),
+    yaml: runStep('echo "${{ github.event_name }}"', "echo \"${{ github['event_name'] }}\"", 'echo "${{ GITHUB . EVENT_NAME }}"'),
     hits: [],
   },
   {
-    // CONTROL. A path spelled inside a string LITERAL references nothing —
-    // the grammar has no eval — so it must not register. The text regex
-    // flagged this; no such case exists in the tree, but the lexer dropping
-    // it is a behaviour change worth pinning.
+    // CONTROL. A path inside a string LITERAL references nothing.
     name: "a path inside a string literal is silent",
-    yaml: wf([
-      "- name: quoted",
-      "  run: |",
-      "    echo \"${{ inputs.q == 'github.event.pull_request.base.ref' }}\"",
-    ]),
+    yaml: runStep("echo \"${{ inputs.q == 'github.event.pull_request.base.ref' }}\""),
     hits: [],
   },
   {
-    // CONTROL for the ANCESTOR half of the widening: flagging a reference
-    // that CONTAINS an unsafe root must not spill onto `github`'s
-    // runner-set siblings.
-    //
-    // The third line is also the HYPHEN witness, and it is the one line here
-    // that changes verdict if `NAME_CHAR` loses its `-`: `base_ref-ish`
-    // would then lex as the segment `base_ref`, turning an unrelated
-    // property into a FALSE POSITIVE on an unsafe root. actionlint confirms
-    // the boundary — it reports `github.event-name` as *property
-    // "event-name" is not defined*, one token, and rejects
-    // `github.run_number - 1` as a lex error, because the grammar has no
-    // subtraction operator for `-` to be.
-    //
-    // The live `visually-different` line, by contrast, is COVERAGE not a
-    // witness: dropping the hyphen splits it into two paths that are both
-    // still safe, so it stays green either way (measured). It is here
-    // because it is the real usage in visual-regression.yml.
+    // CONTROL for the ANCESTOR half: it must not spill onto `github`'s
+    // runner-set siblings. The third line is the HYPHEN witness: if
+    // `NAME_CHAR` loses `-`, `base_ref-ish` lexes as `base_ref`, a FALSE
+    // POSITIVE. actionlint agrees `github.event-name` is one token and
+    // rejects `github.run_number - 1` as a lex error. The live
+    // `visually-different` line (visual-regression.yml) is coverage only:
+    // it stays green either way (measured).
     name: "runner-set github members and hyphenated names are silent",
-    yaml: wf([
-      "- name: safe",
-      "  run: |",
-      '    echo "${{ github.repository }} ${{ github.run_id }}"',
-      '    echo "${{ needs.generate.outputs.visually-different }}"',
-      '    echo "${{ github.base_ref-ish }} ${{ github.event-name }}"',
-    ]),
+    yaml: runStep(
+      'echo "${{ github.repository }} ${{ github.run_id }}"',
+      'echo "${{ needs.generate.outputs.visually-different }}"',
+      'echo "${{ github.base_ref-ish }} ${{ github.event-name }}"',
+    ),
     hits: [],
   },
   {
-    // The property the non-greedy quantifier protects, kept under the
-    // whole-body scan: two occurrences must not merge into the span
-    // between them.
+    // Two occurrences must not merge into the span between them.
     name: "two interpolations on one line stay two hits",
-    yaml: wf([
-      "- name: two",
-      "  run: |",
-      '    echo "${{ github.head_ref }}" "${{ github.base_ref }}"',
-    ]),
-    hits: [
-      "line 8 (run:): ${{ github.base_ref }}",
-      "line 8 (run:): ${{ github.head_ref }}",
-    ],
+    yaml: runStep('echo "${{ github.head_ref }}" "${{ github.base_ref }}"'),
+    hits: ["line 8 (run:): ${{ github.base_ref }}", "line 8 (run:): ${{ github.head_ref }}"],
   },
   {
-    // AXIS 3, THE OCCURRENCE BOUNDARY. `}}` inside a single-quoted literal
-    // is DATA — the expression lexer is mid-string and the span does not
-    // end there — so a literal brace written FIRST hid everything after it
-    // from the non-greedy regex. All three lines put a `}}` in a literal
-    // and then read the branch name behind it; all three passed this lint
-    // AND actionlint at exit 0 before `interpolations()` lexed the
-    // boundary, the first of them reinstated verbatim into the real
-    // `Fetch base ref` step (measured).
+    // AXIS 3. A literal brace written FIRST hid everything after it from the
+    // non-greedy regex; all three passed this lint AND actionlint at exit 0,
+    // the first reinstated verbatim into `Fetch base ref` (measured).
     name: "a literal }} inside the expression does not end it",
-    yaml: wf([
-      "- name: literal brace",
-      "  run: |",
-      "    git fetch --no-tags origin " +
-        "\"${{ '}}' != '' && github.event.pull_request.base.ref }}\"",
-      "    echo \"${{ format('{1}', '}}', github.event.pull_request.base.ref) }}\"",
-      "    echo \"${{ '}}' == '' && 'x' || github.event.pull_request.base.ref }}\"",
-    ]),
+    yaml: runStep(
+      "git fetch --no-tags origin \"${{ '}}' != '' && github.event.pull_request.base.ref }}\"",
+      "echo \"${{ format('{1}', '}}', github.event.pull_request.base.ref) }}\"",
+      "echo \"${{ '}}' == '' && 'x' || github.event.pull_request.base.ref }}\"",
+    ),
     hits: [
       "line 10 (run:): ${{ '}}' == '' && 'x' || github.event.pull_request.base.ref }}",
       "line 8 (run:): ${{ '}}' != '' && github.event.pull_request.base.ref }}",
@@ -729,151 +462,76 @@ const CANARY = [
     ],
   },
   {
-    // `''` is the grammar's ONLY escape, so a literal may carry a quote AND
-    // a brace. Skipping to the first `'` would end the literal early and
-    // resynchronise the scan onto the wrong characters; `endOfString`
-    // consumes the pair, which is what keeps the `}}` inside the literal.
+    // `''` is the grammar's ONLY escape; `endOfString` consumes the pair.
     name: "an escaped quote inside the literal does not end it",
-    yaml: wf([
-      "- name: escaped quote",
-      "  run: |",
-      "    echo \"${{ 'it''s }}' != '' && github.event.pull_request.base.ref }}\"",
-    ]),
-    hits: [
-      "line 8 (run:): ${{ 'it''s }}' != '' && github.event.pull_request.base.ref }}",
-    ],
+    yaml: runStep("echo \"${{ 'it''s }}' != '' && github.event.pull_request.base.ref }}\""),
+    hits: ["line 8 (run:): ${{ 'it''s }}' != '' && github.event.pull_request.base.ref }}"],
   },
   {
-    // Axis 3 composes with axis 1, as every pair of these does: a literal
-    // brace in a span that also straddles a line break needs the parsed-body
-    // scan AND the boundary lexer to be seen at all.
+    // Axes 1 and 3 compose.
     name: "a literal }} in an expression SPLIT across lines is caught",
-    yaml: wf([
-      "- name: literal brace split",
-      "  run: |",
-      "    git fetch --no-tags origin \"${{ '}}' != '' &&",
-      "      github.event.pull_request.base.ref }}\"",
-    ]),
+    yaml: runStep("git fetch --no-tags origin \"${{ '}}' != '' &&", "  github.event.pull_request.base.ref }}\""),
     hits: ["line 8 (run:): ${{ '}}' != '' && github.event.pull_request.base.ref }}"],
   },
   {
-    // DEFAULT-DENY AT THE BOUNDARY, and the case that proves it is enforced
-    // by `interpolations()` rather than falling out of `contextPaths()`:
-    // NEITHER line references attacker context, so nothing downstream would
-    // convict them. Line 1's literal never closes; line 2's span never
-    // reaches `}}` at all — the old regex emitted NO occurrence for it
-    // whatsoever, which is silent-skip in its purest form. Both are spans
-    // the grammar cannot read, so both are flagged unread. Neither can be a
-    // false positive on a workflow that parses: actionlint's own expression
-    // lexer rejects both at exit 1 (measured — `unexpected EOF while lexing
-    // end of string literal` and `unexpected character '"' while lexing
-    // expression`).
+    // DEFAULT-DENY AT THE BOUNDARY, enforced by `interpolations()`: NEITHER
+    // line references attacker context. Line 1's literal never closes; line
+    // 2's span never reaches `}}` (the old regex emitted NO occurrence). Not
+    // a false positive on a parsing workflow: actionlint rejects both at
+    // exit 1 (measured).
     name: "a span the boundary lexer cannot read is flagged, not skipped",
-    yaml: wf([
-      "- name: unreadable",
-      "  run: |",
-      "    echo \"${{ 'x }}\"",
-      '    echo "${{ github.repository"',
-    ]),
-    hits: [
-      "line 8 (run:): ${{ 'x }}",
-      'line 9 (run:): ${{ github.repository"',
-    ],
+    yaml: runStep("echo \"${{ 'x }}\"", 'echo "${{ github.repository"'),
+    hits: ["line 8 (run:): ${{ 'x }}", 'line 9 (run:): ${{ github.repository"'],
   },
   {
-    // Occurrence SEPARATION under the lexer — the property the non-greedy
-    // quantifier used to provide — plus the two rules that replace it.
-    // Each line pins a different one, and they have DIFFERENT witnesses:
-    //
-    //   L8  a self-contained `${{ '}}' }}` must not swallow the neighbour
-    //       behind it: the neighbour is its own occurrence and is the one
-    //       convicted, while the safe first span stays silent. COVERAGE
-    //       ONLY — the old regex resynchronised onto the same two spans
-    //       here, so this line is green either way (measured).
-    //   L9  the same shape with the literal brace in the SECOND span. The
-    //       regex's resync lands mid-expression and truncates it to
-    //       `${{ 'a}}`, losing `github.base_ref` ENTIRELY — so this line is
-    //       the boundary WITNESS, and it is what shows a truncated span
-    //       does not merely under-report, it can vanish.
-    //   L10 a `${{` written INSIDE a literal opens nothing: the path
-    //       spelled there references nothing (the grammar has no eval), so
-    //       the line is silent. This is the witness for resuming at the END
-    //       of a span — resuming at `open + 3` instead reopens inside the
-    //       literal and FALSE-POSITIVES on `base.ref` (measured).
+    // Occurrence SEPARATION under the lexer:
+    //   L8  a self-contained `${{ '}}' }}` must not swallow its neighbour.
+    //       COVERAGE ONLY — green under the old regex too (measured).
+    //   L9  the literal brace in the SECOND span: the regex truncated it to
+    //       `${{ 'a}}`, losing `github.base_ref` ENTIRELY — the WITNESS.
+    //   L10 a `${{` INSIDE a literal opens nothing; resuming at `open + 3`
+    //       instead of the span END FALSE-POSITIVES on `base.ref` (measured).
     name: "adjacent spans separate, and a quoted ${{ opens nothing",
-    yaml: wf([
-      "- name: adjacent",
-      "  run: |",
-      "    echo \"${{ '}}' }}\" \"${{ github.head_ref }}\"",
-      "    echo \"${{ '}}' }}\" \"${{ 'a}}b' != '' && github.base_ref }}\"",
-      "    echo \"${{ '${{ github.event.pull_request.base.ref' }}\"",
-    ]),
-    hits: [
-      "line 8 (run:): ${{ github.head_ref }}",
-      "line 9 (run:): ${{ 'a}}b' != '' && github.base_ref }}",
-    ],
+    yaml: runStep(
+      "echo \"${{ '}}' }}\" \"${{ github.head_ref }}\"",
+      "echo \"${{ '}}' }}\" \"${{ 'a}}b' != '' && github.base_ref }}\"",
+      "echo \"${{ '${{ github.event.pull_request.base.ref' }}\"",
+    ),
+    hits: ["line 8 (run:): ${{ github.head_ref }}", "line 9 (run:): ${{ 'a}}b' != '' && github.base_ref }}"],
   },
   {
-    // CONTROL, and the zero-false-positive half of axis 3. Reading the
-    // boundary correctly must not degrade into "anything with a quote is
-    // suspicious": each line carries a `}}` inside a literal and then
-    // references only runner-set context, so each must stay SILENT. Line 3
-    // additionally puts the brace inside a `format()` template, where `}}`
-    // is that function's own escape for a literal brace (all three pass
-    // actionlint at exit 0 — measured).
-    //
-    // Being a control, this case CANNOT go red on a mutation that loses
-    // detection, and it is the one new case here that stays green when the
-    // boundary lexer is reverted. That is the point of it, not a gap: it
-    // fails only in the OTHER direction, if the boundary lexer is ever
-    // widened into flagging any span that contains a quote.
+    // CONTROL for axis 3: a `}}` inside a literal (line 3: a `format()`
+    // escape) before runner-set context must stay SILENT (all three pass
+    // actionlint at exit 0 — measured). It fails only if the boundary lexer
+    // is widened into flagging any span containing a quote.
     name: "a literal }} in front of a safe reference is silent",
-    yaml: wf([
-      "- name: safe brace",
-      "  run: |",
-      "    echo \"${{ '}}' != '' && github.repository }}\"",
-      "    echo \"${{ '}}' != '' && github.event_name }}\"",
-      "    echo \"${{ format('{0}}}{1}', github.run_id, github.event_name) }}\"",
-    ]),
+    yaml: runStep(
+      "echo \"${{ '}}' != '' && github.repository }}\"",
+      "echo \"${{ '}}' != '' && github.event_name }}\"",
+      "echo \"${{ format('{0}}}{1}', github.run_id, github.event_name) }}\"",
+    ),
     hits: [],
   },
   {
-    // AXIS 4, THE ROOT — and the only one of the four that is an
-    // APPROXIMATION rather than a construction (see the header's scope
-    // note). `env:` is the fix this lint RECOMMENDS, but a body that reads
-    // the binding back as an EXPRESSION re-opens the sink the binding
-    // closed: the runner substitutes the branch name into the command text
-    // either way. Measured — this exact shape in `visual-regression.yml`'s
-    // `Fetch base ref` passed this lint AND actionlint at exit 0, and
-    // actionlint stayed silent even when the bound value was swapped for
-    // `pull_request.title`, a field on its OWN untrusted-input list (direct:
-    // exit 1; one `env:` hop: exit 0). `matrix` is the same laundering
-    // shape via a dynamic `fromJSON(needs.…)` matrix. Zero live `env.*` /
-    // `matrix.*` interpolations in any code body, so closing it cost
-    // nothing.
+    // AXIS 4, THE ROOT (the one approximation; see the header). Measured: this
+    // shape in `Fetch base ref` passed this lint AND actionlint at exit 0,
+    // and actionlint stayed silent with `pull_request.title` bound instead
+    // (direct: exit 1; one `env:` hop: exit 0).
     name: "an env- or matrix-bound value read BACK as an expression is caught",
     yaml: wf([
       "- name: rebound",
       "  env:",
       "    BASE: ${{ github.event.pull_request.base.ref }}",
-      '  run: |',
+      "  run: |",
       '    git fetch --no-tags origin "${{ env.BASE }}"',
       '    npx playwright test --project="${{ matrix.project }}"',
     ]),
-    hits: [
-      "line 10 (run:): ${{ env.BASE }}",
-      "line 11 (run:): ${{ matrix.project }}",
-    ],
+    hits: ["line 10 (run:): ${{ env.BASE }}", "line 11 (run:): ${{ matrix.project }}"],
   },
   {
-    // CONTROL for axis 4, and the half that keeps the FIX EXPRESSIBLE. The
-    // `env:` KEY is the fix; the `env` CONTEXT read back is the bug. Line 1
-    // is the sanctioned shell read and must stay silent — if it ever reds,
-    // the lint has made its own HOWTO un-followable. Lines 2-3 pin that the
-    // match is SEGMENT-WISE, not a prefix: `environment` and `matrixed` are
-    // not the segments `env` / `matrix`, and `process.env.X` inside a
-    // github-script body is JS property access that never enters a `${{ }}`
-    // span at all.
+    // CONTROL for axis 4, keeping the FIX EXPRESSIBLE: the sanctioned shell
+    // read stays silent, and the match is SEGMENT-WISE (`environment`,
+    // `matrixed` are not `env` / `matrix`).
     name: "the env: KEY and env-lookalike segments stay silent",
     yaml: wf([
       "- name: bound properly",
@@ -887,28 +545,18 @@ const CANARY = [
     hits: [],
   },
   {
-    // THE LAST BOUNDARY RESIDUAL, closed locally rather than left leaning on
-    // actionlint. Each line terminates its span at a `}}` sitting inside a
-    // construct the expression lexer does NOT model, so the span comes back
-    // SHORT, with no paths and nothing unterminated — silently skipped
-    // before `LEXABLE`. Line 1 hides the reference behind a double-quoted
-    // region, line 2 behind backticks, line 3 behind a nested `${{`. All
-    // three are actionlint lex errors, which is what made the silence
-    // benign; that made the guarantee an EXTERNAL DEPENDENCY on a tool this
-    // file proves is no backstop, so the character is now convicted here.
+    // THE LAST BOUNDARY RESIDUAL. Each span ends at a `}}` inside a construct
+    // the lexer does NOT model (double quotes, backticks, a nested `${{`), so
+    // it came back SHORT and was skipped before `LEXABLE`. All three are
+    // actionlint lex errors, an EXTERNAL dependency on a tool this file proves
+    // is no backstop, so the character is convicted here.
     name: "a span stopped by an unlexable character is flagged, not skipped",
-    yaml: wf([
-      "- name: unlexable",
-      "  run: |",
-      '    echo "${{ "}}" && github.event.pull_request.base.ref }}"',
-      "    echo \"${{ `}}` && github.event.pull_request.base.ref }}\"",
-      '    echo "${{ ${{ github.head_ref }} }}"',
-    ]),
-    hits: [
-      'line 10 (run:): ${{ ${{ github.head_ref }}',
-      'line 8 (run:): ${{ "}}',
-      'line 9 (run:): ${{ `}}',
-    ],
+    yaml: runStep(
+      'echo "${{ "}}" && github.event.pull_request.base.ref }}"',
+      "echo \"${{ `}}` && github.event.pull_request.base.ref }}\"",
+      'echo "${{ ${{ github.head_ref }} }}"',
+    ),
+    hits: ["line 10 (run:): ${{ ${{ github.head_ref }}", 'line 8 (run:): ${{ "}}', "line 9 (run:): ${{ `}}"],
   },
 ];
 
