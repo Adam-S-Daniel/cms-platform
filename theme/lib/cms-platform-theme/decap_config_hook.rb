@@ -27,6 +27,7 @@ require "fileutils"
 # required by scripts/render-decap-config.rb, so the two render paths expand
 # $refs byte-identically (parity-locked by e2e/decap-config-render-parity.test.js).
 require_relative "field_library"
+require_relative "script_safe"
 
 module CmsPlatformTheme
   module DecapConfig
@@ -140,10 +141,10 @@ module CmsPlatformTheme
       # platform must not hardcode which boolean that is (it is site
       # identity), so the site declares it and admin/site-gate-banner.js
       # reads it. A site with no gate injects `null` and the banner is inert.
-      # Serialised with to_json, NOT inspect: Ruby's Hash#inspect emits
+      # Serialised as JSON (ScriptSafe), NOT inspect: Hash#inspect emits
       # `{"a"=>1}`, which is a syntax error in JavaScript.
       gate = cms["site_gate"]
-      gate_js = gate.nil? ? "null" : JSON.generate(gate)
+      gate_js = ScriptSafe.js(gate)
 
       # `cross_post.profiles` (OPTIONAL, top level, site-owned) — the networks
       # cross-post.yml posts a site's new posts to. Merging a preview's pull
@@ -152,7 +153,7 @@ module CmsPlatformTheme
       # (`mastodon`, `linkedin`, `substack`); `[]` when the site has none.
       cross_post = site.config["cross_post"]
       profiles = cross_post.is_a?(Hash) ? cross_post["profiles"] : nil
-      cross_post_js = JSON.generate(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
+      cross_post_js = ScriptSafe.js(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
 
       # The branch the config was RENDERED with — `backend.branch` of the
       # config.yml written above, read back with a real YAML parse so the
@@ -168,7 +169,7 @@ module CmsPlatformTheme
       # into BOTH the Decap shells (index*.html) AND the review dashboards
       # (reviews/*.html). Kept in lockstep with the script by
       # e2e/decap-config-render-parity.test.js — update both or the lint fails.
-      js = %{<script>window.CMS_REPO=#{repo.inspect};window.CMS_SITE_ORIGIN=#{url.inspect};window.CMS_ADMIN_ORIGIN=#{admin_origin.inspect};window.CMS_APEX=#{apex.inspect};window.CMS_OAUTH_BASE_URL=#{oauth.inspect};window.CMS_SITE_TITLE=#{title.inspect};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{prod_branch.inspect};window.CMS_CROSS_POST=#{cross_post_js};</script>}
+      js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};</script>}
       # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
       shells = Dir.glob(File.join(out, "index*.html")) + Dir.glob(File.join(out, "reviews", "*.html")) +
                Dir.glob(File.join(out, "media-search.html"))

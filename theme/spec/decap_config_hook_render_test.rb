@@ -39,6 +39,9 @@ require "minitest/autorun"
 require "yaml"
 require "tmpdir"
 require "fileutils"
+require "json"
+require "open3"
+require "rbconfig"
 
 # decap_config_hook.rb calls Jekyll::Hooks.register at the BOTTOM of the file,
 # unguarded — unlike sibling plugins (exclude_e2e_posts.rb,
@@ -229,6 +232,64 @@ class DecapConfigHookRenderTest < Minitest::Test
     %w[index.html reviews/index.html].each do |shell|
       assert_includes injected_block(shell), 'window.CMS_ADMIN_ORIGIN="https://admin.example.test";', shell
     end
+  end
+
+  # A value an editor can change must not be able to close the injected
+  # <script> block. jodidaniel.com copies an /admin text field (the site name)
+  # into `site.config["title"]`, and String#inspect leaves "</script>" as is,
+  # so the title could end the block and start a script of its own on the
+  # origin that holds every editor's GitHub token. Every injected value is
+  # written as JSON with `<`, `>`, `&`, U+2028 and U+2029 escaped.
+  HOSTILE = "x</script><script>alert(1)</script><!--&\u2028\u2029"
+
+  def test_an_injected_value_cannot_close_the_script_block
+    @site.config["title"] = HOSTILE
+    @site.config["cms"]["site_gate"] = { "label" => HOSTILE }
+    @site.config["cross_post"] = { "profiles" => { HOSTILE => "https://example.test/@a" } }
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    %w[index.html index-test.html index-local.html reviews/index.html reviews/health.html
+       media-search.html].each do |shell|
+      html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
+      start = html.index("<script>window.CMS_REPO=")
+      refute_nil start, "#{shell} must carry the injected identity block"
+      body = html[(start + "<script>".length)...html.index("</script>", start)]
+      assert_includes body, "window.CMS_CROSS_POST=", "#{shell}: the block ended before its last global"
+      refute_match(/[<>&\u2028\u2029]/, body, "#{shell}: a raw <, >, &, U+2028 or U+2029 reached the block")
+      title = body[/window\.CMS_SITE_TITLE=(".*?");window\.CMS_SITE_GATE=/m, 1]
+      assert_equal HOSTILE, JSON.parse(title), "#{shell}: the title must survive the round trip"
+    end
+  end
+
+  # The deploy-time script must write the same block, byte for byte, as the
+  # gem hook for the same hostile config (it shares ScriptSafe).
+  def test_the_deploy_script_writes_the_same_escaped_block_as_the_hook
+    @site.config["title"] = HOSTILE
+    @site.config["cms"]["site_gate"] = { "label" => HOSTILE }
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    from_hook = injected_block("index.html")
+
+    Dir.mktmpdir("decap-script-") do |dir|
+      FileUtils.cp_r(File.join(THEME_ROOT, "admin"), File.join(dir, "admin"))
+      FileUtils.cp(File.join(@source, "admin", "collections.site.yml"), File.join(dir, "admin"))
+      File.write(File.join(dir, "_config.yml"), YAML.dump(@site.config))
+      # Without the gem loaded the script renders a vendored admin/ that the
+      # site build already copied into the output, so stage that copy.
+      out = File.join(dir, "_site")
+      FileUtils.mkdir_p(out)
+      FileUtils.cp_r(File.join(THEME_ROOT, "admin"), File.join(out, "admin"))
+      script = File.expand_path("../../scripts/render-decap-config.rb", __dir__)
+      log, status = Open3.capture2e(RbConfig.ruby, script, dir, out)
+      assert status.success?, log
+      html = File.read(File.join(out, "admin", "index.html"), encoding: "utf-8")
+      assert_equal from_hook, html[/<script>window\.CMS_REPO=.*?<\/script>/m]
+    end
+  end
+
+  def test_script_safe_escapes_only_what_can_leave_a_script_block
+    assert_equal '"Example Site"', CmsPlatformTheme::ScriptSafe.js("Example Site")
+    assert_equal '"a\\u003c/script\\u003e\\u0026\\u2028\\u2029"',
+                 CmsPlatformTheme::ScriptSafe.js("a</script>&\u2028\u2029")
+    assert_equal '{"a":["\\u003cb\\u003e"]}', CmsPlatformTheme::ScriptSafe.js({ "a" => ["<b>"] })
   end
 
   # Bug A lock, source-level: both templates must carry the marker EXACTLY
