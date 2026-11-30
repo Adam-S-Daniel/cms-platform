@@ -240,7 +240,10 @@ class DecapConfigHookRenderTest < Minitest::Test
   # so the title could end the block and start a script of its own on the
   # origin that holds every editor's GitHub token. Every injected value is
   # written as JSON with `<`, `>`, `&`, U+2028 and U+2029 escaped.
-  HOSTILE = "x</script><script>alert(1)</script><!--&\u2028\u2029"
+  # The backslashes matter as well: the block is spliced in with String#sub,
+  # whose replacement STRING reads "\\\\" as one backslash, which would undo
+  # the escape in front of a quote and close the JavaScript string.
+  HOSTILE = "x</script><script>alert(1)</script><!--&\u2028\u2029 \\\";alert(2);// \\\\ \\0 \\1"
 
   def test_an_injected_value_cannot_close_the_script_block
     @site.config["title"] = HOSTILE

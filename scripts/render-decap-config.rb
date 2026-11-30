@@ -200,7 +200,9 @@ shells.each do |h|
   # commit-pill + reviews dashboards read it; matching a use would wrongly
   # skip injecting the definition they depend on).
   next if s =~ /window\.CMS_REPO\s*=\s*["']/
-  File.write(h, s.sub(/<head>/i, "<head>\n#{js}"))
+  # Block form: a replacement STRING would read the backslashes in `js`
+  # (two become one), undoing the escape in front of a quote.
+  File.write(h, s.sub(/<head>/i) { "<head>\n#{js}" })
 end
 
 # 3. don't publish the templates themselves.

@@ -141,7 +141,7 @@ module CmsPlatformTheme
       # platform must not hardcode which boolean that is (it is site
       # identity), so the site declares it and admin/site-gate-banner.js
       # reads it. A site with no gate injects `null` and the banner is inert.
-      # Serialised as JSON (ScriptSafe), NOT inspect: Hash#inspect emits
+      # Serialized as JSON (ScriptSafe), NOT inspect: Hash#inspect emits
       # `{"a"=>1}`, which is a syntax error in JavaScript.
       gate = cms["site_gate"]
       gate_js = ScriptSafe.js(gate)
@@ -180,7 +180,9 @@ module CmsPlatformTheme
         # (the commit-pill + reviews dashboards read it; matching a use here
         # would wrongly skip injecting the definition they depend on).
         next if s =~ /window\.CMS_REPO\s*=\s*["']/
-        File.write(h, s.sub(/<head>/i, "<head>\n#{js}"))
+        # Block form: a replacement STRING would read the backslashes in `js`
+        # (two become one), undoing the escape in front of a quote.
+        File.write(h, s.sub(/<head>/i) { "<head>\n#{js}" })
       end
       Dir.glob(File.join(out, "*.base.yml")).each { |f| File.delete(f) }
     end
