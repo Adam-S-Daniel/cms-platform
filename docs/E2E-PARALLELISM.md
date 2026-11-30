@@ -314,6 +314,11 @@ shard, self-fixture-e2e run 46384868463 (6 workers):
 | chromium-desktop-3k | 363 / 786 / 672 s (72 / 140 / 127 s) | 606 / 608 / 606 s (~113 s) |
 | webkit-iphone16 | 406 / 742 / 284 s (87 / 135 / 59 s) | 500 / 467 / 464 s (~93 s) |
 
+Measured on PR 1147 (test step, slowest leg per project): 146 → 125 s chromium
+and 140 → 137 s webkit with the split alone; 113 s and 109 s once the four
+heaviest specs stopped booting Decap twice per test (the slowest whole job went
+208 → 173 s). The checked-in weights are from that second run.
+
 Four or five count shards only reach ~125 / ~119 s for the slower project. Each
 admin job now runs one `npx playwright test --list` of its project, keeps the
 spec files holding a test of it (`ci-matrix.js --spec-files`), and runs its bin
