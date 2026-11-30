@@ -285,8 +285,9 @@ text or a pattern: both sites are public.
 
 ## AWS deploy secrets (from the bootstrap stack outputs)
 
-`AWS_ROLE_ARN` (OIDC deploy role), `PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID`,
-consumed by `deploy-production` / `deploy-preview`: **stack outputs** of
+`AWS_ROLE_ARN` and `AWS_PREVIEW_ROLE_ARN` (OIDC deploy roles, below),
+`PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID`, consumed by
+`deploy-production` / `deploy-preview` / `visual-regression`: **stack outputs** of
 `infrastructure/bootstrap/deploy.sh` (the `aws-bootstrap` skill shows how to read them).
 
 ### Deploy roles
