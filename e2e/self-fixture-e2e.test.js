@@ -156,7 +156,7 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
     return p.grep !== undefined;
   }
 
-  // 2026-10-22: the admin legs are `--shard`ed exactly as e2e-tests.yml shards
+  // 2026-10-22: the admin legs are sharded exactly as e2e-tests.yml shards
   // them for consumers (ci-matrix.js's ADMIN_SHARDS). A dropped, duplicated or
   // renumbered shard silently stops running part of a project, so the
   // expected set is DERIVED, not copied.

@@ -4,14 +4,14 @@
  * splits the Playwright suite across parallel runners.
  *
  * THE RULE: one CI job per Playwright PROJECT, except that each ADMIN project
- * (the two long poles) is split into ADMIN_SHARDS `--shard` jobs.
+ * (the two long poles) is split into ADMIN_SHARDS jobs by measured duration (shardSpecs below).
  *
  * That rule, not a hand-tuned grouping, is what keeps this maintainable: the
  * matrix is the project list, so adding, renaming, or re-tagging a project
  * needs no bookkeeping here, each job installs only the browser engine its
  * project actually uses, and a red job names the project in the CI log.
  *
- * WHY `--shard` ONLY THE ADMIN PROJECTS, AND ONLY 3 WAYS
+ * WHY SHARD ONLY THE ADMIN PROJECTS, AND ONLY 3 WAYS
  * `--shard=i/N` balances by test COUNT, and this suite's per-test durations
  * span 5 ms → 90 s, so sharding the WHOLE suite is useless. Measured on
  * adamdaniel.ai (945 test-seconds of work):
@@ -78,7 +78,7 @@ const WEIGHTS = require("./shard-weights.json");
 // input (→ PW_WORKERS), which is the no-release dial-down.
 const CI_WORKERS = "150%";
 
-// How many `--shard` jobs each ADMIN project is split into (public projects run
+// How many shard jobs each ADMIN project is split into (public projects run
 // unsharded). 3, measured — see the header. e2e-tests.yml's static matrix
 // `include` must equal matrixEntries() (e2e/ci-matrix.test.js parses it).
 const ADMIN_SHARDS = 3;
@@ -134,7 +134,7 @@ function workers() {
 }
 
 // The e2e-tests.yml matrix, one entry per JOB: `project` (the Playwright
-// project), `shard` (the `--shard` value, "" for an unsharded project) and
+// project), `shard` ("<i>/<n>", "" for an unsharded project) and
 // `slot` (the job's unique name — artifact names and failure-comment markers
 // key on it, since two shards of one project would otherwise clobber each
 // other's). Admin projects first, as in projectNames().

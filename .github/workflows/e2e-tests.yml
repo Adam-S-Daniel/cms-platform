@@ -306,6 +306,11 @@ jobs:
         id: bin
         working-directory: ${{ inputs.target == 'local' && 'e2e' || '.cms-platform/e2e' }}
         env:
+          # The same token the run step gets: loading a spec under
+          # TARGET=preview with no PR number asks GitHub for the open PR
+          # (e2e/base.js), so a listing without it fails where the run passes.
+          CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT }}
+          GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
           SITE_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail

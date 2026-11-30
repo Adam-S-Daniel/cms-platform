@@ -198,7 +198,8 @@ function runShardJob(shard, listed) {
     });
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PW_PROJECT: "webkit-iphone16", PW_SHARD: shard };
     const pick = runStep(tmp(job.steps.find((s) => s.id === "bin")), {
-      cwd: __dirname, scratch: path.join(root, "pick"), env, stepEnv: { SITE_ROOT: root },
+      cwd: __dirname, scratch: path.join(root, "pick"), env,
+      stepEnv: { CMS_E2E_PAT: "", GITHUB_TOKEN: "", SITE_ROOT: root },
     });
     expect(pick.status, pick.stderr).toBe(0);
     const m = /^specs<<(\w+)\n([\s\S]*?)^\1$/m.exec(pick.output);
@@ -216,6 +217,16 @@ function runShardJob(shard, listed) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
+
+test("the listing loads specs with the same token the run does", () => {
+  // Loading a spec under TARGET=preview asks GitHub for the open PR
+  // (base.js), so a `--list` without the run step's token fails where the
+  // run would pass.
+  const steps = workflow().jobs.project.steps;
+  const pick = steps.find((s) => s.id === "bin").env;
+  const run = steps.find((s) => s.name === "Run Playwright suite").env;
+  for (const key of ["CMS_E2E_PAT", "GITHUB_TOKEN", "SITE_ROOT"]) expect(pick[key], key).toBe(run[key]);
+});
 
 test("an admin shard job runs exactly its duration bin; an unsharded job runs everything", () => {
   const listed = { "a.spec.js": ["webkit-iphone16"], "b.spec.js": ["webkit-iphone16", "x"], "public.spec.js": ["x"] };
