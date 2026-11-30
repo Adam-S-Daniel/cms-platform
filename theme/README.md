@@ -111,3 +111,42 @@ omitted without a blank line (#814). Example:
 ```liquid
 {% include tag-pills.html tags=post.tags limit=3 indent="              " %}
 ```
+
+## Seams that replace a site override
+
+Each is built for real in
+[`spec/public_theme_seams_build_test.rb`](spec/public_theme_seams_build_test.rb).
+
+- **Header nav: `cms.nav_links`.** The header shows "Blog" when the site has a
+  `/blog/` page, then one link per entry of this optional list of
+  `{label, url}` (an entry with a blank label or url is skipped), and renders
+  its `<nav>` only when it holds a link. A url starting with a single `/` is a
+  site path (`relative_url` applies); anything else is printed as given. Same
+  current-section contract as Blog (#737): `aria-current="page"` on the link's
+  own page, `aria-current="true"` plus `class="active"` on a page under it,
+  matched on whole path segments, which needs a trailing slash (`/tools/`). A
+  url without one, an absolute URL, or `/` matches only its own page.
+
+  ```yaml
+  cms:
+    nav_links:
+      - { label: Tools, url: /tools/ }
+  ```
+
+- **Icons: [`favicon.html`](_includes/favicon.html)** links `/favicon.ico` and
+  `/apple-touch-icon.png` when the site ships them at its root, beside the SVG
+  (or `cms.favicon_url`, which stays the one `rel="icon"`).
+- **Post listings: [`post-list-item.html`](_includes/post-list-item.html)**
+  renders one `<li class="post-item">`: date, reading time, tag pills, title
+  link and `listing_excerpt`. Parameters: `post`, `heading` (`h1`-`h6`,
+  default `h2`), `tags` (`false` hides the pills), `tag_limit`, `indent` (as
+  for tag pills). [`post-meta.html`](_includes/post-meta.html) is the date,
+  reading-time and pills row alone.
+
+  ```liquid
+  {% include post-list-item.html post=post heading="h3" tag_limit=3 %}
+  ```
+
+After bumping to a release that has these, a site can delete its own
+`_includes/header.html` and `_includes/favicon.html` and replace hand-written
+`<li class="post-item">` blocks with the include.
