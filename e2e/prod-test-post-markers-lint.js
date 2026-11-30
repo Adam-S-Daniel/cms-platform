@@ -39,41 +39,29 @@ const HOLE = "${…}";
 const NEW_ROUTE = /collections\/(?:posts|\$\{…\})\/new\b/;
 const FUNCTION_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 // Wrappers a route can sit in between its string and the binding it initializes.
-const TRANSPARENT = new Set([
-  "Property",
-  "ObjectExpression",
-  "ArrayExpression",
-  "TemplateLiteral",
-  "BinaryExpression",
-  "ConditionalExpression",
-  "LogicalExpression",
-  "SpreadElement",
-  "ChainExpression",
-  "CallExpression",
-]);
+const TRANSPARENT = new Set(
+  ["Property", "ObjectExpression", "ArrayExpression", "TemplateLiteral", "BinaryExpression"].concat(
+    ["ConditionalExpression", "LogicalExpression", "SpreadElement", "ChainExpression", "CallExpression"],
+  ),
+);
 
 // ── per-file index ───────────────────────────────────────────────────────
 function index(src) {
   const ast = parse(src);
   const nodes = []; // { node, ancestors } for every node, source order
   const consts = new Map(); // name -> [init nodes] for `const` bindings
-  const anyDecls = new Map(); // name -> [declarator nodes] for any binding kind
   walk.fullAncestor(ast, (node, _state, ancestors) => {
     nodes.push({ node, ancestors: ancestors.slice(0, -1) });
-    if (node.type === "VariableDeclaration") {
-      for (const d of node.declarations) {
-        if (d.id.type !== "Identifier" || !d.init) continue;
-        if (!anyDecls.has(d.id.name)) anyDecls.set(d.id.name, []);
-        anyDecls.get(d.id.name).push(d);
-        if (node.kind === "const") {
-          if (!consts.has(d.id.name)) consts.set(d.id.name, []);
-          consts.get(d.id.name).push(d.init);
-        }
+    if (node.type !== "VariableDeclaration" || node.kind !== "const") return;
+    for (const d of node.declarations) {
+      if (d.id.type === "Identifier" && d.init) {
+        if (!consts.has(d.id.name)) consts.set(d.id.name, []);
+        consts.get(d.id.name).push(d.init);
       }
     }
   });
   nodes.sort((a, b) => a.node.start - b.node.start);
-  return { src, ast, nodes, consts, anyDecls };
+  return { src, ast, nodes, consts };
 }
 
 // Static string for a node, constants one level deep (the chain is capped so a
@@ -233,11 +221,9 @@ function hasTitle(ix, call) {
   const prop = opts.properties.find(
     (p) => p.type === "Property" && !p.computed && p.key && (p.key.name === "title" || p.key.value === "title"),
   );
-  if (!prop) return false;
-  const v = prop.value;
-  if (v.type === "Identifier" && v.name === "undefined") return false;
-  if (v.type === "Literal" && (v.value === null || v.value === "")) return false;
-  return true;
+  const v = prop && prop.value;
+  // `title: undefined`, `title: null` and `title: ""` are no title.
+  return !!v && !(v.type === "Identifier" && v.name === "undefined") && !(v.type === "Literal" && (v.value === null || v.value === ""));
 }
 
 function nearestNamedFunction(ancestors) {
@@ -286,13 +272,13 @@ function routeNodes(ix) {
 }
 
 function callFacts(ix) {
-  const calls = [];
-  for (const { node, ancestors } of ix.nodes) {
-    if (node.type !== "CallExpression") continue;
-    const info = calleeInfo(ix, node);
-    calls.push({ node, ancestors, tail: info.tail, args: info.args, start: node.start, line: node.loc.start.line, info });
-  }
-  return calls;
+  return ix.nodes
+    .filter(({ node }) => node.type === "CallExpression")
+    .map(({ node, ancestors }) => {
+      const info = calleeInfo(ix, node);
+      return { node, ancestors, tail: info.tail, args: info.args, start: node.start, line: node.loc.start.line, info };
+    });
+
 }
 
 // Named functions that open a posts new-entry form: they contain such a route,
@@ -307,13 +293,11 @@ function creatorFunctions(ix, calls, routes, external = new Set()) {
   const contains = (fn, n) => n.start >= fn.node.start && n.end <= fn.node.end;
   const creators = new Set();
   for (const fn of fns) if (routes.some((r) => contains(fn, r.node))) creators.add(fn.name);
-  for (let changed = true; changed; ) {
-    changed = false;
+  for (let size = -1; size !== creators.size; ) {
+    size = creators.size;
     for (const fn of fns) {
-      if (creators.has(fn.name)) continue;
       if (calls.some((c) => contains(fn, c.node) && (creators.has(c.tail) || external.has(c.tail)))) {
         creators.add(fn.name);
-        changed = true;
       }
     }
   }
@@ -329,15 +313,10 @@ function helperCreators(sources) {
     return { ix, calls: callFacts(ix), routes: routeNodes(ix) };
   });
   const names = new Set();
-  for (let changed = true; changed; ) {
-    changed = false;
+  for (let size = -1; size !== names.size; ) {
+    size = names.size;
     for (const { ix, calls, routes } of parsed) {
-      for (const name of creatorFunctions(ix, calls, routes, names)) {
-        if (!names.has(name)) {
-          names.add(name);
-          changed = true;
-        }
-      }
+      for (const name of creatorFunctions(ix, calls, routes, names)) names.add(name);
     }
   }
   return names;
