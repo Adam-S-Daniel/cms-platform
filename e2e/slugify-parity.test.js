@@ -14,7 +14,7 @@
 //                                          source tree).
 //   - admin/live-url-derive.js `slugify` — browser (the Decap admin "VIEW
 //                                          PAGE ON SITE" banner + the Posts-
-//                                          list "published ↗" link via
+//                                          list "View ↗" link via
 //                                          posts-list-enhance.js).
 //
 // If they drift, the admin UI links somewhere the crawl specs don't expect
@@ -108,7 +108,7 @@ test.describe("every JS slugify is Jekyll's, case for case (golden from the real
     // Locks the #1815 bug fix: urlSlug() must slugify, not just strip the
     // date prefix. If a future edit drops the LiveURL.slugify call and goes
     // back to a bare `.replace(/^\d{4}-\d{2}-\d{2}-/, "")` return, the
-    // "published ↗" link silently 404s for any punctuated-filename post.
+    // "View ↗" link silently 404s for any punctuated-filename post.
     const src = fs.readFileSync(POSTS_LIST_ENHANCE_PATH, "utf8");
     expect(src, "posts-list-enhance.js urlSlug must call LiveURL.slugify").toMatch(
       /L\.slugify\(|LiveURL\.slugify\(/,

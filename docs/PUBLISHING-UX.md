@@ -454,7 +454,7 @@ such a PR (the same `previewOnly` signal) the "View page on" banner keeps the
 configured publication URL, the Posts list points at Live Preview instead of
 linking a host that does not exist, and Decap's "Check for Preview" button is
 hidden behind a Live Preview pointer (`native-preview-href.js`). The Posts
-list's "published ↗" links use `destinationOrigin()`, and on a preview admin
+list's "View ↗" links use `destinationOrigin()`, and on a preview admin
 (served branch ≠ `CMS_PRODUCTION_BRANCH`) its freshness line reads the
 `preview-pr-<N>` deployment of the open PR whose head is the served branch,
 never production's. The bar says "Sign in" only when there is no token; a

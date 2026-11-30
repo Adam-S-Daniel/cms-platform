@@ -26,8 +26,8 @@ const PROD_LOG = "https://github.com/owner/repo/actions/runs/101";
 const PREVIEW_LOG = "https://github.com/owner/repo/actions/runs/202";
 const T0 = Date.parse("2026-10-01T12:00:00Z");
 const MIN = 60 * 1000;
-const AMBER_TEXT = "#9a6700";
-const AMBER_BORDER = "#d4a72c";
+const AMBER_TEXT = "var(--cms-ui-warning, #9a6700)";
+const AMBER_BORDER = "var(--cms-ui-warn-line)";
 
 function load({
   prodState = "in_progress",

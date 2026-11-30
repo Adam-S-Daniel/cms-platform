@@ -245,7 +245,7 @@
             : '') +
             '<span>' + escapeHTML(String(c.sha).slice(0, 7)) +
             (dateLabel ? '  ' + escapeHTML(dateLabel) : '') + '</span>';
-          a.style.cssText = 'position:fixed;top:60px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid ' + (isPreview ? '#bf8700' : '#d0d7de') + ';border-radius:4px;color:#57606a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
+          a.style.cssText = 'position:fixed;top:60px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid ' + (isPreview ? 'var(--cms-ui-warn-line)' : 'var(--cms-ui-line)') + ';border-radius:var(--cms-ui-radius-sm);color:var(--cms-ui-muted);font-family:var(--cms-ui-font-mono);font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
           document.body.appendChild(a);
 
           // Platform-version pill — see admin/index.html for the full
@@ -262,7 +262,7 @@
             p.rel = 'noopener';
             p.title = 'cms-platform release — opens on GitHub';
             p.innerHTML = '<span>platform ' + escapeHTML(c.platform_ref) + '</span>';
-            p.style.cssText = 'position:fixed;top:91px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid #d0d7de;border-radius:4px;color:#57606a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
+            p.style.cssText = 'position:fixed;top:91px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid var(--cms-ui-line);border-radius:var(--cms-ui-radius-sm);color:var(--cms-ui-muted);font-family:var(--cms-ui-font-mono);font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
             document.body.appendChild(p);
           }
         })
