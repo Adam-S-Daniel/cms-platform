@@ -11,8 +11,9 @@
 # against an allowlist. An XML parse is not an HTML parse: a comment opened
 # as `<!-->` or a doctype with an internal subset hides markup from XML that a
 # browser runs, so those node shapes are rejected too. Elements:
-# known inert elements only, a handful of attributes, and one same-origin link.
-# Anything not listed fails, so a new <script>, onload=, style=, <link>,
+# known inert elements only, a handful of attributes, one same-origin link, and
+# one attribute-less <style> in <head> whose rules can fetch nothing (no url(),
+# @import, image-set() or escapes that could spell them). Anything not listed fails, so a new <script>, onload=, style=, <link>,
 # <meta http-equiv=refresh> or off-origin href cannot slip in under a name
 # nobody thought to forbid.
 #
@@ -44,7 +45,9 @@ class AdminNotFoundPageTest < Minitest::Test
     "head" => [],
     "meta" => %w[charset name content],
     "title" => [],
+    "style" => [],
     "body" => [],
+    "main" => [],
     "h1" => [],
     "p" => [],
     "a" => %w[href],
@@ -80,7 +83,7 @@ class AdminNotFoundPageTest < Minitest::Test
           found << "<#{node.name} #{attr.expanded_name}>" unless allowed.include?(attr.expanded_name)
         end
       when REXML::Text
-        next
+        found.concat(stylesheet_offenders(node)) if node.parent.is_a?(REXML::Element) && node.parent.name == "style"
       when REXML::DocType
         # A browser ends the doctype token at its first ">", so an internal
         # subset (`<!DOCTYPE html [<!-- > <script>…</script> -->]>`) that XML
@@ -98,9 +101,25 @@ class AdminNotFoundPageTest < Minitest::Test
     found
   end
 
+  # CSS reaches the network only through url(), @import, image-set() and
+  # friends; a backslash escape or a comment could spell any of those past a
+  # plain token check, so neither is allowed at all. Lexical tokens, not shape.
+  STYLE_FORBIDDEN = [/url\s*\(/i, /@import/i, /image-set/i, /@font-face/i, /\\/, %r{/\*}, /</].freeze
+
+  def stylesheet_offenders(text)
+    css = text.value
+    STYLE_FORBIDDEN.select { |re| css.match?(re) }.map { |re| "<style> containing #{re.source}" }
+  end
+
+  def test_the_only_style_element_is_one_in_head
+    styles = REXML::XPath.match(doc, "//style")
+    assert_operator styles.size, :<=, 1, "one inline stylesheet at most"
+    styles.each { |st| assert_equal "head", st.parent.name, "a <style> belongs in <head>" }
+  end
+
   def test_every_node_is_an_allowlisted_inert_one
     assert_equal [], offenders(doc)
-    assert REXML::XPath.first(doc, "//body/p/a"), "the walk must have a body to visit"
+    assert REXML::XPath.first(doc, "//body//p/a"), "the walk must have a body to visit"
   end
 
   def test_meta_only_sets_charset_viewport_and_robots
@@ -127,6 +146,12 @@ class AdminNotFoundPageTest < Minitest::Test
       %(<html><head><meta http-equiv="refresh" content="0;url=https://example.com/" /></head></html>),
       %(<html><body><p style="background:url(https://example.com/x)">x</p></body></html>),
       %(<html><body><img src="https://example.com/x.png" /></body></html>),
+      # An inline stylesheet that fetches, or could spell a fetch past the check.
+      %(<html><head><style>body { background: url(https://example.com/x) }</style></head></html>),
+      %(<html><head><style>@import "https://example.com/a.css";</style></head></html>),
+      %(<html><head><style>body { background: image-set("https://example.com/x" 1x) }</style></head></html>),
+      %(<html><head><style>body { background: u\\72l(https://example.com/x) }</style></head></html>),
+      %(<html><head><style media="print">p { color: red }</style></head></html>),
       # Well-formed XML whose only <script> is inside a comment or doctype as
       # XML reads it, but live markup as a browser's HTML parser reads it.
       %(<html><body><!--><script>x()</script>--></body></html>),
