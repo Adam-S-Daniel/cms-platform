@@ -110,6 +110,16 @@ class PublicThemeSeamsBuildTest < Minitest::Test
     assert_includes html, '>Q&amp;A &lt;x&gt;</a>', 'a label is HTML-escaped'
   end
 
+  def test_a_home_link_is_current_only_on_the_home_page_and_a_protocol_relative_url_is_not_a_site_path
+    links = [{ 'label' => 'Home', 'url' => '/' }, { 'label' => 'Ext', 'url' => '//example.net/x/' }]
+    out = build(files: { 'index.html' => "---\nlayout: default\n---\nHome\n" },
+                config: { 'baseurl' => '/sub', 'cms' => { 'nav_links' => links } })
+    assert_equal [['Home', '/sub/', 'page', 'active'], ['Ext', '//example.net/x/', nil, nil]],
+                 nav(parse(out, 'index.html'))
+    assert_equal [['Home', '/sub/', nil, nil], ['Ext', '//example.net/x/', nil, nil]],
+                 nav(parse(out, 'about/index.html'))
+  end
+
   def test_nav_links_render_the_nav_on_a_site_without_a_blog
     assert_equal %w[Tools Q&A\ <x>], nav(parse(nav_site(blog: false), 'about/index.html')).map(&:first)
   end

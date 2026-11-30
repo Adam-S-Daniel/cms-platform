@@ -9,7 +9,8 @@
 
       Current-section state (#737, #757): `aria-current="page"` on the link's
       own page, `aria-current="true"` (plus `class="active"`) on a page under
-      it, matched on whole path segments (/blogger/ is not under /blog/). Blog
+      it (never for `/`), matched on whole path segments (/blogger/ is not under
+      /blog/). Blog
       also counts /tags/ as its section. A link without a trailing slash, or
       an absolute URL, matches only its exact page.
     {%- endcomment -%}
@@ -37,13 +38,16 @@
       {%- assign _label = _link.label | append: '' | strip -%}
       {%- assign _nav_href = _link.url | append: '' | strip -%}
       {%- if _label != '' and _nav_href != '' -%}
+      {%- comment -%} A site path starts with one slash; `//host` is a URL. {%- endcomment -%}
       {%- assign _nav_first = _nav_href | slice: 0 -%}
+      {%- assign _nav_lead = _nav_href | slice: 0, 2 -%}
+      {%- if _nav_lead == '//' -%}{%- assign _nav_first = '' -%}{%- endif -%}
       {%- assign _nav_last = _nav_href | slice: -1 -%}
       {%- assign _nav_prefix = page.url | slice: 0, _nav_href.size -%}
       {%- if _nav_first == '/' -%}{%- assign _nav_target = _nav_href | relative_url -%}{%- else -%}{%- assign _nav_target = _nav_href -%}{%- endif %}
       <a href="{{ _nav_target | escape }}"
          {%- if page.url == _nav_href %} class="active" aria-current="page"
-         {%- elsif _nav_first == '/' and _nav_last == '/' and _nav_prefix == _nav_href %} class="active" aria-current="true"
+         {%- elsif _nav_href != '/' and _nav_first == '/' and _nav_last == '/' and _nav_prefix == _nav_href %} class="active" aria-current="true"
          {%- endif %}>{{ _label | escape }}</a>
       {%- endif -%}
       {%- endfor %}
