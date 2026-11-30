@@ -1,0 +1,185 @@
+// @lane: local — pure-fs lint, parses the CloudFormation template with the
+// real `yaml` package (never a regex over source); no network, no browser.
+//
+// Security pass 2026-11-30 — the bootstrap template's GitHub Actions roles.
+// Before it, one role trusted `repo:<owner>/<repo>:*` (any branch, any event),
+// served previews AND production, and held IAM/Lambda/CloudFormation/ACM/
+// Route53 grants that let it make itself account admin. Now:
+//   - GitHubActionsRole (AWS_ROLE_ARN): production deploys, trusted only on
+//     refs/heads/main (plus pull_request while DeployRoleTrust=shared).
+//   - GitHubActionsPreviewRole (AWS_PREVIEW_ROLE_ARN): pull_request only, and
+//     can write nothing but the preview bucket.
+// Each role may hold only the actions the deploy workflows call, so a new
+// grant has to be added here on purpose.
+const fs = require("node:fs");
+const path = require("node:path");
+const YAML = require("yaml");
+const { test, expect } = require("./base");
+
+const TEMPLATE_PATH = path.join(__dirname, "..", "infrastructure/bootstrap/template.yaml");
+
+function intrinsic(name) {
+  const key = `Fn::${name}`;
+  return [
+    { tag: `!${name}`, resolve: (s) => ({ [key]: s }) },
+    { tag: `!${name}`, collection: "seq", resolve: (seq) => ({ [key]: seq.toJSON() }) },
+    { tag: `!${name}`, collection: "map", resolve: (map) => ({ [key]: map.toJSON() }) },
+  ];
+}
+const CFN_TAGS = [
+  { tag: "!Ref", resolve: (s) => ({ Ref: s }) },
+  ...["Sub", "If", "GetAtt", "Equals", "Not", "Join", "Select", "Split"].flatMap(intrinsic),
+];
+const template = YAML.parse(fs.readFileSync(TEMPLATE_PATH, "utf8"), { customTags: CFN_TAGS });
+
+const NO_VALUE = Symbol("AWS::NoValue");
+function render(node, params) {
+  const ev = (n) => render(n, params);
+  if (Array.isArray(node)) return node.map(ev).filter((v) => v !== NO_VALUE);
+  if (!node || typeof node !== "object") return node;
+  if ("Ref" in node) {
+    if (node.Ref === "AWS::NoValue") return NO_VALUE;
+    if (node.Ref in params) return params[node.Ref];
+    if (template.Resources[node.Ref]) return `<ref:${node.Ref}>`;
+    throw new Error(`unresolved Ref ${node.Ref}`);
+  }
+  if ("Fn::Sub" in node) {
+    return String(node["Fn::Sub"]).replace(/\$\{([^}]+)\}/g, (_, k) => {
+      if (k in params) return params[k];
+      if (template.Resources[k]) return `<ref:${k}>`;
+      throw new Error(`unresolved \${${k}} in Fn::Sub`);
+    });
+  }
+  if ("Fn::Equals" in node) return String(ev(node["Fn::Equals"][0])) === String(ev(node["Fn::Equals"][1]));
+  if ("Fn::Not" in node) return !ev(node["Fn::Not"][0]);
+  if ("Fn::If" in node) {
+    const [cond, yes, no] = node["Fn::If"];
+    return ev(ev(template.Conditions[cond]) ? yes : no);
+  }
+  if ("Fn::GetAtt" in node) return `<getatt:${node["Fn::GetAtt"]}>`;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    const r = ev(v);
+    if (r !== NO_VALUE) out[k] = r;
+  }
+  return out;
+}
+
+const PARAMS = {
+  "AWS::AccountId": "000000000000",
+  GitHubOrg: "example-org",
+  GitHubRepo: "example-repo",
+  ResourcePrefix: "example-test",
+  ArtifactBucketName: "example-test-cfn-artifacts",
+  PreviewBucketName: "example-test-previews",
+  ProductionBucketName: "example-test-production",
+  CreateOIDCProvider: "false",
+};
+const MAIN = "repo:example-org/example-repo:ref:refs/heads/main";
+const PULL_REQUEST = "repo:example-org/example-repo:pull_request";
+const PROD = ["arn:aws:s3:::example-test-production", "arn:aws:s3:::example-test-production/*"];
+const PREVIEW = ["arn:aws:s3:::example-test-previews", "arn:aws:s3:::example-test-previews/*"];
+const ARCHIVE = ["arn:aws:s3:::example-test-media-archive", "arn:aws:s3:::example-test-media-archive/*"];
+const S3_WRITE = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation"];
+const INVALIDATE = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:ListInvalidations"];
+const READ = ["s3:GetObject", "s3:ListBucket"];
+
+const asList = (v) => (Array.isArray(v) ? v : [v]);
+const roleNames = () =>
+  Object.entries(template.Resources)
+    .filter(([, r]) => r.Type === "AWS::IAM::Role")
+    .map(([name]) => name)
+    .sort();
+
+const DEFAULTS = Object.fromEntries(
+  Object.entries(template.Parameters)
+    .filter(([, def]) => "Default" in def)
+    .map(([k, def]) => [k, def.Default]),
+);
+function role(name, overrides) {
+  return render(template.Resources[name].Properties, { ...DEFAULTS, ...PARAMS, ...overrides });
+}
+// Every statement of every inline policy, flattened, with Action/Resource as sorted lists.
+function statements(r) {
+  return r.Policies.flatMap((p) => p.PolicyDocument.Statement).map((s) => ({
+    Effect: s.Effect,
+    Action: asList(s.Action).slice().sort(),
+    Resource: asList(s.Resource).slice().sort(),
+  }));
+}
+function trust(r) {
+  const [stmt, ...rest] = r.AssumeRolePolicyDocument.Statement;
+  expect(rest, "one trust statement").toEqual([]);
+  expect(stmt.Action).toBe("sts:AssumeRoleWithWebIdentity");
+  expect(Object.keys(stmt.Condition), "only StringEquals: no wildcard match on sub").toEqual(["StringEquals"]);
+  expect(stmt.Condition.StringEquals["token.actions.githubusercontent.com:aud"]).toBe("sts.amazonaws.com");
+  return asList(stmt.Condition.StringEquals["token.actions.githubusercontent.com:sub"]).slice().sort();
+}
+const sorted = (xs) => xs.map((s) => ({ ...s, Action: s.Action.slice().sort(), Resource: s.Resource.slice().sort() }));
+const allow = (Action, Resource) => ({ Effect: "Allow", Action, Resource });
+
+test("the template defines exactly the two deploy roles", () => {
+  expect(roleNames()).toEqual(["GitHubActionsPreviewRole", "GitHubActionsRole"]);
+  expect(template.Parameters.DeployRoleTrust.Default).toBe("split");
+  expect(template.Parameters.DeployRoleTrust.AllowedValues.sort()).toEqual(["shared", "split"]);
+});
+
+test("role names: production keeps its name (and so AWS_ROLE_ARN), preview is its own", () => {
+  expect(role("GitHubActionsRole", {}).RoleName).toBe("example-test-github-actions");
+  expect(role("GitHubActionsPreviewRole", {}).RoleName).toBe("example-test-github-actions-preview");
+});
+
+for (const archive of ["", "example-test-media-archive"]) {
+  const label = archive ? "with a media archive" : "without a media archive";
+
+  test(`split, ${label}: production trusts only main and writes only production`, () => {
+    const r = role("GitHubActionsRole", { DeployRoleTrust: "split", MediaArchiveBucketName: archive });
+    expect(trust(r)).toEqual([MAIN]);
+    const expected = [
+      allow(S3_WRITE, PROD),
+      allow(INVALIDATE, ["arn:aws:cloudfront::000000000000:distribution/<ref:ProductionDistribution>"]),
+      ...(archive ? [allow(READ, ARCHIVE)] : []),
+    ];
+    expect(statements(r)).toEqual(sorted(expected));
+  });
+
+  test(`shared, ${label}: production also trusts pull_request and writes the preview bucket`, () => {
+    const r = role("GitHubActionsRole", { DeployRoleTrust: "shared", MediaArchiveBucketName: archive });
+    expect(trust(r)).toEqual([MAIN, PULL_REQUEST].sort());
+    const expected = [
+      allow(S3_WRITE, [...PROD, ...PREVIEW]),
+      allow(INVALIDATE, ["arn:aws:cloudfront::000000000000:distribution/<ref:ProductionDistribution>"]),
+      ...(archive ? [allow(READ, ARCHIVE)] : []),
+    ];
+    expect(statements(r)).toEqual(sorted(expected));
+  });
+
+  for (const mode of ["split", "shared"]) {
+    test(`${mode}, ${label}: preview trusts only pull_request and writes only the preview bucket`, () => {
+      const r = role("GitHubActionsPreviewRole", { DeployRoleTrust: mode, MediaArchiveBucketName: archive });
+      expect(trust(r)).toEqual([PULL_REQUEST]);
+      expect(statements(r)).toEqual(sorted([allow(S3_WRITE, PREVIEW), ...(archive ? [allow(READ, ARCHIVE)] : [])]));
+    });
+  }
+}
+
+test("no role holds a wildcard, a managed policy, or anything but S3 and CloudFront", () => {
+  for (const name of roleNames()) {
+    for (const mode of ["split", "shared"]) {
+      for (const s of statements(role(name, { DeployRoleTrust: mode, MediaArchiveBucketName: "x" }))) {
+        expect(s.Effect).toBe("Allow");
+        for (const a of s.Action) expect(a, `${name}: ${a}`).not.toContain("*");
+        for (const res of s.Resource) expect(res, `${name}: ${res}`).not.toBe("*");
+        for (const a of s.Action) expect(a, `${name}: ${a}`).toMatch(/^(s3|cloudfront):/);
+      }
+      expect(role(name, { DeployRoleTrust: mode }).ManagedPolicyArns, `${name}: managed policies`).toBeUndefined();
+    }
+  }
+});
+
+test("the outputs name both secrets", () => {
+  expect(template.Outputs.RoleArn.Value).toEqual({ "Fn::GetAtt": "GitHubActionsRole.Arn" });
+  expect(template.Outputs.RoleArn.Description).toContain("AWS_ROLE_ARN");
+  expect(template.Outputs.PreviewRoleArn.Value).toEqual({ "Fn::GetAtt": "GitHubActionsPreviewRole.Arn" });
+  expect(template.Outputs.PreviewRoleArn.Description).toContain("AWS_PREVIEW_ROLE_ARN");
+});

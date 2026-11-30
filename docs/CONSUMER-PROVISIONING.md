@@ -289,6 +289,46 @@ text or a pattern: both sites are public.
 consumed by `deploy-production` / `deploy-preview`: **stack outputs** of
 `infrastructure/bootstrap/deploy.sh` (the `aws-bootstrap` skill shows how to read them).
 
+### Deploy roles
+
+The bootstrap stack makes two OIDC roles (security pass, 2026-11-30):
+
+| Secret | Stack output | Assumed by | Trusted `sub` | Can |
+|---|---|---|---|---|
+| `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket, invalidate the production distribution, read the media archive |
+| `AWS_PREVIEW_ROLE_ARN` | `PreviewRoleArn` | `deploy-preview`, `visual-regression` (`pull_request`) | `repo:<owner>/<repo>:pull_request` | write the preview bucket, read the media archive |
+
+Neither role can touch IAM, Lambda, CloudFormation, certificates or DNS; the
+stacks are deployed with an operator's own credentials. The preview callers
+pass `${{ secrets.AWS_PREVIEW_ROLE_ARN || secrets.AWS_ROLE_ARN }}`, so a site
+works before the new secret exists.
+
+The stack parameter `DeployRoleTrust` (env `DEPLOY_ROLE_TRUST` for
+`deploy.sh`) carries the transition:
+
+- `shared`: the production role ALSO trusts `pull_request` runs and can write
+  the preview bucket, so callers that still hand `AWS_ROLE_ARN` to the preview
+  workflows keep working. `deploy.sh` picks it for a live stack deployed before
+  the parameter existed.
+- `split`: each role only its own lane. A new stack gets it.
+
+Moving a site from `shared` to `split`:
+
+1. Redeploy the bootstrap stack (any `DEPLOY_ROLE_TRUST`; `shared` is kept) so
+   the preview role exists.
+2. Set the `AWS_PREVIEW_ROLE_ARN` secret to the `PreviewRoleArn` output.
+3. Confirm the site's preview callers pass it (the release with this change,
+   adopted through `platform-bump`), and that a preview deploy and a visual
+   review on a fresh pull request pass.
+4. `DEPLOY_ROLE_TRUST=split bash infrastructure/bootstrap/deploy.sh`.
+   Roll back with `DEPLOY_ROLE_TRUST=shared`.
+
+Both roles assume GitHub's default OIDC subject template:
+`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` must report
+`"use_default": true`. A job with `environment:` gets
+`repo:<owner>/<repo>:environment:<name>` and is refused by both roles, so
+adding an environment to a deploy job needs a trust change first.
+
 ## Repository **variables** (not secrets) — site identity the workflows read via `vars.*`
 
 Don't set these by hand: the platform setter derives each from `APEX_DOMAIN` in the
@@ -377,7 +417,7 @@ runs `gh workflow run platform-bump.yml -R <owner>/<repo>`.
 - [ ] `CMS_E2E_PAT` — fine-grained, this repo: Contents R/W + Pull requests R/W + **Issues R/W** + **Actions R/W** + **Deployments R/W** + **Commit statuses R** (+ be a reviewer of the `regression-review` environment)
 - [ ] `CMS_AUTOMATION_APP_PRIVATE_KEY` (secret) + `CMS_AUTOMATION_APP_ID` (variable) — the CMS automation App, installed on this owner; powers platform-bump and dev-hooks-sync with nothing to rotate; the `dependabot-rearm-sweep.yml` caller passes the key too (#458)
 - [ ] ~~`CMS_PLATFORM_PAT`~~ — **retired.** Do not create it; a caller still passing `gh_token` fails at startup
-- [ ] `AWS_ROLE_ARN`, `PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID` — from the bootstrap outputs
+- [ ] `AWS_ROLE_ARN`, `AWS_PREVIEW_ROLE_ARN`, `PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID` — from the bootstrap outputs ("Deploy roles" above)
 - [ ] Repo **variables** — `bash <cms-platform>/scripts/set-repo-variables.sh` (from `site-params.env`)
 - [ ] Optional: `SELF_ALERT_REPO` + `SELF_ALERT_APP_ID` (variables) + `SELF_ALERT_APP_PRIVATE_KEY` (secret) — a stuck publish also sends an email ("Stuck-publish email" above)
 - [ ] Optional: `PRIVACY_DENYLIST` (secret) — the privacy scan on pull requests and comments

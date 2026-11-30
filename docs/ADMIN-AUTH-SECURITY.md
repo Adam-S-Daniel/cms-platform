@@ -127,7 +127,7 @@ from the site's thin caller on `pull_request`):
 
 | PR from | What runs | Why it cannot deploy a preview, or why it may |
 |---|---|---|
-| A fork (outside contributor) | Nothing until a maintainer approves the run (`approval_policy: all_external_contributors` in `repo-settings.yml`, all three repos). Approved, the PR's code builds. | GitHub gives a fork's `pull_request` run a read-only `GITHUB_TOKEN` and no repository secrets. The deploy role's ARN (`AWS_ROLE_ARN`) is itself a secret, so the step that assumes the AWS role has no role to assume, and nothing reaches the preview bucket. Approving the run lets it proceed; it does not grant secrets. |
+| A fork (outside contributor) | Nothing until a maintainer approves the run (`approval_policy: all_external_contributors` in `repo-settings.yml`, all three repos). Approved, the PR's code builds. | GitHub gives a fork's `pull_request` run a read-only `GITHUB_TOKEN` and no repository secrets. The preview deploy role's ARN (`AWS_PREVIEW_ROLE_ARN`, or `AWS_ROLE_ARN` before a site sets it) is itself a secret, so the step that assumes the AWS role has no role to assume, and nothing reaches the preview bucket. Approving the run lets it proceed; it does not grant secrets. |
 | Dependabot | Nothing: the deploy and teardown jobs skip `dependabot[bot]`. | Dependabot runs get only Dependabot secrets, and the preview is for a human reviewer. |
 | A branch in the site repo | The full build and deploy, with the role and `pull-requests: write`. | The author can already push to the repo and edit its workflows, so their code is trusted by the act of granting write access. Decap's `cms/*` branches are this case: they are pushed with the editor's own token. |
 

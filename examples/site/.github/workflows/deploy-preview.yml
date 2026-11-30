@@ -53,5 +53,9 @@ jobs:
       # workflow-content: DRIFT on the required pin-consistency check.
       # media_archive_bucket: example-com-media-archive
     secrets:
-      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      # The preview deploy role (bootstrap output PreviewRoleArn), which
+      # pull_request runs may assume and production runs may not. Falls back
+      # to AWS_ROLE_ARN until the site sets AWS_PREVIEW_ROLE_ARN; see
+      # docs/CONSUMER-PROVISIONING.md, "Deploy roles".
+      AWS_ROLE_ARN: ${{ secrets.AWS_PREVIEW_ROLE_ARN || secrets.AWS_ROLE_ARN }}
       PREVIEW_CLOUDFRONT_ID: ${{ secrets.PREVIEW_CLOUDFRONT_ID }}

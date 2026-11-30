@@ -109,6 +109,7 @@ const EXPECTED_PARAMETERS = [
   "PublicCspMode=report-only",
   "PublicCspConnectSrc=",
   "ToolAppsCsp=",
+  "DeployRoleTrust=split",
 ];
 
 // The tools deploy.sh runs besides aws (bash builtins aside), plus the
@@ -161,6 +162,19 @@ case "$*" in
       missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
       denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
       *) echo "\${STUB_DEPLOYED_TOOL_APPS_CSP-}" ;;
+    esac ;;
+  "cloudformation describe-stacks "*"ParameterKey=='DeployRoleTrust'"*)
+    case "\${STUB_DEPLOYED_ROLE_TRUST-split}" in
+      missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
+      denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+      no-param) echo "" ;;
+      *) echo "\${STUB_DEPLOYED_ROLE_TRUST-split}" ;;
+    esac ;;
+  "cloudformation describe-stacks "*"ParameterKey=='GitHubRepo'"*)
+    case "\${STUB_DEPLOYED_REPO-example-repo}" in
+      missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
+      denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+      *) echo "\${STUB_DEPLOYED_REPO-example-repo}" ;;
     esac ;;
   "cloudformation describe-stacks "*"Stacks[0].StackStatus"*) echo "\${STUB_STACK_STATUS-UPDATE_COMPLETE}" ;;
   "cloudformation execute-change-set "*) exit 0 ;;
@@ -900,6 +914,8 @@ test("a stack that does not exist yet: the free-text parameters default to empty
     STUB_DEPLOYED_PUBLIC_CSP: "missing-stack",
     STUB_DEPLOYED_CONNECT_SRC: "missing-stack",
     STUB_DEPLOYED_TOOL_APPS_CSP: "missing-stack",
+    STUB_DEPLOYED_ROLE_TRUST: "missing-stack",
+    STUB_DEPLOYED_REPO: "missing-stack",
   });
   expect(sent(r, "PublicCspConnectSrc")).toEqual(["PublicCspConnectSrc="]);
   expect(sent(r, "ToolAppsCsp")).toEqual(["ToolAppsCsp="]);
@@ -926,3 +942,70 @@ test("PUBLIC_CSP_CONNECT_SRC with a line break: refused before any aws call", ()
   expect(r.stderr).toContain("PUBLIC_CSP_CONNECT_SRC may not contain");
   expect(r.calls).toEqual([]);
 });
+
+// DeployRoleTrust (security pass 2026-11-30) keeps the deployed value like the
+// CSP modes, with one difference that matters: a LIVE stack without the
+// parameter predates the preview role, so its sites' preview callers still
+// pass AWS_ROLE_ARN. Defaulting it to `split` would cut every preview and
+// visual review off from AWS on the next redeploy, so it gets `shared`.
+test("DEPLOY_ROLE_TRUST unset, deployed stack is split: split is kept", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_ROLE_TRUST: "split" });
+  expect(r.status, r.out).toBe(0);
+  expect(r.out).toContain("Deploy role trust: split (kept from deployed stack)");
+  expect(sent(r, "DeployRoleTrust")).toEqual(["DeployRoleTrust=split"]);
+});
+
+test("DEPLOY_ROLE_TRUST unset, deployed stack is shared: shared is kept, never tightened silently", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_ROLE_TRUST: "shared" });
+  expect(r.status, r.out).toBe(0);
+  expect(sent(r, "DeployRoleTrust")).toEqual(["DeployRoleTrust=shared"]);
+});
+
+for (const deployed of ["no-param", "None"]) {
+  test(`DEPLOY_ROLE_TRUST unset, live stack answers ${deployed}: shared, so old preview callers keep working`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_ROLE_TRUST: deployed });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("Deploy role trust: shared (the deployed stack predates the preview role");
+    expect(sent(r, "DeployRoleTrust")).toEqual(["DeployRoleTrust=shared"]);
+  });
+}
+
+test("DEPLOY_ROLE_TRUST unset, no stack yet: split", () => {
+  const r = runDeploy({
+    changes: SAFE_CHANGES,
+    ALLOW_STACK_CREATE: "1",
+    STUB_DEPLOYED_CSP: "missing-stack",
+    STUB_DEPLOYED_PUBLIC_CSP: "missing-stack",
+    STUB_DEPLOYED_ROLE_TRUST: "missing-stack",
+    STUB_DEPLOYED_REPO: "missing-stack",
+  });
+  expect(r.out).toContain("Deploy role trust: split (new stack)");
+  expect(sent(r, "DeployRoleTrust")).toEqual(["DeployRoleTrust=split"]);
+});
+
+test("DEPLOY_ROLE_TRUST=split over a deployed shared: the explicit value wins", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, DEPLOY_ROLE_TRUST: "split", STUB_DEPLOYED_ROLE_TRUST: "shared" });
+  expect(r.status, r.out).toBe(0);
+  expect(r.out).toContain("Deploy role trust: split (set by DEPLOY_ROLE_TRUST)");
+  expect(sent(r, "DeployRoleTrust")).toEqual(["DeployRoleTrust=split"]);
+});
+
+test("DEPLOY_ROLE_TRUST=everyone: refused before any aws call", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, DEPLOY_ROLE_TRUST: "everyone" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain("DEPLOY_ROLE_TRUST=everyone is not split or shared");
+  expect(r.calls).toEqual([]);
+});
+
+for (const [what, extra] of [
+  ["the deployed trust", { STUB_DEPLOYED_ROLE_TRUST: "denied" }],
+  ["whether the stack exists", { STUB_DEPLOYED_ROLE_TRUST: "no-param", STUB_DEPLOYED_REPO: "denied" }],
+]) {
+  test(`DEPLOY_ROLE_TRUST unset and ${what} cannot be read: refused, the CLI's message not echoed`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, ...extra });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(`of stack ${STACK}`);
+    expect(r.out).not.toContain("arn:aws");
+    expect(callsOf(r.calls, "deploy")).toEqual([]);
+  });
+}
