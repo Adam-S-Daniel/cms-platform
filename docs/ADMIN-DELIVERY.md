@@ -520,7 +520,14 @@ dead-ended on single-page sites.
 - generic copy with no site identity;
 - the shape: no `layout:`, a full `<!DOCTYPE html>…</html>`, no `main.css` or
   gem header/footer, at least a few `--*` custom properties;
-- `e2e/fixture-site/404.html` byte-identical to the scaffold output.
+- `e2e/fixture-site/404.html` byte-identical to the scaffold output;
+- a `<main>` landmark holding the heading and the link home, a
+  `<meta name="description" content="{{ page.description | escape }}">`, and
+  `{% include favicon.html %}` in `<head>` (parsed with parse5; the built page
+  must carry a `rel="icon"` link). Lighthouse on the built fixture 404 failed
+  `landmark-one-main`, `meta-description` and `errors-in-console` (the browser's
+  `/favicon.ico` probe, which 404s on a site that ships none) without them. Its
+  `is-crawlable` failure is the intended `noindex`.
 
 Existing consumers keep their committed `404.html`; a `platform_ref` bump does
 not change it. To adopt the new shape, copy the `SEED_404` template into the
