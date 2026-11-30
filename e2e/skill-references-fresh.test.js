@@ -1,11 +1,10 @@
 // @lane: local — pure-fs lint (no browser, no build, no network) over this
 // repo's skills/*/SKILL.md and the tree they cite.
 //
-// cms-platform#408. A reference-heavy skill (aws-bootstrap,
-// preview-environments, …) fails by going STALE:
-// a workflow renamed, a secret retired, a template output moved. An A/B eval
-// measures nothing useful there (skills-evals' DESIGN.md non-coverage table),
-// so the instrument is this lint, in the repo where the cited things live.
+// cms-platform#408. A reference-heavy skill (aws-bootstrap, preview-environments,
+// …) fails by going STALE: a workflow renamed, a secret retired, a template
+// output moved. An A/B eval measures nothing there (skills-evals' DESIGN.md
+// non-coverage table), so the instrument is this lint, beside what is cited.
 //
 // For every skills/<name>/SKILL.md it extracts, from code spans, fenced and
 // indented code blocks only (adam-agentskills' check_skills.py precision rule —
@@ -31,32 +30,24 @@
 //             IN_PROGRESS is listed, never failed
 //   cfn       (aws-bootstrap) a parameter / resource / output / property name
 //             in infrastructure/*/template.yaml (parsed with `yaml`)
-// The tree is `git ls-files` (the walk only outside a git checkout), so a
-// gitignored local file such as infrastructure/site-params.env never counts
-// and the lint reads the same tree locally and in CI; a new file must be
-// `git add`-ed before a skill may cite it.
-// The rules live in e2e/skill-references-rules.js.
+// The tree is `git ls-files` (a walk only outside a git checkout), so a
+// gitignored file such as infrastructure/site-params.env never counts and a new
+// file must be `git add`-ed before a skill may cite it. Rules:
+// e2e/skill-references-rules.js.
 //
 // A citation that is deliberately absent — removed and documented as removed,
 // consumer-side, an AWS literal — goes in skills/.freshness-allow.yml with a
 // reason and a marker line; an entry whose citation resolves again, is no
 // longer cited, or whose marker is gone FAILS (stale allowlist).
 //
-// Registered in playwright.config.js PLATFORM_META_SPECS: it reads skills/ and
-// the platform's own workflows and templates, none of which a consumer ships.
+// In PLATFORM_META_SPECS: a consumer ships no skills/, workflows or templates.
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
-const {
-  allowlistStanza,
-  checkSkill,
-  extractCitations,
-  loadTree,
-  parseAllowlist,
-} = require("./skill-references-rules");
+const { allowlistStanza, checkSkill, extractCitations, loadTree, parseAllowlist } = require("./skill-references-rules");
 
 const ROOT = path.resolve(__dirname, "..");
 const SKILLS_DIR = path.join(ROOT, "skills");
@@ -71,6 +62,7 @@ const SKIP_REASON =
 // lint has silently stopped extracting from the files it exists for.
 const REFERENCE_HEAVY = ["aws-bootstrap", "preview-environments"];
 
+const skillText = (skill) => fs.readFileSync(path.join(SKILLS_DIR, skill, "SKILL.md"), "utf8");
 function skillNames() {
   return fs
     .readdirSync(SKILLS_DIR, { withFileTypes: true })
@@ -79,10 +71,13 @@ function skillNames() {
     .sort();
 }
 
+// Assert `set.has(name) === want` for every name, naming the one that fails.
+function expectIn(set, names, want = true) {
+  for (const n of names) expect(set.has(n), n).toBe(want);
+}
+
 function format(skill, failures) {
-  const lines = failures.map(
-    (f) => `  skills/${skill}/SKILL.md${f.line ? `:${f.line}` : ""} [${f.kind}] ${f.reason}`,
-  );
+  const lines = failures.map((f) => `  skills/${skill}/SKILL.md${f.line ? `:${f.line}` : ""} [${f.kind}] ${f.reason}`);
   // A ready-to-paste stanza for each failure the allowlist could answer.
   const stanzas = failures.map((f) => allowlistStanza(skill, f)).filter(Boolean);
   if (stanzas.length) {
@@ -115,8 +110,7 @@ test.describe("skill references are fresh (#408)", () => {
   test("the extractor is not vacuous on the reference-heavy skills", () => {
     const counts = {};
     for (const skill of REFERENCE_HEAVY) {
-      const text = fs.readFileSync(path.join(SKILLS_DIR, skill, "SKILL.md"), "utf8");
-      counts[skill] = extractCitations(text, { skill }).citations.length;
+      counts[skill] = extractCitations(skillText(skill), { skill }).citations.length;
     }
     for (const skill of REFERENCE_HEAVY) {
       expect(counts[skill], `${skill}: citations extracted (${JSON.stringify(counts)})`).toBeGreaterThan(0);
@@ -125,8 +119,7 @@ test.describe("skill references are fresh (#408)", () => {
 
   for (const skill of skillNames()) {
     test(`skills/${skill}/SKILL.md: every cited path, workflow, name resolves`, () => {
-      const text = fs.readFileSync(path.join(SKILLS_DIR, skill, "SKILL.md"), "utf8");
-      const result = checkSkill(text, tree, { skill, allow: allow.bySkill.get(skill) || [] });
+      const result = checkSkill(skillText(skill), tree, { skill, allow: allow.bySkill.get(skill) || [] });
       const kinds = {};
       for (const c of result.citations) kinds[c.kind] = (kinds[c.kind] || 0) + 1;
       // The per-skill count is the proof this check is not vacuous; prose
@@ -179,9 +172,7 @@ const FIXTURE = [
 
 function syntheticTree(over = {}) {
   const { files: extra, ...rest } = over;
-  const files = new Set(
-    extra || ["scripts/real.sh", ".github/workflows/deploy.yml", "examples/site/.github/workflows/caller.yml"],
-  );
+  const files = new Set(extra || ["scripts/real.sh", ".github/workflows/deploy.yml", "examples/site/.github/workflows/caller.yml"]);
   const workflows = [...files].filter((f) => /^(?:examples\/site\/)?\.github\/workflows\/[^/]+\.ya?ml$/.test(f));
   return {
     exists: (rel) => files.has(rel) || [...files].some((f) => f.startsWith(`${rel}/`)),
@@ -201,8 +192,7 @@ const ALLOW = [
 ];
 
 test.describe("skill-references rules (fixture)", () => {
-  const run = (allow = ALLOW, tree = syntheticTree(), text = FIXTURE) =>
-    checkSkill(text, tree, { skill: "fixture", allow });
+  const run = (allow = ALLOW, tree = syntheticTree(), text = FIXTURE) => checkSkill(text, tree, { skill: "fixture", allow });
   const failed = (r) => r.failures.map((f) => f.value);
 
   test("a cited path that exists passes", () => {
@@ -224,8 +214,7 @@ test.describe("skill-references rules (fixture)", () => {
   test("a secret or variable nothing reads fails; read ones pass", () => {
     const f = failed(run());
     expect(f).toContain("NOBODY_READS_THIS");
-    expect(f).not.toContain("vars.LIVE_VAR");
-    expect(f).not.toContain("secrets.LIVE_SECRET");
+    for (const v of ["vars.LIVE_VAR", "secrets.LIVE_SECRET"]) expect(f).not.toContain(v);
   });
 
   test("an allowlisted historical citation passes", () => {
@@ -250,9 +239,7 @@ test.describe("skill-references rules (fixture)", () => {
   });
 
   test("workflow names resolve under .github/workflows or examples/site", () => {
-    const r = run();
-    expect(failed(r)).not.toContain("deploy.yml");
-    expect(failed(r)).not.toContain("examples/site/.github/workflows/caller.yml");
+    for (const v of ["deploy.yml", "examples/site/.github/workflows/caller.yml"]) expect(failed(run())).not.toContain(v);
     const gone = run(ALLOW, syntheticTree({ workflows: new Set(), basenames: new Set() }));
     expect(failed(gone)).toContain("deploy.yml");
   });
@@ -262,23 +249,20 @@ test.describe("skill-references rules (fixture)", () => {
     const exampleOnly = syntheticTree({ files: ["examples/site/.github/workflows/deploy-preview.yml"] });
     const r = checkSkill(text, exampleOnly, { skill: "s" });
     expect(failed(r)).toEqual([".github/workflows/deploy-preview.yml"]);
-    const both = syntheticTree({
-      files: [".github/workflows/deploy-preview.yml", "examples/site/.github/workflows/deploy-preview.yml"],
-    });
+    const both = syntheticTree({ files: [".github/workflows/deploy-preview.yml", "examples/site/.github/workflows/deploy-preview.yml"] });
     expect(failed(checkSkill(text, both, { skill: "s" }))).toEqual([]);
   });
 
+  const STATUS_TEXT = "# T\n\nThe rollup shows `IN_PROGRESS`, so wait.\n";
   test("a status literal in prose is listed, not failed, and needs no allowlist entry (N3)", () => {
-    const text = "# T\n\nThe rollup shows `IN_PROGRESS`, so wait.\n";
-    const r = checkSkill(text, syntheticTree(), { skill: "s" });
+    const r = checkSkill(STATUS_TEXT, syntheticTree(), { skill: "s" });
     expect(failed(r)).toEqual([]);
     expect(r.prose.map((p) => p.value)).toContain("IN_PROGRESS");
   });
 
   test("an allowlist entry for a name that is not cited as a secret or variable fails as unneeded (N3)", () => {
-    const text = "# T\n\nThe rollup shows `IN_PROGRESS`, so wait.\n";
     const allow = [{ skill: "s", citation: "IN_PROGRESS", reason: "status", marker: "The rollup shows" }];
-    const r = checkSkill(text, syntheticTree(), { skill: "s", allow });
+    const r = checkSkill(STATUS_TEXT, syntheticTree(), { skill: "s", allow });
     expect(r.failures.map((f) => f.reason).join("\n")).toMatch(/not cited as a secret or variable/);
   });
 
@@ -331,8 +315,7 @@ test.describe("skill-references rules (fixture)", () => {
     const stanza = allowlistStanza("fixture", f);
     const [entry] = YAML.parse(stanza);
     expect(Object.keys(entry)).toEqual(["skill", "citation", "reason", "marker"]);
-    expect(entry.skill).toBe("fixture");
-    expect(entry.citation).toBe("scripts/gone.sh");
+    expect([entry.skill, entry.citation]).toEqual(["fixture", "scripts/gone.sh"]);
     expect(stanza).toMatch(/^- skill: fixture$/m);
     // A stale-allowlist failure is answered by removing the entry, not adding one.
     expect(allowlistStanza("fixture", { kind: "allowlist", value: "X_Y", line: 0, reason: "r" })).toBeNull();
@@ -357,13 +340,10 @@ test.describe("skill-references rules (fixture)", () => {
     expect(errors.length).toBeGreaterThan(0);
   });
 
-  test("loadTree reads names from parsed workflows, not from comments", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skill-refs-"));
-    try {
-      fs.mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
-      fs.writeFileSync(
-        path.join(dir, ".github/workflows/w.yml"),
-        [
+  test("loadTree reads names from parsed workflows, not from comments", () =>
+    withTree(
+      {
+        ".github/workflows/w.yml": [
           "# COMMENT_ONLY_PAT is mentioned here and read nowhere",
           "on: { workflow_call: { secrets: { app_key: { required: false } } } }",
           "jobs:",
@@ -374,25 +354,18 @@ test.describe("skill-references rules (fixture)", () => {
           "      - run: echo \"$FROM_RUN ${{ secrets.FROM_SECRET }} ${{ vars.FROM_VAR }}\"",
           "",
         ].join("\n"),
-      );
-      fs.mkdirSync(path.join(dir, "infrastructure/stack"), { recursive: true });
-      fs.writeFileSync(
-        path.join(dir, "infrastructure/stack/template.yaml"),
-        "Parameters:\n  Prefix: { Type: String }\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\n    Properties:\n      BucketName: !Sub '${Prefix}-b'\nOutputs:\n  BucketOut: { Value: !Ref Bucket }\n",
-      );
-      const t = loadTree(dir);
-      for (const n of ["FROM_ENV_KEY", "FROM_RUN", "FROM_SECRET", "FROM_VAR", "app_key"]) {
-        expect(t.envNames.has(n), n).toBe(true);
-      }
-      expect(t.contextNames.has("secrets.FROM_SECRET")).toBe(true);
-      expect(t.contextNames.has("vars.FROM_VAR")).toBe(true);
-      expect(t.envNames.has("COMMENT_ONLY_PAT")).toBe(false);
-      expect(t.workflows.has("w.yml")).toBe(true);
-      for (const n of ["Prefix", "Bucket", "BucketName", "BucketOut"]) expect(t.cfnNames.has(n), n).toBe(true);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        "infrastructure/stack/template.yaml":
+          "Parameters:\n  Prefix: { Type: String }\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\n    Properties:\n      BucketName: !Sub '${Prefix}-b'\nOutputs:\n  BucketOut: { Value: !Ref Bucket }\n",
+      },
+      (dir) => {
+        const t = loadTree(dir);
+        expectIn(t.envNames, ["FROM_ENV_KEY", "FROM_RUN", "FROM_SECRET", "FROM_VAR", "app_key"]);
+        expectIn(t.contextNames, ["secrets.FROM_SECRET", "vars.FROM_VAR"]);
+        expectIn(t.envNames, ["COMMENT_ONLY_PAT"], false);
+        expect(t.workflows.has("w.yml")).toBe(true);
+        expectIn(t.cfnNames, ["Prefix", "Bucket", "BucketName", "BucketOut"]);
+      },
+    ));
 });
 
 // ---------------------------------------------------------------------------
@@ -468,37 +441,31 @@ test.describe("loadTree (synthetic trees)", () => {
       "",
     ].join("\n"),
   };
+  const WF_HEAD = ["on: push", "jobs:", "  j:", "    runs-on: ubuntu-latest", "    steps:"];
   const load = (fn) => withTree(SCRIPTS, (dir) => fn(loadTree(dir)));
   const reads = (t, name) => t.envNames.has(name) || t.contextNames.has(name) || t.codeNames.has(name);
 
   test("a JS line comment never counts as a read (S2)", () =>
     load((t) => {
       expect(reads(t, "JS_LINE_COMMENT")).toBe(false);
-      expect(t.envNames.has("JS_REAL")).toBe(true);
-      expect(t.envNames.has("JS_BRACKET")).toBe(true);
-      expect(t.envNames.has("JS_DESTRUCT")).toBe(true);
+      expectIn(t.envNames, ["JS_REAL", "JS_BRACKET", "JS_DESTRUCT"]);
     }));
 
   test("a JS block comment and a string literal never count as a read (S2)", () =>
     load((t) => {
-      expect(reads(t, "JS_BLOCK_COMMENT")).toBe(false);
-      expect(reads(t, "JS_BLOCK_IDENT")).toBe(false);
-      expect(reads(t, "JS_IN_STRING")).toBe(false);
+      for (const n of ["JS_BLOCK_COMMENT", "JS_BLOCK_IDENT", "JS_IN_STRING"]) expect(reads(t, n), n).toBe(false);
     }));
 
   test("a shell whole-line comment never counts as a read (S2)", () =>
     load((t) => {
-      expect(reads(t, "SH_WHOLE_LINE")).toBe(false);
-      expect(reads(t, "SH_WHOLE_WORD")).toBe(false);
+      for (const n of ["SH_WHOLE_LINE", "SH_WHOLE_WORD"]) expect(reads(t, n), n).toBe(false);
       expect(t.envNames.has("SH_REAL")).toBe(true);
     }));
 
   test("a shell trailing comment never counts, a # inside quotes does not start one (S2)", () =>
     load((t) => {
-      expect(reads(t, "SH_TRAILING")).toBe(false);
-      expect(reads(t, "SH_TRAILING_WORD")).toBe(false);
-      expect(t.envNames.has("SH_QUOTED_HASH")).toBe(true);
-      expect(t.envNames.has("SH_REAL")).toBe(true);
+      for (const n of ["SH_TRAILING", "SH_TRAILING_WORD"]) expect(reads(t, n), n).toBe(false);
+      expectIn(t.envNames, ["SH_QUOTED_HASH", "SH_REAL"]);
     }));
 
   test("Ruby =begin/=end blocks and Python # comments never count (S2)", () =>
@@ -506,30 +473,17 @@ test.describe("loadTree (synthetic trees)", () => {
       for (const n of ["RB_BLOCK", "RB_BLOCK_WORD", "RB_TRAILING", "PY_TRAILING", "PY_WHOLE"]) {
         expect(reads(t, n), n).toBe(false);
       }
-      expect(t.envNames.has("RB_REAL")).toBe(true);
-      expect(t.envNames.has("PY_REAL")).toBe(true);
+      expectIn(t.envNames, ["RB_REAL", "PY_REAL"]);
     }));
 
   test("workflow prose (name:, description:, echo text) never counts, expressions and env do (S2)", () =>
     load((t) => {
-      for (const n of [
-        "WF_NAME_PROSE",
-        "WF_NAME_ENV_PROSE",
-        "WF_DESC_PROSE",
-        "WF_JOBNAME_PROSE",
-        "WF_STEPNAME_PROSE",
-        "WF_ECHO_PROSE",
-        "WF_RUN_WHOLE_COMMENT",
-        "WF_RUN_TRAILING",
-        "WF_SCRIPT_COMMENT",
-      ]) {
+      const prose = ["WF_NAME_PROSE", "WF_NAME_ENV_PROSE", "WF_DESC_PROSE", "WF_JOBNAME_PROSE", "WF_STEPNAME_PROSE"];
+      for (const n of [...prose, "WF_ECHO_PROSE", "WF_RUN_WHOLE_COMMENT", "WF_RUN_TRAILING", "WF_SCRIPT_COMMENT"]) {
         expect(reads(t, n) || t.contextNames.has(`secrets.${n}`) || t.contextNames.has(`vars.${n}`), n).toBe(false);
       }
-      expect(t.contextNames.has("secrets.WF_EXPR_SECRET")).toBe(true);
-      expect(t.envNames.has("WF_EXPR_ENV")).toBe(true);
-      expect(t.contextNames.has("vars.WF_IF_BARE")).toBe(true);
-      expect(t.envNames.has("WF_RUN_REAL")).toBe(true);
-      expect(t.envNames.has("WF_SCRIPT_REAL")).toBe(true);
+      expectIn(t.contextNames, ["secrets.WF_EXPR_SECRET", "vars.WF_IF_BARE"]);
+      expectIn(t.envNames, ["WF_EXPR_ENV", "WF_RUN_REAL", "WF_SCRIPT_REAL"]);
     }));
 
   test("an examples/site workflow does not stand in for the platform's (S1)", () =>
@@ -553,11 +507,9 @@ test.describe("loadTree (synthetic trees)", () => {
         const t = loadTree(dir);
         expect(t.exists("scripts/tracked.sh")).toBe(true);
         expect(t.envNames.has("TRACKED_READ")).toBe(true);
-        expect(t.exists("infrastructure/site-params.env")).toBe(false);
-        expect(t.envNames.has("IGNORED_KNOB")).toBe(false);
-        expect(t.exists("scripts/untracked.sh")).toBe(false);
+        for (const f of ["infrastructure/site-params.env", "scripts/untracked.sh"]) expect(t.exists(f), f).toBe(false);
         expect(t.basenames.has("untracked.sh")).toBe(false);
-        expect(t.envNames.has("UNTRACKED_READ")).toBe(false);
+        expectIn(t.envNames, ["IGNORED_KNOB", "UNTRACKED_READ"], false);
       },
       { git: true },
     );
@@ -574,11 +526,7 @@ test.describe("loadTree (synthetic trees)", () => {
     withTree(
       {
         ".github/workflows/t.yml": [
-          "on: push",
-          "jobs:",
-          "  j:",
-          "    runs-on: ubuntu-latest",
-          "    steps:",
+          ...WF_HEAD,
           "      - uses: actions/github-script@x",
           "        with:",
           "          script: |",
@@ -595,11 +543,9 @@ test.describe("loadTree (synthetic trees)", () => {
       },
       (dir) => {
         const t = loadTree(dir);
-        expect(t.envNames.has("TPL_AFTER_READ")).toBe(true);
-        expect(t.envNames.has("BARE_AFTER_READ")).toBe(true);
-        expect(t.envNames.has("BARE_COMMENT_ONLY")).toBe(false);
-        expect(t.contextNames.has("secrets.TPL_SECRET")).toBe(true);
-        expect(t.contextNames.has("vars.BARE_VAR")).toBe(true);
+        expectIn(t.envNames, ["TPL_AFTER_READ", "BARE_AFTER_READ"]);
+        expectIn(t.envNames, ["BARE_COMMENT_ONLY"], false);
+        expectIn(t.contextNames, ["secrets.TPL_SECRET", "vars.BARE_VAR"]);
       },
     ));
 
@@ -607,19 +553,14 @@ test.describe("loadTree (synthetic trees)", () => {
     withTree(
       {
         ".github/workflows/b.yml": [
-          "on: push",
-          "jobs:",
-          "  j:",
-          "    runs-on: ubuntu-latest",
-          "    steps:",
+          ...WF_HEAD,
           "      - run: echo ${{ secrets['BRACKET_SECRET'] }} ${{ vars[\"BRACKET_VAR\"] }} ${{ env['BRACKET_ENV'] }}",
           "",
         ].join("\n"),
       },
       (dir) => {
         const t = loadTree(dir);
-        expect(t.contextNames.has("secrets.BRACKET_SECRET")).toBe(true);
-        expect(t.contextNames.has("vars.BRACKET_VAR")).toBe(true);
+        expectIn(t.contextNames, ["secrets.BRACKET_SECRET", "vars.BRACKET_VAR"]);
         expect(t.envNames.has("BRACKET_ENV")).toBe(true);
       },
     ));

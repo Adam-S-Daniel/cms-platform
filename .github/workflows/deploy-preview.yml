@@ -347,6 +347,9 @@ jobs:
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site_preview
 
       - name: Sync to S3
+        # The regression.* excludes spare what visual-regression.yml uploads
+        # under this same prefix: without them --delete removes the review
+        # video and pictures whenever this job finishes after that one.
         run: |
           aws s3 sync ./_site_preview \
             "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/" \
@@ -355,7 +358,10 @@ jobs:
             --exclude 'admin/index-local.html' \
             --exclude 'admin/config-local.yml' \
             --exclude 'admin/index-test.html' \
-            --exclude 'admin/config-test.yml'
+            --exclude 'admin/config-test.yml' \
+            --exclude 'regression.mp4' \
+            --exclude 'regression.json' \
+            --exclude 'regression/*'
 
       - name: Sync to S3 — per-CMS-slug alias
         if: steps.cms_slug.outputs.slug != ''

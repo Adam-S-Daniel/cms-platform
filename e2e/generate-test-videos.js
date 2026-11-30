@@ -20,10 +20,6 @@
  *         0001.png
  *         ...
  *         meta.json
- *     per-test-videos/
- *       <safe-test-id>.mp4
- *       _combined-<bucket>.mp4    (one per non-empty bucket)
- *       _combined.txt             (lists each test under its bucket)
  *
  * v2 (PR #143 follow-up): the master `_combined.mp4` is gone. Instead
  * the combined-aggregation stage subdivides the run by target
@@ -62,8 +58,6 @@
  * Caveats:
  *   - Only the test fixture's primary `page` is captured. Secondary pages
  *     opened via browserContext.newPage() are out of scope for v1.
- *   - The screenshot itself is never overlaid with text or shapes — the
- *     banner sits in a black strip padded above the source image.
  *   - Ordering in the combined video: sort by (file, title, project,
  *     repeatEachIndex). Documented in the _combined.txt manifest.
  */
@@ -74,10 +68,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const FRAMES_ROOT =
-  process.env.FRAMES_ROOT || path.join(REPO_ROOT, "test-results", "per-test-frames");
-const VIDEOS_ROOT =
-  process.env.VIDEOS_ROOT || path.join(REPO_ROOT, "test-results", "per-test-videos");
+const FRAMES_ROOT = process.env.FRAMES_ROOT || path.join(REPO_ROOT, "test-results", "per-test-frames");
+const VIDEOS_ROOT = process.env.VIDEOS_ROOT || path.join(REPO_ROOT, "test-results", "per-test-videos");
 const FFMPEG = process.env.FFMPEG || "ffmpeg";
 const IMAGEMAGICK = process.env.IMAGEMAGICK || "convert";
 
@@ -147,25 +139,17 @@ function listFrameDirs(root) {
   return out;
 }
 
-function findFontFile() {
-  if (fs.existsSync(MONO_FONT)) return MONO_FONT;
-  // Best-effort fallback. ImageMagick's font lookup can name-resolve
-  // many fonts via fontconfig, but explicit paths are the most
-  // portable.
-  const candidates = [
+// Best-effort fallbacks after MONO_FONT. ImageMagick's font lookup can
+// name-resolve many fonts via fontconfig, but explicit paths are the most
+// portable.
+function detectFontFile() {
+  const f = [
+    MONO_FONT,
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/System/Library/Fonts/Menlo.ttc",
-  ];
-  for (const f of candidates) {
-    if (fs.existsSync(f)) return f;
-  }
-  return null;
-}
-
-function detectFontFile() {
-  const f = findFontFile();
+  ].find((c) => fs.existsSync(c));
   if (!f) {
     throw new Error(
       "No monospace TTF font found. Install fonts-liberation (apt) " +
@@ -202,18 +186,11 @@ function formatEastern(date) {
     timeZone: "America/New_York",
     timeZoneName: "short",
     year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
+    ...{ month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" },
     hour12: false,
   });
   const parts = fmt.formatToParts(date);
-  const get = (type) => {
-    const p = parts.find((x) => x.type === type);
-    return p ? p.value : "";
-  };
+  const get = (type) => parts.find((x) => x.type === type)?.value ?? "";
   // Intl with hour12: false occasionally emits "24" for midnight on
   // some platforms; normalise.
   let hour = get("hour");
@@ -247,24 +224,16 @@ function frameStepLabel(frame) {
   if (t && String(t).trim().length > 0) return String(t);
   const url = frame && frame.url;
   if (!url) return "(no navigation)";
-  // about:blank — render as-is, no host extraction.
   if (url === "about:blank") return "about:blank";
-  // data: / blob: — opaque payloads, just show a truncated prefix.
   if (/^(data|blob):/i.test(url)) {
     if (url.length <= URL_FALLBACK_DATA_BLOB_PREFIX_LEN) return url;
     return url.slice(0, URL_FALLBACK_DATA_BLOB_PREFIX_LEN) + "…";
   }
   try {
     const u = new URL(url);
-    // Always render hostname-only (no port). For localhost the port
-    // is the one piece of noise that changes per run (Jekyll picks 4000,
-    // CI may pick something else); dropping it keeps banners stable
-    // across reruns. For prod-style hosts there's no port anyway. We
-    // always render hostname-only because a bare `/admin/` is
-    // ambiguous about which environment is being exercised.
-    const hostname = u.hostname || "";
-    const path_ = u.pathname || "/";
-    return hostname + path_ + (u.search || "");
+    // Hostname-only: the port changes per run (Jekyll picks 4000, CI may pick
+    // something else).
+    return (u.hostname || "") + (u.pathname || "/") + (u.search || "");
   } catch {
     // Non-parseable URL (unusual but possible for malformed inputs).
     return String(url);
@@ -273,12 +242,9 @@ function frameStepLabel(frame) {
 
 // ── Bucketing by target environment ────────────────────────────────
 //
-// A CI run today produces a single `_combined.mp4` master that
-// concatenates every per-test video. With dozens of tests across
-// localhost-fake-backend, preview-PR, and prod targets, scrubbing
-// for "all the local-fake-backend tests" means scrolling past the
-// rest. Instead, subdivide the combined stream by target environment
-// so reviewers can pull just the bucket they care about.
+// The combined stream is split by target environment (see the header's v2
+// note) so reviewers can pull just the bucket they care about.
+
 //
 // Buckets (precedence — first match wins):
 //   1. `local`   — host is `localhost` or `127.0.0.1`
@@ -313,8 +279,7 @@ function hostFromUrl(url) {
   if (url === "about:blank") return "";
   if (/^(data|blob):/i.test(url)) return "";
   try {
-    const u = new URL(url);
-    return u.hostname || "";
+    return new URL(url).hostname || "";
   } catch {
     return "";
   }
@@ -325,70 +290,38 @@ function hostFromUrl(url) {
 // fall through to `other`.
 function bucketForEntry(entry) {
   const frames = entry && entry.meta && Array.isArray(entry.meta.frames) ? entry.meta.frames : [];
-  const firstUrl = frames.length > 0 ? frames[0].url : "";
-  return bucketFor(hostFromUrl(firstUrl));
+  return bucketFor(hostFromUrl(frames.length > 0 ? frames[0].url : ""));
 }
 
 // Build the three banner lines for a single frame. Pure: no env or
 // disk IO. Centralised so the test suite can assert the exact shape.
-function buildFrameBannerLines({
-  prNumber,
-  testIndex,
-  testCount,
-  file,
-  title,
-  stepIndex,
-  stepCount,
-  stepLabel,
-  status,
-  projectName,
-  endTime,
-}) {
-  const line1 = sanitizeBannerText(
+function buildFrameBannerLines(opts) {
+  const { prNumber, testIndex, testCount, file, title, stepIndex, stepCount, stepLabel } = opts;
+  const { status, projectName, endTime } = opts;
+  const easternTime = formatEastern(endTime instanceof Date ? endTime : endTime ? new Date(endTime) : new Date());
+  return [
     `PR #${prNumber} · Test ${testIndex} of ${testCount} · ${file || "unknown"}::${title || "untitled"}`,
-  );
-  const line2 = sanitizeBannerText(
     `Step ${stepIndex} of ${stepCount}: ${stepLabel} · ${status || "unknown"}`,
-  );
-  const easternTime = formatEastern(
-    endTime instanceof Date ? endTime : endTime ? new Date(endTime) : new Date(),
-  );
-  const line3 = sanitizeBannerText(`project: ${projectName || "unknown-project"} · ${easternTime}`);
-  return [line1, line2, line3];
+    `project: ${projectName || "unknown-project"} · ${easternTime}`,
+  ].map((line) => sanitizeBannerText(line));
 }
 
 // ── External tools ──────────────────────────────────────────────────
 
-function runFfmpeg(args, opts = {}) {
-  const result = spawnSync(FFMPEG, args, {
-    stdio: opts.stdio || ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-  });
-  if (result.status !== 0) {
-    const tail = (result.stderr || "").split("\n").slice(-30).join("\n");
-    throw new Error(`ffmpeg failed (exit ${result.status}):\n  args: ${args.join(" ")}\n${tail}`);
-  }
-  return result;
-}
+const spawn = (bin, args) =>
+  spawnSync(bin, args, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 
-function runConvert(args) {
-  const result = spawnSync(IMAGEMAGICK, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-  });
+function runTool(bin, name, args) {
+  const result = spawn(bin, args);
   if (result.status !== 0) {
     const tail = (result.stderr || "").split("\n").slice(-30).join("\n");
-    throw new Error(`convert failed (exit ${result.status}):\n  args: ${args.join(" ")}\n${tail}`);
+    throw new Error(`${name} failed (exit ${result.status}):\n  args: ${args.join(" ")}\n${tail}`);
   }
   return result;
 }
 
 function checkConvertAvailable() {
-  const r = spawnSync(IMAGEMAGICK, ["-version"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-  });
-  if (r.status !== 0) {
+  if (spawn(IMAGEMAGICK, ["-version"]).status !== 0) {
     throw new Error(
       `ImageMagick \`convert\` not found at "${IMAGEMAGICK}". Install ` +
         "the `imagemagick` apt package (already pinned in the e2e " +
@@ -417,34 +350,17 @@ function checkConvertAvailable() {
 function composeFrame({ inputFrame, outputFrame, fontFile, lines }) {
   // Vertical layout: text baseline ascender ≈ pointsize - 4. For
   // pointsize 22, cap top sits at baseline-15 and descenders fall
-  // ~4px below baseline. Centering N lines in BANNER_HEIGHT:
-  //   total = N*pointsize + (N-1)*spacing
-  //   topPad = (banner - total) / 2
-  // We position each line's baseline at:
-  //   topPad + (i+1)*pointsize + i*spacing
+  // ~4px below baseline. N lines are centered in BANNER_HEIGHT, each
+  // baseline at topPad + (i+1)*pointsize + i*spacing.
   const N = lines.length;
   const totalLineHeight = N * BANNER_FONT_SIZE + (N - 1) * BANNER_LINE_SPACING;
   const topPad = Math.max(4, Math.floor((BANNER_HEIGHT - totalLineHeight) / 2));
 
-  // Build two convert sub-commands chained via the parenthesis
-  // syntax (`(` `)` ImageMagick image stack). The first parenthesised
-  // block creates the banner: a `xc:black` of (CANVAS_WIDTH x
-  // BANNER_HEIGHT), with three -annotate calls drawing each line at
-  // its computed baseline. The second block reads the source frame,
-  // scales+pads to the canvas. Then `-append` stacks them vertically
-  // (banner on top because it was first on the stack).
+  // Two parenthesised ImageMagick sub-images, then `-append` stacks them.
   const args = [
     // ── Banner image (built first, ends up on top after -append) ──
-    "(",
-    "-size",
-    `${CANVAS_WIDTH}x${BANNER_HEIGHT}`,
-    "xc:black",
-    "-font",
-    fontFile,
-    "-pointsize",
-    String(BANNER_FONT_SIZE),
-    "-fill",
-    "white",
+    ...["(", "-size", `${CANVAS_WIDTH}x${BANNER_HEIGHT}`, "xc:black", "-font", fontFile],
+    ...["-pointsize", String(BANNER_FONT_SIZE), "-fill", "white"],
   ];
   for (let i = 0; i < lines.length; i++) {
     const y = topPad + (i + 1) * BANNER_FONT_SIZE + i * BANNER_LINE_SPACING;
@@ -452,37 +368,30 @@ function composeFrame({ inputFrame, outputFrame, fontFile, lines }) {
   }
   args.push(")");
   // ── Source image (scaled + padded to CANVAS_WIDTH × CANVAS_HEIGHT) ──
-  args.push(
-    "(",
-    inputFrame,
-    "-background",
-    "black",
-    "-gravity",
-    "center",
-    "-resize",
-    `${CANVAS_WIDTH}x${CANVAS_HEIGHT}>`,
-    "-extent",
-    `${CANVAS_WIDTH}x${CANVAS_HEIGHT}`,
-    ")",
-  );
+  const canvas = `${CANVAS_WIDTH}x${CANVAS_HEIGHT}`;
+  args.push("(", inputFrame, "-background", "black", "-gravity", "center");
+  args.push("-resize", `${canvas}>`, "-extent", canvas, ")");
   // Stack: banner on top (the first parenthesised sub-image).
   args.push("-append", outputFrame);
-  runConvert(args);
+  runTool(IMAGEMAGICK, "convert", args);
 }
 
 // ── Per-test video build ────────────────────────────────────────────
 
 function buildPerTestVideo({ entry, fontFile, testIndex, testCount, prNumber }) {
-  const { dir, frames, meta } = entry;
-  const safeId = entry.name;
+  const { dir, frames, meta, name: safeId } = entry;
   const outputPath = path.join(VIDEOS_ROOT, `${safeId}.mp4`);
-
-  const frameCount = frames.length;
-  const status = meta.status || "unknown";
-  const file = meta.file || "unknown";
-  const title = meta.title || "untitled";
-  const projectName = meta.projectName || "unknown-project";
-  const endTime = meta.endTime ? new Date(meta.endTime) : new Date();
+  const shared = {
+    prNumber,
+    testIndex,
+    testCount,
+    file: meta.file || "unknown",
+    title: meta.title || "untitled",
+    stepCount: frames.length,
+    status: meta.status || "unknown",
+    projectName: meta.projectName || "unknown-project",
+    endTime: meta.endTime ? new Date(meta.endTime) : new Date(),
+  };
 
   // Pre-render each frame's banner+composite to a per-test temp dir.
   const tmpDir = path.join(VIDEOS_ROOT, ".tmp", safeId);
@@ -493,72 +402,32 @@ function buildPerTestVideo({ entry, fontFile, testIndex, testCount, prNumber }) 
   // capture record dropped due to navigation race), use the URL/step
   // fallback `(no navigation)` so the slot still has a label.
   const metaFrames = Array.isArray(meta.frames) ? meta.frames : [];
-  const composites = [];
-  for (let i = 0; i < frames.length; i++) {
-    const inputFrame = path.join(dir, frames[i]);
-    const compositeName = `composite-${String(i).padStart(4, "0")}.png`;
-    const outputFrame = path.join(tmpDir, compositeName);
-    const frameMeta = metaFrames[i] || null;
-    const stepLabel = frameStepLabel(frameMeta);
-    const lines = buildFrameBannerLines({
-      prNumber,
-      testIndex,
-      testCount,
-      file,
-      title,
-      stepIndex: i + 1,
-      stepCount: frameCount,
-      stepLabel,
-      status,
-      projectName,
-      endTime,
-    });
-    composeFrame({ inputFrame, outputFrame, fontFile, lines });
-    composites.push(outputFrame);
-  }
+  const composites = frames.map((frame, i) => {
+    const outputFrame = path.join(tmpDir, `composite-${String(i).padStart(4, "0")}.png`);
+    const stepLabel = frameStepLabel(metaFrames[i] || null);
+    const lines = buildFrameBannerLines({ ...shared, stepIndex: i + 1, stepLabel });
+    composeFrame({ inputFrame: path.join(dir, frame), outputFrame, fontFile, lines });
+    return outputFrame;
+  });
 
   // Ask ffmpeg to read the composites as an image2 sequence. The
   // tmpDir's filenames are zero-padded `composite-NNNN.png`, so we
   // pass an exact pattern.
-  const inputPattern = path.join(tmpDir, "composite-%04d.png");
-  const args = [
-    "-y",
-    "-loglevel",
-    "error",
-    "-framerate",
-    FRAME_RATE,
-    "-i",
-    inputPattern,
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "23",
-    "-pix_fmt",
-    "yuv420p",
-    "-r",
-    "30",
-    "-movflags",
-    "+faststart",
-    outputPath,
-  ];
+  runTool(FFMPEG, "ffmpeg", [
+    ...["-y", "-loglevel", "error", "-framerate", FRAME_RATE],
+    ...["-i", path.join(tmpDir, "composite-%04d.png")],
+    ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"],
+    ...["-r", "30", "-movflags", "+faststart", outputPath],
+  ]);
 
-  runFfmpeg(args);
-
-  // Cleanup: drop composites + tmpDir.
-  for (const f of composites) {
-    try {
-      fs.unlinkSync(f);
-    } catch {
-      /* ignore */
-    }
-  }
+  // Cleanup: drop composites + tmpDir (best effort).
+  for (const f of composites) fs.rmSync(f, { force: true });
   try {
     fs.rmdirSync(tmpDir);
   } catch {
     /* ignore */
   }
+
 
   return outputPath;
 }
@@ -571,60 +440,40 @@ function concatPerTestVideos(perTestPaths, output, tag) {
   if (perTestPaths.length === 0) return null;
   const concatList = path.join(VIDEOS_ROOT, ".tmp", `concat-${tag || "all"}.txt`);
   ensureDir(path.dirname(concatList));
-  const lines = perTestPaths.map((p) => {
-    // ffmpeg concat demuxer requires single-quoted paths and only
-    // handles literal paths (no globs). Escape embedded quotes.
-    const escaped = p.replace(/'/g, "'\\''");
-    return `file '${escaped}'`;
-  });
+  // ffmpeg concat demuxer requires single-quoted paths and only
+  // handles literal paths (no globs). Escape embedded quotes.
+  const lines = perTestPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`);
   fs.writeFileSync(concatList, lines.join("\n") + "\n");
 
   // Stream-copy concat — every per-test video uses the same canvas,
   // codec (libx264), profile, and pixel format, so this works without
   // re-encoding.
-  runFfmpeg([
-    "-y",
-    "-loglevel",
-    "error",
-    "-f",
-    "concat",
-    "-safe",
-    "0",
-    "-i",
-    concatList,
-    "-c",
-    "copy",
-    "-movflags",
-    "+faststart",
-    output,
+  runTool(FFMPEG, "ffmpeg", [
+    ...["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concatList],
+    ...["-c", "copy", "-movflags", "+faststart", output],
   ]);
 
-  try {
-    fs.unlinkSync(concatList);
-  } catch {
-    /* ignore */
-  }
+  fs.rmSync(concatList, { force: true });
   return output;
+
 }
 
 // Build per-bucket combined videos from a list of {entry, perTestPath}
 // records. Each non-empty bucket emits `_combined-<bucket>.mp4`.
 // Empty buckets are silently skipped (no point in a 0-byte file).
 // Returns a map { bucket → outputPath } for the buckets that emitted.
-function buildBucketedCombinedVideos(records) {
-  /** @type {Record<string, string[]>} */
-  const byBucket = {};
-  for (const b of BUCKETS) byBucket[b] = [];
-  for (const r of records) {
-    const b = r.bucket;
-    if (!byBucket[b]) byBucket[b] = [];
-    byBucket[b].push(r.perTestPath);
-  }
+function groupByBucket(records) {
+  const byBucket = Object.fromEntries(BUCKETS.map((b) => [b, []]));
+  for (const r of records) (byBucket[r.bucket] ||= []).push(r);
+  return byBucket;
+}
 
+function buildBucketedCombinedVideos(records) {
+  const byBucket = groupByBucket(records);
   const emitted = {};
   for (const bucket of BUCKETS) {
-    const list = byBucket[bucket];
-    if (!list || list.length === 0) {
+    const list = byBucket[bucket].map((r) => r.perTestPath);
+    if (list.length === 0) {
       console.log(`Bucket ${bucket}: 0 tests — skipping combined video.`);
       continue;
     }
@@ -633,12 +482,13 @@ function buildBucketedCombinedVideos(records) {
     emitted[bucket] = output;
   }
 
-  // Cleanup empty .tmp dir if it's no longer needed.
+  // Cleanup the .tmp dir once empty (rmdir fails, harmlessly, otherwise).
   try {
     fs.rmdirSync(path.join(VIDEOS_ROOT, ".tmp"));
   } catch {
-    /* ignore — only succeeds when empty */
+    /* ignore */
   }
+
   return emitted;
 }
 
@@ -648,11 +498,7 @@ function writeManifest(records, prNumber, emittedBuckets) {
   // Group rows by bucket so the manifest reads as a stack of bucket
   // sections. Within a bucket, records were already sorted by
   // (file, title, project, repeatEachIndex) before bucket assignment.
-  /** @type {Record<string, typeof records>} */
-  const byBucket = {};
-  for (const b of BUCKETS) byBucket[b] = [];
-  for (const r of records) byBucket[r.bucket].push(r);
-
+  const byBucket = groupByBucket(records);
   const sections = [];
   for (const bucket of BUCKETS) {
     const list = byBucket[bucket];
@@ -693,10 +539,9 @@ function writeManifest(records, prNumber, emittedBuckets) {
   return manifest;
 }
 
-function compareEntries(a, b) {
-  const ma = a.meta;
-  const mb = b.meta;
+function compareEntries({ meta: ma }, { meta: mb }) {
   return (
+
     String(ma.file || "").localeCompare(mb.file || "") ||
     String(ma.title || "").localeCompare(mb.title || "") ||
     String(ma.projectName || "").localeCompare(mb.projectName || "") ||
@@ -738,14 +583,7 @@ function main() {
     const testIndex = idx + 1; // 1-indexed for the banner
     const label = `${entry.meta.projectName || "?"} / ${entry.meta.file || "?"} / ${entry.meta.title || "?"}`;
     try {
-      const out = buildPerTestVideo({
-        entry,
-        fontFile,
-        testIndex,
-        testCount: Y,
-        prNumber: PR_NUMBER,
-      });
-      perTestPaths.push(out);
+      perTestPaths.push(buildPerTestVideo({ entry, fontFile, testIndex, testCount: Y, prNumber: PR_NUMBER }));
       succeeded += 1;
       console.log(`  ok   [Test ${testIndex} of ${Y}, ${entry.frames.length} frames] ${label}`);
     } catch (err) {
@@ -763,24 +601,17 @@ function main() {
   // entry's bucket is the bucket of its FIRST captured frame's host
   // (see bucketForEntry / bucketFor for precedence + edge cases).
   const records = [];
-  for (let idx = 0; idx < entries.length; idx++) {
-    if (!perTestPaths[idx]) continue;
-    const entry = entries[idx];
-    const bucket = bucketForEntry(entry);
-    records.push({ entry, perTestPath: perTestPaths[idx], bucket });
-  }
+  entries.forEach((entry, idx) => {
+    const perTestPath = perTestPaths[idx];
+    if (perTestPath) records.push({ entry, perTestPath, bucket: bucketForEntry(entry) });
+  });
 
   let emittedBuckets = {};
   try {
     emittedBuckets = buildBucketedCombinedVideos(records);
     const emittedNames = Object.keys(emittedBuckets);
-    if (emittedNames.length === 0) {
-      console.log("No bucket emitted a combined video.");
-    } else {
-      for (const b of emittedNames) {
-        console.log(`Combined video → ${path.relative(REPO_ROOT, emittedBuckets[b])}`);
-      }
-    }
+    if (emittedNames.length === 0) console.log("No bucket emitted a combined video.");
+    for (const b of emittedNames) console.log(`Combined video → ${path.relative(REPO_ROOT, emittedBuckets[b])}`);
   } catch (err) {
     console.error(`Bucketed combined videos failed: ${err.message}`);
     failed += 1;

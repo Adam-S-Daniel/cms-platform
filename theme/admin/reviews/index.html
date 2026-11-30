@@ -33,11 +33,76 @@
     .review-meta { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); font-family: var(--cms-ui-font-mono); }
     .review-meta span { margin-right: var(--cms-ui-space-4); }
 
-    .review-video {
-      margin: var(--cms-ui-space-4) 0; border-radius: var(--cms-ui-radius); overflow: hidden;
-      border: 1px solid var(--cms-ui-line); background: #000;
+    /* Before/after viewer (compare.js): one full-width picture, switched in
+     * place. Both pictures share a grid cell, so a switch keeps the zoom and
+     * the scroll position. */
+    .review-compare:empty { display: none; }
+    .compare-bar {
+      display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+      gap: var(--cms-ui-space-2);
     }
-    .review-video video { width: 100%; display: block; }
+    .compare-step { min-width: var(--cms-ui-tap); font-size: var(--cms-ui-text-xl); line-height: 1; }
+    .compare-where { min-width: 0; text-align: center; }
+    .compare-path {
+      display: block; font-family: var(--cms-ui-font-mono); font-size: var(--cms-ui-text-sm);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .compare-count, .compare-hint, .compare-text { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
+    .compare-frame { margin: var(--cms-ui-space-3) 0; }
+    .compare-stage {
+      display: grid; aspect-ratio: 16 / 9; overflow: hidden; cursor: pointer;
+      border: 1px solid var(--cms-ui-line); border-radius: var(--cms-ui-radius);
+      background: var(--cms-ui-bg); touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+    }
+    .compare-stage:focus-visible { outline: 2px solid var(--cms-ui-accent); outline-offset: 2px; }
+    .compare-shot { grid-area: 1 / 1; width: 100%; height: auto; display: block; user-select: none; -webkit-user-select: none; }
+    .compare-hidden { visibility: hidden; }
+    .compare-stage.compare-actual { aspect-ratio: auto; max-height: 75vh; overflow: auto; touch-action: auto; }
+    .compare-actual .compare-shot { width: auto; max-width: none; }
+    /* The edge under the Before / After buttons takes the color of the
+     * pressed one, so the side on show is readable from the picture too. */
+    .compare-stage[data-side="pr"] { border-top: 3px solid var(--cms-ui-accent); }
+    .compare-stage[data-side="prod"] { border-top: 3px solid var(--cms-ui-muted); }
+    .compare-missing-note { display: none; margin: var(--cms-ui-space-2) 0 0; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-muted); }
+    .compare-missing ~ .compare-missing-note { display: block; }
+    .compare-controls { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); align-items: center; margin-top: var(--cms-ui-space-2); }
+    .compare-sides { display: flex; flex: 1 1 12rem; }
+    /* No fade: a switch should read as instant, like the picture's. */
+    .compare-side { flex: 1; border-radius: 0; transition: none; }
+    .compare-side:first-child { border-radius: var(--cms-ui-radius) 0 0 var(--cms-ui-radius); }
+    .compare-side:last-child { border-radius: 0 var(--cms-ui-radius) var(--cms-ui-radius) 0; margin-left: -1px; }
+    .review-compare .btn[aria-pressed="true"] {
+      background: var(--cms-ui-accent); border-color: var(--cms-ui-accent); color: var(--cms-ui-on-accent);
+    }
+    .review-compare .compare-side:first-child[aria-pressed="true"] {
+      background: var(--cms-ui-muted); border-color: var(--cms-ui-muted);
+    }
+    .compare-status { margin: var(--cms-ui-space-3) 0 0; font-size: var(--cms-ui-text-sm); font-weight: 600; }
+    .compare-status[data-status="different"] { color: var(--cms-ui-danger); }
+    .compare-text { margin: var(--cms-ui-space-1) 0 0; overflow-wrap: anywhere; }
+    .compare-hint { display: none; margin: var(--cms-ui-space-2) 0 0; }
+    @media (pointer: coarse) { .compare-hint { display: block; } }
+    /* Phone width: the picture runs to the screen edges, past the card's
+     * and the page's padding (and the card's 1px border). */
+    @media (max-width: 600px) {
+      .compare-frame { margin-inline: calc(-1px - var(--cms-ui-space-5) - var(--cms-ui-space-4)); }
+      .compare-stage { border-inline: 0; border-radius: 0; }
+      /* The four counts fit one row, so the picture starts higher. */
+      .review-card .stat-grid { grid-template-columns: repeat(4, 1fr); gap: var(--cms-ui-space-2); }
+      .review-card .stat-card { padding: var(--cms-ui-space-2); }
+      .review-card .stat-card .stat-value { font-size: var(--cms-ui-text-md); }
+    }
+
+    .review-video { margin: var(--cms-ui-space-4) 0; }
+    .review-video summary {
+      display: flex; align-items: center; min-height: var(--cms-ui-tap);
+      cursor: pointer; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-accent);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .review-video video {
+      width: 100%; display: block; background: #000;
+      border: 1px solid var(--cms-ui-line); border-radius: var(--cms-ui-radius);
+    }
 
     .review-actions { display: flex; gap: var(--cms-ui-space-2); align-items: center; flex-wrap: wrap; }
     .btn-approve { background: var(--cms-ui-ok-bg); border-color: var(--cms-ui-ok-line); color: var(--cms-ui-ok-text); }
@@ -113,6 +178,7 @@
 
   <div class="toast" id="toast"></div>
 
+  <script src="compare.js"></script>
   <script>
     // Site identity is injected at build by scripts/render-decap-config.rb
     // (window.CMS_REPO / CMS_APEX / CMS_OAUTH_BASE_URL — derived from
@@ -244,7 +310,7 @@
       window.addEventListener('message', authHandler);
     });
 
-    document.getElementById('refresh-btn').addEventListener('click', loadReviews);
+    document.getElementById('refresh-btn').addEventListener('click', () => loadReviews(true));
 
     async function init() {
       const token = getToken();
@@ -270,7 +336,14 @@
     const decidedRuns = new Set();
     const REFRESH_AFTER_DECISION_MS = 4000;
 
-    async function loadReviews() {
+    // The list markup last written, and each card's place in its before/after
+    // viewer by run id. The 60s refresh leaves an unchanged list alone, so it
+    // cannot restart a video or reload a picture mid-review; when the list
+    // does change, the viewers reopen where they were.
+    let renderedList = '';
+    const compareState = new Map();
+
+    async function loadReviews(force) {
       const list = document.getElementById('reviews-list');
 
       try {
@@ -290,6 +363,7 @@
         );
 
         if (runs.length === 0) {
+          renderedList = '';
           list.innerHTML = `
             <div class="empty-state">
               <p>&#10003;</p>
@@ -347,6 +421,7 @@
 
           const videoUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression.mp4`;
           const diffsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression.json`;
+          const shotsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression/`;
           const previewUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/`;
           const prUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/pull/${prNum}`;
           const envId = pendingDeps[0]?.environment?.id;
@@ -372,11 +447,13 @@
               <div class="review-stats" data-diffs-url="${diffsUrl}">
                 <p class="stat-pages-loading">Loading visual-diff stats…</p>
               </div>
+              <div class="review-compare" data-shots-url="${shotsUrl}"></div>
               <!-- #t=0.1: iOS Safari paints nothing for preload="metadata"
                    until play; seeking a hair in makes it show a first frame. -->
-              <div class="review-video">
+              <details class="review-video">
+                <summary>Watch as a video</summary>
                 <video controls preload="metadata" src="${videoUrl}#t=0.1"></video>
-              </div>
+              </details>
               <div class="review-actions">
                 <button class="btn btn-approve" onclick="approveRun(${run.id}, ${envId}, this)">Approve</button>
                 <button class="btn btn-reject" onclick="toggleReject(this)">Request Changes</button>
@@ -392,12 +469,19 @@
             </div>`;
         }
 
-        // eslint-disable-next-line no-unsanitized/property -- `html` and `notes` are built above from static markup, validated integers (run.id, prNum, envId) and escapeHtml()'d API strings.
-        list.innerHTML = (html || `
+        const markup = (html || `
           <div class="empty-state">
             <p>&#10003;</p>
             <p>No pending regression reviews.</p>
           </div>`) + notes;
+        if (!force && markup === renderedList) {
+          // Nothing to redraw; only retry the stats reads that failed.
+          list.querySelectorAll('.review-stats[data-failed]').forEach(renderStats);
+          return;
+        }
+        renderedList = markup;
+        // eslint-disable-next-line no-unsanitized/property -- `html` and `notes` are built above from static markup, validated integers (run.id, prNum, envId) and escapeHtml()'d API strings.
+        list.innerHTML = markup;
 
         // Per-card visual-diff stats. Fetched separately because each
         // PR has its own regression.json on its preview subdomain — no
@@ -406,6 +490,7 @@
           renderStats(node);
         }
       } catch (err) {
+        renderedList = '';
         list.innerHTML = `
           <div class="empty-state">
             <p>!</p>
@@ -414,12 +499,26 @@
       }
     }
 
+    // The before/after viewer is the main way to review; the video stays one
+    // tap away. A run with no pictures (regression.json from before they were
+    // uploaded, or unreadable) gets the video open instead.
+    function renderCompare(card, diffs) {
+      const host = card.querySelector('.review-compare');
+      const runId = Number(card.dataset.runId);
+      if (!compareState.has(runId)) compareState.set(runId, {});
+      const mounted = Boolean(diffs) &&
+        window.CmsReviewCompare?.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId));
+      if (!mounted) card.querySelector('.review-video').open = true;
+    }
+
     async function renderStats(node) {
       const url = node.dataset.diffsUrl;
+      const card = node.closest('.review-card');
+      let diffs = null;
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const diffs = await res.json();
+        diffs = await res.json();
         const t = diffs.totals || {};
         const visuallyDifferentPages = (diffs.pages || [])
           .filter(p => p.status === 'different' || p.status === 'new')
@@ -444,11 +543,16 @@
 
         // eslint-disable-next-line no-unsanitized/property -- `grid` and `pagesLine` hold static markup plus escapeHtml()'d values from regression.json; every class name is a literal above.
         node.innerHTML = `<div class="stat-grid">${grid}</div>${pagesLine}`;
+        delete node.dataset.failed;
       } catch {
         // Don't make the dashboard scary just because the JSON 404s — older
-        // PRs won't have one. Fall back to a quiet placeholder.
+        // PRs won't have one. Fall back to a quiet placeholder; the mark has
+        // the next refresh retry this read without redrawing the list.
         node.innerHTML = `<p class="stat-pages-loading">Visual-diff stats not available for this run.</p>`;
+        node.dataset.failed = '';
+        diffs = null;
       }
+      renderCompare(card, diffs);
     }
 
     function toggleReject(btn) {

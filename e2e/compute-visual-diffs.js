@@ -20,13 +20,16 @@
 //       "potentiallyAffected": 10      // == page-changes.json.changed.length
 //     },
 //     "pages": [
-//       { "path": "/", "status": "identical", "diffRatio": 0 },
+//       { "path": "/", "status": "identical", "diffRatio": 0, "shots": true },
 //       { "path": "/blog/foo/", "status": "different", "diffRatio": 0.183 },
 //       { "path": "/pages/x/", "status": "different", "diffRatio": 0.0001,
 //         "textChanged": true, "textDiff": { "prod": "…", "pr": "…" } },
 //       { "path": "/projects/bar/", "status": "new", "diffRatio": null }
 //     ]
 //   }
+//
+// "shots": true marks a page whose two PNGs both exist; the workflow uploads
+// them and the reviews dashboard shows them (theme/admin/reviews/compare.js).
 //
 // Besides the PNGs, the spec drops a `<safe>.txt` visible-text dump per
 // side and a `prod-missing.json` list of pages prod answered 404/410 for.
@@ -149,8 +152,13 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
     const prFile = path.join(prDir, `${safe}.png`);
     const prodFile = path.join(prodDir, `${safe}.png`);
 
+    // Both pictures are on disk, so the reviews dashboard's before/after
+    // viewer (theme/admin/reviews/compare.js) can show this page. It derives
+    // the file name from the path with its own copy of safeFileName.
+    const shots = fs.existsSync(prFile) && fs.existsSync(prodFile) ? { shots: true } : {};
+
     if (newSet.has(p) || prodMissing.has(p)) {
-      pages.push({ path: p, status: "new", diffRatio: null });
+      pages.push({ path: p, status: "new", diffRatio: null, ...shots });
       neu++;
       continue;
     }
@@ -191,6 +199,7 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
       path: p,
       status,
       diffRatio: Number.isFinite(ratio) ? Number(ratio.toFixed(6)) : null,
+      ...shots,
       ...(textDiff ? { textChanged: true, textDiff } : {}),
     });
     if (textDiff) textChangedCount++;

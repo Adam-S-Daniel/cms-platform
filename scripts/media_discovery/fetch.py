@@ -93,15 +93,15 @@ def _read_pdf(raw: bytes) -> tuple[str, str, str] | None:
         parts = [page.extract_text() or "" for page in reader.pages[:MAX_PDF_PAGES]]
     except Exception:  # noqa: BLE001 - an unreadable PDF is a skipped source
         return None
+    title = _pdf_meta(reader, "title", clean_title)
+    return "\n".join(parts), title, _pdf_meta(reader, "author", clean_author)
+
+
+def _pdf_meta(reader, field: str, clean) -> str:
     try:
-        title = clean_title(reader.metadata.title if reader.metadata else "")
-    except Exception:  # noqa: BLE001 - no usable title is not a failure
-        title = ""
-    try:
-        author = clean_author(reader.metadata.author if reader.metadata else "")
-    except Exception:  # noqa: BLE001 - no usable author is not a failure
-        author = ""
-    return "\n".join(parts), title, author
+        return clean(getattr(reader.metadata, field) if reader.metadata else "")
+    except Exception:  # noqa: BLE001 - no usable title or author is not a failure
+        return ""
 
 
 def pdf_to_text(raw: bytes) -> str | None:

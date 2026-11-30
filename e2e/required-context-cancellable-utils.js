@@ -162,14 +162,11 @@ function hasMatrix(jobValue) {
 function publishKind(jobId, jobValue, requiredName) {
   const value = jobValue || {};
   const rawName = typeof value.name === "string" && value.name.trim() !== "" ? value.name : null;
-  const matrix = hasMatrix(value);
-
-  const candidates = [{ text: String(requiredName), via: "" }];
-  if (matrix) {
-    const stripped = stripMatrixSuffix(String(requiredName));
-    if (stripped !== String(requiredName)) {
-      candidates.push({ text: stripped, via: " (matched through its matrix expansion)" });
-    }
+  const required = String(requiredName);
+  const stripped = stripMatrixSuffix(required);
+  const candidates = [{ text: required, via: "" }];
+  if (hasMatrix(value) && stripped !== required) {
+    candidates.push({ text: stripped, via: " (matched through its matrix expansion)" });
   }
 
   for (const { text, via } of candidates) {
@@ -183,6 +180,19 @@ function publishKind(jobId, jobValue, requiredName) {
   }
   return null;
 }
+
+const has = (node, key) => Object.prototype.hasOwnProperty.call(node, key);
+
+// The [node, where] pairs whose node is an object: a site the caller does not
+// supply is simply skipped.
+const objectSites = (sites) => sites.filter(([node]) => node && typeof node === "object");
+
+// The publishing job's own site and the REUSABLE publishing job's, for a cause.
+const jobSites = ({ callerJob, reusableJob }, callerWhat, reusableWhat = callerWhat) =>
+  objectSites([
+    [callerJob, `the publishing job's ${callerWhat}`],
+    [reusableJob, `the REUSABLE publishing job's ${reusableWhat}`],
+  ]);
 
 // ── WHERE A CONCURRENCY GROUP CAN HIDE ───────────────────────────────────
 //
@@ -212,31 +222,21 @@ function describeConcurrency(node) {
 // declaration" would be a silent exemption for the one shape nobody can read at
 // a glance. Any site the caller does not supply is simply skipped.
 function concurrencyDeclarations({ callerDoc, callerJob, reusableDoc, reusableJob }) {
-  const sites = [
+  return objectSites([
     [callerDoc, "the caller workflow's top-level `concurrency:`"],
     [callerJob, "the caller job's `concurrency:`"],
     [reusableDoc, "the REUSABLE workflow's top-level `concurrency:`"],
     [reusableJob, "the REUSABLE job's `concurrency:`"],
-  ];
-  const out = [];
-  for (const [node, where] of sites) {
-    if (!node || typeof node !== "object") continue;
-    if (!Object.prototype.hasOwnProperty.call(node, "concurrency")) continue;
-    out.push({ where, what: describeConcurrency(node.concurrency) });
-  }
-  return out;
+  ])
+    .filter(([node]) => has(node, "concurrency"))
+    .map(([node, where]) => ({ where, what: describeConcurrency(node.concurrency) }));
 }
 
 // ── CAUSE 2: A `timeout-minutes` ON THE PUBLISHING JOB ───────────────────
 //
 // A job GitHub kills at its `timeout-minutes` wall reports conclusion
-// `cancelled`, not `timed_out`. That single API quirk is what made this cause
-// invisible for as long as it was: `timed_out` is already alertable in
-// scripts/audit-scheduled-runs.js's BAD_CONCLUSIONS, so had GitHub used it the
-// audit would have caught #289 without any of this. It did not, and `cancelled`
-// cannot simply be added there — the runner-starvation carve-out that audit
-// depends on is itself a cancelled-jobs shape, so admitting `cancelled` would
-// make that suppression meaningless.
+// `cancelled`, not `timed_out` (why audit-scheduled-runs.js cannot catch it:
+// the header).
 //
 // PRESENCE ON THE PUBLISHER IS THE FINDING, exactly as with `concurrency`, and
 // for the same reason: there is no safe value. A wall of 30 minutes cancelled
@@ -252,16 +252,10 @@ function concurrencyDeclarations({ callerDoc, callerJob, reusableDoc, reusableJo
 // `uses:` a reusable cannot legally carry `timeout-minutes` (actionlint rejects
 // it), but a BARE required context — self-ci.yml's four — is published by a
 // caller job with steps of its own, and that job can carry one.
-function timeoutDeclarations({ callerJob, reusableJob }) {
-  const sites = [
-    [callerJob, "the publishing job's own `timeout-minutes:`"],
-    [reusableJob, "the REUSABLE publishing job's `timeout-minutes:`"],
-  ];
-  const out = [];
-  for (const [node, where] of sites) {
-    if (!node || typeof node !== "object") continue;
-    if (!Object.prototype.hasOwnProperty.call(node, "timeout-minutes")) continue;
-    out.push({
+function timeoutDeclarations(sites) {
+  return jobSites(sites, "own `timeout-minutes:`", "`timeout-minutes:`")
+    .filter(([node]) => has(node, "timeout-minutes"))
+    .map(([node, where]) => ({
       where,
       what: `sets \`timeout-minutes: ${JSON.stringify(node["timeout-minutes"])}\``,
       fix:
@@ -272,9 +266,7 @@ function timeoutDeclarations({ callerJob, reusableJob }) {
         "`visual-regression.yml` to publish `visual-regression / approve-regression`. The " +
         "gate itself gets NO `timeout-minutes` — being unkillable-at-a-wall is its entire " +
         "job. cms-platform#289.",
-    });
-  }
-  return out;
+    }));
 }
 
 // ── CAUSE 3: `strategy.fail-fast` ON A MATRIX PUBLISHER ──────────────────
@@ -292,21 +284,16 @@ function timeoutDeclarations({ callerJob, reusableJob }) {
 // #289 shipped past a guard named after a different one. `e2e-tests.yml`'s
 // `project` matrix already sets `fail-fast: false` for a related reason ("one red
 // project doesn't cancel the others"), so the shape is not exotic here.
-function failFastDeclarations({ callerJob, reusableJob }) {
-  const sites = [
-    [callerJob, "the publishing job's `strategy`"],
-    [reusableJob, "the REUSABLE publishing job's `strategy`"],
-  ];
+function failFastDeclarations(sites) {
   const out = [];
-  for (const [node, where] of sites) {
-    if (!node || typeof node !== "object") continue;
+  for (const [node, where] of jobSites(sites, "`strategy`")) {
+    if (!hasMatrix(node)) continue;
     const strategy = node.strategy;
-    if (!strategy || typeof strategy !== "object" || strategy.matrix == null) continue;
     // Only an EXPLICIT `false` is safe. Absent means GitHub's default `true`;
     // any other value (a `${{ }}` expression this file cannot evaluate) is
     // reported, because "we could not tell" is not "clean".
     if (strategy["fail-fast"] === false) continue;
-    const declared = Object.prototype.hasOwnProperty.call(strategy, "fail-fast")
+    const declared = has(strategy, "fail-fast")
       ? `\`fail-fast: ${JSON.stringify(strategy["fail-fast"])}\``
       : "no `fail-fast:` at all, so GitHub's default `true`";
     out.push({
@@ -336,14 +323,9 @@ function failFastDeclarations({ callerJob, reusableJob }) {
 // `if:` mentioning `always()` inside a condition that can still be false —
 // `always() && github.event_name == 'push'` — passes here and would still skip.
 // Reported as the floor it is.
-function gateShapeDeclarations({ callerJob, reusableJob }) {
-  const sites = [
-    [callerJob, "the publishing job's `if:`"],
-    [reusableJob, "the REUSABLE publishing job's `if:`"],
-  ];
+function gateShapeDeclarations(sites) {
   const out = [];
-  for (const [node, where] of sites) {
-    if (!node || typeof node !== "object") continue;
+  for (const [node, where] of jobSites(sites, "`if:`")) {
     if (node.needs == null) continue;
     const cond = node.if == null ? "" : String(node.if);
     if (cond.includes("always()")) continue;
@@ -419,9 +401,8 @@ function reusableBasename(usesValue) {
 // context could never resolve, so the "everything resolved" assertion failed with
 // no edit that could fix it.
 function splitContext(context) {
-  const parts = String(context).split(" / ");
-  if (parts.length === 1) return { callerHalf: parts[0].trim(), reusableHalf: null };
-  return { callerHalf: parts[0].trim(), reusableHalf: parts.slice(1).join(" / ").trim() };
+  const [caller, ...rest] = String(context).split(" / ");
+  return { callerHalf: caller.trim(), reusableHalf: rest.length ? rest.join(" / ").trim() : null };
 }
 
 // The `context:` strings of one ruleset's required_status_checks rule, out of an

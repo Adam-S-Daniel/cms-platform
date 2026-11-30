@@ -53,6 +53,11 @@ def _single_address(value: str) -> str | None:
     return address
 
 
+def _is_owner_name(repo: str) -> bool:
+    owner, _, name = repo.partition("/")
+    return bool(owner and name and "/" not in name)
+
+
 def _split(value: str | None) -> list[str]:
     return [p.strip() for p in (value or "").split(",") if p.strip()]
 
@@ -194,8 +199,7 @@ def _open_results(env, default_repo, github_factory, say):
         return None
     repo = env.get("MEDIA_DISCOVERY_RESULTS_REPO", "").strip() or default_repo
     branch = env.get("MEDIA_DISCOVERY_RESULTS_BRANCH", "").strip() or DEFAULT_RESULTS_BRANCH
-    owner, _, name = repo.partition("/")
-    if not owner or not name or "/" in name:
+    if not _is_owner_name(repo):
         say("::notice::MEDIA_DISCOVERY_RESULTS_REPO must be OWNER/NAME; continuing without "
             "the results file")
         return None
@@ -237,8 +241,7 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     def say(line: str) -> None:
         print(line, file=out, flush=True)
 
-    owner, _, name = args.repo.partition("/")
-    if not owner or not name or "/" in name:
+    if not _is_owner_name(args.repo):
         say("::error::--repo must be OWNER/NAME")
         return 2
 
@@ -272,7 +275,7 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     admin_url = env.get("MEDIA_DISCOVERY_ADMIN_URL", "").strip()
     review_link = (admin_url.rstrip("/") + "/#/workflow" if admin_url
                    else f"https://github.com/{args.repo}/pulls?q=is%3Aopen+label%3Amedia-discovery")
-    site_name = env.get("MEDIA_DISCOVERY_SITE_NAME", "").strip() or name
+    site_name = env.get("MEDIA_DISCOVERY_SITE_NAME", "").strip() or args.repo.partition("/")[2]
 
     existing = load_existing(args.site_root, cfg)
     if gh is None:
@@ -328,6 +331,10 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
         except Exception:  # noqa: BLE001 - a find that cannot be recorded is not a failure
             results.unrecorded += 1
 
+    def reject(cand, kind, problems, entry, pages, verdict):
+        unconfirmed.append((cand, problems))
+        record(cand, kind, "unconfirmed", problems, entry, pages, verdict)
+
     def unconfirmed_entry(cand, kind):
         try:
             return render_entry(cand, kind, cfg)
@@ -365,21 +372,17 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
                             if second.confirmed:
                                 browser_rescued += 1
                 if not verdict.confirmed:
-                    unconfirmed.append((cand, verdict.problems))
-                    record(cand, kind, "unconfirmed", verdict.problems,
-                           unconfirmed_entry(cand, kind), final_pages, verdict)
+                    reject(cand, kind, verdict.problems, unconfirmed_entry(cand, kind),
+                           final_pages, verdict)
                     continue
                 try:
                     entry = render_entry(cand, kind, cfg)
                 except ValueError as exc:
-                    problems = [Problem("no-entry", detail=str(exc))]
-                    unconfirmed.append((cand, problems))
-                    record(cand, kind, "unconfirmed", problems, None, final_pages, verdict)
+                    reject(cand, kind, [Problem("no-entry", detail=str(exc))], None,
+                           final_pages, verdict)
                     continue
             except Exception:  # noqa: BLE001 - one bad candidate must not end the run; no text logged
-                unconfirmed.append((cand, [Problem("internal-error")]))
-                record(cand, kind, "unconfirmed", [Problem("internal-error")], None, final_pages,
-                       verdict)
+                reject(cand, kind, [Problem("internal-error")], None, final_pages, verdict)
                 continue
             seen |= _urls(cand)
             counts["confirmed"] += 1
@@ -392,9 +395,8 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
                 opened = gh.open_entry_pr(args.repo, entry, title, body, LABELS, reviewers)
             except GitHubError as exc:
                 failure = failure or str(exc)
-                problems = [Problem("draft-failed", detail=str(exc.status))]
-                unconfirmed.append((cand, problems))
-                record(cand, kind, "unconfirmed", problems, entry, final_pages, verdict)
+                reject(cand, kind, [Problem("draft-failed", detail=str(exc.status))], entry,
+                       final_pages, verdict)
                 continue
             if opened is None:
                 counts["duplicates"] += 1

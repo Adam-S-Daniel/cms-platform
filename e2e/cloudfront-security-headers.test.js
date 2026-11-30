@@ -16,12 +16,10 @@
 // to its own behavior, whose policy repeats the baseline and adds a CorsConfig
 // so /admin/reviews can fetch it cross-origin (see the last describe block).
 //
-// Unlike preview-custom-error-response.test.js, the values asserted here ARE
-// wrapped in intrinsics (`!If`, `!Sub`, `!Ref`), so the parse keeps them as
-// their long forms (`{ "Fn::If": [...] }`) instead of dropping the tag, and
-// `render()` below evaluates them against concrete parameter values. Each
-// mode is then checked as the header text a browser would receive, rendered
-// the way CloudFront documents each SecurityHeadersConfig field.
+// The values here ARE wrapped in intrinsics (`!If`, `!Sub`, `!Ref`), so the
+// parse keeps their long forms (`{ "Fn::If": [...] }`) and `render()` evaluates
+// them against concrete parameters; each mode is then checked as the header
+// text a browser receives, per CloudFront's SecurityHeadersConfig docs.
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = require("yaml");
@@ -44,9 +42,7 @@ const CFN_TAGS = [
   ...["Sub", "If", "GetAtt", "Equals", "Not", "Join", "Select", "Split"].flatMap(intrinsic),
 ];
 
-function loadTemplate() {
-  return YAML.parse(fs.readFileSync(TEMPLATE_PATH, "utf8"), { customTags: CFN_TAGS });
-}
+const loadTemplate = () => YAML.parse(fs.readFileSync(TEMPLATE_PATH, "utf8"), { customTags: CFN_TAGS });
 
 const NO_VALUE = Symbol("AWS::NoValue");
 
@@ -68,15 +64,11 @@ function render(template, node, params) {
       return params[k];
     });
   }
-  if ("Fn::Equals" in node) {
-    const [a, b] = node["Fn::Equals"].map(ev);
-    return String(a) === String(b);
-  }
+  if ("Fn::Equals" in node) return String(ev(node["Fn::Equals"][0])) === String(ev(node["Fn::Equals"][1]));
   if ("Fn::Not" in node) return !ev(node["Fn::Not"][0]);
   if ("Fn::If" in node) {
     const [cond, yes, no] = node["Fn::If"];
-    const holds = ev(template.Conditions[cond]);
-    return ev(holds ? yes : no);
+    return ev(ev(template.Conditions[cond]) ? yes : no);
   }
   if ("Fn::GetAtt" in node) return `<getatt:${node["Fn::GetAtt"]}>`;
   const out = {};
@@ -102,20 +94,13 @@ function headersOf(policyConfig) {
   const s = policyConfig.SecurityHeadersConfig || {};
   if (s.StrictTransportSecurity) {
     const t = s.StrictTransportSecurity;
-    h["strict-transport-security"] = [
-      `max-age=${t.AccessControlMaxAgeSec}`,
-      t.IncludeSubdomains ? "includeSubDomains" : null,
-      t.Preload ? "preload" : null,
-    ]
-      .filter(Boolean)
-      .join("; ");
+    const parts = [`max-age=${t.AccessControlMaxAgeSec}`, t.IncludeSubdomains && "includeSubDomains", t.Preload && "preload"];
+    h["strict-transport-security"] = parts.filter(Boolean).join("; ");
   }
   if (s.ContentTypeOptions) h["x-content-type-options"] = "nosniff";
   if (s.ReferrerPolicy) h["referrer-policy"] = s.ReferrerPolicy.ReferrerPolicy;
   if (s.FrameOptions) h["x-frame-options"] = s.FrameOptions.FrameOption;
-  if (s.ContentSecurityPolicy) {
-    h["content-security-policy"] = s.ContentSecurityPolicy.ContentSecurityPolicy;
-  }
+  if (s.ContentSecurityPolicy) h["content-security-policy"] = s.ContentSecurityPolicy.ContentSecurityPolicy;
   const custom = (policyConfig.CustomHeadersConfig && policyConfig.CustomHeadersConfig.Items) || [];
   for (const item of custom) h[item.Header.toLowerCase()] = item.Value;
   return h;
@@ -139,84 +124,69 @@ function csp(value) {
   return directives;
 }
 
+const TEMPLATE = loadTemplate();
+// The headers policy `id` sends with the default parameters plus `overrides`.
+const headers = (id, overrides) => headersOf(renderedPolicy(TEMPLATE, id, parameters(TEMPLATE, overrides)));
+const distConfig = (id) => TEMPLATE.Resources[id].Properties.DistributionConfig;
+
+// The one `pattern` behavior of distribution `id`: it attaches `policy` and
+// otherwise equals the default behavior. Returns it without its two keys.
+function behaviorLikeDefault(id, pattern, policy) {
+  const config = distConfig(id);
+  const matches = (config.CacheBehaviors || []).filter((b) => b.PathPattern === pattern);
+  expect(matches.length, `${id} needs exactly one ${pattern} cache behavior`).toBe(1);
+  const { PathPattern, ResponseHeadersPolicyId, ...rest } = matches[0];
+  expect(ResponseHeadersPolicyId).toEqual(policy);
+  const { ResponseHeadersPolicyId: _baseline, ...defaults } = config.DefaultCacheBehavior;
+  // Called out separately because it is the one that breaks routing: a preview
+  // behavior without the viewer-request router would fetch the path from the
+  // bucket root instead of /pr-<N>/….
+  expect(rest.FunctionAssociations, `${id} ${pattern} function associations`).toEqual(defaults.FunctionAssociations);
+  expect(rest.TargetOriginId).toBe(defaults.TargetOriginId);
+  expect(rest).toEqual(defaults);
+  return rest;
+}
+
+// Every header but the two CSP ones is the same in `a` as in `b`.
+function expectSameNonCsp(a, b) {
+  for (const name of Object.keys(b).filter((n) => !CSP_HEADERS.includes(n))) expect(a[name], name).toBe(b[name]);
+}
+
 const DISTRIBUTIONS = ["PreviewDistribution", "ProductionDistribution"];
+const POLICIES = ["BaselineResponseHeadersPolicy", "AdminResponseHeadersPolicy", "ToolAppsResponseHeadersPolicy"];
 const BASELINE = { Ref: "BaselineResponseHeadersPolicy" };
 const ADMIN = { Ref: "AdminResponseHeadersPolicy" };
 const TOOL_APPS = { Ref: "ToolAppsResponseHeadersPolicy" };
-const PUBLIC_DIRECTIVES = [
-  "default-src",
-  "script-src",
-  "style-src",
-  "img-src",
-  "font-src",
-  "connect-src",
-  "media-src",
-  "frame-src",
-  "object-src",
-  "base-uri",
-  "form-action",
-];
+const PUBLIC_DIRECTIVES =
+  "default-src script-src style-src img-src font-src connect-src media-src frame-src object-src base-uri form-action".split(" ");
 const CSP_HEADERS = ["content-security-policy", "content-security-policy-report-only"];
-const FULL_ADMIN_DIRECTIVES = [
-  "default-src",
-  "script-src",
-  "style-src",
-  "img-src",
-  "media-src",
-  "connect-src",
-  "font-src",
-  "frame-src",
-  "object-src",
-  "base-uri",
-];
+const FULL_ADMIN_DIRECTIVES =
+  "default-src script-src style-src img-src media-src connect-src font-src frame-src object-src base-uri".split(" ");
 
 test.describe("CloudFront security headers (cms-platform#515)", () => {
-  const template = loadTemplate();
+  const template = TEMPLATE;
 
   for (const id of DISTRIBUTIONS) {
-    const config = () => template.Resources[id].Properties.DistributionConfig;
-
     test(`${id}: the default behavior attaches the baseline policy`, () => {
-      expect(config().DefaultCacheBehavior.ResponseHeadersPolicyId).toEqual(BASELINE);
+      expect(distConfig(id).DefaultCacheBehavior.ResponseHeadersPolicyId).toEqual(BASELINE);
     });
 
     test(`${id}: /admin/* attaches the admin policy and otherwise equals the default behavior`, () => {
-      const behaviors = config().CacheBehaviors || [];
-      const admin = behaviors.filter((b) => b.PathPattern === "/admin/*");
-      expect(admin.length, `${id} needs exactly one /admin/* cache behavior`).toBe(1);
-      const { PathPattern, ResponseHeadersPolicyId, ...rest } = admin[0];
-      expect(ResponseHeadersPolicyId).toEqual(ADMIN);
-      const { ResponseHeadersPolicyId: _baseline, ...defaults } = config().DefaultCacheBehavior;
-      // Called out separately because it is the one that breaks routing: a
-      // preview /admin/* behavior without the viewer-request router would
-      // fetch /admin/… from the bucket root instead of /pr-<N>/admin/….
-      expect(rest.FunctionAssociations, `${id} /admin/* function associations`).toEqual(
-        defaults.FunctionAssociations,
-      );
-      expect(rest.TargetOriginId).toBe(defaults.TargetOriginId);
-      expect(rest).toEqual(defaults);
+      behaviorLikeDefault(id, "/admin/*", ADMIN);
     });
   }
 
   test("the preview /admin/* behavior keeps the viewer-request router", () => {
-    const admin = template.Resources.PreviewDistribution.Properties.DistributionConfig.CacheBehaviors.find(
-      (b) => b.PathPattern === "/admin/*",
-    );
+    const admin = distConfig("PreviewDistribution").CacheBehaviors.find((b) => b.PathPattern === "/admin/*");
     const events = (admin.FunctionAssociations || []).map((f) => f.EventType);
     expect(events).toContain("viewer-request");
   });
 
   test("policy names derive from ResourcePrefix and differ", () => {
     const params = parameters(template);
-    const names = [
-      "BaselineResponseHeadersPolicy",
-      "AdminResponseHeadersPolicy",
-      "ToolAppsResponseHeadersPolicy",
-    ].map((id) => {
+    const names = POLICIES.map((id) => {
       const raw = template.Resources[id].Properties.ResponseHeadersPolicyConfig.Name;
-      expect(raw["Fn::Sub"], `${id}.Name must be a !Sub over ResourcePrefix`).toContain(
-        "${ResourcePrefix}",
-      );
+      expect(raw["Fn::Sub"], `${id}.Name must be a !Sub over ResourcePrefix`).toContain("${ResourcePrefix}");
       return render(template, raw, params);
     });
     expect(new Set(names).size).toBe(3);
@@ -231,8 +201,7 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
   });
 
   test("baseline headers, rendered with the defaults", () => {
-    const h = headersOf(renderedPolicy(template, "BaselineResponseHeadersPolicy", parameters(template)));
-    expect(h).toEqual({
+    expect(headers("BaselineResponseHeadersPolicy")).toEqual({
       "strict-transport-security": "max-age=31536000",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
@@ -243,20 +212,13 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
   });
 
   test("HstsScope widens HSTS only when asked", () => {
-    const hsts = (scope) =>
-      headersOf(
-        renderedPolicy(template, "BaselineResponseHeadersPolicy", parameters(template, { HstsScope: scope })),
-      )["strict-transport-security"];
+    const hsts = (HstsScope) => headers("BaselineResponseHeadersPolicy", { HstsScope })["strict-transport-security"];
     expect(hsts("include-subdomains")).toBe("max-age=31536000; includeSubDomains");
     expect(hsts("include-subdomains-preload")).toBe("max-age=31536000; includeSubDomains; preload");
   });
 
   test("every policy overrides an origin header of the same name", () => {
-    for (const id of [
-      "BaselineResponseHeadersPolicy",
-      "AdminResponseHeadersPolicy",
-      "ToolAppsResponseHeadersPolicy",
-    ]) {
+    for (const id of POLICIES) {
       const config = renderedPolicy(template, id, parameters(template));
       for (const [name, value] of Object.entries(config.SecurityHeadersConfig)) {
         expect(value.Override, `${id} ${name}.Override`).toBe(true);
@@ -269,17 +231,13 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
 
   for (const mode of ["report-only", "enforce"]) {
     test(`admin policy repeats the baseline (AdminCspMode=${mode})`, () => {
-      const params = parameters(template, { AdminCspMode: mode });
-      const base = headersOf(renderedPolicy(template, "BaselineResponseHeadersPolicy", params));
-      const admin = headersOf(renderedPolicy(template, "AdminResponseHeadersPolicy", params));
-      for (const name of Object.keys(base).filter((n) => !CSP_HEADERS.includes(n))) {
-        expect(admin[name], name).toBe(base[name]);
-      }
+      const o = { AdminCspMode: mode };
+      expectSameNonCsp(headers("AdminResponseHeadersPolicy", o), headers("BaselineResponseHeadersPolicy", o));
     });
   }
 
   test("report-only: frame-ancestors enforced, the full policy only reported", () => {
-    const h = headersOf(renderedPolicy(template, "AdminResponseHeadersPolicy", parameters(template)));
+    const h = headers("AdminResponseHeadersPolicy");
     expect(h["content-security-policy"]).toBe("frame-ancestors 'self'");
     const reported = csp(h["content-security-policy-report-only"]);
     expect([...reported.keys()]).toEqual(FULL_ADMIN_DIRECTIVES);
@@ -288,8 +246,7 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
   });
 
   test("enforce: the full policy is enforced and nothing is report-only", () => {
-    const params = parameters(template, { AdminCspMode: "enforce" });
-    const h = headersOf(renderedPolicy(template, "AdminResponseHeadersPolicy", params));
+    const h = headers("AdminResponseHeadersPolicy", { AdminCspMode: "enforce" });
     expect(h["content-security-policy-report-only"]).toBeUndefined();
     const enforced = csp(h["content-security-policy"]);
     expect([...enforced.keys()]).toEqual([...FULL_ADMIN_DIRECTIVES, "frame-ancestors"]);
@@ -297,20 +254,13 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
   });
 
   test("both modes send the same admin directives", () => {
-    const reportOnly = headersOf(renderedPolicy(template, "AdminResponseHeadersPolicy", parameters(template)));
-    const enforce = headersOf(
-      renderedPolicy(template, "AdminResponseHeadersPolicy", parameters(template, { AdminCspMode: "enforce" })),
-    );
-    expect(enforce["content-security-policy"]).toBe(
-      `${reportOnly["content-security-policy-report-only"]}; frame-ancestors 'self'`,
-    );
+    const reportOnly = headers("AdminResponseHeadersPolicy")["content-security-policy-report-only"];
+    const enforce = headers("AdminResponseHeadersPolicy", { AdminCspMode: "enforce" });
+    expect(enforce["content-security-policy"]).toBe(`${reportOnly}; frame-ancestors 'self'`);
   });
 
   test("admin CSP invariants", () => {
-    const params = parameters(template, { AdminCspMode: "enforce" });
-    const value = headersOf(renderedPolicy(template, "AdminResponseHeadersPolicy", params))[
-      "content-security-policy"
-    ];
+    const value = headers("AdminResponseHeadersPolicy", { AdminCspMode: "enforce" })["content-security-policy"];
     // CloudFront's documented limit on a Content-Security-Policy value.
     expect(value.length).toBeLessThanOrEqual(1783);
     const d = csp(value);
@@ -320,14 +270,8 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
     // blob: lets Decap fetch() an uploaded image back before committing it (#627).
     // An iframe embed in Decap's preview pane, which inherits this policy (#687).
     expect(d.get("frame-src")).toEqual(["'self'", `https://${APEX}`, `https://*.${APEX}`]);
-    expect(d.get("connect-src")).toEqual([
-      "'self'",
-      "blob:",
-      `https://${APEX}`,
-      `https://*.${APEX}`,
-      "https://api.github.com",
-      "https://www.githubstatus.com",
-    ]);
+    const apexes = [`https://${APEX}`, `https://*.${APEX}`];
+    expect(d.get("connect-src")).toEqual(["'self'", "blob:", ...apexes, "https://api.github.com", "https://www.githubstatus.com"]);
     expect(d.get("script-src")).toContain("https://unpkg.com");
     // Decap's preview pane links the site's /assets/css/main.css; on the
     // admin host that path redirects to the apex.
@@ -339,9 +283,7 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
         if (src.includes("*")) {
           expect(src, `${name}: a wildcard may only name the apex's own subdomains`).toBe(`https://*.${APEX}`);
         }
-        if (/^[a-z]+:\/\//.test(src)) {
-          expect(src, `${name}: only https:// hosts`).toMatch(/^https:\/\//);
-        }
+        if (/^[a-z]+:\/\//.test(src)) expect(src, `${name}: only https:// hosts`).toMatch(/^https:\/\//);
       }
     }
   });
@@ -351,12 +293,10 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
 // on a page, and a <base> pasted into a post body sent every menu link on that
 // page to another site. The public policy is "nothing from another host".
 test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
-  const template = loadTemplate();
+  const template = TEMPLATE;
   const RUM = "https://dataplane.rum.us-east-1.amazonaws.com https://cognito-identity.us-east-1.amazonaws.com";
-  const baseline = (overrides) =>
-    headersOf(renderedPolicy(template, "BaselineResponseHeadersPolicy", parameters(template, overrides)));
-  const toolApps = (overrides) =>
-    headersOf(renderedPolicy(template, "ToolAppsResponseHeadersPolicy", parameters(template, overrides)));
+  const baseline = (overrides) => headers("BaselineResponseHeadersPolicy", overrides);
+  const toolApps = (overrides) => headers("ToolAppsResponseHeadersPolicy", overrides);
 
   test("defaults: report-only, no extra connect sources, tool apps on the public policy", () => {
     const p = template.Parameters;
@@ -386,9 +326,8 @@ test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
     expect(tools.test("default-src 'self', frame-src *")).toBe(false);
     expect(tools.test("default-src 'self'\nX-Injected: 1")).toBe(false);
     expect(tools.test('default-src "self"')).toBe(false);
-    expect(new RegExp(template.Parameters.PublicCspConnectSrc.AllowedPattern).test("https://a.example\r\nX: 1")).toBe(
-      false,
-    );
+    const connect = new RegExp(template.Parameters.PublicCspConnectSrc.AllowedPattern);
+    expect(connect.test("https://a.example\r\nX: 1")).toBe(false);
   });
 
   test("the policy fits CloudFront's limit with a site's real parameters too", () => {
@@ -452,9 +391,7 @@ test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
 
   test("PublicCspConnectSrc adds a site's reporting endpoints to connect-src and nowhere else", () => {
     const plain = csp(baseline({ PublicCspMode: "enforce" })["content-security-policy"]);
-    const withRum = csp(
-      baseline({ PublicCspMode: "enforce", PublicCspConnectSrc: RUM })["content-security-policy"],
-    );
+    const withRum = csp(baseline({ PublicCspMode: "enforce", PublicCspConnectSrc: RUM })["content-security-policy"]);
     expect(withRum.get("connect-src")).toEqual(["'self'", "https://api.github.com", ...RUM.split(" ")]);
     for (const name of PUBLIC_DIRECTIVES.filter((n) => n !== "connect-src")) {
       expect(withRum.get(name), name).toEqual(plain.get(name));
@@ -463,18 +400,7 @@ test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
 
   for (const id of DISTRIBUTIONS) {
     test(`${id}: /assets/tools/* attaches the tool-apps policy and otherwise equals the default behavior`, () => {
-      const config = template.Resources[id].Properties.DistributionConfig;
-      const matches = (config.CacheBehaviors || []).filter((b) => b.PathPattern === "/assets/tools/*");
-      expect(matches.length, `${id} needs exactly one /assets/tools/* cache behavior`).toBe(1);
-      const { PathPattern, ResponseHeadersPolicyId, ...rest } = matches[0];
-      expect(ResponseHeadersPolicyId).toEqual(TOOL_APPS);
-      const { ResponseHeadersPolicyId: _baseline, ...defaults } = config.DefaultCacheBehavior;
-      // The preview router must be on it, or a preview host would fetch
-      // /assets/tools/… from the bucket root instead of /pr-<N>/assets/tools/….
-      expect(rest.FunctionAssociations, `${id} /assets/tools/* function associations`).toEqual(
-        defaults.FunctionAssociations,
-      );
-      expect(rest).toEqual(defaults);
+      behaviorLikeDefault(id, "/assets/tools/*", TOOL_APPS);
     });
   }
 
@@ -489,9 +415,7 @@ test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
       const overrides = { PublicCspMode: mode, ToolAppsCsp: own };
       const tools = toolApps(overrides);
       const base = baseline(overrides);
-      for (const name of Object.keys(base).filter((n) => !CSP_HEADERS.includes(n))) {
-        expect(tools[name], name).toBe(base[name]);
-      }
+      expectSameNonCsp(tools, base);
       if (mode === "enforce") {
         // frame-ancestors comes FIRST: the first one in a policy wins, so a
         // site's own value after it could not switch the framing rule off.
@@ -519,21 +443,16 @@ test.describe("the public Content-Security-Policy (cms-platform#1067)", () => {
 // cms-platform#789: /admin/reviews fetch()es preview-pr<N>.<apex>/regression.json
 // from the site's origin, and the preview hosts sent no Access-Control-Allow-Origin.
 test.describe("preview regression.json CORS (cms-platform#789)", () => {
-  const template = loadTemplate();
+  const template = TEMPLATE;
   const POLICY_ID = "PreviewRegressionCorsResponseHeadersPolicy";
   const POLICY = { Ref: POLICY_ID };
-  const previewConfig = () => template.Resources.PreviewDistribution.Properties.DistributionConfig;
+  const previewConfig = () => distConfig("PreviewDistribution");
   const cors = (overrides) => renderedPolicy(template, POLICY_ID, parameters(template, overrides)).CorsConfig;
 
   test("PreviewDistribution routes /regression.json to the CORS policy, otherwise equal to the default behavior", () => {
-    const matches = (previewConfig().CacheBehaviors || []).filter((b) => b.PathPattern === "/regression.json");
-    expect(matches.length, "exactly one /regression.json cache behavior").toBe(1);
-    const { PathPattern, ResponseHeadersPolicyId, ...rest } = matches[0];
-    expect(ResponseHeadersPolicyId).toEqual(POLICY);
-    const { ResponseHeadersPolicyId: _baseline, ...defaults } = previewConfig().DefaultCacheBehavior;
+    const rest = behaviorLikeDefault("PreviewDistribution", "/regression.json", POLICY);
     // The router maps the host to pr-<N>/; without it the fetch reads the bucket root.
     expect(rest.FunctionAssociations.map((f) => f.EventType)).toContain("viewer-request");
-    expect(rest).toEqual(defaults);
   });
 
   test("the default and /admin/* behaviors do not carry the CORS policy", () => {
@@ -543,7 +462,7 @@ test.describe("preview regression.json CORS (cms-platform#789)", () => {
   });
 
   test("ProductionDistribution does not serve the CORS policy", () => {
-    const prod = template.Resources.ProductionDistribution.Properties.DistributionConfig;
+    const prod = distConfig("ProductionDistribution");
     const behaviors = [prod.DefaultCacheBehavior, ...(prod.CacheBehaviors || [])];
     for (const b of behaviors) expect(b.ResponseHeadersPolicyId).not.toEqual(POLICY);
   });
@@ -552,8 +471,8 @@ test.describe("preview regression.json CORS (cms-platform#789)", () => {
     const raw = template.Resources[POLICY_ID].Properties.ResponseHeadersPolicyConfig.Name;
     expect(raw["Fn::Sub"]).toContain("${ResourcePrefix}");
     const params = parameters(template);
-    const names = [POLICY_ID, "BaselineResponseHeadersPolicy", "AdminResponseHeadersPolicy"].map(
-      (id) => render(template, template.Resources[id].Properties.ResponseHeadersPolicyConfig.Name, params),
+    const names = [POLICY_ID, POLICIES[0], POLICIES[1]].map((id) =>
+      render(template, template.Resources[id].Properties.ResponseHeadersPolicyConfig.Name, params),
     );
     expect(new Set(names).size).toBe(3);
   });
@@ -568,18 +487,14 @@ test.describe("preview regression.json CORS (cms-platform#789)", () => {
 
   test("the opt-in admin origin (AdminDomainName) is allowed only when set", () => {
     const admin = `admin.${APEX}`;
-    expect(cors({ AdminDomainName: admin }).AccessControlAllowOrigins.Items).toEqual([
-      `https://${APEX}`,
-      `https://www.${APEX}`,
-      `https://${admin}`,
-    ]);
+    const origins = [`https://${APEX}`, `https://www.${APEX}`, `https://${admin}`];
+    expect(cors({ AdminDomainName: admin }).AccessControlAllowOrigins.Items).toEqual(origins);
     expect(cors({ AdminDomainName: "" }).AccessControlAllowOrigins.Items).toHaveLength(2);
   });
 
   test("origins derive from the template parameters, not a hardcoded site", () => {
     const other = "another-site.test";
-    const items = cors({ ProductionDomainName: other, AdminDomainName: `admin.${other}` })
-      .AccessControlAllowOrigins.Items;
+    const items = cors({ ProductionDomainName: other, AdminDomainName: `admin.${other}` }).AccessControlAllowOrigins.Items;
     expect(items).toEqual([`https://${other}`, `https://www.${other}`, `https://admin.${other}`]);
     for (const origin of items) expect(origin).not.toContain(APEX);
   });
@@ -590,8 +505,7 @@ test.describe("preview regression.json CORS (cms-platform#789)", () => {
       expect(origin, "an exact https origin, never a wildcard").toMatch(/^https:\/\/[a-z0-9.-]+$/);
       expect(origin).not.toContain("*");
     }
-    expect(c.AccessControlAllowMethods.Items).not.toContain("ALL");
-    expect(c.AccessControlAllowMethods.Items).not.toContain("OPTIONS");
+    for (const m of ["ALL", "OPTIONS"]) expect(c.AccessControlAllowMethods.Items).not.toContain(m);
     expect(c.AccessControlAllowCredentials).toBe(false);
     expect(c.AccessControlAllowHeaders.Items).not.toContain("*");
     expect(c.AccessControlExposeHeaders).toBeUndefined();
@@ -609,12 +523,8 @@ test.describe("preview regression.json CORS (cms-platform#789)", () => {
       const { ContentSecurityPolicy: _baseCsp, ...baseRest } = base.SecurityHeadersConfig;
       expect(policyRest).toEqual(baseRest);
       expect(policyCsp).toEqual({ ContentSecurityPolicy: "frame-ancestors 'self'", Override: true });
-      const headers = headersOf(policy);
-      const baseHeaders = headersOf(base);
-      for (const name of Object.keys(baseHeaders).filter((n) => !CSP_HEADERS.includes(n))) {
-        expect(headers[name], name).toBe(baseHeaders[name]);
-      }
-      expect(headers["content-security-policy-report-only"]).toBeUndefined();
+      expectSameNonCsp(headersOf(policy), headersOf(base));
+      expect(headersOf(policy)["content-security-policy-report-only"]).toBeUndefined();
       for (const [name, value] of Object.entries(policy.SecurityHeadersConfig)) {
         expect(value.Override, `${name}.Override`).toBe(true);
       }

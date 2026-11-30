@@ -134,3 +134,19 @@ test("no rule uses backdrop-filter: blur(...)", () => {
   }
   expect(offenders).toEqual([]);
 });
+
+test("admin-chrome.css sets the date field in the editor's own font", () => {
+  // The native date input otherwise falls back to the browser's monospace
+  // face, the one field in the editor not in the editor's type.
+  const root = require("postcss").parse(
+    fs.readFileSync(path.join(__dirname, "..", "theme", "admin", "admin-chrome.css"), "utf8"),
+  );
+  for (const type of ["datetime-local", "date"]) {
+    const fonts = [];
+    root.walkRules((rule) => {
+      if (rule.parent.type !== "root" || !rule.selectors.includes(`input[type="${type}"]`)) return;
+      rule.walkDecls("font-family", (decl) => fonts.push(decl.value));
+    });
+    expect(fonts, `input[type="${type}"] font-family`).toEqual(["inherit"]);
+  }
+});

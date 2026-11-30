@@ -65,3 +65,11 @@
 #reviews-link:focus-visible { opacity: 1; }
 #reviews-link:focus-visible { box-shadow: 0 0 0 4px var(--cms-ui-focus); }
 #reviews-link svg { width: 12px; height: 12px; }
+
+/* The date field's native input falls back to the browser's monospace
+ * face, the one field in the editor not set in the editor's own type. */
+input[type="datetime-local"],
+input[type="date"] {
+  font-family: inherit;
+  font-size: inherit;
+}

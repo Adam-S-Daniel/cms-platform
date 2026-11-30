@@ -1,7 +1,6 @@
 // @lane: local — pure-fs lint over two workflow files plus the reusable's
-// decision script lifted out of it and executed against a fake runner in
-// scratch dirs. No browser, no network. Runs in self-ci.yml's node-unit-lints
-// lane (picked up by exclusion).
+// decision script, executed against a fake runner in scratch dirs. No browser,
+// no network. Runs in node-unit-lints (picked up by exclusion).
 //
 // THE GAP (_agent-guidance#313, adamdaniel.ai#4346): both consumer sites carry
 // the fleet's `.githooks/agent-checks` runner, and no CI workflow ran it. A
@@ -27,21 +26,15 @@
 //     reaching only the runner step's env;
 //   - the context is required (#371 sequencing, done).
 //
-// PLATFORM-INTERNAL, registered in PLATFORM_META_SPECS: it reads this repo's
-// own workflow definitions and the examples/site templates.
-//
-// Parses YAML through workflow-yaml-utils — never a line scan (house rule).
+// PLATFORM-INTERNAL (PLATFORM_META_SPECS): it reads this repo's workflows and
+// the examples/site templates, through workflow-yaml-utils, never a line scan.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml, readWorkflow, listWorkflows, events, allStrings } = require("./workflow-yaml-utils");
-const {
-  cancellationHazards,
-  reusableBasename,
-  requiredContexts,
-} = require("./required-context-cancellable-utils");
+const { cancellationHazards, reusableBasename, requiredContexts } = require("./required-context-cancellable-utils");
 const { FIXTURE_BRANCH_PREFIX } = require("./cms-fixture-pr");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -61,16 +54,18 @@ const RUN_STEP = "Run the commit-time checks over this change";
 // reads (templates/agent-checks/agent-checks' privacy rule).
 const PRIVACY_SECRET = "privacy_denylist";
 const PRIVACY_ENV = "PRIVACY_DENYLIST";
-// label-non-decap-prs.yml's derivation, verbatim: the first segment of the
-// fixture prefix, plus a slash.
+// label-non-decap-prs.yml's derivation, verbatim.
 const DECAP_BRANCH_PREFIX = `${FIXTURE_BRANCH_PREFIX.split("/")[0]}/`;
+const BASE = "1".repeat(40);
+const HEAD_SHA = "2".repeat(40);
 
 const reusable = () => parseYaml(readWorkflow(REUSABLE)) || {};
 const caller = () => parseYaml(fs.readFileSync(CALLER_PATH, "utf8")) || {};
 const workSteps = () => ((reusable().jobs || {})[WORK_JOB] || {}).steps || [];
 const stepRun = (s) => String((s && s.run) || "");
-const isCheckout = (s) => /^actions\/checkout@/.test(String(s.uses || ""));
-const isSetupNode = (s) => /^actions\/setup-node@/.test(String(s.uses || ""));
+const usesAction = (name) => (s) => new RegExp(`^actions/${name}@`).test(String(s.uses || ""));
+const isCheckout = usesAction("checkout");
+const isSetupNode = usesAction("setup-node");
 const runStep = () => {
   const s = workSteps().find((x) => x.name === RUN_STEP);
   expect(s, `the ${WORK_JOB} job must carry the step ${JSON.stringify(RUN_STEP)}`).toBeTruthy();
@@ -92,11 +87,7 @@ function scratch() {
 function runScript(script, { cwd, env }) {
   const scriptPath = path.join(scratch(), "step.sh");
   fs.writeFileSync(scriptPath, script);
-  const r = spawnSync("bash", [scriptPath], {
-    cwd,
-    env: { PATH: process.env.PATH, ...env },
-    encoding: "utf8",
-  });
+  const r = spawnSync("bash", [scriptPath], { cwd, env: { PATH: process.env.PATH, ...env }, encoding: "utf8" });
   return { status: r.status, out: `${r.stdout || ""}${r.stderr || ""}` };
 }
 
@@ -117,14 +108,7 @@ function decide({ headRef, authorType, fakeExit, cwd = fakeTree() }) {
   const args = path.join(cwd, "fake_args");
   const r = runScript(stepRun(runStep()), {
     cwd,
-    env: {
-      BASE: "1111111111111111111111111111111111111111",
-      HEAD_SHA: "2222222222222222222222222222222222222222",
-      HEAD_REF: headRef,
-      AUTHOR_TYPE: authorType,
-      FAKE_EXIT: String(fakeExit),
-      FAKE_ARGS: args,
-    },
+    env: { BASE, HEAD_SHA, HEAD_REF: headRef, AUTHOR_TYPE: authorType, FAKE_EXIT: String(fakeExit), FAKE_ARGS: args },
   });
   return { ...r, args: fs.existsSync(args) ? fs.readFileSync(args, "utf8").trim().split("\n") : null };
 }
@@ -157,12 +141,7 @@ test.describe("site-agent-checks — the reusable's contract", () => {
     expect(String(gate.if || "")).toMatch(/^\$\{\{\s*always\(\)\s*\}\}$/);
     expect(gate["timeout-minutes"]).toBeUndefined();
     expect(gate.concurrency).toBeUndefined();
-    const hazards = cancellationHazards({
-      callerDoc,
-      callerJob: (callerDoc.jobs || {})[CALLER_JOB],
-      reusableDoc,
-      reusableJob: gate,
-    });
+    const hazards = cancellationHazards({ callerDoc, callerJob: (callerDoc.jobs || {})[CALLER_JOB], reusableDoc, reusableJob: gate });
     expect(hazards.map((h) => `${h.where}: ${h.what}`)).toEqual([]);
   });
 
@@ -184,11 +163,8 @@ test.describe("site-agent-checks — the reusable's contract", () => {
     for (const [name, job] of Object.entries(jobs)) {
       if (name !== GATE_JOB) expect(job.if, `job ${name} must be unconditional`).toBeUndefined();
       for (const s of job.steps || []) {
-        expect(
-          s.if,
-          `step ${JSON.stringify(s.name || s.uses)} in ${name} must be unconditional — the caller ` +
-            "fires on `edited`, and nothing may skip on it",
-        ).toBeUndefined();
+        const what = `step ${JSON.stringify(s.name || s.uses)} in ${name}`;
+        expect(s.if, `${what} must be unconditional — the caller fires on \`edited\`, and nothing may skip on it`).toBeUndefined();
       }
     }
   });
@@ -198,9 +174,7 @@ test.describe("site-agent-checks — the reusable's contract", () => {
     const checkout = steps.find(isCheckout);
     expect(checkout).toBeTruthy();
     expect(checkout.with || {}).toEqual({ "fetch-depth": 0, "persist-credentials": false });
-    const selfCheckout = Object.values(parseYaml(readWorkflow(SELF_WORKFLOW)).jobs || {})
-      .flatMap((j) => j.steps || [])
-      .find(isCheckout);
+    const selfCheckout = Object.values(parseYaml(readWorkflow(SELF_WORKFLOW)).jobs || {}).flatMap((j) => j.steps || []).find(isCheckout);
     expect(String(checkout.uses).split("@")[1]).toMatch(/^[0-9a-f]{40}$/);
     expect(checkout.uses).toBe(selfCheckout.uses);
   });
@@ -249,11 +223,7 @@ test.describe("site-agent-checks — the decision script BEHAVES (fake runner)",
     const r = decide({ headRef: "cms/posts/x", authorType: "User", fakeExit: 1 });
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("::warning");
-    expect(r.args, "the runner still RUNS, with the PR's range").toEqual([
-      "ci",
-      "1111111111111111111111111111111111111111",
-      "2222222222222222222222222222222222222222",
-    ]);
+    expect(r.args, "the runner still RUNS, with the PR's range").toEqual(["ci", BASE, HEAD_SHA]);
   });
 
   test("a bot's PR warns and exits 0 on a refusal", () => {
@@ -296,9 +266,7 @@ test.describe("site-agent-checks — the dictated thin caller", () => {
     expect(Object.keys(jobs), `one job, so the context is exactly \`${CONTEXT}\``).toEqual([CALLER_JOB]);
     const job = jobs[CALLER_JOB];
     expect(reusableBasename(job.uses)).toBe(REUSABLE);
-    expect(String(job.uses)).toMatch(
-      /^Adam-S-Daniel\/cms-platform\/\.github\/workflows\/site-agent-checks\.yml@v\d+\.\d+\.\d+$/,
-    );
+    expect(String(job.uses)).toMatch(/^Adam-S-Daniel\/cms-platform\/\.github\/workflows\/site-agent-checks\.yml@v\d+\.\d+\.\d+$/);
     expect(job.with).toBeUndefined();
     // Named, never `secrets: inherit`: the reusable gets the one secret it uses.
     expect(job.secrets).toEqual({ [PRIVACY_SECRET]: `\${{ secrets.${PRIVACY_ENV} }}` });
@@ -312,12 +280,7 @@ test.describe("site-agent-checks — the dictated thin caller", () => {
     const doc = caller();
     expect(events(doc.on)).toEqual(["pull_request"]);
     const pr = doc.on.pull_request || {};
-    expect(pr.types, "`edited` re-runs pr-tldr when the description changes").toEqual([
-      "opened",
-      "edited",
-      "reopened",
-      "synchronize",
-    ]);
+    expect(pr.types, "`edited` re-runs pr-tldr when the description changes").toEqual(["opened", "edited", "reopened", "synchronize"]);
     expect(pr.branches).toEqual(["main"]);
     expect(pr.paths).toBeUndefined();
     expect(pr["paths-ignore"]).toBeUndefined();
@@ -337,9 +300,7 @@ test.describe("site-agent-checks — the dictated thin caller", () => {
     expect(requiredContexts(manifest, "consumer-main")).toContain(CONTEXT);
     const nudge = parseYaml(fs.readFileSync(NUDGE_PATH, "utf8")) || {};
     const listed = Object.values(nudge.jobs || {})
-      .map((j) => String(((j && j.with) || {}).required_contexts || ""))
-      .join("\n")
-      .split("\n")
+      .flatMap((j) => String(((j && j.with) || {}).required_contexts || "").split("\n"))
       .map((l) => l.trim());
     expect(listed).toContain(CONTEXT);
   });

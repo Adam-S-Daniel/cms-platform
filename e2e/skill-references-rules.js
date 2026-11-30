@@ -31,18 +31,8 @@ const YAML = require("yaml");
 // `_site/admin` and `_posts/` are consumer or build paths, and guessing at
 // them is exactly the false-positive class the precision rule exists for.
 const REPO_ROOTS = [
-  ".claude-plugin",
-  ".githooks",
-  ".github",
-  "docs",
-  "e2e",
-  "examples",
-  "infrastructure",
-  "oauth-proxy",
-  "scaffold",
-  "scripts",
-  "skills",
-  "theme",
+  ...[".claude-plugin", ".githooks", ".github", "docs", "e2e", "examples", "infrastructure"],
+  ...["oauth-proxy", "scaffold", "scripts", "skills", "theme"],
 ];
 
 // How a consumer or a sparse checkout spells a path into this repo. Each is
@@ -324,6 +314,8 @@ function checkSkill(text, tree, { skill, allow = [] } = {}) {
   const allowByValue = new Map(allow.map((a) => [a.citation, a]));
   const used = new Set();
   const listedNames = [];
+  const stale = (line, kind, value, why) =>
+    failures.push({ line, kind, value, stale: true, reason: why });
   for (const c of citations) {
     const reason = resolveCitation(c, tree);
     // A bare UPPER_SNAKE name nothing marks as a secret or variable is listed,
@@ -334,26 +326,22 @@ function checkSkill(text, tree, { skill, allow = [] } = {}) {
     if (entry) {
       used.add(c.value);
       if (listedOnly) {
-        failures.push({
-          line: c.line,
-          kind: c.kind,
-          value: c.value,
-          stale: true,
-          reason:
-            `unneeded allowlist: ${c.value} is not cited as a secret or variable in ${skill}/SKILL.md ` +
+        stale(
+          c.line,
+          c.kind,
+          c.value,
+          `unneeded allowlist: ${c.value} is not cited as a secret or variable in ${skill}/SKILL.md ` +
             `(a bare UPPER_SNAKE name outside a secret/variable context is listed only), so its ` +
             `skills/.freshness-allow.yml entry must be removed`,
-        });
+        );
       } else if (reason === null) {
-        failures.push({
-          line: c.line,
-          kind: c.kind,
-          value: c.value,
-          stale: true,
-          reason:
-            `stale allowlist: ${c.value} resolves in this tree again, so its ` +
+        stale(
+          c.line,
+          c.kind,
+          c.value,
+          `stale allowlist: ${c.value} resolves in this tree again, so its ` +
             `skills/.freshness-allow.yml entry must be removed`,
-        });
+        );
       } else {
         allowed.push(c);
       }
@@ -362,23 +350,12 @@ function checkSkill(text, tree, { skill, allow = [] } = {}) {
     if (reason !== null && !listedOnly) failures.push({ line: c.line, kind: c.kind, value: c.value, reason });
   }
   for (const entry of allow) {
+    const allowFail = (why) => stale(0, "allowlist", entry.citation, `skills/.freshness-allow.yml ${why}`);
     if (!used.has(entry.citation)) {
-      failures.push({
-        line: 0,
-        kind: "allowlist",
-        value: entry.citation,
-        stale: true,
-        reason: `skills/.freshness-allow.yml allows ${entry.citation} for ${skill}, which no longer cites it in a code region; remove the entry`,
-      });
+      allowFail(`allows ${entry.citation} for ${skill}, which no longer cites it in a code region; remove the entry`);
     }
     if (entry.marker && !text.includes(entry.marker)) {
-      failures.push({
-        line: 0,
-        kind: "allowlist",
-        value: entry.citation,
-        stale: true,
-        reason: `skills/.freshness-allow.yml marker for ${entry.citation} (${JSON.stringify(entry.marker)}) is not in ${skill}/SKILL.md`,
-      });
+      allowFail(`marker for ${entry.citation} (${JSON.stringify(entry.marker)}) is not in ${skill}/SKILL.md`);
     }
   }
   const unresolvedProse = [...prose.filter((p) => resolveCitation(p, tree) !== null), ...listedNames];
@@ -414,6 +391,7 @@ function parseAllowlist(text) {
   const errors = [];
   const bySkill = new Map();
   const doc = YAML.parse(text);
+
   const entries = doc && Array.isArray(doc.allow) ? doc.allow : null;
   if (!entries) return { bySkill, errors: ["must be a mapping with an `allow:` list"] };
   entries.forEach((e, i) => {
@@ -433,17 +411,11 @@ function parseAllowlist(text) {
 // The real tree: the tracked files of the checkout, read once. No network.
 // ---------------------------------------------------------------------------
 
-const SKIP_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "vendor",
-  "_site",
-  ".bundle",
-  ".jekyll-cache",
-  "test-results",
-  "playwright-report",
-  "worktrees",
-]);
+const SKIP_DIRS = new Set(
+  [".git", "node_modules", "vendor", "_site", ".bundle", ".jekyll-cache"].concat(
+    ["test-results", "playwright-report", "worktrees"],
+  ),
+);
 
 function walk(root, dir = root, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -550,46 +522,39 @@ function workflowNames(parsed, into) {
     }
     for (const m of expr.matchAll(EXPR_ENV_RE)) into.envNames.add(m[1]);
     for (const m of expr.matchAll(EXPR_BRACKET_RE)) {
-      if (m[1] === "env") {
-        into.envNames.add(m[3]);
-      } else {
-        into.contextNames.add(`${m[1]}.${m[3]}`);
-        into.envNames.add(m[3]);
-      }
+      if (m[1] !== "env") into.contextNames.add(`${m[1]}.${m[3]}`);
+      into.envNames.add(m[3]);
     }
   };
   for (const { keys, value } of leaves(parsed)) {
     const key = keys[keys.length - 1];
     if (key === "if") addContext(value);
     for (const m of value.matchAll(EXPRESSION_RE)) addContext(m[1]);
+    let names = [];
     if (key === "run") {
-      for (const n of scriptReads(value).names) into.envNames.add(n);
+      names = scriptReads(value).names;
     } else if (key === "script") {
-      let ids = null;
       try {
         // actions/github-script bodies run inside an async function.
         // A `${{ }}` is expanded by Actions before the script runs, so it is
         // not JS yet: swap each for a neutral expression to parse the rest.
         const js = value.replace(EXPRESSION_RE, "0");
-        ids = jsAnalyze(`(async function () {\n${js}\n})`, "script:");
+        names = jsAnalyze(`(async function () {\n${js}\n})`, "script:").envNames;
       } catch {
-        for (const n of scriptReads(value).names) into.envNames.add(n);
+        names = scriptReads(value).names;
       }
-      if (ids) for (const n of ids.envNames) into.envNames.add(n);
     }
+    for (const n of names) into.envNames.add(n);
   }
   const visit = (node) => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!node || typeof node !== "object") return;
     for (const [k, v] of Object.entries(node)) {
-      if (k === "env" && v && typeof v === "object" && !Array.isArray(v)) {
-        for (const name of Object.keys(v)) into.envNames.add(name);
-      }
-      if (k === "secrets" && v && typeof v === "object" && !Array.isArray(v)) {
-        // on.workflow_call.secrets declarations and a caller's `secrets:` map.
+      // `env:` maps, plus on.workflow_call.secrets declarations and a caller's `secrets:` map.
+      if ((k === "env" || k === "secrets") && v && typeof v === "object" && !Array.isArray(v)) {
         for (const name of Object.keys(v)) {
           into.envNames.add(name);
-          into.contextNames.add(`secrets.${name}`);
+          if (k === "secrets") into.contextNames.add(`secrets.${name}`);
         }
       }
       visit(v);
@@ -619,13 +584,12 @@ const isProcessEnv = (n) =>
 function jsAnalyze(src, file) {
   let ast;
   const opts = { ecmaVersion: "latest", allowHashBang: true, allowReturnOutsideFunction: true };
-  try {
-    ast = acorn.parse(src, { ...opts, sourceType: "script" });
-  } catch {
+  for (const sourceType of ["script", "module"]) {
     try {
-      ast = acorn.parse(src, { ...opts, sourceType: "module" });
+      ast = acorn.parse(src, { ...opts, sourceType });
+      break;
     } catch (err) {
-      throw new Error(`${file}: acorn could not parse it (${err.message})`);
+      if (sourceType === "module") throw new Error(`${file}: acorn could not parse it (${err.message})`);
     }
   }
   const identifiers = new Set();
@@ -661,11 +625,7 @@ function jsAnalyze(src, file) {
 // Shell, Ruby and Python get no parser here; an UPPER_SNAKE word in what is
 // left after the comments are stripped is the leaf-token approximation (a
 // docstring or string literal still counts as source text).
-function scriptWords(clean) {
-  const names = new Set();
-  for (const m of clean.matchAll(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g)) names.add(m[0]);
-  return names;
-}
+const scriptWords = (clean) => clean.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g) || [];
 
 // The tracked files of a git checkout rooted exactly at `root`, or null when
 // `root` is not one (a synthetic tree in a temp directory). `git ls-files`, so
@@ -712,12 +672,10 @@ function loadTree(root) {
     cfnNames: new Set(),
   };
 
-  const workflowFiles = files.filter(
-    (f) =>
-      /^(?:examples\/site\/)?\.github\/workflows\/[^/]+\.ya?ml$/.test(f) ||
-      /^\.github\/actions\/[^/]+\/action\.ya?ml$/.test(f),
-  );
-  for (const f of workflowFiles) {
+  const isWorkflow = (f) =>
+    /^(?:examples\/site\/)?\.github\/workflows\/[^/]+\.ya?ml$/.test(f) || /^\.github\/actions\/[^/]+\/action\.ya?ml$/.test(f);
+  for (const f of files.filter(isWorkflow)) {
+
     if (f.includes("/workflows/")) tree.workflows.add(f.split("/").pop());
     workflowNames(YAML.parse(fs.readFileSync(path.join(root, f), "utf8"), { merge: true }), tree);
   }
@@ -737,7 +695,7 @@ function loadTree(root) {
     }
   }
   // A scaffolder-written env file names the knobs deploy.sh reads.
-  for (const f of files.filter((x) => /\.env$/.test(x) || /\.example\.env$/.test(x))) {
+  for (const f of files.filter((x) => x.endsWith(".env"))) {
     for (const line of fs.readFileSync(path.join(root, f), "utf8").split("\n")) {
       const m = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/.exec(line);
       if (m) tree.envNames.add(m[1]);

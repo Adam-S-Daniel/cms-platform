@@ -557,6 +557,37 @@ test.describe(
       expect(padding, "CollectionMain bottom clearance (px)").toBeGreaterThanOrEqual(64);
     });
 
+    test("iPhone 16 list: the cards, status bar and header share one right edge, with a gap under Collections", async ({
+      page,
+    }) => {
+      // Decap's card grid is offset 12px, so the cards and the status bar
+      // stopped 12px short of the header card, and the stacked Collections
+      // card touched the header with no gap.
+      await page.setViewportSize(IPHONE_16);
+      await login(page);
+      await expect(page.locator(NEW_BUTTON)).toBeVisible({ timeout: 60_000 });
+      const card = page.locator('[class*="CardsGrid"] > li').first();
+      await expect(card).toBeVisible({ timeout: 30_000 });
+      // posts-list-enhance.js adds the bar after the list renders.
+      await expect(page.locator("#cms-ple-bar")).toBeVisible({ timeout: 30_000 });
+      const box = await page.evaluate(() => {
+        const rect = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.getBoundingClientRect().toJSON() : null;
+        };
+        return {
+          aside: rect('aside[class*="SidebarContainer"]'),
+          header: rect('[class*="CollectionTopContainer"]'),
+          card: rect('[class*="CardsGrid"] > li'),
+          bar: rect("#cms-ple-bar"),
+        };
+      });
+      expect(Math.abs(box.card.right - box.header.right), "card right edge vs header").toBeLessThanOrEqual(1);
+      expect(Math.abs(box.card.left - box.header.left), "card left edge vs header").toBeLessThanOrEqual(1);
+      expect(Math.abs(box.bar.right - box.header.right), "status bar right edge vs header").toBeLessThanOrEqual(1);
+      expect(box.header.top - box.aside.bottom, "gap under the Collections card").toBeGreaterThanOrEqual(8);
+    });
+
     // #645 — the eye ("Toggle preview") used to toggle a pane rule 4 hides, so
     // it did nothing on a phone. It now switches to a full-width preview, and
     // the eye or "Back to editing" returns to the form.
