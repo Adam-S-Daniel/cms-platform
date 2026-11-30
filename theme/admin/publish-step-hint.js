@@ -316,6 +316,13 @@
     var progress = window.CMSPublishProgress;
     var model = window.CMSEntryStatus;
     var snapshot = progress && typeof progress.get === "function" ? progress.get() : null;
+    // Right after a switch between entries the poller can still hold the
+    // previous entry's facts; never describe this entry with them.
+    var entry = snapshot && snapshot.entry;
+    var routed = Boolean(progress && typeof progress.currentEntry === "function");
+    var cur = routed ? progress.currentEntry() : null;
+    var entryKey = cur ? cur.collection + "/" + cur.slug : null;
+    if (entry && routed && entryKey !== entry.collection + "/" + entry.slug) snapshot = null;
     if (model && snapshot && snapshot.ready && snapshot.facts) {
       // The words follow the SAVED `published` value (#636): the poller reads
       // it off the PR's diff when it changed, the switch fills it otherwise.
@@ -334,7 +341,25 @@
       // state of an entry nobody is publishing. Showing a green bar on every
       // such entry is noise, not information — the bar earns its row only
       // when there is something to say.
+      // Except right after THIS tab watched it go live: say so once, until the
+      // route changes, rather than collapse the bar as if nothing happened.
+      if (derived.badge === "going-live") wentLive = entryKey;
       if (derived.badge === "live" && !derived.modifiers.length) {
+        if (wentLive && wentLive === entryKey && !siteGated() && typeof model.destination === "function") {
+          var dest = model.destination(facts, {
+            currentHostname: window.CMSHostname && window.CMSHostname.destination(),
+            canonicalHostname: window.CMSHostname && window.CMSHostname.canonical(),
+          });
+          // LiveURL computes the LIVE site's path, so a preview gets no link.
+          var url = dest.preview ? null : liveUrl();
+          return {
+            state: "live",
+            label: derived.label,
+            detail: "Live on " + dest.noun + " now.",
+            detailLink: url ? { text: dest.noun, href: url } : null,
+            modifiers: [],
+          };
+        }
         return { state: "idle", label: "", detail: "", modifiers: [], settledLive: true };
       }
       // The Draft sentence ends "Click Publish to put it on <site>", and
@@ -367,6 +392,24 @@
       };
     }
     return null;
+  }
+
+  // The entry (`<collection>/<slug>`) this tab saw Going live…, so its Live
+  // that follows can be confirmed; cleared when the route changes.
+  var wentLive = null;
+  window.addEventListener("hashchange", function () {
+    wentLive = null;
+  });
+
+  // The entry's public URL from live-url-derive.js, or null. Only an http(s)
+  // URL may reach an href.
+  function liveUrl() {
+    try {
+      var c = window.LiveURL && typeof window.LiveURL.compute === "function" ? window.LiveURL.compute() : null;
+      return c && typeof c.url === "string" && /^https?:\/\//.test(c.url) ? c.url : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   function span(id, css) {
@@ -525,8 +568,30 @@
     if (el.getAttribute("data-state") !== view.state) el.setAttribute("data-state", view.state);
   }
 
+  // Coalesce observer passes to one per frame (the one-door-publish.js
+  // idiom): each render() queries the DOM and measures the toolbar, which
+  // forced a layout on every keystroke when run per mutation.
+  var pending = false;
+  function run() {
+    if (!pending) return;
+    pending = false;
+    render();
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    // A background tab fires no animation frame (#644), so there the next
+    // task runs the pass, and a tab hidden with a frame pending runs it now.
+    if (document.hidden) setTimeout(run, 0);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) run();
+  });
+
   try {
-    new MutationObserver(render).observe(document.documentElement, {
+    new MutationObserver(schedule).observe(document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,

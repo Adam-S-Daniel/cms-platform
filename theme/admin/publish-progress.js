@@ -301,8 +301,11 @@
     // branch name, so an exact compare alone would silently report "no PR"
     // (which renders as Live) for an entry that has one. Erring toward
     // matching is the safe direction here — the wrong answer in the other
-    // direction tells an editor a draft is already on the website.
-    return ref.indexOf("cms/" + entry.collection + "/") === 0 && ref.slice(-entry.slug.length) === entry.slug;
+    // direction tells an editor a draft is already on the website. Only on
+    // a `/` boundary, though: `cms/posts/big-a-post` is ANOTHER entry's
+    // branch, not `a-post`'s. gather() prefers an exact match, and
+    // publish-button.js never arms a tail match (`prExact`).
+    return ref.indexOf("cms/" + entry.collection + "/") === 0 && ref.slice(-(entry.slug.length + 1)) === "/" + entry.slug;
   }
 
   // A branch name as a URL path: each `/`-separated segment encoded on its
@@ -401,9 +404,13 @@
     var prs = await getJson(API + "/pulls?state=open&per_page=100", token, "open pulls");
     if (prs === null) return null;
 
-    var pr = (Array.isArray(prs) ? prs : []).filter(function (p) {
+    var matching = (Array.isArray(prs) ? prs : []).filter(function (p) {
       return matchesEntry(p.head && p.head.ref, entry);
-    })[0];
+    });
+    var pr =
+      matching.filter(function (p) {
+        return p.head.ref === branchFor(entry);
+      })[0] || matching[0];
 
     if (!pr) {
       // No open PR. Either it merged and is deploying (or about to), or it is
@@ -614,6 +621,7 @@
       }, change),
       prNumber: pr.number,
       prUrl: pr.html_url,
+      prExact: pr.head.ref === branchFor(entry),
     };
   }
 
@@ -726,13 +734,39 @@
     }
   }
 
-  var inFlight = false;
+  function sameEntry(a, b) {
+    return Boolean(a && b && a.collection === b.collection && a.slug === b.slug);
+  }
+
+  // A tick asked for while one is in flight is not dropped: it sets `rerun`
+  // and shares the in-flight promise, which resolves only after a follow-up
+  // read. Dropping it lost the hashchange tick of a quick entry switch, and
+  // made publish-button.js's refresh() return before reading anything.
+  var running = null;
+  var rerun = false;
   // `requested` is true only from refresh(). setInterval and the event
   // listeners pass nothing or an Event, so the strict compare keeps them on
   // the hidden-tab guard.
-  async function tick(requested) {
-    if (inFlight) return;
-    if (document.hidden && requested !== true) return; // see "Budget" in the header
+  function tick(requested) {
+    if (document.hidden && requested !== true) return Promise.resolve(); // see "Budget" in the header
+    if (running) {
+      rerun = true;
+      return running;
+    }
+    running = (async function () {
+      try {
+        do {
+          rerun = false;
+          await readOnce();
+        } while (rerun);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  }
+
+  async function readOnce() {
     var entry = currentEntry();
     if (!entry) {
       if (state.entry !== null) {
@@ -743,21 +777,20 @@
     }
     var token = getToken();
     if (!token) return;
-    inFlight = true;
-    try {
-      var result = await gather(token, entry);
-      if (result === null) return; // keep the last known state
-      state = {
-        ready: true,
-        facts: result.facts,
-        prNumber: result.prNumber,
-        prUrl: result.prUrl,
-        entry: entry,
-      };
-      publish();
-    } finally {
-      inFlight = false;
-    }
+    var result = await gather(token, entry);
+    if (result === null) return; // keep the last known state
+    // The editor moved to another entry while this read was out: these facts
+    // describe the previous entry's PR, so they must not be stored as current.
+    if (!sameEntry(entry, currentEntry())) return;
+    state = {
+      ready: true,
+      facts: result.facts,
+      prNumber: result.prNumber,
+      prUrl: result.prUrl,
+      prExact: result.prExact === true,
+      entry: entry,
+    };
+    publish();
   }
 
   window.CMSPublishProgress = {
@@ -788,7 +821,16 @@
   function start() {
     tick();
     setInterval(tick, POLL_MS);
-    window.addEventListener("hashchange", tick);
+    window.addEventListener("hashchange", function () {
+      // Another entry's facts are not this entry's: report "not known yet"
+      // until the read for the new route answers.
+      var next = currentEntry();
+      if (next && state.ready && !sameEntry(state.entry, next)) {
+        state = { ready: false, facts: null, prNumber: null, prUrl: null, entry: null };
+        publish();
+      }
+      tick();
+    });
     // A tab brought back to the front re-polls at once rather than waiting
     // out the remainder of a tick it skipped while hidden.
     document.addEventListener("visibilitychange", function () {

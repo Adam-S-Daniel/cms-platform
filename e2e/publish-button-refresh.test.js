@@ -36,7 +36,7 @@ function response(status = 200, body = { labels: [] }) {
  * should behave like publish-progress.js's in-flight guard — return without
  * changing anything — is spelled as a repeated snapshot.
  */
-function load(snapshots, responses = {}) {
+function load(snapshots, responses = {}, { currentEntry } = {}) {
   const src = fs.readFileSync(SHIM_PATH, "utf8");
   let i = 0;
   const refreshCalls = [];
@@ -52,6 +52,7 @@ function load(snapshots, responses = {}) {
     getToken: () => "t0k3n",
     subscribe: () => () => {},
   };
+  if (currentEntry) progress.currentEntry = () => currentEntry;
   const sandbox = {
     window: { CMS_REPO: "owner/repo", CMSPublishProgress: progress, addEventListener() {} },
     document: {
@@ -90,6 +91,7 @@ const PR_42 = {
   prNumber: 42,
   prUrl: "https://github.com/owner/repo/pull/42",
 };
+const PR_42_ARMED = { ...PR_42, facts: { hasOpenPr: true, armed: true } };
 
 function armPosts(fetchCalls) {
   return fetchCalls.filter((c) => c.method === "POST" && c.url.endsWith(READY_LABEL_PATH));
@@ -127,13 +129,60 @@ test.describe("publish-button — a stale poller snapshot is re-read before givi
   });
 
   test("the fast path is unchanged: a fresh snapshot arms without a pre-flight refresh", async () => {
-    const { api, fetchCalls, refreshCalls } = load([PR_42]);
+    const { api, fetchCalls, refreshCalls } = load([PR_42, PR_42_ARMED]);
     await api.doPublish();
     expect(armPosts(fetchCalls).length).toBe(1);
-    // The one refresh() is the POST-arm "Going live…" nudge that already
-    // existed; nothing runs before the arm.
+    // The one refresh() is the POST-arm "Going live…" re-read; nothing runs
+    // before the arm, and the first read showing it armed ends the busy state.
     expect(refreshCalls.length).toBe(1);
     expect(api.lastError()).toBeNull();
+  });
+});
+
+test.describe("publish-button — after Yes, publish the bar stays busy until it reads armed", () => {
+  test("re-reads until the snapshot shows the arm, then stops", async () => {
+    const { api, refreshCalls } = load([PR_42, PR_42, PR_42, PR_42_ARMED]);
+    await api.doPublish();
+    expect(refreshCalls.length, "three reads: two unchanged, then armed").toBe(3);
+    expect(api.lastError()).toBeNull();
+  });
+
+  test("bounded: a snapshot that never shows the arm ends without an error", async () => {
+    const { api, refreshCalls } = load([PR_42]);
+    await api.doPublish();
+    expect(refreshCalls.length).toBeLessThanOrEqual(5);
+    expect(api.lastError()).toBeNull();
+  });
+
+  test("a pull request merged or closed since the last poll is not armed", async () => {
+    const { api, fetchCalls } = load([PR_42], { GET: response(200, { state: "closed", labels: [] }) });
+    await api.doPublish();
+    expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
+    expect(api.lastError()).toBeNull();
+  });
+});
+
+test.describe("publish-button — never arms another entry's pull request", () => {
+  test("a snapshot of the previous entry is not this entry's PR", async () => {
+    const stale = { ...PR_42, entry: { collection: "posts", slug: "a-post" } };
+    const { api, fetchCalls } = load([stale], {}, { currentEntry: { collection: "posts", slug: "b-post" } });
+    await api.doPublish();
+    expect(armPosts(fetchCalls)).toEqual([]);
+    expect(api.lastError()).toContain("could not be published right now");
+  });
+
+  test("the current entry's snapshot still arms", async () => {
+    const entry = { collection: "posts", slug: "a-post" };
+    const { api, fetchCalls } = load([{ ...PR_42, entry }, { ...PR_42_ARMED, entry }], {}, { currentEntry: entry });
+    await api.doPublish();
+    expect(armPosts(fetchCalls).length).toBe(1);
+  });
+
+  test("a PR found only by a tail match is not armed", async () => {
+    const { api, fetchCalls } = load([{ ...PR_42, prExact: false }]);
+    await api.doPublish();
+    expect(armPosts(fetchCalls)).toEqual([]);
+    expect(api.lastError()).toContain("could not be published right now");
   });
 });
 

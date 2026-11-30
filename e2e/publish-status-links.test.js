@@ -310,6 +310,7 @@ function findAll(node, pred, out = []) {
 function loadBar(barFacts, windowExtra = {}, options = {}) {
   const intervals = [];
   const observers = [];
+  const frames = [];
   const listeners = {};
   const root = new FakeNode("div");
   let toolbar = new FakeNode("div");
@@ -365,6 +366,10 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
       constructor(fn) { observers.push(fn); }
       observe() {}
     },
+    requestAnimationFrame(fn) {
+      frames.push(fn);
+      return frames.length;
+    },
     setInterval(fn) {
       intervals.push(fn);
       return intervals.length;
@@ -392,7 +397,12 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
   return {
     doc, tick, win: sandbox.window,
     resize: () => (listeners.resize || []).forEach((fn) => fn()),
-    mutate: () => observers.forEach((fn) => fn()),
+    fire: (type) => (listeners[type] || []).forEach((fn) => fn()),
+    // The bar coalesces observer passes to one per animation frame.
+    mutate: () => {
+      observers.forEach((fn) => fn());
+      frames.splice(0).forEach((fn) => fn());
+    },
     setToolbarHeight: (height) => { toolbarHeight = height; },
     replaceToolbar: (height) => {
       toolbar.remove();
@@ -855,6 +865,77 @@ test.describe("gate-aware publishing copy (#625 item 1)", () => {
       const openNote = open.doc.getElementById("cms-publish-state-actions").textContent;
       expect(openNote).not.toMatch(/coming-soon/);
       expect(openNote).toMatch(/^Put this on .*\? It .*5 minutes/);
+    });
+  }
+});
+
+// ── The bar describes the entry on screen, and says when it went live ──
+test.describe("publish-step-hint — the entry on screen, and its going live", () => {
+  const HOST = { destination: () => "example.com", canonical: () => "example.com" };
+  const ENTRY = { collection: "posts", slug: "hello" };
+
+  function poller(state) {
+    return {
+      get: () => ({ ready: true, prNumber: 7, entry: ENTRY, ...state }),
+      currentEntry: () => state.current || ENTRY,
+      subscribe() {},
+    };
+  }
+
+  test("ignores the previous entry's facts after a switch", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }), current: { collection: "posts", slug: "other" } };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("idle");
+    expect(doc.getElementById("cms-publish-state-badge").textContent).toBe("");
+  });
+
+  test("says “Live on … now” after this tab saw it going live, until the route changes", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }) };
+    const { doc, tick, fire } = loadBar(state.facts, {
+      CMSPublishProgress: poller(state),
+      CMSHostname: HOST,
+      LiveURL: { compute: () => ({ url: "https://example.com/hello/" }), readPublishedSwitch: () => null },
+    }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("going-live");
+
+    state.facts = facts({ deployState: "success" });
+    tick();
+    const text = doc.getElementById("cms-publish-state-text");
+    expect(bar.getAttribute("data-state")).toBe("live");
+    expect(text.textContent).toBe("Live on example.com now.");
+    const links = findAll(text, (n) => n.tagName === "A");
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("https://example.com/hello/");
+
+    fire("hashchange");
+    tick();
+    expect(bar.getAttribute("data-state"), "a later visit collapses as before").toBe("idle");
+  });
+
+  test("an entry that was already live when opened still collapses", () => {
+    const state = { facts: facts({ deployState: "success" }) };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    expect(doc.getElementById("cms-publish-state").getAttribute("data-state")).toBe("idle");
+  });
+});
+
+// A failed check or the review gate is not re-run by publishing again, and an
+// unarmed draft whose check failed cannot be published: the button stays on
+// screen, disabled, while the bar says why.
+test.describe("publish-button — no retry offered where it cannot help", () => {
+  for (const [name, f] of [
+    ["an unarmed draft whose check failed", { hasOpenPr: true, checksFailed: true }],
+    ["an armed publish whose check failed", { hasOpenPr: true, armed: true, checksFailed: true }],
+    ["a publish parked at the review gate", { hasOpenPr: true, armed: true, awaitingReviewGate: true }],
+  ]) {
+    test(`${name}: Publish is disabled`, () => {
+      const { doc } = loadBar(facts(f));
+      const btn = doc.getElementById("cms-publish-button");
+      expect(btn).toBeTruthy();
+      expect(btn.disabled).toBe(true);
+      expect(btn.textContent).toBe("Publish");
     });
   }
 });

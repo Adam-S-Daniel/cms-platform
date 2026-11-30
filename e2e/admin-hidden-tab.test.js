@@ -249,6 +249,7 @@ const RAF_SHIMS = [
   "collection-controls-trim.js",
   "reviews-nav-link.js",
   "media-search-nav-link.js",
+  "publish-step-hint.js",
 ];
 
 /**
@@ -358,14 +359,13 @@ test.describe("#644 admin shims — a hidden tab does not wait for an animation 
 
 test.describe("publish-button.js — the Publish label", () => {
   // A draft nobody published whose check failed has no publish to retry
-  // (jodidaniel.com#572): "Try publishing again" there reads as a failure of
-  // something the editor never did.
-  test("says Try publishing again only after a publish was asked for", () => {
+  // (jodidaniel.com#572), and re-adding the label re-runs neither a failed
+  // check nor the review gate: only a stall is worth trying again.
+  test("says Try publishing again only on a stall", () => {
     const { api } = loadEditor(openPrRoutes());
     expect(api.publishLabel({ hasOpenPr: true, checksFailed: true }, false)).toBe("Publish");
-    expect(api.publishLabel({ hasOpenPr: true, armed: true, checksFailed: true }, false)).toBe(
-      "Try publishing again",
-    );
+    expect(api.publishLabel({ hasOpenPr: true, armed: true, checksFailed: true }, false)).toBe("Publish");
+    expect(api.publishLabel({ hasOpenPr: true, armed: true, awaitingReviewGate: true }, false)).toBe("Publish");
     expect(api.publishLabel({ hasOpenPr: true, armed: true }, true)).toBe("Try publishing again");
     expect(api.publishLabel({ hasOpenPr: true }, false)).toBe("Publish");
   });
