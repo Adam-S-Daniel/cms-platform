@@ -346,7 +346,7 @@ Which origin each surface uses:
 
 | Surface | Origin |
 |---|---|
-| Publication links (Posts list "published ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
+| Publication links (Posts list "View ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
 | Other callers | `publicOrigin()`: the configured public site on a separate admin origin, else this tab's origin. |
 | New-post slug-collision `HEAD` probe | the tab's own origin, since a cross-origin answer blocked by CORS would read an occupied address as free; best-effort with its timeout. |
 | Live Preview; branch-binding banner | the tab (`current()`): BroadcastChannel is same-origin, and the banner names the preview the editor opened. |

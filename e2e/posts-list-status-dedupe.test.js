@@ -111,13 +111,13 @@ test.describe("empty list says so (#650 problem 2)", () => {
 test.describe("live post link and tooltip (#650 problem 3)", () => {
   test("a live post is a link on first render, before any remote data", () => {
     const html = load().metaHTML(card(), null);
-    expect(html).toContain("published ↗");
+    expect(html).toContain("View ↗");
     expect(html).not.toContain("once published");
   });
 
   test("a live post with no open PR stays a link even when the history lookup missed it", () => {
     const html = load().metaHTML(card(), { lastEdited: {}, prBySlug: {}, checksFailedBySha: {} });
-    expect(html).toContain("published ↗");
+    expect(html).toContain("View ↗");
     expect(html).not.toContain("once published");
   });
 
@@ -129,7 +129,7 @@ test.describe("live post link and tooltip (#650 problem 3)", () => {
     };
     const html = load().metaHTML(card(), remote);
     expect(html).toContain("once published");
-    expect(html).not.toContain("published ↗");
+    expect(html).not.toContain("View ↗");
   });
 });
 

@@ -4,7 +4,7 @@
  * own branch) the Posts list pointed editors at hosts and data that are not
  * the preview:
  *
- *   - "published ↗" linked to production, not to the preview the list edits;
+ *   - "View ↗" linked to production, not to the preview the list edits;
  *   - "preview draft ↗" linked a `cms/preview-only` draft to
  *     `preview-pr<draft PR>.<apex>`, which deploy-preview never builds (it
  *     builds only PRs into the default branch);
@@ -122,7 +122,7 @@ const openPr = (base, labels = []) => ({
 });
 
 test.describe("posts-list-enhance.js links on a preview admin (#642)", () => {
-  test('"published ↗" opens the post on the preview this admin publishes to, not production', () => {
+  test('"View ↗" opens the post on the preview this admin publishes to, not production', () => {
     const { hook } = load();
     const html = render(hook, null);
     expect(html).toContain(`href="${PREVIEW_ORIGIN}/blog/hello/"`);
@@ -244,7 +244,7 @@ const FM_SLUG = "quoting-simon-willison-on-unlocking-coding-agents-potential";
 function publishedHref(fm = {}, { origin = PROD_ORIGIN } = {}) {
   const { hook } = load({ destinationOrigin: origin, branch: "main", withLiveUrl: true });
   const html = render(hook, null, { slug: FILE_SLUG, ...fm });
-  const m = /<a href="([^"]*)"[^>]*>published ↗<\/a>/.exec(html);
+  const m = /<a href="([^"]*)"[^>]*>View ↗<\/a>/.exec(html);
   return m ? m[1] : null;
 }
 

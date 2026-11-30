@@ -285,8 +285,8 @@
     var dest = destination || "the published destination";
 
     if (state === "in_progress" || state === "queued" || state === "pending") {
-      pill.style.color = "#0969da";
-      pill.style.borderColor = "#0969da";
+      pill.style.color = "var(--cms-ui-accent, #0969da)";
+      pill.style.borderColor = "var(--cms-ui-accent)";
       pill.title = "View publishing details for " + dest;
       pill.innerHTML =
         '<svg width="10" height="10" viewBox="0 0 24 24" style="vertical-align:-1px;margin-right:0.4em" aria-hidden="true">' +
@@ -298,8 +298,8 @@
         "…</span>";
       pill.style.display = "";
     } else if (state === "failure" || state === "error") {
-      pill.style.color = "#cf222e";
-      pill.style.borderColor = "#cf222e";
+      pill.style.color = "var(--cms-ui-danger, #cf222e)";
+      pill.style.borderColor = "var(--cms-ui-danger)";
       pill.title = "View why the update to " + dest + " did not finish";
       pill.innerHTML =
         "<span>⚠ Update to " + escapeHtml(dest) + " did not finish — view details</span>";
@@ -334,8 +334,8 @@
   function renderStalePill(pill, destination, lastPollAt, nowMs) {
     if (!pill) return;
     var dest = destination || "the published destination";
-    pill.style.color = "#9a6700";
-    pill.style.borderColor = "#d4a72c";
+    pill.style.color = "var(--cms-ui-warning, #9a6700)";
+    pill.style.borderColor = "var(--cms-ui-warn-line)";
     pill.title =
       "Publishing details for " + dest + " may be out of date. View the last update.";
     // eslint-disable-next-line no-unsanitized/property -- the destination is HTML-escaped and formatAgo returns a numeric-derived time string.
@@ -382,12 +382,11 @@
         "margin-right:0.5rem",
         "padding:0.2rem 0.55rem",
         "background:rgba(255,255,255,0.95)",
-        "border:1px solid #d0d7de",
-        "border-radius:3px",
-        "color:#57606a",
-        "font-family:ui-monospace,SFMono-Regular,Menlo,monospace",
-        "font-size:0.7rem",
-        "letter-spacing:0.03em",
+        "border:1px solid var(--cms-ui-line)",
+        "border-radius:var(--cms-ui-radius-sm)",
+        "color:var(--cms-ui-muted, #57606a)",
+        "font-family:var(--cms-ui-font)",
+        "font-size:var(--cms-ui-text-xs)",
         "text-decoration:none",
         "vertical-align:middle",
         "cursor:pointer",

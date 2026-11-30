@@ -106,7 +106,7 @@ test.describe(
       const hrefOf = (file) =>
         page
           .locator(`li:has(a[href$="/entries/${file}"]) a[target="_blank"]`)
-          .filter({ hasText: "published" })
+          .filter({ hasText: "View ↗" })
           .getAttribute("href");
       expect(await hrefOf("2026-03-02-file-name-differs")).toMatch(/\/blog\/front-matter-slug-wins\/$/);
       expect(await hrefOf("2026-03-01-no-slug")).toMatch(/\/blog\/no-slug\/$/);

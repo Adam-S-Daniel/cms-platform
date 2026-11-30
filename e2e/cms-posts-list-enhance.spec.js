@@ -315,7 +315,7 @@ test.describe("Admin preview/PR links + Check-for-Preview fix", () => {
     expect(src).toContain("cms-ple-remote-cache-v1");
     // Degrade-safe: the published===false placeholder is untouched, so
     // cms-link-crawler's known-bug allowlist still holds.
-    expect(src).toContain("Not yet published.");
+    expect(src).toContain("Hidden — “Show on site” is off.");
   });
 
   test("deploy-preview.yml: publishes the deploy/preview commit status", () => {
