@@ -2,44 +2,22 @@
 // never regex) asserting that no job publishing one of a consumer's REQUIRED
 // status contexts can end up `cancelled`.
 //
-// WHY THIS EXISTS — THE HALF ITS PLATFORM SIBLING CANNOT COVER
-// ------------------------------------------------------------
-// `e2e/required-context-cancellable.test.js` enforces the same invariant on the
-// PLATFORM tree and on the canonical thin-caller TEMPLATES under this repo's
-// examples/ directory. It is registered in playwright.config.js's
-// PLATFORM_META_SPECS — it has to be, because it reads the platform's own
-// workflow definitions — and `playwright.config.js` testIgnore's every registered
-// name on a CONSUMER lane. So the sibling can never run on adamdaniel.ai or
-// jodidaniel.com, which are the only two repos where this class of bug actually
-// wedges a pull request. A template lint proves what a site COPIED FROM; only a
-// consumer-mode lint proves what a site SHIPS.
+// WHY THIS EXISTS: `e2e/required-context-cancellable.test.js` enforces the same
+// invariant on the PLATFORM tree and the examples/ thin-caller TEMPLATES, so it
+// is in PLATFORM_META_SPECS and testIgnored on a CONSUMER lane: it never runs on
+// adamdaniel.ai or jodidaniel.com, the only repos where this bug wedges a PR. A
+// template lint proves what a site COPIED FROM; only a consumer-mode lint proves
+// what a site SHIPS. So this file is deliberately NOT in PLATFORM_META_SPECS and
+// reads only trees a consumer has: <SITE_ROOT>/.github/workflows/ (its OWN thin
+// callers) and <SITE_ROOT>/.cms-platform/ (the FULL platform checkout the e2e
+// job makes at the pinned `platform_ref`; `e2e-tests.yml` exports
+// `SITE_ROOT: ${{ github.workspace }}`, the consumer root, in both lanes).
 //
-// This file is therefore deliberately NOT in PLATFORM_META_SPECS. It reads only
-// trees a consumer really has:
-//
-//   <SITE_ROOT>/.github/workflows/          — the consumer's OWN thin callers
-//   <SITE_ROOT>/.cms-platform/              — the platform checkout the consumer
-//                                             e2e job makes, at the consumer's
-//                                             pinned `platform_ref`
-//
-// Both are verified present in the reusable rather than assumed: `e2e-tests.yml`
-// checks the platform out with `path: .cms-platform` (a FULL checkout — that step
-// passes no `sparse-checkout`) and exports `SITE_ROOT: ${{ github.workspace }}`
-// unconditionally on the "Run Playwright suite" step, in both the local lane
-// (harness copied to `<site>/e2e`) and the preview/prod lane (harness run in
-// place from the platform checkout). `github.workspace` is the CONSUMER root in
-// both, so one value is correct for both.
-//
-// ── THE INVARIANT ────────────────────────────────────────────────────────
-//
-// NO REQUIRED STATUS CONTEXT MAY END `cancelled`. A cancelled required check
-// hard-blocks the merge: the API answers
-// `405 Required status check "<ctx>" is cancelled`, which nothing overrides — not
-// native auto-merge, not an explicit merge call, not a nudge bot, not an admin.
-// The PR reads all-green and simply never lands.
-//
-// TWO CAUSES HAVE SHIPPED HERE, AND THE SECOND IS WHY THIS FILE IS NO LONGER
-// NAMED AFTER THE FIRST:
+// THE INVARIANT: NO REQUIRED STATUS CONTEXT MAY END `cancelled`. The API answers
+// `405 Required status check "<ctx>" is cancelled`, which nothing overrides (not
+// auto-merge, a merge call, a nudge bot or an admin): the PR reads all-green and
+// never lands. TWO CAUSES HAVE SHIPPED, the second why this file is no longer
+// named after the first:
 //
 //   1. A `concurrency` group governing the publishing job (cms-platform#285).
 //      Measured on adamdaniel.ai PR #3006 (2026-08-09): opened 01:57:10Z,
@@ -58,44 +36,29 @@
 //      alerted: `timed_out` is already in audit-scheduled-runs.js's
 //      BAD_CONCLUSIONS and `cancelled` necessarily is not.
 //
-// `cancellationHazards()` also reports two shapes that have never shipped here —
-// `fail-fast` on a matrix publisher, and a `needs:` gate with no `always()` — for
-// the reason the rename exists: a guard named after one cause does not grow a
-// second one on its own.
+// `cancellationHazards()` also reports two shapes never shipped here (`fail-fast`
+// on a matrix publisher, a `needs:` gate with no `always()`): a guard named
+// after one cause does not grow a second on its own. NOT SEEN: a human Cancel,
+// `gh run cancel`, GitHub's 6-hour job / 35-day run ceilings, an evicted runner.
 //
-// WHAT NONE OF IT SEES: a human pressing Cancel, `gh run cancel`, GitHub's
-// 6-hour job and 35-day run ceilings, a runner evicted mid-job. Those are not in
-// the workflow text and no static lint over that text can find them.
+// ORACLE CAVEAT: the required contexts come from the `.cms-platform/` copy of
+// `repo-settings.yml` at the pinned `platform_ref`, so a context ADDED to
+// `consumer-main` later is invisible until the bump: this lags FALSE-GREEN (it
+// can miss a context, never invent one), the safe direction, and the platform
+// sibling covers it at once. The REUSABLES do not lag: `platform-bump.yml` moves
+// `uses:@ref` and `platform_ref:` atomically and
+// `scripts/check-platform-pin-consistency.js` fails on disagreement.
 //
-// ── THE ORACLE CAVEAT, STATED HONESTLY ───────────────────────────────────
-//
-// The required-context list comes from `repo-settings.yml` inside the consumer's
-// `.cms-platform/` checkout — i.e. the copy pinned at that consumer's
-// `platform_ref`, not the platform's current `main`. A context ADDED to
-// `consumer-main` in a newer release is invisible here until the consumer bumps,
-// so this lint lags in the FALSE-GREEN direction: it can miss a newly-required
-// context, never invent one. That is the safe direction for a lint whose failure
-// mode would otherwise be "reds a consumer PR over a manifest the consumer cannot
-// edit", and the platform-side sibling covers the new context from the moment it
-// lands. The REUSABLES are not subject to the same lag: `platform-bump.yml` moves
-// each caller's `uses:@ref` and its `platform_ref:` input in one atomic PR, and
-// `scripts/check-platform-pin-consistency.js` fails the build if they disagree —
-// so the reusable definitions read here are exactly the ones the consumer runs.
-//
-// Parsing is the `yaml` library — a real parser, never a regex over workflow
-// source — but deliberately NOT via `e2e/workflow-yaml-utils.js`: the meta-spec
-// registry's `workflows-def` detector treats a require of that helper as an
+// Parsed with the `yaml` library, never regex, but NOT via
+// `e2e/workflow-yaml-utils.js`: the meta-spec registry treats requiring it as an
 // UNCONDITIONAL platform-internal signal, which would force this file into
-// PLATFORM_META_SPECS and undo everything above. The shared MATCHER logic lives
-// in `e2e/required-context-cancellable-utils.js`, which names no path at all and
-// so carries no signal for either spec to inherit. Same shape as
-// `e2e/dependabot-config-utils.js` and its consumer-only caller.
+// PLATFORM_META_SPECS. The shared MATCHER lives in
+// `e2e/required-context-cancellable-utils.js`, which names no path (same shape
+// as `e2e/dependabot-config-utils.js`).
 //
-// Skip semantics: `test.skip()` fires ONLY when SITE_ROOT is unset (the
-// platform's own self-CI, where the sibling named above is the coverage). A
-// genuinely SITE_ROOT-having run whose consumer is missing the platform checkout
-// FAILS rather than skipping — a consumer e2e lane without `.cms-platform/` is a
-// broken harness, not a case to wave through as "nothing to guard here".
+// Skip semantics: `test.skip()` fires ONLY when SITE_ROOT is unset (platform
+// self-CI, covered by the sibling). A SITE_ROOT run missing `.cms-platform/`
+// FAILS: that is a broken harness, not "nothing to guard here".
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = require("yaml");
@@ -113,34 +76,23 @@ const {
 const CONSUMER = !!process.env.SITE_ROOT;
 const SITE_ROOT = process.env.SITE_ROOT || null;
 
-// Every `.github`/`workflows` join in this file is rooted at SITE_ROOT, and each
-// one names SITE_ROOT directly rather than going through an intermediate
-// constant. That is not style: the #244 carve-out in
+// Every `.github`/`workflows` join names SITE_ROOT directly, never through an
+// intermediate constant: the #244 carve-out in
 // e2e/platform-meta-spec-registry.test.js suppresses the `workflows-def` signal
-// only for a join whose OWN ARGUMENTS contain the identifier `SITE_ROOT`, so
-// hoisting `path.join(SITE_ROOT, ".cms-platform")` into a variable and joining
-// off that would re-flag this file as platform-internal — and registering it
-// would testIgnore it on the one lane it exists for.
+// only for a join whose OWN ARGUMENTS contain `SITE_ROOT`, so hoisting would
+// re-flag this file as platform-internal and testIgnore it where it matters.
 const CALLER_DIR = CONSUMER ? path.join(SITE_ROOT, ".github", "workflows") : null;
-const REUSABLE_DIR = CONSUMER
-  ? path.join(SITE_ROOT, ".cms-platform", ".github", "workflows")
-  : null;
+const REUSABLE_DIR = CONSUMER ? path.join(SITE_ROOT, ".cms-platform", ".github", "workflows") : null;
 const MANIFEST_PATH = CONSUMER ? path.join(SITE_ROOT, ".cms-platform", "repo-settings.yml") : null;
 
-// The ruleset protecting a consumer's default branch. Its contexts are what a
-// consumer PR must satisfy, so they are what may never sit in a cancellable
-// group.
+// The ruleset protecting a consumer's default branch: its contexts may never
+// sit in a cancellable job.
 const CONSUMER_RULESET = "consumer-main";
 
-// SCOPE LIMIT. repo-settings.yml also applies `cms-feature-branches` to this
-// consumer over refs/heads/{cms,claude,feat,fix,chore,test,ci,docs}/**, requiring
-// the BARE context `validate-content`. It is deliberately not scanned: no caller
-// job carries that name (the callers publish `editorial / validate-content`), so
-// scanning it would fail the resolution assertion on a repo-settings question
-// rather than a concurrency one. The underlying job — cms-editorial-workflow.yml's
-// `validate-content` — is already covered here through consumer-main, so this is a
-// gap in ruleset coverage, not in job coverage. See the platform sibling for the
-// same note.
+// SCOPE LIMIT: `cms-feature-branches` also requires the BARE context
+// `validate-content`, deliberately not scanned: no caller job carries that name
+// (they publish `editorial / validate-content`), and the underlying job is
+// already covered through consumer-main — a ruleset-coverage gap, not a job one.
 
 const SKIP_REASON =
   "SITE_ROOT is unset (platform self-CI) — a consumer's own .github/workflows tree and its " +
@@ -148,18 +100,11 @@ const SKIP_REASON =
   "for the platform-mode coverage of this same rule against the platform tree and the " +
   "canonical thin-caller templates.";
 
-// Read + parse one workflow. The read sits OUTSIDE any try: an ENOENT or a
-// permissions failure must surface as the error it is, never be mistaken for a
-// malformed-input case this lint decided to tolerate. A YAML SYNTAX error does
-// return null — the consumer's own `actionlint` owns YAML validity, and a second
-// red here would only obscure it.
-// `merge: true` mirrors workflow-yaml-utils.parseYaml(). Without it a YAML MERGE
-// KEY (`<<: *defaults`) survives as a literal `<<` key, so a `concurrency:`
-// arriving through one is INVISIBLE to the presence check below — the one shape
-// that could still defeat a rule whose whole strength is that presence has no
-// value to inspect. This spec cannot require workflow-yaml-utils (that import is
-// one of the signals that would force it into PLATFORM_META_SPECS and testIgnore
-// it on the very lanes it exists to guard), so the option is spelled out here.
+// Read + parse one workflow. The read sits OUTSIDE the try, so an ENOENT
+// surfaces as itself; a YAML SYNTAX error returns null (the consumer's own
+// `actionlint` owns validity). `merge: true` mirrors
+// workflow-yaml-utils.parseYaml(): without it a `concurrency:` arriving through
+// a `<<: *defaults` merge key is INVISIBLE to the presence check.
 function loadWorkflow(file) {
   const raw = fs.readFileSync(file, "utf8");
   let doc;
@@ -173,17 +118,9 @@ function loadWorkflow(file) {
   return { doc, jobList: Object.keys(jobsObj).map((name) => ({ name, value: jobsObj[name] })) };
 }
 
-function listYaml(dir) {
-  return fs
-    .readdirSync(dir)
-    .filter((f) => /\.ya?ml$/.test(f))
-    .sort();
-}
-
-// Assert the two trees this lint reads are really there, and return the caller
+// Assert the trees this lint reads are really there, and return the caller
 // basenames. An empty or absent directory is a FAILURE, never a skip: a lint that
-// examines zero files looks exactly like a lint that found nothing wrong, and
-// that is the precise miss this whole effort exists to close.
+// examines zero files looks exactly like one that found nothing wrong.
 function callerFiles() {
   expect(
     fs.existsSync(CALLER_DIR),
@@ -204,7 +141,7 @@ function callerFiles() {
       `it this lint has no oracle and would sweep every workflow looking for nothing.`,
   ).toBe(true);
 
-  const files = listYaml(CALLER_DIR);
+  const files = fs.readdirSync(CALLER_DIR).filter((f) => /\.ya?ml$/.test(f)).sort();
   expect(
     files.length,
     `${CALLER_DIR} listed no workflows — this lint must examine a non-zero number of callers`,
@@ -224,24 +161,23 @@ function consumerContexts() {
 }
 
 // Scan the consumer's callers for required contexts that can end cancelled.
-// Mirrors scanCallers() in the platform sibling exactly — same matcher module,
-// same `cancellationHazards()` cause set, same bare/two-part context handling —
-// differing only in which trees it reads. Both go through the ONE hazard function
-// on purpose: a cause added there arms this consumer lane in the same commit,
-// which is precisely what did not happen when the guard was named after
-// `concurrency` alone.
+// Mirrors scanCallers() in the platform sibling (same matcher module, same ONE
+// `cancellationHazards()`, so a cause added there arms this lane in the same
+// commit), differing only in which trees it reads.
 function scan() {
-  // callerFiles() FIRST: it is the function that asserts all three trees exist,
-  // with messages that name the missing one and say what its absence means. Read
-  // the manifest before that and a missing `.cms-platform/` surfaces as a raw
-  // ENOENT stack instead — still a loud failure, but one that tells the reader
-  // nothing about why the harness cares.
+  // callerFiles() FIRST: its messages name a missing tree, where reading the
+  // manifest first would surface a bare ENOENT.
   const files = callerFiles();
   const contexts = consumerContexts();
   const offenders = [];
   const unreadable = [];
   const resolved = new Map(contexts.map((c) => [c, 0]));
   let examined = 0;
+  const report = (callerName, context, detail, hazards) => {
+    for (const { where, what, fix } of hazards) {
+      offenders.push(`${callerName} → required context \`${context}\` (${detail}) — ${where} ${what}. ${fix}`);
+    }
+  };
 
   for (const callerName of files) {
     const caller = loadWorkflow(path.join(CALLER_DIR, callerName));
@@ -264,65 +200,52 @@ function scan() {
           if ((callerJob.value || {}).uses == null) continue;
 
           // UNREADABLE REUSABLE: report the caller side anyway and record the
-          // hole. Skipping outright was a live bypass in the platform sibling —
-          // an unresolvable `uses:` (a lowercased owner, which GitHub resolves
-          // identically; a reusable renamed upstream; a `.cms-platform` checkout
-          // pinned before the file existed) discarded the caller's OWN
-          // declarations, which need no reusable to be read. This is the mode
-          // that matters most here: the consumer's caller is the one site a
-          // `platform_ref` bump can never correct.
+          // hole. Skipping was a live bypass in the platform sibling: an
+          // unresolvable `uses:` (a lowercased owner, a reusable renamed
+          // upstream, a checkout pinned before the file existed) discarded the
+          // caller's OWN declarations — and the consumer's caller is the one
+          // site a `platform_ref` bump can never correct.
+          const uses = (callerJob.value || {}).uses;
           if (!reusable) {
             unreadable.push(
               `${callerName} job \`${callerJob.name}\` publishes the first half of required ` +
-                `context \`${context}\` through \`uses: ${(callerJob.value || {}).uses}\`, which ` +
+                `context \`${context}\` through \`uses: ${uses}\`, which ` +
                 `does not resolve under ${REUSABLE_DIR}. The never-cancelled invariant is ` +
                 `UNENFORCED for this context.`,
             );
-            for (const { where, what, fix } of cancellationHazards({
-              callerDoc: caller.doc,
-              callerJob: callerJob.value,
-            })) {
-              offenders.push(
-                `${callerName} → required context \`${context}\` (caller job ` +
-                  `\`${callerJob.name}\` matched by ${how}; reusable ` +
-                  `\`${(callerJob.value || {}).uses}\` UNREADABLE, so only the caller side was ` +
-                  `checked) — ${where} ${what}. ${fix}`,
-              );
-            }
+            report(
+              callerName,
+              context,
+              `caller job \`${callerJob.name}\` matched by ${how}; reusable \`${uses}\` UNREADABLE, so only the caller side was checked`,
+              cancellationHazards({ callerDoc: caller.doc, callerJob: callerJob.value }),
+            );
             continue;
           }
           for (const reusableJob of reusable.jobList) {
             if (!publishKind(reusableJob.name, reusableJob.value, reusableHalf)) continue;
             resolved.set(context, resolved.get(context) + 1);
-            const decls = cancellationHazards({
-              callerDoc: caller.doc,
-              callerJob: callerJob.value,
-              reusableDoc: reusable.doc,
-              reusableJob: reusableJob.value,
-            });
-            for (const { where, what, fix } of decls) {
-              offenders.push(
-                `${callerName} → required context \`${context}\` (caller job ` +
-                  `\`${callerJob.name}\` matched by ${how}; reusable ${basename} job ` +
-                  `\`${reusableJob.name}\`) — ${where} ${what}. ${fix}`,
-              );
-            }
+            report(
+              callerName,
+              context,
+              `caller job \`${callerJob.name}\` matched by ${how}; reusable ${basename} job \`${reusableJob.name}\``,
+              cancellationHazards({
+                callerDoc: caller.doc,
+                callerJob: callerJob.value,
+                reusableDoc: reusable.doc,
+                reusableJob: reusableJob.value,
+              }),
+            );
           }
           continue;
         }
 
         resolved.set(context, resolved.get(context) + 1);
-        const decls = cancellationHazards({
-          callerDoc: caller.doc,
-          callerJob: callerJob.value,
-          reusableDoc: reusable ? reusable.doc : null,
-        });
-        for (const { where, what, fix } of decls) {
-          offenders.push(
-            `${callerName} → required context \`${context}\` (job \`${callerJob.name}\` matched ` +
-              `by ${how}) — ${where} ${what}. ${fix}`,
-          );
-        }
+        report(
+          callerName,
+          context,
+          `job \`${callerJob.name}\` matched by ${how}`,
+          cancellationHazards({ callerDoc: caller.doc, callerJob: callerJob.value, reusableDoc: reusable ? reusable.doc : null }),
+        );
       }
     }
   }
@@ -337,18 +260,13 @@ test.describe("this consumer's required contexts can never end `cancelled`", () 
     test.skip(!CONSUMER, SKIP_REASON);
 
     const { contexts, unreadable, resolved, examined } = scan();
-    expect(examined, "this lint must parse a non-zero number of caller workflows").toBeGreaterThan(
-      0,
-    );
+    expect(examined, "this lint must parse a non-zero number of caller workflows").toBeGreaterThan(0);
     expect(contexts.length, "consumer-main must declare required contexts").toBeGreaterThan(0);
 
-    // Every required context must resolve to a real job in THIS consumer's tree.
-    // One that resolves to nothing is either a renamed caller — in which case the
-    // required check now deadlocks every PR here, because nothing will ever report
-    // it — or this lint having quietly stopped looking, and the second failure mode
-    // is what makes a green run meaningless. A consumer's caller set is not free to
-    // drift: `check-platform-pin-consistency.js` already fails on a MISSING dictated
-    // caller, so an unresolved context is a real defect either way.
+    // Every required context must resolve to a real job in THIS consumer's tree:
+    // one resolving to nothing is a renamed caller (every PR deadlocks) or this
+    // lint quietly not looking. `check-platform-pin-consistency.js` already fails
+    // on a MISSING dictated caller, so it is a real defect either way.
     const unresolved = [...resolved.entries()].filter(([, n]) => n === 0).map(([ctx]) => ctx);
     expect(
       unresolved,
@@ -357,11 +275,9 @@ test.describe("this consumer's required contexts can never end `cancelled`", () 
         `for status to be reported", and a lint that matches nothing asserts nothing`,
     ).toEqual([]);
 
-    // A reusable this lint cannot read is a HOLE, and a quiet hole reads exactly
-    // like compliance. It is asserted separately from the resolution counter
-    // above because that counter is keyed per CONTEXT across all callers, so a
-    // context with a second publisher stays non-zero while one publisher has
-    // silently stopped being checked.
+    // A reusable this lint cannot read is a HOLE that reads like compliance.
+    // Asserted apart from the per-CONTEXT counter above, which a second
+    // publisher keeps non-zero while one silently stops being checked.
     expect(
       unreadable,
       `a caller in this consumer publishes a required context through a reusable this lint ` +

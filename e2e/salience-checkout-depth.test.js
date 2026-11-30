@@ -39,10 +39,7 @@ const isCheckout = (s) => typeof s.uses === "string" && s.uses.startsWith("actio
 const isSiteCheckout = (s) => isCheckout(s) && !(s.with && s.with.repository);
 const isPlatformCheckout = (s) => isCheckout(s) && s.with && s.with.path === ".cms-platform";
 // Shell words of one run script, backslash continuations joined.
-const lines = (s) =>
-  String(s.run || "")
-    .replace(/\\\n/g, " ")
-    .split("\n");
+const lines = (s) => String(s.run || "").replace(/\\\n/g, " ").split("\n");
 // Lexical shell words: remove quotes, keep variable spellings, and stop at an
 // unquoted comment. Mark substitution boundaries so its commands can be read
 // separately from the surrounding echo/printf arguments. No shell execution.
@@ -110,17 +107,9 @@ function words(line) {
 }
 // git's global options that take a SEPARATE argument; `--opt=value` spellings
 // and the boolean flags (`-p`, `--no-pager`, ...) need no skipping.
-const GIT_OPTIONS_WITH_ARG = new Set([
-  "-c",
-  "-C",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--exec-path",
-  "--config-env",
-  "--super-prefix",
-  "--attr-source",
-]);
+const GIT_OPTIONS_WITH_ARG = new Set(
+  ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source"],
+);
 // The git subcommands one line runs: scan every lexical word outside
 // echo/printf arguments, including wrapper commands and shell control words.
 // A substitution has its own command scope, then returns to its caller's.
@@ -228,15 +217,8 @@ test.describe("every step that runs ensure-merge-base.js fails closed (behaviora
   const ids = steps.map((s) => `${s.workflow} › ${s.job} › ${s.step.name}`);
 
   test("the three known call sites are found", () => {
-    for (const w of [
-      "visual-regression.yml › detect",
-      "parity-preview.yml › parity-probe",
-      "preview-media.yml › media-probe",
-    ]) {
-      expect(
-        ids.some((id) => id.startsWith(w)),
-        `a step in ${w}`,
-      ).toBe(true);
+    for (const w of ["visual-regression.yml › detect", "parity-preview.yml › parity-probe", "preview-media.yml › media-probe"]) {
+      expect(ids.some((id) => id.startsWith(w)), `a step in ${w}`).toBe(true);
     }
   });
 
@@ -277,9 +259,7 @@ test.describe("every step that runs ensure-merge-base.js fails closed (behaviora
     test(`${label}: a failing helper fails the step and writes no output`, () => {
       expect(found.step["continue-on-error"], "continue-on-error would swallow the failure").toBeFalsy();
       const r = execute(found, 1);
-      expect(r.calls[0], "the helper is the first thing the step runs").toMatch(
-        /e2e\/ensure-merge-base\.js --base main$/,
-      );
+      expect(r.calls[0], "the helper is the first thing the step runs").toMatch(/e2e\/ensure-merge-base\.js --base main$/);
       expect(r.status, `exit status; stderr: ${r.stderr}`).not.toBe(0);
       expect(r.output, "no output a later gate could read as `nothing salient`").toBe("");
     });
@@ -338,73 +318,48 @@ test.describe("gitSubcommands (the no-direct-fetch lint's reader)", () => {
 });
 
 test.describe("gitSubcommands review round 2", () => {
-  const sub = (cmd) => gitSubcommands(words(cmd));
-
-  test("else branch runs a fetch after a separate command", () => {
-    expect(sub("else git fetch o")).toEqual(["fetch"]);
-    expect(sub("if false; then echo ok; else git fetch origin; fi")).toEqual(["fetch"]);
-  });
-
-  test("standalone braces leave Git visible without splitting variable braces", () => {
-    expect(sub("{ git fetch o; }")).toEqual(["fetch"]);
-    expect(sub("{ git fetch origin; }")).toEqual(["fetch"]);
-    expect(sub("{ ${GIT} -c k=v fetch origin; }")).toEqual(["fetch"]);
-    expect(sub("{ git fetch o; }; echo { git fetch ignored }")).toEqual(["fetch"]);
-    expect(sub("{ git fetch o; }; printf '%s' { git fetch ignored }")).toEqual(["fetch"]);
-  });
-
-  test("while condition runs Git", () => {
-    expect(sub("while git fetch o; do")).toEqual(["fetch"]);
-    expect(sub("while git fetch origin; do echo waiting; done")).toEqual(["fetch"]);
-  });
-
-  test("timeout runs Git after its duration", () => {
-    expect(sub("timeout 5 git fetch o")).toEqual(["fetch"]);
-    expect(sub("timeout 5 git -C /tmp/work fetch origin")).toEqual(["fetch"]);
-  });
-
-  test("sudo runs a quoted Git command", () => {
-    expect(sub("sudo git fetch o")).toEqual(["fetch"]);
-    expect(sub('sudo "git" --git-dir .git fetch origin')).toEqual(["fetch"]);
-  });
-
-  test("xargs runs Git", () => {
-    expect(sub("xargs git fetch")).toEqual(["fetch"]);
-  });
-
-  test("nohup runs Git through a path", () => {
-    expect(sub("nohup git fetch o")).toEqual(["fetch"]);
-    expect(sub("nohup /usr/bin/git fetch origin")).toEqual(["fetch"]);
-  });
-
-  test("env with a clean environment runs variable Git", () => {
-    expect(sub("env -i git fetch o")).toEqual(["fetch"]);
-    expect(sub("env -i $GIT fetch origin")).toEqual(["fetch"]);
-  });
-
-  test("env through a path runs Git", () => {
-    expect(sub("/usr/bin/env git fetch")).toEqual(["fetch"]);
-    expect(sub("/usr/bin/env git fetch origin")).toEqual(["fetch"]);
-  });
-
-  test("unquoted backticks run their own Git command", () => {
-    expect(sub("value=`git fetch origin`")).toEqual(["fetch"]);
-    expect(sub("echo `git fetch origin` git fetch ignored")).toEqual(["fetch"]);
-  });
-
-  test("double-quoted backticks run their own Git command", () => {
-    expect(sub('value="`git fetch origin`"')).toEqual(["fetch"]);
-    expect(sub('printf "%s git fetch ignored" "`git fetch origin`" git fetch ignored')).toEqual(["fetch"]);
-  });
-
-  test("echo arguments resume suppression after a dollar substitution", () => {
-    expect(sub("echo $(git fetch origin) git fetch ignored")).toEqual(["fetch"]);
-    expect(sub('echo "$(git fetch origin)" git fetch ignored')).toEqual(["fetch"]);
-    expect(sub("echo '$(git fetch ignored)' $(git fetch origin) git fetch ignored # git fetch ignored")).toEqual(["fetch"]);
-    expect(sub("echo $( (git diff); git fetch origin ) git fetch ignored")).toEqual(["diff", "fetch"]);
-  });
-
-  test("printf arguments resume suppression after a dollar substitution", () => {
-    expect(sub("printf '%s git fetch ignored' $(git fetch origin) git fetch ignored")).toEqual(["fetch"]);
-  });
+  // [title, commands]: every command reads as exactly ["fetch"], except the
+  // [cmd, expected] pair that names its own.
+  for (const [title, cmds] of [
+    ["else branch runs a fetch after a separate command", ["else git fetch o", "if false; then echo ok; else git fetch origin; fi"]],
+    [
+      "standalone braces leave Git visible without splitting variable braces",
+      [
+        "{ git fetch o; }",
+        "{ git fetch origin; }",
+        "{ ${GIT} -c k=v fetch origin; }",
+        "{ git fetch o; }; echo { git fetch ignored }",
+        "{ git fetch o; }; printf '%s' { git fetch ignored }",
+      ],
+    ],
+    ["while condition runs Git", ["while git fetch o; do", "while git fetch origin; do echo waiting; done"]],
+    ["timeout runs Git after its duration", ["timeout 5 git fetch o", "timeout 5 git -C /tmp/work fetch origin"]],
+    ["sudo runs a quoted Git command", ["sudo git fetch o", 'sudo "git" --git-dir .git fetch origin']],
+    ["xargs runs Git", ["xargs git fetch"]],
+    ["nohup runs Git through a path", ["nohup git fetch o", "nohup /usr/bin/git fetch origin"]],
+    ["env with a clean environment runs variable Git", ["env -i git fetch o", "env -i $GIT fetch origin"]],
+    ["env through a path runs Git", ["/usr/bin/env git fetch", "/usr/bin/env git fetch origin"]],
+    ["unquoted backticks run their own Git command", ["value=`git fetch origin`", "echo `git fetch origin` git fetch ignored"]],
+    [
+      "double-quoted backticks run their own Git command",
+      ['value="`git fetch origin`"', 'printf "%s git fetch ignored" "`git fetch origin`" git fetch ignored'],
+    ],
+    [
+      "echo arguments resume suppression after a dollar substitution",
+      [
+        "echo $(git fetch origin) git fetch ignored",
+        'echo "$(git fetch origin)" git fetch ignored',
+        "echo '$(git fetch ignored)' $(git fetch origin) git fetch ignored # git fetch ignored",
+        ["echo $( (git diff); git fetch origin ) git fetch ignored", ["diff", "fetch"]],
+      ],
+    ],
+    ["printf arguments resume suppression after a dollar substitution", ["printf '%s git fetch ignored' $(git fetch origin) git fetch ignored"]],
+  ]) {
+    test(title, () => {
+      for (const c of cmds) {
+        const [cmd, expected] = Array.isArray(c) ? c : [c, ["fetch"]];
+        expect(gitSubcommands(words(cmd)), cmd).toEqual(expected);
+      }
+    });
+  }
 });
