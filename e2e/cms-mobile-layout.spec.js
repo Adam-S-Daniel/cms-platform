@@ -551,6 +551,8 @@ test.describe(
       await expect(page.locator(NEW_BUTTON)).toBeVisible({ timeout: 60_000 });
       const card = page.locator('[class*="CardsGrid"] > li').first();
       await expect(card).toBeVisible({ timeout: 30_000 });
+      // posts-list-enhance.js adds the bar after the list renders.
+      await expect(page.locator("#cms-ple-bar")).toBeVisible({ timeout: 30_000 });
       const box = await page.evaluate(() => {
         const rect = (sel) => {
           const el = document.querySelector(sel);
@@ -565,9 +567,7 @@ test.describe(
       });
       expect(Math.abs(box.card.right - box.header.right), "card right edge vs header").toBeLessThanOrEqual(1);
       expect(Math.abs(box.card.left - box.header.left), "card left edge vs header").toBeLessThanOrEqual(1);
-      if (box.bar) {
-        expect(Math.abs(box.bar.right - box.header.right), "status bar right edge vs header").toBeLessThanOrEqual(1);
-      }
+      expect(Math.abs(box.bar.right - box.header.right), "status bar right edge vs header").toBeLessThanOrEqual(1);
       expect(box.header.top - box.aside.bottom, "gap under the Collections card").toBeGreaterThanOrEqual(8);
     });
 
