@@ -4,31 +4,28 @@
 // e2e/fixtures/repo-settings fixtures by literal path) — registered in
 // playwright.config.js PLATFORM_META_SPECS and testIgnore'd on consumer lanes.
 /*
- * REGRESSION GUARD for the repo-settings drift audit (#109). The fixtures
- * under e2e/fixtures/repo-settings/ are REAL API responses captured
- * 2026-07-10 (gh api repos/<r> and .../rulesets/<id>; ruleset ids 17169281,
- * 13985217, 15756474, 17032014, 17032043) — EXCEPT cms-platform.repo.json
- * (delete_branch_on_merge flipped true), BOTH consumers'
- * *.ruleset-feature.json (the #371 required-context spelling flipped from the
- * unpublishable `validate-content` to `editorial / validate-content`; the
- * as-found captures moved to *.ruleset-feature.DRIFTED-as-found-2026-07-10.json
- * — see test (g)) and jodidaniel.ruleset-main.json
- * (now the phase-2 CONVERGED shape onto consumer-main; the as-found capture
- * moved to jodidaniel.ruleset-main.DRIFTED-as-found-2026-07-10.json), both
- * updated 2026-07-22 for #172 phase 2, and cms-platform.ruleset-main.json
- * (the `plugin-validate` required context added in v0.1.83 — the manifest
- * declares it and this fixture encodes that desired state, so live stays
- * BEHIND until a human runs `--fix --yes`; same manifest-ahead-of-live shape
- * as the delete_branch_on_merge flip above; again in #525 for the
- * `python-unit-tests`, `cfn-lint` and `scan / scan` contexts, in #527 for
- * `fixture-e2e`, and in #526 for `release-review-gate`), and BOTH consumers'
- * *.ruleset-main.json again on 2026-09-01 (the `site-verify / site-verify`
- * required context, #377 sequencing step 3 — added only after both consumers
- * published it on their v0.1.98 bump PRs; same manifest-ahead-of-live shape
- * until the next reconcile). So the anchor test locks the shipped
- * manifest to "zero drift against the phase-2 desired-converged fixtures",
- * and the normalization tests lock the anti-flap rules that keep a daily
- * audit from crying wolf:
+ * REGRESSION GUARD for the repo-settings drift audit (#109). The fixtures under
+ * e2e/fixtures/repo-settings/ are REAL API responses captured 2026-07-10 (gh api
+ * repos/<r> and .../rulesets/<id>; ruleset ids 17169281, 13985217, 15756474,
+ * 17032014, 17032043) EXCEPT these, moved to the desired state:
+ *   - cms-platform.repo.json: delete_branch_on_merge flipped true;
+ *   - BOTH consumers' *.ruleset-feature.json: the #371 required context flipped
+ *     from the unpublishable `validate-content` to `editorial / validate-content`
+ *     (as-found captures kept as *.ruleset-feature.DRIFTED-as-found-2026-07-10.json,
+ *     see test (g));
+ *   - jodidaniel.ruleset-main.json: the phase-2 CONVERGED consumer-main shape
+ *     (2026-07-22, #172 phase 2; as-found kept as
+ *     jodidaniel.ruleset-main.DRIFTED-as-found-2026-07-10.json);
+ *   - cms-platform.ruleset-main.json: the required contexts `plugin-validate`
+ *     (v0.1.83), `python-unit-tests`, `cfn-lint` and `scan / scan` (#525),
+ *     `fixture-e2e` (#527) and `release-review-gate` (#526);
+ *   - BOTH consumers' *.ruleset-main.json: `site-verify / site-verify`
+ *     (2026-09-01, #377 sequencing step 3 — added only after both consumers
+ *     published it on their v0.1.98 bump PRs).
+ * Each is the manifest-ahead-of-live shape: live stays BEHIND until a human runs
+ * `--fix --yes`. So the anchor test locks the shipped manifest to "zero drift
+ * against the phase-2 desired-converged fixtures", and the normalization tests
+ * lock the anti-flap rules that keep a daily audit from crying wolf:
  *   - server-assigned keys / rule order / check order never count as drift;
  *   - jodidaniel's org-repo default dismissal_restriction is stripped (a
  *     NON-default value stays drift);
@@ -43,49 +40,50 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const acorn = require("acorn");
+const walk = require("acorn-walk");
 const { test, expect } = require("./base");
 
 // Reuse immutable parsed inputs across cases without serial failure skipping.
 test.describe.configure({ mode: "default" });
 
-const SCRIPT_PATH = path.resolve(
-  __dirname,
-  "../scripts/audit-repo-settings.js",
-);
+const SCRIPT_PATH = path.resolve(__dirname, "../scripts/audit-repo-settings.js");
+const RISK_PATH = path.resolve(__dirname, "../scripts/repo-settings-write-risk.js");
 const MANIFEST_PATH = path.resolve(__dirname, "../repo-settings.yml");
 const FIXTURES_DIR = path.join(__dirname, "fixtures", "repo-settings");
 
-function loadScript() {
-  return require(SCRIPT_PATH);
-}
+const loadScript = () => require(SCRIPT_PATH);
+const script = loadScript();
+const risk = require(RISK_PATH);
 
 // Only the shipped manifest is immutable across this file. Parse and validate
 // it with the real loader once per worker, then clone for each mutation case.
 // Temporary manifests below still call script.loadManifest directly.
 let shippedManifest;
 function loadManifest() {
-  shippedManifest ||= loadScript().loadManifest(MANIFEST_PATH);
+  shippedManifest ||= script.loadManifest(MANIFEST_PATH);
   return structuredClone(shippedManifest);
 }
 
-function fixture(name) {
-  return JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, name), "utf8"));
+const fixture = (name) => JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, name), "utf8"));
+function fixtureWithout(name, key) {
+  const f = fixture(name);
+  delete f[key];
+  return f;
 }
+
+const PLATFORM = "Adam-S-Daniel/cms-platform";
+const ADAM = "Adam-S-Daniel/adamdaniel.ai";
+const JODI = "jodidaniel/jodidaniel.com";
 
 // repo -> its captured live fixtures.
 const LIVE = {
-  "Adam-S-Daniel/cms-platform": {
-    repo: "cms-platform.repo.json",
-    rulesets: ["cms-platform.ruleset-main.json"],
-  },
-  "Adam-S-Daniel/adamdaniel.ai": {
+  [PLATFORM]: { repo: "cms-platform.repo.json", rulesets: ["cms-platform.ruleset-main.json"] },
+  [ADAM]: {
     repo: "adamdaniel.repo.json",
-    rulesets: [
-      "adamdaniel.ruleset-main.json",
-      "adamdaniel.ruleset-feature.json",
-    ],
+    rulesets: ["adamdaniel.ruleset-main.json", "adamdaniel.ruleset-feature.json"],
   },
-  "jodidaniel/jodidaniel.com": {
+  [JODI]: {
     repo: "jodidaniel.repo.json",
     rulesets: [
       "jodidaniel.ruleset-main.json",
@@ -101,23 +99,14 @@ const LIVE = {
 // actions/permissions + GET .../fork-pr-contributor-approval, 2026-07-13;
 // GET .../actions/permissions/workflow, 2026-10-23 for #868 — CONVERGED,
 // unlike the two as-found 2026-07-13 captures).
-const LIVE_ACTIONS = {
-  "Adam-S-Daniel/cms-platform": {
-    permissions: "cms-platform.actions-permissions.json",
-    fork: "cms-platform.fork-pr-approval.json",
-    workflow: "cms-platform.workflow-permissions.json",
-  },
-  "Adam-S-Daniel/adamdaniel.ai": {
-    permissions: "adamdaniel.actions-permissions.json",
-    fork: "adamdaniel.fork-pr-approval.json",
-    workflow: "adamdaniel.workflow-permissions.json",
-  },
-  "jodidaniel/jodidaniel.com": {
-    permissions: "jodidaniel.actions-permissions.json",
-    fork: "jodidaniel.fork-pr-approval.json",
-    workflow: "jodidaniel.workflow-permissions.json",
-  },
-};
+function actionsFixtures(repo) {
+  const p = LIVE[repo].repo.replace(/\.repo\.json$/, "");
+  return {
+    permissions: `${p}.actions-permissions.json`,
+    fork: `${p}.fork-pr-approval.json`,
+    workflow: `${p}.workflow-permissions.json`,
+  };
+}
 
 // The repo MERGE-SETTING keys GitHub gates behind the CONTENTS permission
 // (read+write) — ENTIRELY ABSENT from the repo object a correctly read-only
@@ -136,20 +125,69 @@ const CONTENTS_GATED_KEYS = [
   "merge_commit_title",
   "merge_commit_message",
 ];
+function degradedRepo(extra = {}) {
+  const r = { ...fixture("cms-platform.repo.json"), ...extra };
+  for (const k of CONTENTS_GATED_KEYS) delete r[k];
+  return r;
+}
 
 // A fake `ghApi(endpoint, opts)` for the fetch-PATH tests (fetchLive /
 // fetchActionsPermissions take an injectable `api`, defaulting to the real
 // gh-backed one). `routes` maps an EXACT endpoint string to a JS value
-// (JSON-stringified back, mirroring gh's stdout) or to a function that THROWS
-// an Error whose .message/.stderr mimic a gh 403/422 failure.
+// (JSON-stringified back, mirroring gh's stdout) or to a function whose return
+// value is used VERBATIM (an empty string simulates a 204) or that THROWS.
 function fakeApi(routes) {
   return (endpoint) => {
-    if (!(endpoint in routes))
-      throw new Error(`fakeApi: unrouted endpoint ${endpoint}`);
+    if (!(endpoint in routes)) throw new Error(`fakeApi: unrouted endpoint ${endpoint}`);
     const resp = routes[endpoint];
     if (typeof resp === "function") return resp(); // negative cases throw here
     return JSON.stringify(resp);
   };
+}
+// A route that fails the way gh does: .message/.stderr mimic an HTTP failure.
+const ghError = (message, stderr) => () => {
+  const e = new Error(message);
+  if (stderr !== undefined) e.stderr = stderr;
+  throw e;
+};
+const HTTP_403 = "gh: HTTP 403 Resource not accessible by personal access token";
+
+// The three Actions-permissions GET routes, from a repo's captures...
+function actionsRoutes(repo) {
+  const f = actionsFixtures(repo);
+  return {
+    [`repos/${repo}/actions/permissions`]: fixture(f.permissions),
+    [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]: fixture(f.fork),
+    [`repos/${repo}/actions/permissions/workflow`]: fixture(f.workflow),
+  };
+}
+// ...plus the repo object and an empty ruleset list: every route fetchLive needs.
+const fetchLiveRoutes = (repo) => ({
+  [`repos/${repo}`]: fixture(LIVE[repo].repo),
+  [`repos/${repo}/rulesets?per_page=100`]: [],
+  ...actionsRoutes(repo),
+});
+
+// Runs fn, asserting it does not throw, and returns its result.
+function noThrow(fn) {
+  let out;
+  expect(() => {
+    out = fn();
+  }).not.toThrow();
+  return out;
+}
+
+// console.log lines printed while fn runs.
+function captureLog(fn) {
+  const lines = [];
+  const orig = console.log;
+  console.log = (...args) => lines.push(args.join(" "));
+  try {
+    fn();
+  } finally {
+    console.log = orig;
+  }
+  return lines;
 }
 
 // Build the fetchLive-shaped { permissions, forkApproval, workflow } bundle
@@ -157,41 +195,92 @@ function fakeApi(routes) {
 // `mutate.workflow` override for the negative cases (e.g. a {skipped:true}
 // private-repo fork endpoint).
 function liveActions(repo, mutate = {}) {
-  const m = LIVE_ACTIONS[repo];
+  const f = actionsFixtures(repo);
   return {
-    permissions: { ...fixture(m.permissions), ...(mutate.permissions || {}) },
-    forkApproval: mutate.forkApproval || fixture(m.fork),
-    workflow: { ...fixture(m.workflow), ...(mutate.workflow || {}) },
+    permissions: { ...fixture(f.permissions), ...(mutate.permissions || {}) },
+    forkApproval: mutate.forkApproval || fixture(f.fork),
+    workflow: { ...fixture(f.workflow), ...(mutate.workflow || {}) },
   };
 }
+// The actions bundle already at the desired baseline.
+const convergedActions = (repo) =>
+  liveActions(repo, {
+    forkApproval: { approval_policy: "all_external_contributors" },
+    permissions: { sha_pinning_required: true },
+  });
 
-function diffAgainstFixtures(script, manifest, repo, mutate = {}) {
+function diffAgainstFixtures(manifest, repo, mutate = {}) {
   const live = LIVE[repo];
   const liveRepo = { ...fixture(live.repo), ...(mutate.repo || {}) };
-  const liveRulesets = (mutate.rulesets || live.rulesets.map(fixture)).map(
-    (r) => JSON.parse(JSON.stringify(r)),
+  const liveRulesets = (mutate.rulesets || live.rulesets.map(fixture)).map((r) =>
+    structuredClone(r),
   );
   return {
     repo,
-    ...script.diffRepo({
-      repo,
-      desiredSettings: script.effectiveSettings(manifest, repo),
-      desiredRulesets: script.desiredRulesets(manifest, repo),
-      liveRepo,
-      liveRulesets,
-    }),
+    ...diffRepo(manifest, repo, liveRepo, liveRulesets),
     liveRepo,
     liveRulesets,
   };
 }
-
-function withoutBypassActors(rulesets) {
-  return rulesets.map((ruleset) => {
-    const copy = JSON.parse(JSON.stringify(ruleset));
-    delete copy.bypass_actors;
-    return copy;
+function diffRepo(manifest, repo, liveRepo, liveRulesets) {
+  return script.diffRepo({
+    repo,
+    desiredSettings: script.effectiveSettings(manifest, repo),
+    desiredRulesets: script.desiredRulesets(manifest, repo),
+    liveRepo,
+    liveRulesets,
   });
 }
+
+// diffRuleset of a live ruleset body against a manifest ruleset_library entry.
+function diffLibraryRuleset(manifest, repo, name, libraryKey, live) {
+  const { projected } = script.normalizeRuleset(live);
+  const desired = script.sortRuleset({ name, ...manifest.ruleset_library[libraryKey] });
+  const findings = [];
+  const informational = [];
+  script.diffRuleset(repo, name, projected, desired, findings, informational);
+  return { findings, informational };
+}
+
+// diffActionsPermissions into fresh arrays; `desired` defaults to the manifest's.
+function diffActions(manifest, repo, live, desired) {
+  const findings = [];
+  const informational = [];
+  desired ??= script.effectiveActionsPermissions(manifest, repo);
+  script.diffActionsPermissions(repo, desired, live, findings, informational);
+  return { findings, informational };
+}
+
+// diffEnvironments into fresh arrays.
+function diffEnv(repo, desired, liveEnvs) {
+  const findings = [];
+  const informational = [];
+  script.diffEnvironments(repo, desired, liveEnvs, findings, informational);
+  return { findings, informational };
+}
+
+// diffSecurityAnalysis into fresh arrays.
+function diffSecurity(repo, desired, live) {
+  const findings = [];
+  const informational = [];
+  script.diffSecurityAnalysis(repo, desired, live, findings, informational);
+  return { findings, informational };
+}
+
+// buildFixPlan over ONE scan; unset scan fields default to empty.
+const planOne = (manifest, scan) =>
+  script.buildFixPlan(manifest, [
+    { informational: [], liveRepo: {}, liveRulesets: [], ...scan },
+  ]);
+
+// A temporary manifest file with these lines (plus a trailing newline).
+function writeManifest(lines) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cms-env-manifest-"));
+  const file = path.join(dir, "repo-settings.yml");
+  fs.writeFileSync(file, [...lines, ""].join("\n"));
+  return file;
+}
+const ENV_HEAD = ["version: 1", "repos:", "  Owner/Repo:", "    environments:", "      staging:"];
 
 test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures", () => {
   test("importing never runs the CLI (require.main guard)", () => {
@@ -200,37 +289,25 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("per-owner read-token env names (owner slug: non-alnum -> _)", () => {
-    const { ownerSlug, tokenEnvName } = loadScript();
+    const { ownerSlug, tokenEnvName } = script;
     expect(ownerSlug("Adam-S-Daniel")).toBe("ADAM_S_DANIEL");
     expect(ownerSlug("jodidaniel")).toBe("JODIDANIEL");
-    expect(tokenEnvName("Adam-S-Daniel")).toBe(
-      "REPO_SETTINGS_READ_ADAM_S_DANIEL",
-    );
+    expect(tokenEnvName("Adam-S-Daniel")).toBe("REPO_SETTINGS_READ_ADAM_S_DANIEL");
     expect(tokenEnvName("jodidaniel")).toBe("REPO_SETTINGS_READ_JODIDANIEL");
   });
 
   test("ANCHOR: the shipped manifest is ZERO-drift against the fixtures (2026-07-22 phase-2 desired state)", () => {
-    // As of #172 phase 2 (2026-07-22) the manifest + fixtures encode the
-    // DESIRED CONVERGED state, not a pure as-found capture: the platform's
-    // delete_branch_on_merge is now true (fixture flipped to match) and
-    // jodidaniel's main ruleset fixture is now the consumer-main-shaped
-    // converged body (the as-found DRIFTED capture lives on under
-    // jodidaniel.ruleset-main.DRIFTED-as-found-2026-07-10.json — see test (d)).
-    // If this fails, either the manifest or the fixtures/normalization
-    // regressed — NOT the live repos (this is a fixture-vs-manifest lock,
-    // not a live comparison).
-    const script = loadScript();
+    // Since #172 phase 2 (2026-07-22) the manifest + fixtures encode the
+    // DESIRED CONVERGED state, not a pure as-found capture (the as-found
+    // DRIFTED jodidaniel main capture is diffed in test (d)). If this fails,
+    // the manifest or the fixtures/normalization regressed — NOT the live
+    // repos (this is a fixture-vs-manifest lock, not a live comparison).
     const manifest = loadManifest();
     for (const repo of Object.keys(LIVE)) {
-      const { findings, informational } = diffAgainstFixtures(
-        script,
-        manifest,
-        repo,
+      const { findings, informational } = diffAgainstFixtures(manifest, repo);
+      expect(findings, `${repo}: expected zero drift, got ${JSON.stringify(findings)}`).toEqual(
+        [],
       );
-      expect(
-        findings,
-        `${repo}: expected zero drift, got ${JSON.stringify(findings)}`,
-      ).toEqual([]);
       expect(
         informational,
         `${repo}: expected zero informational lines (anti-flap normalization ` +
@@ -240,12 +317,10 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("READ-ONLY RULESETS: omitted bypass_actors on every fixture repo is UNVERIFIABLE, never fabricated drift or a write", () => {
-    const script = loadScript();
-    const risk = loadRisk();
     const manifest = loadManifest();
     const scans = Object.entries(LIVE).map(([repo, live]) =>
-      diffAgainstFixtures(script, manifest, repo, {
-        rulesets: withoutBypassActors(live.rulesets.map(fixture)),
+      diffAgainstFixtures(manifest, repo, {
+        rulesets: live.rulesets.map((f) => fixtureWithout(f, "bypass_actors")),
       }),
     );
 
@@ -269,16 +344,13 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("READ-ONLY RULESETS: hidden bypass plus a visible required-check delta plans that delta and gates the full PUT as unverifiable", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/adamdaniel.ai";
-    const feature = fixture("adamdaniel.ruleset-feature.json");
-    delete feature.bypass_actors;
+    const feature = fixtureWithout("adamdaniel.ruleset-feature.json", "bypass_actors");
     feature.rules.find(
       (rule) => rule.type === "required_status_checks",
     ).parameters.required_status_checks = [];
 
-    const scan = diffAgainstFixtures(script, manifest, repo, {
+    const scan = diffAgainstFixtures(manifest, ADAM, {
       rulesets: [fixture("adamdaniel.ruleset-main.json"), feature],
     });
     expect(scan.findings.map((finding) => finding.facet)).toEqual([
@@ -286,7 +358,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     ]);
     expect(scan.informational).toContainEqual(
       expect.objectContaining({
-        repo,
+        repo: ADAM,
         kind: "ruleset-field-not-visible",
         ruleset: "cms-feature-branches",
         field: "bypass_actors",
@@ -305,26 +377,21 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     ]);
     expect(plan[0].puts[0].live).not.toHaveProperty("bypass_actors");
 
-    const classification = loadRisk().classifyPlan(plan);
+    const classification = risk.classifyPlan(plan);
     expect(classification.writes).toHaveLength(1);
     expect(classification.gated).toHaveLength(1);
-    expect(classification.gated[0].reason).toContain(
-      "cannot verify live bypass_actors",
-    );
+    expect(classification.gated[0].reason).toContain("cannot verify live bypass_actors");
   });
 
   test("READ-ONLY RULESETS: null bypass_actors is malformed and remains unknown", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
     const main = fixture("cms-platform.ruleset-main.json");
     main.bypass_actors = null;
-    const scan = diffAgainstFixtures(script, manifest, repo, { rulesets: [main] });
+    const scan = diffAgainstFixtures(loadManifest(), PLATFORM, { rulesets: [main] });
 
     expect(scan.findings).toEqual([]);
     expect(scan.informational).toContainEqual(
       expect.objectContaining({
-        repo,
+        repo: PLATFORM,
         kind: "ruleset-field-not-visible",
         ruleset: "main",
         field: "bypass_actors",
@@ -334,53 +401,33 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("(a) jodidaniel feature ruleset vs the SHARED library entry is clean (default dismissal_restriction stripped)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
     const live = fixture("jodidaniel.ruleset-feature.json");
     // The org-repo-only decoration is present in the capture...
     const pr = live.rules.find((r) => r.type === "pull_request");
-    expect(pr.parameters.dismissal_restriction).toEqual({
-      enabled: false,
-      allowed_actors: [],
-    });
+    expect(pr.parameters.dismissal_restriction).toEqual({ enabled: false, allowed_actors: [] });
     // ...and both consumers resolve the SAME library entry cleanly.
-    const { projected, unknownKeys } = script.normalizeRuleset(live);
-    expect(unknownKeys).toEqual([]);
-    const desired = script.sortRuleset({
-      name: "cms-feature-branches",
-      ...manifest.ruleset_library["cms-feature-branches"],
-    });
-    const findings = [];
-    const informational = [];
-    script.diffRuleset(
-      "jodidaniel/jodidaniel.com",
+    expect(script.normalizeRuleset(live).unknownKeys).toEqual([]);
+    const { findings, informational } = diffLibraryRuleset(
+      loadManifest(),
+      JODI,
       "cms-feature-branches",
-      projected,
-      desired,
-      findings,
-      informational,
+      "cms-feature-branches",
+      live,
     );
     expect(findings).toEqual([]);
     expect(informational).toEqual([]);
   });
 
   test("(b) rule order / check order / server keys never count as drift", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
     const shuffled = fixture("adamdaniel.ruleset-main.json");
     shuffled.rules.reverse();
     const rsc = shuffled.rules.find((r) => r.type === "required_status_checks");
     rsc.parameters.required_status_checks.reverse();
     shuffled.updated_at = "2099-01-01T00:00:00Z"; // server keys are stripped
     shuffled.current_user_can_bypass = "always";
-    const { findings, informational } = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/adamdaniel.ai",
-      {
-        rulesets: [shuffled, fixture("adamdaniel.ruleset-feature.json")],
-      },
-    );
+    const { findings, informational } = diffAgainstFixtures(loadManifest(), ADAM, {
+      rulesets: [shuffled, fixture("adamdaniel.ruleset-feature.json")],
+    });
     expect(findings).toEqual([]);
     expect(informational).toEqual([]);
   });
@@ -390,19 +437,12 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // default the platform repo now inherits, having dropped its false
     // override) — so the flip this test locks is a live regression BACK to
     // false, not the other direction.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const { findings } = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/cms-platform",
-      {
-        repo: { delete_branch_on_merge: false }, // manifest says true (phase-2 desired)
-      },
-    );
+    const { findings } = diffAgainstFixtures(loadManifest(), PLATFORM, {
+      repo: { delete_branch_on_merge: false }, // manifest says true (phase-2 desired)
+    });
     expect(findings).toEqual([
       {
-        repo: "Adam-S-Daniel/cms-platform",
+        repo: PLATFORM,
         kind: "flag-drift",
         key: "delete_branch_on_merge",
         live: false,
@@ -423,37 +463,23 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     //
     // `rule:pull_request` is the FOURTH, and it is the corpus doing its job
     // rather than a regression: the 2026-07-10 capture predates dropping
-    // `rebase` from consumer-main's allowed_merge_methods, so a fixture frozen
-    // before that change genuinely carries one more skew than it used to. The
-    // as-found file is deliberately NOT re-captured — an as-found corpus that
-    // gets edited every time desired state moves stops being evidence.
+    // `rebase` from consumer-main's allowed_merge_methods. The as-found file is
+    // deliberately NOT re-captured — an as-found corpus that gets edited every
+    // time desired state moves stops being evidence.
     //
     // `…require_extra_approval_for_unattributed_changes` is the FIFTH, by that
     // same rule (#313). GitHub added that pull_request parameter after this
     // capture was taken, and it is now `true` live on all five rulesets across
     // all three repos (measured 2026-08-27), so the manifest declares it —
     // leaving it UNDECLARED is what made every PUT lossy and got the `main`
-    // ruleset fix-skipped for eleven days. A fixture frozen before GitHub
-    // shipped the parameter cannot carry it, so the skew count goes up by one.
-    // The CURRENT fixtures were re-captured for that field; this one was not.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const { projected } = script.normalizeRuleset(
-      fixture("jodidaniel.ruleset-main.DRIFTED-as-found-2026-07-10.json"),
-    );
-    const desired = script.sortRuleset({
-      name: "main",
-      ...manifest.ruleset_library["consumer-main"],
-    });
-    const findings = [];
-    const informational = [];
-    script.diffRuleset(
-      "jodidaniel/jodidaniel.com",
+    // ruleset fix-skipped for eleven days. The CURRENT fixtures were
+    // re-captured for that field; this one was not.
+    const { findings } = diffLibraryRuleset(
+      loadManifest(),
+      JODI,
       "main",
-      projected,
-      desired,
-      findings,
-      informational,
+      "consumer-main",
+      fixture("jodidaniel.ruleset-main.DRIFTED-as-found-2026-07-10.json"),
     );
     expect(findings.map((f) => f.facet).sort()).toEqual([
       "bypass_actors",
@@ -467,29 +493,23 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
 
   // #371. The as-found captures are the EVIDENCE that the defect was live on
   // both consumers, not merely latent in the manifest — so they are kept, and
-  // diffed, rather than quietly overwritten. Same rule as (d): an as-found
-  // corpus that gets edited every time desired state moves stops being
-  // evidence.
+  // diffed, rather than quietly overwritten (same rule as (d)).
   //
   // What they show: `cms-feature-branches` required the context
   // `validate-content`, which nothing publishes. A consumer's thin caller
   // declares job id `editorial` and `uses:` the platform reusable whose job id
-  // is `validate-content`, so the check run GitHub actually reports is
-  // `editorial / validate-content`. A required context that never reports never
-  // goes green and a branch ruleset does not time out, so every PR onto
-  // `cms/**`, `claude/**`, `feat/**`, … was permanently `mergeable_state:
-  // blocked` — which is why an editor publishing from a PR-preview admin (whose
-  // editorial PR is based on exactly those refs) got every success signal and
-  // no merge, ever. Measured on jodidaniel.com#233.
-  //
-  // Only an admin's `bypass_actors` entry ever moved one, which is why it went
-  // unnoticed: the people who could merge never met the wall.
+  // is `validate-content`, so GitHub reports `editorial / validate-content`. A
+  // required context that never reports never goes green and a branch ruleset
+  // does not time out, so every PR onto `cms/**`, `claude/**`, `feat/**`, … was
+  // permanently `mergeable_state: blocked` — an editor publishing from a
+  // PR-preview admin got every success signal and no merge, ever. Measured on
+  // jodidaniel.com#233. Only an admin's `bypass_actors` entry ever moved one,
+  // which is why it went unnoticed.
   test("(g) the as-found feature rulesets carry EXACTLY the #371 required-context skew", () => {
-    const script = loadScript();
     const manifest = loadManifest();
     for (const [repo, file] of [
-      ["Adam-S-Daniel/adamdaniel.ai", "adamdaniel.ruleset-feature.DRIFTED-as-found-2026-07-10.json"],
-      ["jodidaniel/jodidaniel.com", "jodidaniel.ruleset-feature.DRIFTED-as-found-2026-07-10.json"],
+      [ADAM, "adamdaniel.ruleset-feature.DRIFTED-as-found-2026-07-10.json"],
+      [JODI, "jodidaniel.ruleset-feature.DRIFTED-as-found-2026-07-10.json"],
     ]) {
       const asFound = fixture(file);
       expect(
@@ -497,15 +517,8 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
           .required_status_checks,
         `${file} must preserve the unpublishable context as captured`,
       ).toEqual([{ context: "validate-content" }]);
-
-      const { projected } = script.normalizeRuleset(asFound);
-      const desired = script.sortRuleset({
-        name: "cms-feature-branches",
-        ...manifest.ruleset_library["cms-feature-branches"],
-      });
-      const findings = [];
-      const informational = [];
-      script.diffRuleset(repo, "cms-feature-branches", projected, desired, findings, informational);
+      const name = "cms-feature-branches";
+      const { findings } = diffLibraryRuleset(manifest, repo, name, name, asFound);
       expect(
         findings.map((f) => f.facet),
         `${repo}: the as-found capture must differ from the fixed manifest in exactly one facet`,
@@ -514,57 +527,31 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("(e) an unmanaged live ruleset is detected (and never auto-deleted)", () => {
-    const script = loadScript();
     const manifest = loadManifest();
     const stray = fixture("adamdaniel.ruleset-feature.json"); // not declared for the platform repo
-    const { findings, liveRepo, liveRulesets } = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/cms-platform",
-      { rulesets: [fixture("cms-platform.ruleset-main.json"), stray] },
-    );
+    const { findings, liveRepo, liveRulesets } = diffAgainstFixtures(manifest, PLATFORM, {
+      rulesets: [fixture("cms-platform.ruleset-main.json"), stray],
+    });
     expect(findings).toEqual([
-      {
-        repo: "Adam-S-Daniel/cms-platform",
-        kind: "ruleset-unmanaged",
-        ruleset: "cms-feature-branches",
-        id: stray.id,
-      },
+      { repo: PLATFORM, kind: "ruleset-unmanaged", ruleset: "cms-feature-branches", id: stray.id },
     ]);
     // ...and --fix's plan only ever REPORTS it — no delete call is planned.
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo: "Adam-S-Daniel/cms-platform",
-        findings,
-        informational: [],
-        liveRepo,
-        liveRulesets,
-      },
-    ]);
+    const plan = planOne(manifest, { repo: PLATFORM, findings, liveRepo, liveRulesets });
     expect(plan[0].unmanaged).toEqual(["cms-feature-branches"]);
     expect(plan[0].puts).toEqual([]);
     expect(plan[0].posts).toEqual([]);
   });
 
   test("(f) a live-only rule-parameter key is INFORMATIONAL, not drift", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
     const live = fixture("adamdaniel.ruleset-main.json");
-    live.rules.find(
-      (r) => r.type === "pull_request",
-    ).parameters.some_future_param = 7;
-    const { findings, informational } = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/adamdaniel.ai",
-      {
-        rulesets: [live, fixture("adamdaniel.ruleset-feature.json")],
-      },
-    );
+    live.rules.find((r) => r.type === "pull_request").parameters.some_future_param = 7;
+    const { findings, informational } = diffAgainstFixtures(loadManifest(), ADAM, {
+      rulesets: [live, fixture("adamdaniel.ruleset-feature.json")],
+    });
     expect(findings).toEqual([]);
     expect(informational).toEqual([
       {
-        repo: "Adam-S-Daniel/adamdaniel.ai",
+        repo: ADAM,
         kind: "rule-param-extra",
         ruleset: "main",
         rule: "pull_request",
@@ -579,63 +566,36 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("a NON-default dismissal_restriction is drift (only the default is noise)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
     const live = fixture("jodidaniel.ruleset-main.json");
-    live.rules.find(
-      (r) => r.type === "pull_request",
-    ).parameters.dismissal_restriction = {
+    live.rules.find((r) => r.type === "pull_request").parameters.dismissal_restriction = {
       enabled: true,
       allowed_actors: [{ actor_id: 5, actor_type: "RepositoryRole" }],
     };
-    const { findings } = diffAgainstFixtures(
-      script,
-      manifest,
-      "jodidaniel/jodidaniel.com",
-      {
-        rulesets: [live, fixture("jodidaniel.ruleset-feature.json")],
-      },
-    );
-    expect(findings.map((f) => f.facet)).toEqual([
-      "rule:pull_request.dismissal_restriction",
-    ]);
+    const { findings } = diffAgainstFixtures(loadManifest(), JODI, {
+      rulesets: [live, fixture("jodidaniel.ruleset-feature.json")],
+    });
+    expect(findings.map((f) => f.facet)).toEqual(["rule:pull_request.dismissal_restriction"]);
   });
 
   test("(g) the drift fingerprint is order-stable and change-sensitive", () => {
-    const { fingerprint } = loadScript();
-    const f1 = {
-      repo: "o/r",
-      kind: "flag-drift",
-      key: "has_wiki",
-      live: true,
-      desired: false,
-    };
+    const { fingerprint } = script;
+    const f1 = { repo: "o/r", kind: "flag-drift", key: "has_wiki", live: true, desired: false };
     const f2 = { repo: "o/r", kind: "ruleset-unmanaged", ruleset: "stray" };
     expect(fingerprint([f1, f2])).toBe(fingerprint([f2, f1]));
     expect(fingerprint([f1, f2])).not.toBe(fingerprint([f1]));
-    expect(fingerprint([f1])).not.toBe(
-      fingerprint([{ ...f1, live: false, desired: true }]),
-    );
+    expect(fingerprint([f1])).not.toBe(fingerprint([{ ...f1, live: false, desired: true }]));
     expect(fingerprint([])).toBe(fingerprint([]));
   });
 
   test("(h) an unknown non-allowlisted ruleset field -> ruleset-unknown-field + fix-skip (the lossy-PUT guard)", () => {
-    const script = loadScript();
     const manifest = loadManifest();
     const live = fixture("cms-platform.ruleset-main.json");
     live.push_allowances = ["something-the-api-grew"]; // unknown top-level field
     live.enforcement = "disabled"; // AND a real drift on the same ruleset
-    const scan = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/cms-platform",
-      {
-        rulesets: [live],
-      },
-    );
+    const scan = diffAgainstFixtures(manifest, PLATFORM, { rulesets: [live] });
     expect(scan.informational).toEqual([
       {
-        repo: "Adam-S-Daniel/cms-platform",
+        repo: PLATFORM,
         kind: "ruleset-unknown-field",
         ruleset: "main",
         key: "push_allowances",
@@ -650,24 +610,13 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("buildFixPlan: drifted keys only, manual-only keys refused, PUT carries the full library body", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const scan = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/cms-platform",
-      {
-        // manifest desires true (phase-2 converged) — mutate live to false so
-        // this still exercises a real delete_branch_on_merge drift.
-        repo: { delete_branch_on_merge: false, default_branch: "master" },
-        rulesets: [
-          {
-            ...fixture("cms-platform.ruleset-main.json"),
-            enforcement: "evaluate",
-          },
-        ],
-      },
-    );
+    const scan = diffAgainstFixtures(manifest, PLATFORM, {
+      // manifest desires true (phase-2 converged) — mutate live to false so
+      // this still exercises a real delete_branch_on_merge drift.
+      repo: { delete_branch_on_merge: false, default_branch: "master" },
+      rulesets: [{ ...fixture("cms-platform.ruleset-main.json"), enforcement: "evaluate" }],
+    });
     const plan = script.buildFixPlan(manifest, [scan]);
     expect(plan.length).toBe(1);
     // Only the drifted, non-forbidden key is PATCHed — never the full flag set.
@@ -684,55 +633,28 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("buildFixPlan is EMPTY on a clean scan (the --fix plan-mode proof)", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const results = Object.keys(LIVE).map((repo) =>
-      diffAgainstFixtures(script, manifest, repo),
-    );
+    const results = Object.keys(LIVE).map((repo) => diffAgainstFixtures(manifest, repo));
     expect(script.buildFixPlan(manifest, results)).toEqual([]);
   });
 
   test("issue plumbing: stable marker, fingerprint block roundtrip, ratify-or-revert playbook", () => {
-    const script = loadScript();
     const findings = [
-      {
-        repo: "o/r",
-        kind: "flag-drift",
-        key: "has_wiki",
-        live: true,
-        desired: false,
-        manualOnly: false,
-      },
+      { repo: "o/r", kind: "flag-drift", key: "has_wiki", live: true, desired: false, manualOnly: false },
     ];
+    const reported = (text) =>
+      script.extractReportedFingerprints([text]).has(script.fingerprint(findings));
+    const args = { findings, informational: [], nowIso: "2026-07-11T00:00:00Z" };
     expect(script.MARKER).toBe("<!-- repo-settings-drift-audit -->");
-    const body = script.buildIssueBody({
-      findings,
-      informational: [],
-      nowIso: "2026-07-11T00:00:00Z",
-    });
+    const body = script.buildIssueBody(args);
     expect(body.startsWith(script.MARKER)).toBe(true);
-    expect(
-      script
-        .extractReportedFingerprints([body])
-        .has(script.fingerprint(findings)),
-    ).toBe(true);
+    expect(reported(body)).toBe(true);
     expect(body).toMatch(/RATIFY/);
     expect(body).toMatch(/REVERT/);
     expect(body).toMatch(/--fix/);
-    const comment = script.buildComment({
-      findings,
-      informational: [],
-      nowIso: "2026-07-11T00:00:00Z",
-    });
-    expect(
-      script
-        .extractReportedFingerprints([comment])
-        .has(script.fingerprint(findings)),
-    ).toBe(true);
+    expect(reported(script.buildComment(args))).toBe(true);
     // A hand-edited comment without a block never poisons the dedupe.
-    expect(
-      script.extractReportedFingerprints(["no block here", null]).size,
-    ).toBe(0);
+    expect(script.extractReportedFingerprints(["no block here", null]).size).toBe(0);
   });
 
   test("CLI refuses --issue + --repo (a clean subset must never auto-close the global alert)", () => {
@@ -741,15 +663,10 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // subset retire the alert while another managed repo is still drifted. The
     // guard fires on args alone — before any manifest load / gh call — so this
     // asserts exit!=0 + the precise message with no network.
-    const res = spawnSync(
-      process.execPath,
-      [SCRIPT_PATH, "--issue", "--repo", "Adam-S-Daniel/cms-platform"],
-      { encoding: "utf8" },
-    );
-    expect(
-      res.status,
-      `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
-    ).not.toBe(0);
+    const res = spawnSync(process.execPath, [SCRIPT_PATH, "--issue", "--repo", PLATFORM], {
+      encoding: "utf8",
+    });
+    expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).not.toBe(0);
     expect(res.stderr).toMatch(/--issue audits ALL managed repos/);
     expect(res.stderr).toMatch(/drop --repo/);
   });
@@ -761,50 +678,28 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // differs from the 2026-07-13 captures: enforcing it is the whole point, so
   // these tests lock the EXACT as-found drift a `--fix` will correct.
   test("(i) actions permissions drift EXACTLY to the desired baseline on every repo", () => {
-    const script = loadScript();
     const manifest = loadManifest();
     // cms-platform: sha_pinning false->true AND fork first_time->all_external.
     // consumers: sha already true, only the fork policy drifts.
     const expectByRepo = {
-      "Adam-S-Daniel/cms-platform": ["approval_policy", "sha_pinning_required"],
-      "Adam-S-Daniel/adamdaniel.ai": ["approval_policy"],
-      "jodidaniel/jodidaniel.com": ["approval_policy"],
+      [PLATFORM]: ["approval_policy", "sha_pinning_required"],
+      [ADAM]: ["approval_policy"],
+      [JODI]: ["approval_policy"],
     };
-    for (const repo of Object.keys(LIVE_ACTIONS)) {
-      const findings = [];
-      const informational = [];
-      script.diffActionsPermissions(
-        repo,
-        script.effectiveActionsPermissions(manifest, repo),
-        liveActions(repo),
-        findings,
-        informational,
+    for (const repo of Object.keys(LIVE)) {
+      const { findings, informational } = diffActions(manifest, repo, liveActions(repo));
+      expect(findings.map((f) => f.key).sort(), `${repo}: ${JSON.stringify(findings)}`).toEqual(
+        expectByRepo[repo],
       );
-      expect(
-        findings.map((f) => f.key).sort(),
-        `${repo}: ${JSON.stringify(findings)}`,
-      ).toEqual(expectByRepo[repo]);
-      expect(findings.every((f) => f.kind === "actions-permission-drift")).toBe(
-        true,
-      );
+      expect(findings.every((f) => f.kind === "actions-permission-drift")).toBe(true);
       expect(informational).toEqual([]);
     }
   });
 
   test("(j) sha_pinning_required drift is endpoint-tagged (the actions/permissions surface)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    script.diffActionsPermissions(
-      repo,
-      script.effectiveActionsPermissions(manifest, repo),
-      liveActions(repo),
-      findings,
-      [],
-    );
+    const { findings } = diffActions(loadManifest(), PLATFORM, liveActions(PLATFORM));
     expect(findings.find((f) => f.key === "sha_pinning_required")).toEqual({
-      repo,
+      repo: PLATFORM,
       kind: "actions-permission-drift",
       key: "sha_pinning_required",
       endpoint: "actions/permissions",
@@ -820,26 +715,15 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // GUARD: the fork endpoint 422s on a PRIVATE repo. fetchLive marks it
     // {skipped:true}; the diff must emit an informational line and NO
     // approval_policy finding, while sha_pinning_required still diffs normally.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/adamdaniel.ai";
-    const live = liveActions(repo, {
+    const live = liveActions(ADAM, {
       permissions: { sha_pinning_required: false }, // force a sha drift too
       forkApproval: { skipped: true, reason: "private-repo 422" },
     });
-    const findings = [];
-    const informational = [];
-    script.diffActionsPermissions(
-      repo,
-      script.effectiveActionsPermissions(manifest, repo),
-      live,
-      findings,
-      informational,
-    );
+    const { findings, informational } = diffActions(loadManifest(), ADAM, live);
     expect(findings.map((f) => f.key)).toEqual(["sha_pinning_required"]);
     expect(informational).toEqual([
       {
-        repo,
+        repo: ADAM,
         kind: "actions-permission-skipped",
         key: "approval_policy",
         endpoint: "actions/permissions/fork-pr-contributor-approval",
@@ -850,48 +734,26 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("(l) buildFixPlan: sha PUT ECHOES enabled+allowed_actions; fork PUT sets approval_policy", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const liveAP = liveActions(repo); // sha:false, fork:first_time_contributors
-    const findings = [];
-    const informational = [];
-    script.diffActionsPermissions(
-      repo,
-      script.effectiveActionsPermissions(manifest, repo),
-      liveAP,
-      findings,
-      informational,
-    );
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo,
-        findings,
-        informational,
-        liveRepo: fixture("cms-platform.repo.json"),
-        liveRulesets: [fixture("cms-platform.ruleset-main.json")],
-        liveActionsPermissions: liveAP,
-      },
-    ]);
+    const liveAP = liveActions(PLATFORM); // sha:false, fork:first_time_contributors
+    const plan = planOne(manifest, {
+      repo: PLATFORM,
+      ...diffActions(manifest, PLATFORM, liveAP),
+      liveRepo: fixture("cms-platform.repo.json"),
+      liveRulesets: [fixture("cms-platform.ruleset-main.json")],
+      liveActionsPermissions: liveAP,
+    });
     expect(plan.length).toBe(1);
     // Actions PUTs never leak into the flag PATCH body (separate surface).
     expect(plan[0].patchBody).toEqual({});
-    const sha = plan[0].actionsPuts.find(
-      (p) => p.key === "sha_pinning_required",
-    );
-    expect(sha.endpoint).toBe(
-      "repos/Adam-S-Daniel/cms-platform/actions/permissions",
-    );
+    const sha = plan[0].actionsPuts.find((p) => p.key === "sha_pinning_required");
+    expect(sha.endpoint).toBe(`repos/${PLATFORM}/actions/permissions`);
     // The live enabled + allowed_actions are echoed back so the PUT can't
     // disable Actions or narrow the allowed-actions policy.
-    expect(sha.body).toEqual({
-      enabled: true,
-      allowed_actions: "all",
-      sha_pinning_required: true,
-    });
+    expect(sha.body).toEqual({ enabled: true, allowed_actions: "all", sha_pinning_required: true });
     const fork = plan[0].actionsPuts.find((p) => p.key === "approval_policy");
     expect(fork.endpoint).toBe(
-      "repos/Adam-S-Daniel/cms-platform/actions/permissions/fork-pr-contributor-approval",
+      `repos/${PLATFORM}/actions/permissions/fork-pr-contributor-approval`,
     );
     expect(fork.body).toEqual({ approval_policy: "all_external_contributors" });
   });
@@ -899,22 +761,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   test("(m) a repo already at the desired actions baseline yields NO actions findings", () => {
     // Prove the diff is genuinely two-sided: feed live values that equal the
     // manifest and expect zero drift (the anti-false-positive proof).
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/adamdaniel.ai";
-    const live = liveActions(repo, {
-      permissions: { sha_pinning_required: true },
-      forkApproval: { approval_policy: "all_external_contributors" },
-    });
-    const findings = [];
-    const informational = [];
-    script.diffActionsPermissions(
-      repo,
-      script.effectiveActionsPermissions(manifest, repo),
-      live,
-      findings,
-      informational,
-    );
+    const { findings, informational } = diffActions(loadManifest(), ADAM, convergedActions(ADAM));
     expect(findings).toEqual([]);
     expect(informational).toEqual([]);
   });
@@ -923,20 +770,12 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // default_workflow_permissions + can_approve_pull_request_reviews share ONE
   // endpoint (actions/permissions/workflow). Unlike the two 2026-07-13
   // captures above, these fixtures are CONVERGED (read/false on all three).
-  const WORKFLOW_KEYS = [
-    "can_approve_pull_request_reviews",
-    "default_workflow_permissions",
-  ];
-  function workflowFindings(script, manifest, repo, mutate) {
-    const findings = [];
-    const informational = [];
-    script.diffActionsPermissions(
-      repo,
-      script.effectiveActionsPermissions(manifest, repo),
-      liveActions(repo, mutate),
-      findings,
-      informational,
-    );
+  const WORKFLOW_KEYS = ["can_approve_pull_request_reviews", "default_workflow_permissions"];
+  const BOTH_WORKFLOW_DRIFTED = {
+    workflow: { default_workflow_permissions: "write", can_approve_pull_request_reviews: true },
+  };
+  function workflowFindings(manifest, repo, mutate) {
+    const { findings, informational } = diffActions(manifest, repo, liveActions(repo, mutate));
     return {
       findings: findings.filter((f) => WORKFLOW_KEYS.includes(f.key)),
       all: findings,
@@ -945,158 +784,104 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   }
 
   test("(m2) workflow permissions: the converged captures show ZERO drift on all three repos", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    for (const repo of Object.keys(LIVE_ACTIONS)) {
-      const { findings, informational } = workflowFindings(script, manifest, repo);
+    for (const repo of Object.keys(LIVE)) {
+      const { findings, informational } = workflowFindings(manifest, repo);
       expect(findings, `${repo}: ${JSON.stringify(findings)}`).toEqual([]);
       expect(informational).toEqual([]);
     }
   });
 
   test("(m3) workflow permissions: `write` / `true` live is drift, endpoint-tagged, on every repo", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    for (const repo of Object.keys(LIVE_ACTIONS)) {
-      const { findings } = workflowFindings(script, manifest, repo, {
-        workflow: {
-          default_workflow_permissions: "write",
-          can_approve_pull_request_reviews: true,
-        },
-      });
-      expect(findings).toEqual([
-        {
-          repo,
-          kind: "actions-permission-drift",
-          key: "default_workflow_permissions",
-          endpoint: "actions/permissions/workflow",
-          live: "write",
-          desired: "read",
-        },
-        {
-          repo,
-          kind: "actions-permission-drift",
-          key: "can_approve_pull_request_reviews",
-          endpoint: "actions/permissions/workflow",
-          live: true,
-          desired: false,
-        },
+    const drift = (repo, key, live, desired) => ({
+      repo,
+      kind: "actions-permission-drift",
+      key,
+      endpoint: "actions/permissions/workflow",
+      live,
+      desired,
+    });
+    for (const repo of Object.keys(LIVE)) {
+      expect(workflowFindings(manifest, repo, BOTH_WORKFLOW_DRIFTED).findings).toEqual([
+        drift(repo, "default_workflow_permissions", "write", "read"),
+        drift(repo, "can_approve_pull_request_reviews", true, false),
       ]);
     }
     // Each key is diffed on its own: drifting only one reports only that one.
-    const repo = "Adam-S-Daniel/adamdaniel.ai";
-    expect(
-      workflowFindings(script, manifest, repo, {
-        workflow: { can_approve_pull_request_reviews: true },
-      }).findings.map((f) => f.key),
-    ).toEqual(["can_approve_pull_request_reviews"]);
-    expect(
-      workflowFindings(script, manifest, repo, {
-        workflow: { default_workflow_permissions: "write" },
-      }).findings.map((f) => f.key),
-    ).toEqual(["default_workflow_permissions"]);
+    for (const [key, value] of [
+      ["can_approve_pull_request_reviews", true],
+      ["default_workflow_permissions", "write"],
+    ]) {
+      expect(
+        workflowFindings(manifest, ADAM, { workflow: { [key]: value } }).findings.map((f) => f.key),
+      ).toEqual([key]);
+    }
   });
 
-  function workflowPlan(script, manifest, repo, mutate) {
-    const liveAP = liveActions(repo, mutate);
-    const { all, informational } = workflowFindings(script, manifest, repo, mutate);
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo,
-        findings: all,
-        informational,
-        liveRepo: fixture(LIVE[repo].repo),
-        liveRulesets: LIVE[repo].rulesets.map(fixture),
-        liveActionsPermissions: liveAP,
-      },
-    ]);
+  // Every actionsPut of a fix plan over these findings.
+  function actionsPuts(manifest, repo, findings, liveAP) {
+    const plan = planOne(manifest, {
+      repo,
+      findings,
+      liveRepo: fixture(LIVE[repo].repo),
+      liveRulesets: LIVE[repo].rulesets.map(fixture),
+      liveActionsPermissions: liveAP,
+    });
     expect(plan.length).toBe(1);
-    return plan[0].actionsPuts.filter((p) =>
+    return plan[0].actionsPuts;
+  }
+  // ...only the workflow-endpoint ones, over this mutation's findings.
+  const workflowPlan = (manifest, repo, mutate) => {
+    const { all, informational } = workflowFindings(manifest, repo, mutate);
+    expect(informational).toEqual([]);
+    return actionsPuts(manifest, repo, all, liveActions(repo, mutate)).filter((p) =>
       p.endpoint.endsWith("/actions/permissions/workflow"),
     );
-  }
+  };
 
   test("(m4) --fix plan: ONE workflow PUT carrying BOTH fields, echoing the live value of the undrifted one", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const repo = "jodidaniel/jodidaniel.com";
-    // Only can_approve drifts; default_workflow_permissions is echoed.
-    const onlyApprove = workflowPlan(script, manifest, repo, {
-      workflow: { can_approve_pull_request_reviews: true },
-    });
-    expect(onlyApprove).toEqual([
+    const repo = JODI;
+    const onlyApprovePut = (echoed) => [
       {
-        endpoint: "repos/jodidaniel/jodidaniel.com/actions/permissions/workflow",
+        endpoint: `repos/${repo}/actions/permissions/workflow`,
         keys: ["can_approve_pull_request_reviews"],
         liveByKey: { can_approve_pull_request_reviews: true },
         body: {
-          default_workflow_permissions: "read", // echoed live
+          default_workflow_permissions: echoed, // echoed live
           can_approve_pull_request_reviews: false, // desired
         },
       },
-    ]);
+    ];
+    // Only can_approve drifts; default_workflow_permissions is echoed.
+    expect(
+      workflowPlan(manifest, repo, { workflow: { can_approve_pull_request_reviews: true } }),
+    ).toEqual(onlyApprovePut("read"));
 
-    // The echo is the LIVE value, not the manifest's: live `write` on an
-    // undiffed default_workflow_permissions must travel back as `write`.
-    const echo = (() => {
-      const liveAP = liveActions(repo, {
-        workflow: {
-          default_workflow_permissions: "write",
-          can_approve_pull_request_reviews: true,
-        },
-      });
-      // Desired only names can_approve here, so default_workflow_permissions
-      // is not diffed and must be echoed from live (`write`).
-      const desired = { can_approve_pull_request_reviews: false };
-      const findings = [];
-      script.diffActionsPermissions(repo, desired, liveAP, findings, []);
-      return script.buildFixPlan(manifest, [
-        {
-          repo,
-          findings,
-          informational: [],
-          liveRepo: fixture(LIVE[repo].repo),
-          liveRulesets: LIVE[repo].rulesets.map(fixture),
-          liveActionsPermissions: liveAP,
-        },
-      ])[0].actionsPuts;
-    })();
-    expect(echo).toEqual([
-      {
-        endpoint: "repos/jodidaniel/jodidaniel.com/actions/permissions/workflow",
-        keys: ["can_approve_pull_request_reviews"],
-        liveByKey: { can_approve_pull_request_reviews: true },
-        body: {
-          default_workflow_permissions: "write",
-          can_approve_pull_request_reviews: false,
-        },
-      },
-    ]);
+    // The echo is the LIVE value, not the manifest's: desired here names only
+    // can_approve, so an undiffed live `write` must travel back as `write`.
+    const liveAP = liveActions(repo, BOTH_WORKFLOW_DRIFTED);
+    const { findings } = diffActions(manifest, repo, liveAP, {
+      can_approve_pull_request_reviews: false,
+    });
+    expect(actionsPuts(manifest, repo, findings, liveAP)).toEqual(onlyApprovePut("write"));
 
     // Both drifted: still ONE PUT, both desired values.
-    const both = workflowPlan(script, manifest, repo, {
-      workflow: {
-        default_workflow_permissions: "write",
-        can_approve_pull_request_reviews: true,
-      },
-    });
+    const both = workflowPlan(manifest, repo, BOTH_WORKFLOW_DRIFTED);
     expect(both.length).toBe(1);
-    expect(both[0].keys).toEqual([
-      "default_workflow_permissions",
-      "can_approve_pull_request_reviews",
-    ]);
+    expect(both[0].keys).toEqual(["default_workflow_permissions", "can_approve_pull_request_reviews"]);
     expect(both[0].body).toEqual({
       default_workflow_permissions: "read",
       can_approve_pull_request_reviews: false,
     });
 
     // Converged: no workflow PUT at all.
-    expect(workflowPlan(script, manifest, repo)).toEqual([]);
+    expect(workflowPlan(manifest, repo)).toEqual([]);
   });
 
   test("(m5) the write-risk classifier sees one write per DRIFTED workflow key, never the echoed one, and fails closed on them", () => {
-    const risk = loadRisk();
-    const plan = [
+    const c = risk.classifyPlan([
       {
         repo: "o/r",
         actionsPuts: [
@@ -1104,15 +889,11 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
             endpoint: "repos/o/r/actions/permissions/workflow",
             keys: ["can_approve_pull_request_reviews"],
             liveByKey: { can_approve_pull_request_reviews: true },
-            body: {
-              default_workflow_permissions: "read",
-              can_approve_pull_request_reviews: false,
-            },
+            body: { default_workflow_permissions: "read", can_approve_pull_request_reviews: false },
           },
         ],
       },
-    ];
-    const c = risk.classifyPlan(plan);
+    ]);
     expect(c.writes).toEqual([
       {
         repo: "o/r",
@@ -1123,21 +904,14 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
       },
     ]);
     // Not on the non-weakening allowlist, so a human approves it.
-    expect(c.gated.map((w) => w.key)).toEqual([
-      "can_approve_pull_request_reviews",
-    ]);
+    expect(c.gated.map((w) => w.key)).toEqual(["can_approve_pull_request_reviews"]);
   });
 
   test("(m6) fetchActionsPermissions: a malformed workflow-permissions response is an OPERATIONAL failure, never drift", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const base = {
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "cms-platform.actions-permissions.json",
-      ),
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("cms-platform.fork-pr-approval.json"),
-    };
+    const repo = PLATFORM;
+    const endpoint = `repos/${repo}/actions/permissions/workflow`;
+    const fetchWith = (route) =>
+      script.fetchActionsPermissions(repo, null, fakeApi({ ...actionsRoutes(repo), [endpoint]: route }));
     const malformed = [
       { message: "Not Found" },
       { default_workflow_permissions: "read" },
@@ -1147,37 +921,16 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
       null,
     ];
     for (const body of malformed) {
-      const api = fakeApi({
-        ...base,
-        [`repos/${repo}/actions/permissions/workflow`]: body,
-      });
-      expect(
-        () => script.fetchActionsPermissions(repo, null, api),
-        JSON.stringify(body),
-      ).toThrow(/actions\/permissions\/workflow response lacks/);
+      expect(() => fetchWith(body), JSON.stringify(body)).toThrow(
+        /actions\/permissions\/workflow response lacks/,
+      );
     }
     // A hard error on the endpoint propagates (no skip case here).
-    const api403 = fakeApi({
-      ...base,
-      [`repos/${repo}/actions/permissions/workflow`]: () => {
-        const e = new Error("gh: HTTP 403 Resource not accessible");
-        e.stderr = "HTTP 403";
-        throw e;
-      },
-    });
-    expect(() => script.fetchActionsPermissions(repo, null, api403)).toThrow(/403/);
-    // The well-formed capture passes through untouched.
-    const ok = script.fetchActionsPermissions(
-      repo,
-      null,
-      fakeApi({
-        ...base,
-        [`repos/${repo}/actions/permissions/workflow`]: fixture(
-          "cms-platform.workflow-permissions.json",
-        ),
-      }),
+    expect(() => fetchWith(ghError("gh: HTTP 403 Resource not accessible", "HTTP 403"))).toThrow(
+      /403/,
     );
-    expect(ok.workflow).toEqual({
+    // The well-formed capture passes through untouched.
+    expect(fetchWith(fixture("cms-platform.workflow-permissions.json")).workflow).toEqual({
       default_workflow_permissions: "read",
       can_approve_pull_request_reviews: false,
     });
@@ -1190,45 +943,24 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // canary), must NOT count the absent keys as drift, and must still diff the
   // visible flags + rulesets + actions-permissions surface.
   test("(n) DEGRADED: fetchLive never throws on a read-only token; absent merge flags are flag-not-visible informationals, not drift; visible flags + rulesets + actions still diff", () => {
-    const script = loadScript();
     const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    // Simulate the read-only capture: the Contents-gated keys are gone.
-    const degradedRepo = { ...fixture("cms-platform.repo.json") };
-    for (const k of CONTENTS_GATED_KEYS) delete degradedRepo[k];
+    const repo = PLATFORM;
     const rulesetBody = fixture("cms-platform.ruleset-main.json");
     const api = fakeApi({
-      [`repos/${repo}`]: degradedRepo,
-      [`repos/${repo}/rulesets?per_page=100`]: [
-        { id: rulesetBody.id, source_type: "Repository" },
-      ],
+      // Simulate the read-only capture: the Contents-gated keys are gone.
+      [`repos/${repo}`]: degradedRepo(),
+      [`repos/${repo}/rulesets?per_page=100`]: [{ id: rulesetBody.id, source_type: "Repository" }],
       [`repos/${repo}/rulesets/${rulesetBody.id}`]: rulesetBody,
-      // actions/permissions IS readable (Administration:Read) — THE gate passes.
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "cms-platform.actions-permissions.json",
-      ),
-      // public repo -> the fork endpoint returns a value (no 422 here).
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("cms-platform.fork-pr-approval.json"),
-      [`repos/${repo}/actions/permissions/workflow`]: fixture(
-        "cms-platform.workflow-permissions.json",
-      ),
+      // actions/permissions IS readable (Administration:Read) — THE gate
+      // passes; public repo -> the fork endpoint returns a value (no 422 here).
+      ...actionsRoutes(repo),
     });
 
     // The removed canary must NOT abort a correctly read-only token.
-    let live;
-    expect(() => {
-      live = script.fetchLive(repo, null, api);
-    }).not.toThrow();
+    const live = noThrow(() => script.fetchLive(repo, null, api));
 
     // Diff exactly as scanRepos does (flags/rulesets, then actions-permissions).
-    const diff = script.diffRepo({
-      repo,
-      desiredSettings: script.effectiveSettings(manifest, repo),
-      desiredRulesets: script.desiredRulesets(manifest, repo),
-      liveRepo: live.liveRepo,
-      liveRulesets: live.liveRulesets,
-    });
+    const diff = diffRepo(manifest, repo, live.liveRepo, live.liveRulesets);
     script.diffActionsPermissions(
       repo,
       script.effectiveActionsPermissions(manifest, repo),
@@ -1238,12 +970,8 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     );
 
     // Every absent Contents-gated key is INFORMATIONAL flag-not-visible.
-    const notVisible = diff.informational.filter(
-      (i) => i.kind === "flag-not-visible",
-    );
-    expect(notVisible.map((i) => i.key).sort()).toEqual(
-      [...CONTENTS_GATED_KEYS].sort(),
-    );
+    const notVisible = diff.informational.filter((i) => i.kind === "flag-not-visible");
+    expect(notVisible.map((i) => i.key).sort()).toEqual([...CONTENTS_GATED_KEYS].sort());
     for (const i of notVisible) {
       expect(i.repo).toBe(repo);
       expect(i.fixSkip).toBe(true);
@@ -1251,11 +979,9 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     }
     // NONE of the skipped keys became a flag-drift finding (no bogus drift).
     expect(diff.findings.filter((f) => f.kind === "flag-drift")).toEqual([]);
-    // The VISIBLE flags (has_*/default_branch) still diffed — and matched.
-    // The ruleset still diffed — and matched (zero ruleset findings).
-    expect(
-      diff.findings.filter((f) => String(f.kind).startsWith("ruleset")),
-    ).toEqual([]);
+    // The VISIBLE flags (has_*/default_branch) and the ruleset still diffed —
+    // and matched (zero ruleset findings).
+    expect(diff.findings.filter((f) => String(f.kind).startsWith("ruleset"))).toEqual([]);
     // Actions-permissions STILL diffs on the degraded token — the as-found
     // drift (sha false->true, fork first_time->all_external) is intact.
     expect(
@@ -1267,100 +993,66 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
 
     // --fix is driven off FINDINGS, so an absent (skipped) key is naturally
     // excluded from the flag PATCH body — buildFixPlan never PATCHes it.
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo,
-        findings: diff.findings,
-        informational: diff.informational,
-        liveRepo: live.liveRepo,
-        liveRulesets: live.liveRulesets,
-        liveActionsPermissions: live.liveActionsPermissions,
-      },
-    ]);
+    const plan = planOne(manifest, {
+      repo,
+      findings: diff.findings,
+      informational: diff.informational,
+      liveRepo: live.liveRepo,
+      liveRulesets: live.liveRulesets,
+      liveActionsPermissions: live.liveActionsPermissions,
+    });
     expect(plan.length).toBe(1);
     expect(plan[0].patchBody).toEqual({}); // no Contents-gated key PATCHed
-    for (const k of CONTENTS_GATED_KEYS)
-      expect(plan[0].patchBody).not.toHaveProperty(k);
+    for (const k of CONTENTS_GATED_KEYS) expect(plan[0].patchBody).not.toHaveProperty(k);
   });
 
   test("(o) DEGRADED describe: a flag-not-visible line renders as an informational notice, never a drift finding", () => {
     // A visible-flag drift on the same degraded read still surfaces as a real
     // finding — proving flag-not-visible does not mask genuine drift.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const degradedRepo = {
-      ...fixture("cms-platform.repo.json"),
-      has_wiki: true,
-    }; // manifest: false
-    for (const k of CONTENTS_GATED_KEYS) delete degradedRepo[k];
-    const { findings, informational } = script.diffRepo({
-      repo,
-      desiredSettings: script.effectiveSettings(manifest, repo),
-      desiredRulesets: script.desiredRulesets(manifest, repo),
-      liveRepo: degradedRepo,
-      liveRulesets: [fixture("cms-platform.ruleset-main.json")],
-    });
+    const { findings, informational } = diffRepo(
+      loadManifest(),
+      PLATFORM,
+      degradedRepo({ has_wiki: true }), // manifest: false
+      [fixture("cms-platform.ruleset-main.json")],
+    );
     // The visible has_wiki flip is a real flag-drift; the absent merge keys are not.
-    expect(
-      findings.filter((f) => f.kind === "flag-drift").map((f) => f.key),
-    ).toEqual(["has_wiki"]);
-    expect(
-      informational.filter((i) => i.kind === "flag-not-visible").length,
-    ).toBe(CONTENTS_GATED_KEYS.length);
-  });
-
-  test("(p) THE GATE SURVIVES: a token lacking Administration:Read (actions/permissions has no `enabled`, or 403) STILL fails loud — never silent drift", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    // `enabled` missing -> the exact "lacks Administration: Read" operational throw.
-    const apiNoEnabled = fakeApi({
-      [`repos/${repo}/actions/permissions`]: { message: "Not Found" }, // no `enabled`
-    });
-    expect(() =>
-      script.fetchActionsPermissions(repo, null, apiNoEnabled),
-    ).toThrow(/Administration: Read/);
-    // A hard 403 from gh propagates as an operational failure (not swallowed).
-    const api403 = fakeApi({
-      [`repos/${repo}/actions/permissions`]: () => {
-        const e = new Error(
-          "gh: HTTP 403 Resource not accessible by personal access token",
-        );
-        e.stderr = "HTTP 403";
-        throw e;
-      },
-    });
-    expect(() => script.fetchActionsPermissions(repo, null, api403)).toThrow(
-      /403/,
+    expect(findings.filter((f) => f.kind === "flag-drift").map((f) => f.key)).toEqual(["has_wiki"]);
+    expect(informational.filter((i) => i.kind === "flag-not-visible").length).toBe(
+      CONTENTS_GATED_KEYS.length,
     );
   });
 
+  test("(p) THE GATE SURVIVES: a token lacking Administration:Read (actions/permissions has no `enabled`, or 403) STILL fails loud — never silent drift", () => {
+    const fetchWith = (route) =>
+      script.fetchActionsPermissions(
+        PLATFORM,
+        null,
+        fakeApi({ [`repos/${PLATFORM}/actions/permissions`]: route }),
+      );
+    // `enabled` missing -> the exact "lacks Administration: Read" operational throw.
+    expect(() => fetchWith({ message: "Not Found" })).toThrow(/Administration: Read/);
+    // A hard 403 from gh propagates as an operational failure (not swallowed).
+    expect(() => fetchWith(ghError(HTTP_403, "HTTP 403"))).toThrow(/403/);
+  });
+
   test("(q) fetchActionsPermissions maps a fork-approval HTTP 422 to an operational SKIP (private repo), not a throw", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
+    const repo = PLATFORM;
     const api = fakeApi({
       [`repos/${repo}/actions/permissions`]: {
         enabled: true,
         allowed_actions: "all",
         sha_pinning_required: true,
       },
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        () => {
-          const e = new Error(
-            "gh: HTTP 422 not allowed for private repositories",
-          );
-          e.stderr = "not allowed for private repositories (HTTP 422)";
-          throw e;
-        },
+      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]: ghError(
+        "gh: HTTP 422 not allowed for private repositories",
+        "not allowed for private repositories (HTTP 422)",
+      ),
       [`repos/${repo}/actions/permissions/workflow`]: {
         default_workflow_permissions: "read",
         can_approve_pull_request_reviews: false,
       },
     });
-    let out;
-    expect(() => {
-      out = script.fetchActionsPermissions(repo, null, api);
-    }).not.toThrow();
+    const out = noThrow(() => script.fetchActionsPermissions(repo, null, api));
     expect(out.permissions.enabled).toBe(true);
     expect(out.forkApproval.skipped).toBe(true);
     expect(out.forkApproval.reason).toMatch(/422|private/i);
@@ -1370,43 +1062,31 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // entries proved some flags were never SEEN — so the daily audit printed "OK —
   // live settings match … on every scanned repo." over 11 unchecked keys. It now
   // surfaces an UNVERIFIABLE tally (still read-only, still exit 0).
-  test("(r) UNVERIFIABLE: the per-repo OK line + the final summary are QUALIFIED when flags were not visible", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    // The same degraded read-only capture tests (n)/(o) simulate.
-    const degradedRepo = { ...fixture("cms-platform.repo.json") };
-    for (const k of CONTENTS_GATED_KEYS) delete degradedRepo[k];
-    const { findings, informational } = script.diffRepo({
-      repo,
-      desiredSettings: script.effectiveSettings(manifest, repo),
-      desiredRulesets: script.desiredRulesets(manifest, repo),
-      liveRepo: degradedRepo,
-      liveRulesets: [fixture("cms-platform.ruleset-main.json")],
-    });
-    expect(findings).toEqual([]); // clean scan — nothing is drift here
-    expect(script.unverifiableKeys(informational).sort()).toEqual(
-      [...CONTENTS_GATED_KEYS].sort(),
-    );
+  const OK_LINE =
+    "== Adam-S-Daniel/cms-platform: OK (flags + 1 ruleset(s) + actions permissions match)";
+  const CLEAN_SUMMARY = "OK — live settings match repo-settings.yml on every scanned repo.";
 
-    const okLine = script.repoOkLine(repo, 1, informational);
-    expect(okLine).toContain(
+  test("(r) UNVERIFIABLE: the per-repo OK line + the final summary are QUALIFIED when flags were not visible", () => {
+    // The same degraded read-only capture tests (n)/(o) simulate.
+    const { findings, informational } = diffRepo(loadManifest(), PLATFORM, degradedRepo(), [
+      fixture("cms-platform.ruleset-main.json"),
+    ]);
+    expect(findings).toEqual([]); // clean scan — nothing is drift here
+    expect(script.unverifiableKeys(informational).sort()).toEqual([...CONTENTS_GATED_KEYS].sort());
+
+    expect(script.repoOkLine(PLATFORM, 1, informational)).toContain(
       `${CONTENTS_GATED_KEYS.length} flag(s) UNVERIFIABLE (need Contents)`,
     );
 
     const summary = script.cleanScanSummary(informational);
-    expect(summary).not.toBe(
-      "OK — live settings match repo-settings.yml on every scanned repo.",
-    );
+    expect(summary).not.toBe(CLEAN_SUMMARY);
     expect(summary).toMatch(/UNVERIFIABLE/);
     expect(summary).toContain(`${CONTENTS_GATED_KEYS.length} flag(s)`);
     expect(summary).toMatch(/read-only PAT cannot see/);
     expect(summary).toMatch(/not drift/);
 
     // ONE collapsed notice, naming every key (it was one notice per key).
-    const notice = script.describeUnverifiable(
-      script.unverifiableKeys(informational),
-    );
+    const notice = script.describeUnverifiable(script.unverifiableKeys(informational));
     for (const k of CONTENTS_GATED_KEYS) expect(notice).toContain(k);
 
     // Unverifiable is NOT drift: the exit code is unchanged (a clean scan).
@@ -1417,70 +1097,35 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // The complete-payload half of (r): this is what stops a future refactor
     // from quietly reverting to the overstating text, so assert the EXACT
     // strings, not a substring.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const { findings, informational } = diffAgainstFixtures(
-      script,
-      manifest,
-      repo,
-    );
+    const { findings, informational } = diffAgainstFixtures(loadManifest(), PLATFORM);
     expect(findings).toEqual([]);
     expect(script.unverifiableKeys(informational)).toEqual([]);
 
-    expect(script.repoOkLine(repo, 1, informational)).toBe(
-      "== Adam-S-Daniel/cms-platform: OK (flags + 1 ruleset(s) + actions permissions match)",
-    );
-    expect(script.cleanScanSummary(informational)).toBe(
-      "OK — live settings match repo-settings.yml on every scanned repo.",
-    );
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(" "));
-    try {
-      script.printFixPlan([], informational);
-    } finally {
-      console.log = originalLog;
-    }
-    expect(lines).toEqual([
+    expect(script.repoOkLine(PLATFORM, 1, informational)).toBe(OK_LINE);
+    expect(script.cleanScanSummary(informational)).toBe(CLEAN_SUMMARY);
+    expect(captureLog(() => script.printFixPlan([], informational))).toEqual([
       "Fix plan: EMPTY — live settings already match the manifest. Nothing to apply.",
     ]);
     // A ruleset-unknown-field informational is NOT a flag visibility problem —
     // it must not qualify either line.
     const unknownField = [
-      {
-        repo,
-        kind: "ruleset-unknown-field",
-        ruleset: "main",
-        key: "x",
-        fixSkip: true,
-      },
+      { repo: PLATFORM, kind: "ruleset-unknown-field", ruleset: "main", key: "x", fixSkip: true },
     ];
-    expect(script.repoOkLine(repo, 1, unknownField)).toBe(
-      "== Adam-S-Daniel/cms-platform: OK (flags + 1 ruleset(s) + actions permissions match)",
-    );
-    expect(script.cleanScanSummary(unknownField)).toBe(
-      "OK — live settings match repo-settings.yml on every scanned repo.",
-    );
+    expect(script.repoOkLine(PLATFORM, 1, unknownField)).toBe(OK_LINE);
+    expect(script.cleanScanSummary(unknownField)).toBe(CLEAN_SUMMARY);
   });
 
   test("UNVERIFIABLE summaries and notices name hidden ruleset fields alongside hidden flags", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const degradedRepo = fixture("cms-platform.repo.json");
-    delete degradedRepo.delete_branch_on_merge;
-    const ruleset = fixture("cms-platform.ruleset-main.json");
-    delete ruleset.bypass_actors;
+    const repo = PLATFORM;
+    const ruleset = fixtureWithout("cms-platform.ruleset-main.json", "bypass_actors");
     const scan = {
       repo,
-      ...script.diffRepo({
+      ...diffRepo(
+        loadManifest(),
         repo,
-        desiredSettings: script.effectiveSettings(manifest, repo),
-        desiredRulesets: script.desiredRulesets(manifest, repo),
-        liveRepo: degradedRepo,
-        liveRulesets: [ruleset],
-      }),
+        fixtureWithout("cms-platform.repo.json", "delete_branch_on_merge"),
+        [ruleset],
+      ),
       liveRulesets: [ruleset],
     };
     expect(scan.findings).toEqual([]);
@@ -1495,20 +1140,13 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     expect(summary).toMatch(/UNVERIFIABLE/);
     expect(summary).not.toContain("match repo-settings.yml on every scanned repo.");
 
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(" "));
-    try {
+    const lines = captureLog(() => {
       script.printReport([scan]);
       script.printFixPlan([], scan.informational);
-    } finally {
-      console.log = originalLog;
-    }
+    });
     const bypassNotice = lines.find(
       (line) =>
-        line.startsWith("::notice") &&
-        line.includes("main") &&
-        line.includes("bypass_actors"),
+        line.startsWith("::notice") && line.includes("main") && line.includes("bypass_actors"),
     );
     expect(bypassNotice).toContain("UNVERIFIABLE");
     expect(bypassNotice).toContain("ruleset write access");
@@ -1520,65 +1158,35 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
 
   // ── Environments surface (a FOURTH managed surface: GET/PUT
   // repos/{owner}/{repo}/environments/{name}, declared per repo with NO
-  // shared defaults). No live GET of a real GitHub environment was possible
-  // to capture from this sandbox (no gh/network access), so the fixtures
-  // below are HAND-CONSTRUCTED against GitHub's documented, stable
-  // environments API response shape (protection_rules[] with
-  // required_reviewers / wait_timer rule types) rather than a literal
-  // live-captured JSON file — unlike the repo/ruleset/actions-permissions
-  // fixtures above, which genuinely were captured. ────────────────────────
-  function writeManifest(yamlText) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cms-env-manifest-"));
-    const file = path.join(dir, "repo-settings.yml");
-    fs.writeFileSync(file, yamlText);
-    return file;
-  }
-
-  // A live GET repos/{owner}/{repo}/environments/{name} response matching
-  // the shipped manifest's `repo-settings` environment exactly (reviewer
-  // 4205216, wait_timer 0, prevent_self_review false).
-  const LIVE_ENV_MATCHED = {
+  // shared defaults). No live GET of a real GitHub environment could be
+  // captured from this sandbox (no gh/network access), so these fixtures are
+  // HAND-CONSTRUCTED against GitHub's documented environments response shape
+  // (protection_rules[] with required_reviewers / wait_timer rule types) —
+  // unlike the repo/ruleset/actions-permissions fixtures above. ────────────
+  const liveEnv = (reviewer, wait_timer, prevent_self_review) => ({
     name: "repo-settings",
     protection_rules: [
       {
         id: 1,
         node_id: "env-rule-reviewers",
         type: "required_reviewers",
-        prevent_self_review: false,
-        reviewers: [
-          {
-            type: "User",
-            reviewer: { id: 4205216, login: "Adam-S-Daniel", type: "User" },
-          },
-        ],
+        prevent_self_review,
+        reviewers: [{ type: "User", reviewer: { ...reviewer, type: "User" } }],
       },
-      { id: 2, node_id: "env-rule-wait", type: "wait_timer", wait_timer: 0 },
+      { id: 2, node_id: "env-rule-wait", type: "wait_timer", wait_timer },
     ],
-  };
-
-  // Every leaf drifted from the manifest: a different reviewer, a non-zero
-  // wait_timer, prevent_self_review flipped true.
-  const LIVE_ENV_DRIFTED = {
-    name: "repo-settings",
-    protection_rules: [
-      {
-        id: 1,
-        node_id: "env-rule-reviewers",
-        type: "required_reviewers",
-        prevent_self_review: true,
-        reviewers: [
-          {
-            type: "User",
-            reviewer: { id: 999999, login: "someone-else", type: "User" },
-          },
-        ],
-      },
-      { id: 2, node_id: "env-rule-wait", type: "wait_timer", wait_timer: 30 },
-    ],
-  };
+  });
+  // Matches the shipped manifest's `repo-settings` environment exactly
+  // (reviewer 4205216, wait_timer 0, prevent_self_review false).
+  const LIVE_ENV_MATCHED = liveEnv({ id: 4205216, login: "Adam-S-Daniel" }, 0, false);
+  // Every leaf drifted: a different reviewer, a non-zero wait_timer,
+  // prevent_self_review flipped true.
+  const LIVE_ENV_DRIFTED = liveEnv({ id: 999999, login: "someone-else" }, 30, true);
+  const platformEnvDiff = (liveEnvs) =>
+    diffEnv(PLATFORM, script.desiredEnvironments(loadManifest(), PLATFORM), liveEnvs);
+  const ENV_DEFAULTS = { reviewers: [], wait_timer: 0, prevent_self_review: false };
 
   test("normalizeEnvironment projects live protection_rules to {reviewers,wait_timer,prevent_self_review}", () => {
-    const script = loadScript();
     expect(script.normalizeEnvironment(LIVE_ENV_MATCHED)).toEqual({
       reviewers: [{ type: "User", id: 4205216 }],
       wait_timer: 0,
@@ -1587,23 +1195,11 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("normalizeEnvironment: an ABSENT required_reviewers/wait_timer rule normalizes to GitHub's own defaults (never drift against nothing)", () => {
-    const script = loadScript();
-    expect(
-      script.normalizeEnvironment({ name: "x", protection_rules: [] }),
-    ).toEqual({
-      reviewers: [],
-      wait_timer: 0,
-      prevent_self_review: false,
-    });
-    expect(script.normalizeEnvironment({})).toEqual({
-      reviewers: [],
-      wait_timer: 0,
-      prevent_self_review: false,
-    });
+    expect(script.normalizeEnvironment({ name: "x", protection_rules: [] })).toEqual(ENV_DEFAULTS);
+    expect(script.normalizeEnvironment({})).toEqual(ENV_DEFAULTS);
   });
 
   test("sortReviewers + normalizeEnvironment: reviewer ORDER never counts as drift (both sides sorted by type,id)", () => {
-    const script = loadScript();
     const live = {
       protection_rules: [
         {
@@ -1616,53 +1212,25 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
         },
       ],
     };
-    const findings = [];
-    script.diffEnvironments(
-      "o/r",
-      {
-        env: {
-          reviewers: [
-            { type: "User", id: 4205216 },
-            { type: "Team", id: 20 },
-          ],
-        },
+    const desired = {
+      env: {
+        reviewers: [
+          { type: "User", id: 4205216 },
+          { type: "Team", id: 20 },
+        ],
       },
-      { env: live },
-      findings,
-      [],
-    );
-    expect(findings).toEqual([]);
+    };
+    expect(diffEnv("o/r", desired, { env: live }).findings).toEqual([]);
   });
 
   test("diffEnvironments: a repo already at the desired baseline yields NO findings", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    const informational = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      { "repo-settings": LIVE_ENV_MATCHED },
-      findings,
-      informational,
-    );
+    const { findings, informational } = platformEnvDiff({ "repo-settings": LIVE_ENV_MATCHED });
     expect(findings).toEqual([]);
     expect(informational).toEqual([]);
   });
 
   test("diffEnvironments: an EXISTING-BUT-DRIFTED environment emits one environment-drift finding PER drifted key", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      { "repo-settings": LIVE_ENV_DRIFTED },
-      findings,
-      [],
-    );
+    const { findings } = platformEnvDiff({ "repo-settings": LIVE_ENV_DRIFTED });
     expect(findings.map((f) => f.key).sort()).toEqual([
       "prevent_self_review",
       "reviewers",
@@ -1670,9 +1238,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     ]);
     expect(findings.every((f) => f.kind === "environment-drift")).toBe(true);
     expect(
-      findings.every(
-        (f) => f.repo === repo && f.environment === "repo-settings",
-      ),
+      findings.every((f) => f.repo === PLATFORM && f.environment === "repo-settings"),
     ).toBe(true);
     const reviewersFinding = findings.find((f) => f.key === "reviewers");
     expect(reviewersFinding.live).toEqual([{ type: "User", id: 999999 }]);
@@ -1680,18 +1246,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("diffEnvironments: a declared-but-ABSENT environment (404) emits environment-absent findings, not an operational skip", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    const informational = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      { "repo-settings": { absent: true } },
-      findings,
-      informational,
-    );
+    const { findings, informational } = platformEnvDiff({ "repo-settings": { absent: true } });
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every((f) => f.kind === "environment-absent")).toBe(true);
     expect(findings.every((f) => f.live === null)).toBe(true);
@@ -1699,154 +1254,88 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   // ── fetchEnvironments (the 404 -> {absent:true} contract) ─────────────────
+  const fetchEnv = (route) =>
+    script.fetchEnvironments(
+      PLATFORM,
+      ["repo-settings"],
+      null,
+      fakeApi({ [`repos/${PLATFORM}/environments/repo-settings`]: route }),
+    );
+
   test("fetchEnvironments: 200 returns the live body verbatim", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/environments/repo-settings`]: LIVE_ENV_MATCHED,
-    });
-    const out = script.fetchEnvironments(repo, ["repo-settings"], null, api);
-    expect(out).toEqual({ "repo-settings": LIVE_ENV_MATCHED });
+    expect(fetchEnv(LIVE_ENV_MATCHED)).toEqual({ "repo-settings": LIVE_ENV_MATCHED });
   });
 
   test("fetchEnvironments: 404 maps to {absent:true} — DRIFT, never a throw", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/environments/repo-settings`]: () => {
-        const e = new Error("gh: HTTP 404 Not Found");
-        e.stderr = "Not Found (HTTP 404)";
-        throw e;
-      },
-    });
-    let out;
-    expect(() => {
-      out = script.fetchEnvironments(repo, ["repo-settings"], null, api);
-    }).not.toThrow();
+    const out = noThrow(() => fetchEnv(ghError("gh: HTTP 404 Not Found", "Not Found (HTTP 404)")));
     expect(out).toEqual({ "repo-settings": { absent: true } });
   });
 
   test("fetchEnvironments: any OTHER error (e.g. 403) propagates as an operational failure, never swallowed", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/environments/repo-settings`]: () => {
-        const e = new Error(
-          "gh: HTTP 403 Resource not accessible by personal access token",
-        );
-        e.stderr = "HTTP 403";
-        throw e;
-      },
-    });
-    expect(() =>
-      script.fetchEnvironments(repo, ["repo-settings"], null, api),
-    ).toThrow(/403/);
+    expect(() => fetchEnv(ghError(HTTP_403, "HTTP 403"))).toThrow(/403/);
   });
 
   test("fetchLive: NO environments call is made when the repo declares none (no wasted calls)", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/adamdaniel.ai"; // declares zero environments in the shipped manifest
-    const api = fakeApi({
-      [`repos/${repo}`]: fixture("adamdaniel.repo.json"),
-      [`repos/${repo}/rulesets?per_page=100`]: [],
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "adamdaniel.actions-permissions.json",
-      ),
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("adamdaniel.fork-pr-approval.json"),
-      [`repos/${repo}/actions/permissions/workflow`]: fixture(
-        "adamdaniel.workflow-permissions.json",
-      ),
-      // Deliberately NO route for an environments endpoint — if fetchLive
-      // called one anyway, fakeApi's "unrouted endpoint" throw catches it.
-    });
-    let live;
-    expect(() => {
-      live = script.fetchLive(repo, null, api, []);
-    }).not.toThrow();
+    // adamdaniel.ai declares zero environments in the shipped manifest. There
+    // is deliberately NO route for an environments endpoint — if fetchLive
+    // called one anyway, fakeApi's "unrouted endpoint" throw catches it.
+    const live = noThrow(() => script.fetchLive(ADAM, null, fakeApi(fetchLiveRoutes(ADAM)), []));
     expect(live.liveEnvironments).toEqual({});
   });
 
   test("fetchLive: WITH declared environment names, the environments endpoint is called and bundled as liveEnvironments", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
     const api = fakeApi({
-      [`repos/${repo}`]: fixture("cms-platform.repo.json"),
-      [`repos/${repo}/rulesets?per_page=100`]: [],
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "cms-platform.actions-permissions.json",
-      ),
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("cms-platform.fork-pr-approval.json"),
-      [`repos/${repo}/actions/permissions/workflow`]: fixture(
-        "cms-platform.workflow-permissions.json",
-      ),
-      [`repos/${repo}/environments/repo-settings`]: LIVE_ENV_MATCHED,
+      ...fetchLiveRoutes(PLATFORM),
+      [`repos/${PLATFORM}/environments/repo-settings`]: LIVE_ENV_MATCHED,
     });
-    const live = script.fetchLive(repo, null, api, ["repo-settings"]);
-    expect(live.liveEnvironments).toEqual({
-      "repo-settings": LIVE_ENV_MATCHED,
-    });
+    const live = script.fetchLive(PLATFORM, null, api, ["repo-settings"]);
+    expect(live.liveEnvironments).toEqual({ "repo-settings": LIVE_ENV_MATCHED });
   });
 
   // ── ENV_FIX_FORBIDDEN — the self-gating escalation guard ──────────────────
   test("ENV_FIX_FORBIDDEN names exactly `repo-settings` (the environment that gates repo-settings-apply.yml)", () => {
-    const script = loadScript();
     expect(script.ENV_FIX_FORBIDDEN).toEqual(["repo-settings"]);
   });
 
   test("(t) drift on the fix-forbidden `repo-settings` environment IS a finding (reaches the tracking issue)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      { "repo-settings": LIVE_ENV_DRIFTED },
-      findings,
-      [],
-    );
+    const { findings } = platformEnvDiff({ "repo-settings": LIVE_ENV_DRIFTED });
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every((f) => f.fixForbidden === true)).toBe(true);
   });
 
-  test("(u) buildFixPlan NEVER puts a fix-forbidden environment — drifted case: no PUT, reported as envManualOnly", () => {
-    const script = loadScript();
+  // ── ENV_FIX_FORBIDDEN is CREATE-ONLY (the security asymmetry) ─────────────
+  // ABSENT may be created: the body comes from the manifest, so the only
+  // reachable outcome is the declared protected state. EXISTS-BUT-DRIFTED may
+  // not: an approved apply holds administration:write and could otherwise strip
+  // its own required reviewer, making every future apply unattended.
+  function forbiddenEnvPlan(liveEnvs) {
     const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      { "repo-settings": LIVE_ENV_DRIFTED },
-      findings,
-      [],
+    const { findings } = diffEnv(
+      PLATFORM,
+      script.desiredEnvironments(manifest, PLATFORM),
+      liveEnvs,
     );
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo,
-        findings,
-        informational: [],
-        liveRepo: fixture("cms-platform.repo.json"),
-        liveRulesets: [fixture("cms-platform.ruleset-main.json")],
-        liveActionsPermissions: liveActions(repo, {
-          forkApproval: { approval_policy: "all_external_contributors" },
-          permissions: { sha_pinning_required: true },
-        }),
-      },
-    ]);
+    const plan = planOne(manifest, {
+      repo: PLATFORM,
+      findings,
+      liveRepo: fixture("cms-platform.repo.json"),
+      liveRulesets: [fixture("cms-platform.ruleset-main.json")],
+      liveActionsPermissions: convergedActions(PLATFORM),
+    });
+    return { findings, plan };
+  }
+
+  test("(u) buildFixPlan NEVER puts a fix-forbidden environment — drifted case: no PUT, reported as envManualOnly", () => {
+    const { plan } = forbiddenEnvPlan({ "repo-settings": LIVE_ENV_DRIFTED });
     expect(plan.length).toBe(1);
     expect(plan[0].envPuts).toEqual([]);
     // envManualOnly is the structured signal buildFixPlan reports for a
-    // fix-forbidden environment — printFixPlan (untested directly, like
-    // printReport, matching this file's existing convention of not exporting
-    // console-printing functions) renders it into the "FIX-FORBIDDEN
-    // environment ... reconcile by hand" plan line.
+    // fix-forbidden environment; printFixPlan renders it into the
+    // "FIX-FORBIDDEN environment ... reconcile by hand" plan line.
     expect(plan[0].envManualOnly).toEqual(["repo-settings"]);
   });
 
-  // (v) INVERTED, deliberately, in the same change as the behaviour it guarded.
+  // (v) INVERTED, deliberately, in the same change as the behavior it guarded.
   // It asserted the ORIGINAL strict rule — ENV_FIX_FORBIDDEN means --fix never
   // writes the environment at ANY drift state, so its first creation had to be a
   // click-through in the settings UI. That was stricter than the threat requires
@@ -1857,43 +1346,8 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // absent-creates, exists-drifted-refuses, matches-no-op. Do NOT restore the
   // old assertion without re-arguing the threat model.
 
-  // ── ENV_FIX_FORBIDDEN is CREATE-ONLY (the security asymmetry) ─────────────
-  // ABSENT may be created: the body comes from the manifest, so the only
-  // reachable outcome is the declared protected state. EXISTS-BUT-DRIFTED may
-  // not: an approved apply holds administration:write and could otherwise strip
-  // its own required reviewer, making every future apply unattended.
-  function forbiddenEnvPlan(liveEnv) {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const manifest = loadManifest();
-    const findings = [];
-    script.diffEnvironments(
-      repo,
-      script.desiredEnvironments(manifest, repo),
-      liveEnv,
-      findings,
-      [],
-    );
-    const plan = script.buildFixPlan(manifest, [
-      {
-        repo,
-        findings,
-        informational: [],
-        liveRepo: fixture("cms-platform.repo.json"),
-        liveRulesets: [fixture("cms-platform.ruleset-main.json")],
-        liveActionsPermissions: liveActions(repo, {
-          forkApproval: { approval_policy: "all_external_contributors" },
-          permissions: { sha_pinning_required: true },
-        }),
-      },
-    ]);
-    return { findings, plan };
-  }
-
   test("(w1) a forbidden environment that is ABSENT is CREATED — bootstrap without a UI click", () => {
-    const { findings, plan } = forbiddenEnvPlan({
-      "repo-settings": { absent: true },
-    });
+    const { findings, plan } = forbiddenEnvPlan({ "repo-settings": { absent: true } });
     expect(findings.some((f) => f.kind === "environment-absent")).toBe(true);
     expect(
       (plan[0].envPuts || []).map((p) => p.environment),
@@ -1906,9 +1360,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // Present, but the required reviewer has been stripped — precisely the state
     // an apply must not be able to "converge" for its own gate.
     const { findings, plan } = forbiddenEnvPlan({
-      "repo-settings": {
-        protection_rules: [{ type: "wait_timer", wait_timer: 0 }],
-      },
+      "repo-settings": { protection_rules: [{ type: "wait_timer", wait_timer: 0 }] },
     });
     expect(
       findings.some((f) => f.kind === "environment-drift"),
@@ -1925,36 +1377,28 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // Regression: the suffix used to say "--fix will not create or write it" for
     // BOTH states, so an operator was told the opposite of what `--fix --yes`
     // then did to an ABSENT environment. Observed live on 2026-08-12.
-    const script = loadScript();
-    const absent = script.describeFinding({
-      kind: "environment-absent",
-      environment: "repo-settings",
-      key: "reviewers",
-      desired: [{ type: "User", id: 4205216 }],
-      fixForbidden: true,
-    });
-    expect(
-      absent,
-      "an ABSENT forbidden env must NOT claim --fix refuses to create it",
-    ).not.toMatch(/will not create/i);
+    const reviewers = [{ type: "User", id: 4205216 }];
+    const describeEnv = (finding) =>
+      script.describeFinding({ environment: "repo-settings", key: "reviewers", ...finding });
+    const absent = describeEnv({ kind: "environment-absent", desired: reviewers, fixForbidden: true });
+    expect(absent, "an ABSENT forbidden env must NOT claim --fix refuses to create it").not.toMatch(
+      /will not create/i,
+    );
     expect(absent).toMatch(/WILL create it/);
 
-    const exists = script.describeFinding({
+    const exists = describeEnv({
       kind: "environment-drift",
-      environment: "repo-settings",
-      key: "reviewers",
       live: [],
-      desired: [{ type: "User", id: 4205216 }],
+      desired: reviewers,
       fixForbidden: true,
     });
     expect(exists).toMatch(/will NOT write it/);
     expect(exists).toMatch(/reconcile by hand/);
 
     // A non-forbidden environment carries no suffix at all.
-    const plain = script.describeFinding({
+    const plain = describeEnv({
       kind: "environment-absent",
       environment: "staging",
-      key: "reviewers",
       desired: [],
       fixForbidden: false,
     });
@@ -1968,152 +1412,108 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
           {
             type: "required_reviewers",
             prevent_self_review: false,
-            reviewers: [
-              {
-                type: "User",
-                reviewer: { id: 4205216, login: "Adam-S-Daniel" },
-              },
-            ],
+            reviewers: [{ type: "User", reviewer: { id: 4205216, login: "Adam-S-Daniel" } }],
           },
           { type: "wait_timer", wait_timer: 0 },
         ],
       },
     });
-    expect(
-      findings.filter((f) => String(f.kind).startsWith("environment-")),
-    ).toEqual([]);
-    expect(plan.length === 0 || (plan[0].envPuts || []).length === 0).toBe(
-      true,
-    );
+    expect(findings.filter((f) => String(f.kind).startsWith("environment-"))).toEqual([]);
+    expect(plan.length === 0 || (plan[0].envPuts || []).length === 0).toBe(true);
   });
 
   test("(w) buildFixPlan DOES put a NON-forbidden drifted/absent environment (the general path proof)", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo:",
-        "    environments:",
-        "      staging:",
+    const manifest = script.loadManifest(
+      writeManifest([
+        ...ENV_HEAD,
         "        reviewers:",
         "          - { type: User, id: 42 }",
         "        wait_timer: 5",
         "        prevent_self_review: true",
-        "",
-      ].join("\n"),
+      ]),
     );
-    const script2 = script; // same instance; separate manifest file
-    const manifest = script2.loadManifest(manifestPath);
     const repo = "Owner/Repo";
-    const findings = [];
-    script2.diffEnvironments(
-      repo,
-      script2.desiredEnvironments(manifest, repo),
-      { staging: { absent: true } },
-      findings,
-      [],
-    );
+    const { findings } = diffEnv(repo, script.desiredEnvironments(manifest, repo), {
+      staging: { absent: true },
+    });
     expect(findings.every((f) => f.fixForbidden === false)).toBe(true);
-    const plan = script2.buildFixPlan(manifest, [
-      { repo, findings, informational: [], liveRepo: {}, liveRulesets: [] },
-    ]);
+    const plan = planOne(manifest, { repo, findings });
     expect(plan.length).toBe(1);
     expect(plan[0].envManualOnly).toEqual([]);
     expect(plan[0].envPuts).toEqual([
       {
         environment: "staging",
         endpoint: "repos/Owner/Repo/environments/staging",
-        body: {
-          reviewers: [{ type: "User", id: 42 }],
-          wait_timer: 5,
-          prevent_self_review: true,
-        },
+        body: { reviewers: [{ type: "User", id: 42 }], wait_timer: 5, prevent_self_review: true },
       },
     ]);
   });
 
   // ── manifest validation hard-fails (mirrors the MANAGED_REPO_KEY /
   // MANAGED_ACTIONS_PERMISSION_KEY hard-fail posture — loadManifest() must
-  // reject an undeclared environment key or a malformed reviewer entry
-  // before anything reaches a live PUT). ────────────────────────────────────
-  test("loadManifest hard-fails on an environment key that is not a MANAGED_ENVIRONMENT_KEY", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
+  // reject an undeclared key or a malformed value before anything reaches a
+  // live PUT). ─────────────────────────────────────────────────────────────
+  const MANIFEST_HARD_FAILS = [
+    {
+      name: "loadManifest hard-fails on an environment key that is not a MANAGED_ENVIRONMENT_KEY",
+      lines: [...ENV_HEAD, "        bogus_field: true"],
+      error:
+        /repos\.Owner\/Repo\.environments\.staging\.bogus_field is not a MANAGED_ENVIRONMENT_KEY/,
+    },
+    {
+      name: "loadManifest hard-fails on a reviewer entry missing `type`",
+      lines: [...ENV_HEAD, "        reviewers:", "          - { id: 42 }"],
+      error: /repos\.Owner\/Repo\.environments\.staging\.reviewers entry is missing "type"/,
+    },
+    {
+      name: "loadManifest hard-fails on a reviewer entry with a non-numeric `id`",
+      lines: [...ENV_HEAD, "        reviewers:", '          - { type: User, id: "42" }'],
+      error: /repos\.Owner\/Repo\.environments\.staging\.reviewers entry has a non-numeric "id"/,
+    },
+    {
+      // The Dependabot endpoints are enable/disable only (PUT vs. DELETE with
+      // no body), so a typo like `"true"` (a truthy STRING) must fail loudly at
+      // load time rather than silently reach buildFixPlan's `f.desired ? "PUT"
+      // : "DELETE"` truthiness check and coerce to the same outcome by accident.
+      name: "loadManifest hard-fails on a non-boolean security_analysis_defaults value",
+      lines: [
+        "version: 1",
+        "repos:",
+        "  Owner/Repo: {}",
+        "security_analysis_defaults:",
+        '  vulnerability_alerts: "true"',
+      ],
+      error: /security_analysis_defaults\.vulnerability_alerts must be a boolean/,
+    },
+    {
+      name: "loadManifest hard-fails on an undeclared repos.<repo>.security_analysis key",
+      lines: [
         "version: 1",
         "repos:",
         "  Owner/Repo:",
-        "    environments:",
-        "      staging:",
-        "        bogus_field: true",
-        "",
-      ].join("\n"),
-    );
-    expect(() => script.loadManifest(manifestPath)).toThrow(
-      /repos\.Owner\/Repo\.environments\.staging\.bogus_field is not a MANAGED_ENVIRONMENT_KEY/,
-    );
-  });
-
-  test("loadManifest hard-fails on a reviewer entry missing `type`", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo:",
-        "    environments:",
-        "      staging:",
-        "        reviewers:",
-        "          - { id: 42 }",
-        "",
-      ].join("\n"),
-    );
-    expect(() => script.loadManifest(manifestPath)).toThrow(
-      /repos\.Owner\/Repo\.environments\.staging\.reviewers entry is missing "type"/,
-    );
-  });
-
-  test("loadManifest hard-fails on a reviewer entry with a non-numeric `id`", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo:",
-        "    environments:",
-        "      staging:",
-        "        reviewers:",
-        '          - { type: User, id: "42" }',
-        "",
-      ].join("\n"),
-    );
-    expect(() => script.loadManifest(manifestPath)).toThrow(
-      /repos\.Owner\/Repo\.environments\.staging\.reviewers entry has a non-numeric "id"/,
-    );
-  });
+        "    security_analysis:",
+        "      grouped_security_updates: true",
+      ],
+      error:
+        /repos\.Owner\/Repo\.security_analysis\.grouped_security_updates is not a MANAGED_SECURITY_ANALYSIS_KEY/,
+    },
+  ];
+  for (const c of MANIFEST_HARD_FAILS) {
+    test(c.name, () => {
+      expect(() => script.loadManifest(writeManifest(c.lines))).toThrow(c.error);
+    });
+  }
 
   test("loadManifest accepts a well-formed environments block (the positive control for the three hard-fails above)", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo:",
-        "    environments:",
-        "      staging:",
-        "        reviewers:",
-        "          - { type: User, id: 42 }",
-        "          - { type: Team, id: 7 }",
-        "        wait_timer: 5",
-        "        prevent_self_review: true",
-        "",
-      ].join("\n"),
-    );
-    let manifest;
-    expect(() => {
-      manifest = script.loadManifest(manifestPath);
-    }).not.toThrow();
+    const file = writeManifest([
+      ...ENV_HEAD,
+      "        reviewers:",
+      "          - { type: User, id: 42 }",
+      "          - { type: Team, id: 7 }",
+      "        wait_timer: 5",
+      "        prevent_self_review: true",
+    ]);
+    const manifest = noThrow(() => script.loadManifest(file));
     expect(script.desiredEnvironments(manifest, "Owner/Repo")).toEqual({
       staging: {
         reviewers: [
@@ -2127,15 +1527,10 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("the shipped manifest's `repo-settings` environment resolves cleanly and is itself fix-forbidden", () => {
-    // Locks the repo-settings.yml content addition (task item #5): the real
-    // manifest must declare exactly reviewer 4205216, and that name must be
-    // the one ENV_FIX_FORBIDDEN protects.
-    const script = loadScript();
-    const manifest = loadManifest();
-    const desired = script.desiredEnvironments(
-      manifest,
-      "Adam-S-Daniel/cms-platform",
-    );
+    // Locks the repo-settings.yml content addition: the real manifest must
+    // declare exactly reviewer 4205216, and that name must be the one
+    // ENV_FIX_FORBIDDEN protects.
+    const desired = script.desiredEnvironments(loadManifest(), PLATFORM);
     expect(Object.keys(desired)).toEqual(["repo-settings"]);
     expect(desired["repo-settings"]).toEqual({
       reviewers: [{ type: "User", id: 4205216 }],
@@ -2148,117 +1543,56 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // ── Security-analysis surface (a FIFTH managed surface: Dependabot alerts +
   // Dependabot security updates, own GET/PUT/DELETE endpoint PER KEY where the
   // HTTP METHOD — not the request body — carries the enable/disable value;
-  // added 2026-08-31). No live capture of these two endpoints was possible
-  // from this sandbox (same "no gh/network access" constraint the hand-built
-  // environments fixtures above note), so the fetch-path tests below drive
-  // `fetchSecurityAnalysis` through `fakeApi` against the documented response
-  // shapes (204-empty / 404 / 403 / the 200-JSON {enabled,paused} form) rather
-  // than a literal live-captured JSON file. ─────────────────────────────────
+  // added 2026-08-31). No live capture of these endpoints was possible from
+  // this sandbox, so the fetch-path tests drive `fetchSecurityAnalysis` through
+  // `fakeApi` against the documented response shapes (204-empty / 404 / 403 /
+  // the 200-JSON {enabled,paused} form). ─────────────────────────────────────
+  const VULN = `repos/${PLATFORM}/vulnerability-alerts`;
+  const fetchSecurity = (vulnRoute, asfRoute = () => "") =>
+    script.fetchSecurityAnalysis(
+      PLATFORM,
+      null,
+      fakeApi({ [VULN]: vulnRoute, [`repos/${PLATFORM}/automated-security-fixes`]: asfRoute }),
+    );
 
   test("fetchSecurityAnalysis: an empty (204) body on both endpoints maps to {enabled:true}", () => {
-    // The vulnerability-alerts endpoint's documented "enabled" response has
-    // NO JSON body at all — an HTTP 204. fakeApi's function-route form
-    // returns its value VERBATIM (never JSON.stringified), which is what
-    // lets a route simulate a truly empty stdout string.
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => "",
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
-    const out = script.fetchSecurityAnalysis(repo, null, api);
+    // The vulnerability-alerts endpoint's documented "enabled" response has NO
+    // JSON body at all — an HTTP 204; a function route returns "" verbatim.
+    const out = fetchSecurity(() => "");
     expect(out.vulnerabilityAlerts).toEqual({ enabled: true });
     expect(out.automatedSecurityFixes).toEqual({ enabled: true });
   });
 
   test("fetchSecurityAnalysis: automated-security-fixes' 200 JSON {enabled,paused} shape maps to {enabled} (paused is read but never carried through)", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => "",
-      [`repos/${repo}/automated-security-fixes`]: {
-        enabled: false,
-        paused: false,
-      },
-    });
-    const out = script.fetchSecurityAnalysis(repo, null, api);
+    const out = fetchSecurity(() => "", { enabled: false, paused: false });
     expect(out.automatedSecurityFixes).toEqual({ enabled: false });
   });
 
   test("fetchSecurityAnalysis: a 404 on vulnerability-alerts maps to {enabled:false} — DRIFT, never a throw", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => {
-        const e = new Error("gh: HTTP 404 Not Found");
-        e.stderr = "HTTP 404";
-        throw e;
-      },
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
-    let out;
-    expect(() => {
-      out = script.fetchSecurityAnalysis(repo, null, api);
-    }).not.toThrow();
+    const out = noThrow(() => fetchSecurity(ghError("gh: HTTP 404 Not Found", "HTTP 404")));
     expect(out.vulnerabilityAlerts).toEqual({ enabled: false });
   });
 
   test("fetchSecurityAnalysis: a 403 on vulnerability-alerts is an operational SKIP, not a throw", () => {
     // GUARD: this is the departure from "a GitHub 404 means not authorized" —
-    // see fetchSecurityAnalysisKey's header comment for why a 404 here is
-    // safe to read as "genuinely disabled" (fetchActionsPermissions has
-    // already proven Administration:Read on this token/repo earlier in the
-    // same fetchLive call). A 403 gets the DIFFERENT, informational-skip
-    // treatment: the read-only PATs predate this surface, so a scope gap is
-    // expected on day one and must not take the whole scan down.
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => {
-        const e = new Error(
-          "gh: HTTP 403 Resource not accessible by personal access token",
-        );
-        e.stderr = "HTTP 403";
-        throw e;
-      },
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
-    let out;
-    expect(() => {
-      out = script.fetchSecurityAnalysis(repo, null, api);
-    }).not.toThrow();
+    // see fetchSecurityAnalysisKey's header comment for why a 404 here is safe
+    // to read as "genuinely disabled" (fetchActionsPermissions has already
+    // proven Administration:Read on this token/repo earlier in the same
+    // fetchLive call). A 403 gets the informational-skip treatment: the
+    // read-only PATs predate this surface, so a scope gap is expected on day
+    // one and must not take the whole scan down.
+    const out = noThrow(() => fetchSecurity(ghError(HTTP_403, "HTTP 403")));
     expect(out.vulnerabilityAlerts.skipped).toBe(true);
     expect(out.vulnerabilityAlerts.reason).toMatch(/vulnerability-alerts/);
     expect(out.vulnerabilityAlerts.reason).toMatch(/403/);
   });
 
-  test("fetchSecurityAnalysis: any OTHER error (e.g. HTTP 500) propagates unchanged, never swallowed", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => {
-        const e = new Error("gh: HTTP 500 Internal Server Error");
-        e.stderr = "HTTP 500";
-        throw e;
-      },
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
-    expect(() => script.fetchSecurityAnalysis(repo, null, api)).toThrow(/500/);
-  });
-
   test("fetchSecurityAnalysis: a non-empty non-JSON body is a guarded operational error, not a raw SyntaxError", () => {
-    // Locks the JSON.parse guard: a genuinely malformed body must name the
-    // endpoint in a clear error, never bubble up a bare "Unexpected token" it
-    // would take a stack trace to attribute to this endpoint.
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => "not json",
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
+    // Locks the JSON.parse guard: a malformed body must name the endpoint in a
+    // clear error, never bubble up a bare "Unexpected token".
     let threw;
     try {
-      script.fetchSecurityAnalysis(repo, null, api);
+      fetchSecurity(() => "not json");
     } catch (e) {
       threw = e;
     }
@@ -2267,75 +1601,72 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     expect(threw.message).toContain("vulnerability-alerts");
   });
 
-  test("fetchSecurityAnalysis: a parsed JSON body with no boolean `enabled` is an operational failure, never a silent {enabled:true} default", () => {
-    // The {enabled:true} default is legitimate ONLY for the empty/204 shape
-    // (handled before JSON.parse ever runs) — a body that DID parse but
-    // carries no boolean `enabled` is an unexpected shape and must fail loud.
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: { some: "unexpected shape" },
-      [`repos/${repo}/automated-security-fixes`]: () => "",
+  const SECURITY_FETCH_THROWS = [
+    {
+      name: "fetchSecurityAnalysis: any OTHER error (e.g. HTTP 500) propagates unchanged, never swallowed",
+      route: ghError("gh: HTTP 500 Internal Server Error", "HTTP 500"),
+      error: /500/,
+    },
+    {
+      // The {enabled:true} default is legitimate ONLY for the empty/204 shape
+      // (handled before JSON.parse ever runs) — a body that DID parse but
+      // carries no boolean `enabled` is an unexpected shape and must fail loud.
+      name: "fetchSecurityAnalysis: a parsed JSON body with no boolean `enabled` is an operational failure, never a silent {enabled:true} default",
+      route: { some: "unexpected shape" },
+      error: /vulnerability-alerts/,
+    },
+    {
+      // REGRESSION GUARD. The unexpected-shape error interpolates the raw body
+      // into its message, and the catch below it status-matches on
+      // /HTTP 404|Not Found/i. Untagged, a success body merely CONTAINING that
+      // text would be caught by this function's OWN error and silently
+      // downgraded to `{enabled:false}` — reporting "Dependabot alerts are off"
+      // for a repo whose alerts were never read. The shapeError tag keeps a
+      // failure this module raised out of the transport-status matching.
+      name: 'fetchSecurityAnalysis: a self-raised shape error whose BODY contains "Not Found" still throws — it is never re-read as {enabled:false}',
+      route: { message: "Not Found" },
+      error: /unexpected JSON shape/,
+    },
+  ];
+  for (const c of SECURITY_FETCH_THROWS) {
+    test(c.name, () => {
+      expect(() => fetchSecurity(c.route)).toThrow(c.error);
     });
-    expect(() => script.fetchSecurityAnalysis(repo, null, api)).toThrow(
-      /vulnerability-alerts/,
-    );
-  });
+  }
 
-  test("fetchSecurityAnalysis: a self-raised shape error whose BODY contains \"Not Found\" still throws — it is never re-read as {enabled:false}", () => {
-    // REGRESSION GUARD. The unexpected-shape error interpolates the raw
-    // response body into its message, and the catch below it status-matches on
-    // /HTTP 404|Not Found/i. Untagged, a success body merely CONTAINING that
-    // text would be caught by this function's OWN error and silently downgraded
-    // to `{enabled:false}` — reporting "Dependabot alerts are off" for a repo
-    // whose alerts were never actually read. The shapeError tag is what keeps a
-    // failure this module raised out of the transport-status matching.
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: { message: "Not Found" },
-      [`repos/${repo}/automated-security-fixes`]: () => "",
-    });
-    expect(() => script.fetchSecurityAnalysis(repo, null, api)).toThrow(
-      /unexpected JSON shape/,
-    );
+  const BOTH_SECURITY_ON = { vulnerability_alerts: true, automated_security_fixes: true };
+  const SKIP_REASON = "vulnerability-alerts returned HTTP 403 — the read token lacks this surface";
+  const SECURITY_ENDPOINT = {
+    vulnerability_alerts: script.VULNERABILITY_ALERTS_ENDPOINT,
+    automated_security_fixes: script.AUTOMATED_SECURITY_FIXES_ENDPOINT,
+    codeql_default_setup: script.CODEQL_DEFAULT_SETUP_ENDPOINT,
+  };
+  const securityDrift = (key, live, desired, endpoint = SECURITY_ENDPOINT[key]) => ({
+    repo: PLATFORM,
+    kind: "security-analysis-drift",
+    key,
+    endpoint,
+    live,
+    desired,
   });
 
   test("diffSecurityAnalysis: a repo already at the desired baseline yields NO findings and NO informationals", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const desired = {
-      vulnerability_alerts: true,
-      automated_security_fixes: true,
-    };
-    const live = {
+    const { findings, informational } = diffSecurity(PLATFORM, BOTH_SECURITY_ON, {
       vulnerabilityAlerts: { enabled: true },
       automatedSecurityFixes: { enabled: true },
-    };
-    const findings = [];
-    const informational = [];
-    script.diffSecurityAnalysis(repo, desired, live, findings, informational);
+    });
     expect(findings).toEqual([]);
     expect(informational).toEqual([]);
   });
 
   test("diffSecurityAnalysis: a live false against desired true is exactly one endpoint-tagged security-analysis-drift finding", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const desired = {
-      vulnerability_alerts: true,
-      automated_security_fixes: true,
-    };
-    const live = {
+    const { findings, informational } = diffSecurity(PLATFORM, BOTH_SECURITY_ON, {
       vulnerabilityAlerts: { enabled: false },
       automatedSecurityFixes: { enabled: true },
-    };
-    const findings = [];
-    const informational = [];
-    script.diffSecurityAnalysis(repo, desired, live, findings, informational);
+    });
     expect(findings).toEqual([
       {
-        repo,
+        repo: PLATFORM,
         kind: "security-analysis-drift",
         key: "vulnerability_alerts",
         endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
@@ -2347,32 +1678,18 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("diffSecurityAnalysis: a {skipped:true} live entry is ONE security-analysis-skipped informational and ZERO findings", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const desired = {
-      vulnerability_alerts: true,
-      automated_security_fixes: true,
-    };
-    const live = {
-      vulnerabilityAlerts: {
-        skipped: true,
-        reason:
-          "vulnerability-alerts returned HTTP 403 — the read token lacks this surface",
-      },
+    const { findings, informational } = diffSecurity(PLATFORM, BOTH_SECURITY_ON, {
+      vulnerabilityAlerts: { skipped: true, reason: SKIP_REASON },
       automatedSecurityFixes: { enabled: true },
-    };
-    const findings = [];
-    const informational = [];
-    script.diffSecurityAnalysis(repo, desired, live, findings, informational);
+    });
     expect(findings).toEqual([]);
     expect(informational).toEqual([
       {
-        repo,
+        repo: PLATFORM,
         kind: "security-analysis-skipped",
         key: "vulnerability_alerts",
         endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-        reason:
-          "vulnerability-alerts returned HTTP 403 — the read token lacks this surface",
+        reason: SKIP_REASON,
         fixSkip: true,
       },
     ]);
@@ -2382,174 +1699,99 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // Dependabot security updates require Dependabot alerts to already be on,
   // so an ENABLE must land vulnerability_alerts BEFORE automated_security_
   // fixes, and a DISABLE must land automated_security_fixes BEFORE
-  // vulnerability_alerts (undo the dependent feature first). Both cases below
-  // deliberately feed the findings array in the OPPOSITE order from what
-  // buildFixPlan must emit, so a regression that just preserved input order
-  // (instead of enforcing the real dependency) would fail this test.
-  test("buildFixPlan: security-analysis ENABLE order is vulnerability_alerts THEN automated_security_fixes (the dependency-order regression guard)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "automated_security_fixes",
-        endpoint: script.AUTOMATED_SECURITY_FIXES_ENDPOINT,
-        live: false,
-        desired: true,
-      },
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "vulnerability_alerts",
-        endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-        live: false,
-        desired: true,
-      },
-    ];
-    const plan = script.buildFixPlan(manifest, [
-      { repo, findings, informational: [], liveRepo: {}, liveRulesets: [] },
-    ]);
-    expect(plan.length).toBe(1);
-    expect(plan[0].securityWrites).toEqual([
-      {
-        endpoint: `repos/${repo}/vulnerability-alerts`,
-        method: "PUT",
-        key: "vulnerability_alerts",
-        desired: true,
-      },
-      {
-        endpoint: `repos/${repo}/automated-security-fixes`,
-        method: "PUT",
-        key: "automated_security_fixes",
-        desired: true,
-      },
-    ]);
-  });
-
-  test("buildFixPlan: security-analysis DISABLE order is automated_security_fixes THEN vulnerability_alerts (the dependency-order regression guard, reversed)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "vulnerability_alerts",
-        endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-        live: true,
-        desired: false,
-      },
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "automated_security_fixes",
-        endpoint: script.AUTOMATED_SECURITY_FIXES_ENDPOINT,
-        live: true,
-        desired: false,
-      },
-    ];
-    const plan = script.buildFixPlan(manifest, [
-      { repo, findings, informational: [], liveRepo: {}, liveRulesets: [] },
-    ]);
-    expect(plan.length).toBe(1);
-    expect(plan[0].securityWrites).toEqual([
-      {
-        endpoint: `repos/${repo}/automated-security-fixes`,
-        method: "DELETE",
-        key: "automated_security_fixes",
-        desired: false,
-      },
-      {
-        endpoint: `repos/${repo}/vulnerability-alerts`,
-        method: "DELETE",
-        key: "vulnerability_alerts",
-        desired: false,
-      },
-    ]);
-  });
+  // vulnerability_alerts (undo the dependent feature first). Both cases feed
+  // the findings in the OPPOSITE order from what buildFixPlan must emit, so a
+  // regression that just preserved input order would fail.
+  const SECURITY_PATH = {
+    vulnerability_alerts: "vulnerability-alerts",
+    automated_security_fixes: "automated-security-fixes",
+  };
+  for (const c of [
+    {
+      name: "buildFixPlan: security-analysis ENABLE order is vulnerability_alerts THEN automated_security_fixes (the dependency-order regression guard)",
+      desired: true,
+      method: "PUT",
+      emitted: ["vulnerability_alerts", "automated_security_fixes"],
+    },
+    {
+      name: "buildFixPlan: security-analysis DISABLE order is automated_security_fixes THEN vulnerability_alerts (the dependency-order regression guard, reversed)",
+      desired: false,
+      method: "DELETE",
+      emitted: ["automated_security_fixes", "vulnerability_alerts"],
+    },
+  ]) {
+    test(c.name, () => {
+      const findings = [...c.emitted]
+        .reverse()
+        .map((key) => securityDrift(key, !c.desired, c.desired));
+      const plan = planOne(loadManifest(), { repo: PLATFORM, findings });
+      expect(plan.length).toBe(1);
+      expect(plan[0].securityWrites).toEqual(
+        c.emitted.map((key) => ({
+          endpoint: `repos/${PLATFORM}/${SECURITY_PATH[key]}`,
+          method: c.method,
+          key,
+          desired: c.desired,
+        })),
+      );
+    });
+  }
 
   // codeql_default_setup (2026-10-26): GET/PATCH code-scanning/default-setup
   // with a JSON body, unlike the two bodiless Dependabot keys.
+  const OWNER_REPO = "Owner/Repo";
+  const DEPENDABOT_ON_ROUTES = {
+    [`repos/${OWNER_REPO}/vulnerability-alerts`]: () => "",
+    [`repos/${OWNER_REPO}/automated-security-fixes`]: { enabled: true },
+  };
+  const fetchOwnerRepoSecurity = (extra, keys) =>
+    script.fetchSecurityAnalysis(
+      OWNER_REPO,
+      null,
+      fakeApi({ ...DEPENDABOT_ON_ROUTES, ...extra }),
+      keys,
+    );
+  const CODEQL = `repos/${OWNER_REPO}/code-scanning/default-setup`;
+
   test("fetchSecurityAnalysis: codeql_default_setup is read only when declared, as state === configured", () => {
-    const script = loadScript();
-    const repo = "Owner/Repo";
-    const routes = {
-      [`repos/${repo}/vulnerability-alerts`]: () => "",
-      [`repos/${repo}/automated-security-fixes`]: { enabled: true },
-    };
-    expect(script.fetchSecurityAnalysis(repo, null, fakeApi(routes))).toEqual({
+    expect(fetchOwnerRepoSecurity({})).toEqual({
       vulnerabilityAlerts: { enabled: true },
       automatedSecurityFixes: { enabled: true },
     });
-    const on = fakeApi({
-      ...routes,
-      [`repos/${repo}/code-scanning/default-setup`]: { state: "configured", languages: ["actions"] },
-    });
-    expect(
-      script.fetchSecurityAnalysis(repo, null, on, ["codeql_default_setup"]).codeqlDefaultSetup,
-    ).toEqual({ enabled: true });
-    const off = fakeApi({
-      ...routes,
-      [`repos/${repo}/code-scanning/default-setup`]: { state: "not-configured" },
-    });
-    expect(
-      script.fetchSecurityAnalysis(repo, null, off, ["codeql_default_setup"]).codeqlDefaultSetup,
-    ).toEqual({ enabled: false });
+    const codeql = (body) =>
+      fetchOwnerRepoSecurity({ [CODEQL]: body }, ["codeql_default_setup"]).codeqlDefaultSetup;
+    expect(codeql({ state: "configured", languages: ["actions"] })).toEqual({ enabled: true });
+    expect(codeql({ state: "not-configured" })).toEqual({ enabled: false });
   });
 
   test("fetchSecurityAnalysis: a 403 or 404 on code-scanning/default-setup is a skip, never 'off'", () => {
-    const script = loadScript();
-    const repo = "Owner/Repo";
     for (const status of ["403", "404"]) {
-      const api = fakeApi({
-        [`repos/${repo}/vulnerability-alerts`]: () => "",
-        [`repos/${repo}/automated-security-fixes`]: { enabled: true },
-        [`repos/${repo}/code-scanning/default-setup`]: () => {
-          throw new Error(`gh: Not Found (HTTP ${status})`);
-        },
-      });
-      const live = script.fetchSecurityAnalysis(repo, null, api, ["codeql_default_setup"]);
+      const live = fetchOwnerRepoSecurity(
+        { [CODEQL]: ghError(`gh: Not Found (HTTP ${status})`) },
+        ["codeql_default_setup"],
+      );
       expect(live.codeqlDefaultSetup.skipped).toBe(true);
       expect(live.codeqlDefaultSetup.reason).toMatch(new RegExp(`HTTP ${status}`));
     }
   });
 
   test("buildFixPlan: codeql_default_setup drift is one PATCH with a {state} body, after the Dependabot enables", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = [
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "codeql_default_setup",
-        endpoint: script.CODEQL_DEFAULT_SETUP_ENDPOINT,
-        live: false,
-        desired: true,
-      },
-      {
-        repo,
-        kind: "security-analysis-drift",
-        key: "vulnerability_alerts",
-        endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-        live: false,
-        desired: true,
-      },
-    ];
-    const plan = script.buildFixPlan(manifest, [
-      { repo, findings, informational: [], liveRepo: {}, liveRulesets: [] },
-    ]);
+    const plan = planOne(loadManifest(), {
+      repo: PLATFORM,
+      findings: [
+        securityDrift("codeql_default_setup", false, true),
+        securityDrift("vulnerability_alerts", false, true),
+      ],
+    });
     expect(plan[0].securityWrites).toEqual([
       {
-        endpoint: `repos/${repo}/vulnerability-alerts`,
+        endpoint: `repos/${PLATFORM}/vulnerability-alerts`,
         method: "PUT",
         key: "vulnerability_alerts",
         desired: true,
       },
       {
-        endpoint: `repos/${repo}/code-scanning/default-setup`,
+        endpoint: `repos/${PLATFORM}/code-scanning/default-setup`,
         method: "PATCH",
         key: "codeql_default_setup",
         desired: true,
@@ -2562,43 +1804,26 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // with Adam-S-Daniel/repo-settings): read from security_and_analysis on the
   // repo itself, written as a PATCH of it.
   test("fetchSecurityAnalysis: secret scanning keys read security_and_analysis; an absent key is a skip", () => {
-    const script = loadScript();
-    const repo = "Owner/Repo";
-    const api = fakeApi({
-      [`repos/${repo}/vulnerability-alerts`]: () => "",
-      [`repos/${repo}/automated-security-fixes`]: { enabled: true },
-      [`repos/${repo}`]: {
-        security_and_analysis: { secret_scanning: { status: "enabled" } },
+    const live = fetchOwnerRepoSecurity(
+      {
+        [`repos/${OWNER_REPO}`]: {
+          security_and_analysis: { secret_scanning: { status: "enabled" } },
+        },
       },
-    });
-    const live = script.fetchSecurityAnalysis(repo, null, api, [
-      "secret_scanning",
-      "secret_scanning_push_protection",
-    ]);
+      ["secret_scanning", "secret_scanning_push_protection"],
+    );
     expect(live.secretScanning).toEqual({ enabled: true });
     expect(live.secretScanningPushProtection.skipped).toBe(true);
   });
 
   test("buildFixPlan: secret scanning is enabled before push protection, each as a security_and_analysis PATCH", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const repo = "Adam-S-Daniel/cms-platform";
-    const findings = ["secret_scanning_push_protection", "secret_scanning"].map(
-      (key) => ({
-        repo,
-        kind: "security-analysis-drift",
-        key,
-        endpoint: "security_and_analysis",
-        live: false,
-        desired: true,
-      }),
+    const findings = ["secret_scanning_push_protection", "secret_scanning"].map((key) =>
+      securityDrift(key, false, true, "security_and_analysis"),
     );
-    const plan = script.buildFixPlan(manifest, [
-      { repo, findings, informational: [], liveRepo: {}, liveRulesets: [] },
-    ]);
+    const plan = planOne(loadManifest(), { repo: PLATFORM, findings });
     expect(plan[0].securityWrites).toEqual(
       ["secret_scanning", "secret_scanning_push_protection"].map((key) => ({
-        endpoint: `repos/${repo}`,
+        endpoint: `repos/${PLATFORM}`,
         method: "PATCH",
         key,
         desired: true,
@@ -2608,14 +1833,9 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("describeFinding: security-analysis-drift names the key and the endpoint", () => {
-    const script = loadScript();
     const line = script.describeFinding({
+      ...securityDrift("vulnerability_alerts", false, true),
       repo: "o/r",
-      kind: "security-analysis-drift",
-      key: "vulnerability_alerts",
-      endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-      live: false,
-      desired: true,
     });
     expect(line).toContain("vulnerability_alerts");
     expect(line).toContain(script.VULNERABILITY_ALERTS_ENDPOINT);
@@ -2624,14 +1844,12 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("describeInformational: security-analysis-skipped reads as an OPERATIONAL skip, never as drift", () => {
-    const script = loadScript();
     const line = script.describeInformational({
       repo: "o/r",
       kind: "security-analysis-skipped",
       key: "vulnerability_alerts",
       endpoint: script.VULNERABILITY_ALERTS_ENDPOINT,
-      reason:
-        "vulnerability-alerts returned HTTP 403 — the read token lacks this surface",
+      reason: SKIP_REASON,
       fixSkip: true,
     });
     expect(line).toMatch(/SKIPPED/);
@@ -2642,101 +1860,27 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     expect(line).not.toContain("->");
   });
 
-  test("loadManifest hard-fails on a non-boolean security_analysis_defaults value", () => {
-    // These two endpoints are enable/disable only (PUT vs. DELETE with no
-    // body) — a string value has no PUT payload to carry it, so a typo like
-    // `"true"` (a truthy STRING, not the boolean) must fail loudly at load
-    // time rather than silently reach buildFixPlan's `f.desired ? "PUT" :
-    // "DELETE"` truthiness check and coerce to the same outcome by accident.
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo: {}",
-        "security_analysis_defaults:",
-        '  vulnerability_alerts: "true"',
-        "",
-      ].join("\n"),
-    );
-    expect(() => script.loadManifest(manifestPath)).toThrow(
-      /security_analysis_defaults\.vulnerability_alerts must be a boolean/,
-    );
-  });
-
-  test("loadManifest hard-fails on an undeclared repos.<repo>.security_analysis key", () => {
-    const script = loadScript();
-    const manifestPath = writeManifest(
-      [
-        "version: 1",
-        "repos:",
-        "  Owner/Repo:",
-        "    security_analysis:",
-        "      grouped_security_updates: true",
-        "",
-      ].join("\n"),
-    );
-    expect(() => script.loadManifest(manifestPath)).toThrow(
-      /repos\.Owner\/Repo\.security_analysis\.grouped_security_updates is not a MANAGED_SECURITY_ANALYSIS_KEY/,
-    );
-  });
-
-  // ── fetchLive gating (mirrors the two existing environments-gating tests
-  // above — same backward-compatibility shape, one surface further out): a
-  // NEW positional arg defaulting to [] must never break an existing 3- or
-  // 4-arg fetchLive call, so fakeApi's closed route map (throws "unrouted
-  // endpoint" on anything not listed) is the proof the fetch is genuinely
-  // conditional and not merely "usually empty". ────────────────────────────
+  // ── fetchLive gating (mirrors the environments-gating tests above): a NEW
+  // positional arg defaulting to [] must never break an existing 3- or 4-arg
+  // fetchLive call, so fakeApi's closed route map (throws "unrouted endpoint"
+  // on anything not listed) proves the fetch is genuinely conditional and not
+  // merely "usually empty". ─────────────────────────────────────────────────
   test("fetchLive: NO security-analysis call is made when desiredSecurityKeys is omitted/empty (no wasted calls, no break on old call sites)", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/adamdaniel.ai";
-    const api = fakeApi({
-      [`repos/${repo}`]: fixture("adamdaniel.repo.json"),
-      [`repos/${repo}/rulesets?per_page=100`]: [],
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "adamdaniel.actions-permissions.json",
-      ),
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("adamdaniel.fork-pr-approval.json"),
-      [`repos/${repo}/actions/permissions/workflow`]: fixture(
-        "adamdaniel.workflow-permissions.json",
-      ),
-      // Deliberately NO route for vulnerability-alerts / automated-security-
-      // fixes — if fetchLive called either anyway, fakeApi's "unrouted
-      // endpoint" throw catches it, exactly like the environments-gating
-      // test this one mirrors.
-    });
-    let live;
-    expect(() => {
-      live = script.fetchLive(repo, null, api, []);
-    }).not.toThrow();
+    // Deliberately NO route for vulnerability-alerts / automated-security-fixes.
+    const live = noThrow(() => script.fetchLive(ADAM, null, fakeApi(fetchLiveRoutes(ADAM)), []));
     expect(live.liveSecurityAnalysis).toEqual({});
   });
 
   test("fetchLive: WITH desiredSecurityKeys, both endpoints are called and bundled as liveSecurityAnalysis", () => {
-    const script = loadScript();
-    const repo = "Adam-S-Daniel/cms-platform";
     const api = fakeApi({
-      [`repos/${repo}`]: fixture("cms-platform.repo.json"),
-      [`repos/${repo}/rulesets?per_page=100`]: [],
-      [`repos/${repo}/actions/permissions`]: fixture(
-        "cms-platform.actions-permissions.json",
-      ),
-      [`repos/${repo}/actions/permissions/fork-pr-contributor-approval`]:
-        fixture("cms-platform.fork-pr-approval.json"),
-      [`repos/${repo}/actions/permissions/workflow`]: fixture(
-        "cms-platform.workflow-permissions.json",
-      ),
-      [`repos/${repo}/vulnerability-alerts`]: () => "",
-      [`repos/${repo}/automated-security-fixes`]: { enabled: true },
+      ...fetchLiveRoutes(PLATFORM),
+      [VULN]: () => "",
+      [`repos/${PLATFORM}/automated-security-fixes`]: { enabled: true },
     });
-    const live = script.fetchLive(
-      repo,
-      null,
-      api,
-      [],
-      ["vulnerability_alerts", "automated_security_fixes"],
-    );
+    const live = script.fetchLive(PLATFORM, null, api, [], [
+      "vulnerability_alerts",
+      "automated_security_fixes",
+    ]);
     expect(live.liveSecurityAnalysis).toEqual({
       vulnerabilityAlerts: { enabled: true },
       automatedSecurityFixes: { enabled: true },
@@ -2753,10 +1897,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
 // the question each asks is "could this write leave the repo with FEWER
 // constraints than it has now?", and anything the classifier cannot answer
 // must come back GATED.
-const RISK_PATH = path.resolve(__dirname, "../scripts/repo-settings-write-risk.js");
-function loadRisk() {
-  return require(RISK_PATH);
-}
+
 // A ruleset body carrying one required_status_checks rule with `contexts`.
 function rsc(contexts, extraParams = {}) {
   return {
@@ -2778,7 +1919,10 @@ function rsc(contexts, extraParams = {}) {
     ],
   };
 }
-const verdict = (w) => loadRisk().classifyWrite(w).verdict;
+const verdict = (w) => risk.classifyWrite(w).verdict;
+// The ruleset-put write of `main` from `live` to `desired`.
+const rulesetPut = (live, desired) => ({ kind: "ruleset-put", name: "main", live, desired });
+const actor = (actor_id, actor_type) => ({ actor_id, actor_type, bypass_mode: "always" });
 
 test.describe("repo-settings write-risk classification", () => {
   // The plan token cannot see live bypass_actors, so `live` below omits the
@@ -2789,8 +1933,8 @@ test.describe("repo-settings write-risk classification", () => {
     delete live.bypass_actors;
     return live;
   };
-  const putWith = (live, desired) =>
-    loadRisk().classifyWrite({ kind: "ruleset-put", name: "main", live, desired });
+  const putWith = (live, desired) => risk.classifyWrite(rulesetPut(live, desired));
+  const CANNOT_VERIFY = "cannot verify live bypass_actors";
 
   test("unobserved live bypass_actors + desired [] + only an added required check is safe", () => {
     const result = putWith(unobservedLive([]), { ...rsc(["a / a"]), bypass_actors: [] });
@@ -2799,23 +1943,27 @@ test.describe("repo-settings write-risk classification", () => {
     expect(result.reason).toContain("required check(s) added");
   });
 
-  test("unobserved live bypass_actors + desired omitted stays gated", () => {
+  const desiredWithout = () => {
     const desired = rsc(["a / a"]);
     delete desired.bypass_actors;
-    const result = putWith(unobservedLive([]), desired);
-    expect(result.verdict).toBe("gated");
-    expect(result.reason).toContain("cannot verify live bypass_actors");
-  });
-
-  test("unobserved live bypass_actors + desired non-empty stays gated", () => {
-    const desired = {
-      ...rsc(["a / a"]),
-      bypass_actors: [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }],
-    };
-    const result = putWith(unobservedLive([]), desired);
-    expect(result.verdict).toBe("gated");
-    expect(result.reason).toContain("cannot verify live bypass_actors");
-  });
+    return desired;
+  };
+  for (const c of [
+    { name: "unobserved live bypass_actors + desired omitted stays gated", desired: desiredWithout },
+    {
+      name: "unobserved live bypass_actors + desired non-empty stays gated",
+      desired: () => ({
+        ...rsc(["a / a"]),
+        bypass_actors: [actor(5, "RepositoryRole")],
+      }),
+    },
+  ]) {
+    test(c.name, () => {
+      const result = putWith(unobservedLive([]), c.desired());
+      expect(result.verdict).toBe("gated");
+      expect(result.reason).toContain(CANNOT_VERIFY);
+    });
+  }
 
   test("unobserved live bypass_actors + desired [] still gates a removed required check, for that reason", () => {
     const result = putWith(unobservedLive(["a / a", "b / b"]), {
@@ -2823,7 +1971,7 @@ test.describe("repo-settings write-risk classification", () => {
       bypass_actors: [],
     });
     expect(result.verdict).toBe("gated");
-    expect(result.reason).not.toContain("cannot verify live bypass_actors");
+    expect(result.reason).not.toContain(CANNOT_VERIFY);
     expect(result.reason).toContain("b / b");
   });
 
@@ -2833,37 +1981,33 @@ test.describe("repo-settings write-risk classification", () => {
     for (const desired of [rsc(["a / a"]), { ...rsc(["a / a"]), bypass_actors: [] }]) {
       const result = putWith(malformed, desired);
       expect(result.verdict).toBe("gated");
-      expect(result.reason).toContain("cannot verify live bypass_actors");
+      expect(result.reason).toContain(CANNOT_VERIFY);
     }
   });
 
   test("visible empty bypass_actors remains a real actor-add delta, and visible removal stays safe", () => {
-    const actor = {
-      actor_id: 5,
-      actor_type: "RepositoryRole",
-      bypass_mode: "always",
-    };
     const base = rsc(["a / a"]);
-    const withActor = { ...base, bypass_actors: [actor] };
+    const withActor = { ...base, bypass_actors: [actor(5, "RepositoryRole")] };
 
-    const added = loadRisk().classifyWrite({
-      kind: "ruleset-put",
-      name: "main",
-      live: base,
-      desired: withActor,
-    });
+    const added = putWith(base, withActor);
     expect(added.verdict).toBe("gated");
     expect(added.reason).toContain("RepositoryRole 5 = admin");
 
-    const removed = loadRisk().classifyWrite({
-      kind: "ruleset-put",
-      name: "main",
-      live: withActor,
-      desired: base,
-    });
+    const removed = putWith(withActor, base);
     expect(removed.verdict).toBe("safe");
     expect(removed.reason).toContain("bypass actor(s) removed");
   });
+
+  // adamdaniel.ai's `main` required contexts as of #310, less the one missing.
+  const SIX = [
+    "e2e / e2e",
+    "editorial / validate-content",
+    "parity / parity",
+    "preview-media / preview-media",
+    "scan / scan",
+    "visual-regression / approve-regression",
+  ];
+  const PRERELEASE = "prerelease-guard / prerelease-guard";
 
   test("the REAL outstanding drift (#310) classifies SAFE, so it applies unattended", () => {
     // adamdaniel.ai's `main` ruleset is missing `prerelease-guard /
@@ -2872,103 +2016,36 @@ test.describe("repo-settings write-risk classification", () => {
     // it. Adding a required check cannot reduce protection — this is exactly
     // the case the narrowing exists for, so it is asserted on the real values
     // rather than on a synthetic pair.
-    const live = rsc([
-      "e2e / e2e",
-      "editorial / validate-content",
-      "parity / parity",
-      "preview-media / preview-media",
-      "scan / scan",
-      "visual-regression / approve-regression",
-    ]);
-    const desired = rsc([
-      "e2e / e2e",
-      "editorial / validate-content",
-      "parity / parity",
-      "prerelease-guard / prerelease-guard",
-      "preview-media / preview-media",
-      "scan / scan",
-      "visual-regression / approve-regression",
-    ]);
-    const c = loadRisk().classifyWrite({
-      kind: "ruleset-put",
-      name: "main",
-      live,
-      desired,
-    });
+    const c = putWith(rsc(SIX), rsc([...SIX.slice(0, 3), PRERELEASE, ...SIX.slice(3)]));
     expect(c.verdict).toBe("safe");
-    expect(c.reason).toContain("prerelease-guard / prerelease-guard");
+    expect(c.reason).toContain(PRERELEASE);
   });
 
   test("REMOVING a required check is gated, and that is the same diff backwards", () => {
     // The mirror of the test above, and the one that matters: if the
     // classifier is direction-blind, both read the same and an unattended run
     // strips a repo's required checks.
-    const six = [
-      "e2e / e2e",
-      "editorial / validate-content",
-      "parity / parity",
-      "preview-media / preview-media",
-      "scan / scan",
-      "visual-regression / approve-regression",
-    ];
-    const c = loadRisk().classifyWrite({
-      kind: "ruleset-put",
-      name: "main",
-      live: rsc([...six, "prerelease-guard / prerelease-guard"]),
-      desired: rsc(six),
-    });
+    const c = putWith(rsc([...SIX, PRERELEASE]), rsc(SIX));
     expect(c.verdict).toBe("gated");
     expect(c.reason).toMatch(/required check\(s\) removed/);
   });
 
   test("relaxing enforcement, adding a bypass actor, or moving conditions is gated", () => {
     const base = rsc(["a / a"]);
-    const relaxed = { ...base, enforcement: "disabled" };
-    expect(
-      verdict({ kind: "ruleset-put", name: "main", live: base, desired: relaxed }),
-    ).toBe("gated");
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: base,
-        desired: { ...base, bypass_actors: [{ actor_id: 5, actor_type: "Integration", bypass_mode: "always" }] },
-      }),
-    ).toBe("gated");
+    const withActor = { ...base, bypass_actors: [actor(5, "Integration")] };
+    expect(verdict(rulesetPut(base, { ...base, enforcement: "disabled" }))).toBe("gated");
+    expect(verdict(rulesetPut(base, withActor))).toBe("gated");
     // …and removing one is fine: fewer ways around the rules.
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: { ...base, bypass_actors: [{ actor_id: 5, actor_type: "Integration", bypass_mode: "always" }] },
-        desired: base,
-      }),
-    ).toBe("safe");
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: base,
-        desired: {
-          ...base,
-          conditions: { ref_name: { include: ["refs/heads/nothing"], exclude: [] } },
-        },
-      }),
-    ).toBe("gated");
+    expect(verdict(rulesetPut(withActor, base))).toBe("safe");
+    const moved = { ref_name: { include: ["refs/heads/nothing"], exclude: [] } };
+    expect(verdict(rulesetPut(base, { ...base, conditions: moved }))).toBe("gated");
   });
 
   test("dropping a whole rule is gated; adding one is safe", () => {
     const withChecks = rsc(["a / a"]);
-    const withChecksAndDeletion = {
-      ...withChecks,
-      rules: [...withChecks.rules, { type: "deletion" }],
-    };
-    expect(
-      verdict({ kind: "ruleset-put", name: "main", live: withChecks, desired: withChecksAndDeletion }),
-    ).toBe("safe");
-    expect(
-      verdict({ kind: "ruleset-put", name: "main", live: withChecksAndDeletion, desired: withChecks }),
-    ).toBe("gated");
+    const withDeletion = { ...withChecks, rules: [...withChecks.rules, { type: "deletion" }] };
+    expect(verdict(rulesetPut(withChecks, withDeletion))).toBe("safe");
+    expect(verdict(rulesetPut(withDeletion, withChecks))).toBe("gated");
   });
 
   test("a pull_request rule's parameters are ALWAYS gated — direction is not modelled there", () => {
@@ -2978,21 +2055,11 @@ test.describe("repo-settings write-risk classification", () => {
     // declines to reason about the rule at all. That is deliberate, and this
     // test is what stops someone "completing" it casually.
     const pr = (count) => ({
-      name: "main",
-      target: "branch",
-      enforcement: "active",
-      conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
-      bypass_actors: [],
-      rules: [
-        { type: "pull_request", parameters: { required_approving_review_count: count } },
-      ],
+      ...rsc([]),
+      rules: [{ type: "pull_request", parameters: { required_approving_review_count: count } }],
     });
-    expect(
-      verdict({ kind: "ruleset-put", name: "main", live: pr(1), desired: pr(2) }),
-    ).toBe("gated");
-    expect(
-      verdict({ kind: "ruleset-put", name: "main", live: pr(2), desired: pr(1) }),
-    ).toBe("gated");
+    expect(verdict(rulesetPut(pr(1), pr(2)))).toBe("gated");
+    expect(verdict(rulesetPut(pr(2), pr(1)))).toBe("gated");
   });
 
   test("it FAILS CLOSED on anything it has never seen", () => {
@@ -3001,104 +2068,57 @@ test.describe("repo-settings write-risk classification", () => {
     // modelled, an unknown write kind — every one of them must reach a human,
     // not the ungated lane.
     const base = rsc(["a / a"]);
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: base,
-        desired: { ...base, some_future_github_key: true },
-      }),
-    ).toBe("gated");
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: rsc(["a / a"]),
-        desired: rsc(["a / a"], { some_future_param: 3 }),
-      }),
-    ).toBe("gated");
+    expect(verdict(rulesetPut(base, { ...base, some_future_github_key: true }))).toBe("gated");
+    expect(verdict(rulesetPut(rsc(["a / a"]), rsc(["a / a"], { some_future_param: 3 })))).toBe(
+      "gated",
+    );
     expect(verdict({ kind: "who-knows", key: "x" })).toBe("gated");
     expect(verdict(null)).toBe("gated");
     // A context entry that is more than a bare `context` is a different
     // assertion (an integration_id pin), so it is not covered by "additions
     // only are safe".
-    expect(
-      verdict({
-        kind: "ruleset-put",
-        name: "main",
-        live: rsc(["a / a"]),
-        desired: {
-          ...rsc(["a / a"]),
-          rules: [
-            {
-              type: "required_status_checks",
-              parameters: {
-                strict_required_status_checks_policy: true,
-                do_not_enforce_on_create: false,
-                required_status_checks: [
-                  { context: "a / a" },
-                  { context: "b / b", integration_id: 15368 },
-                ],
-              },
-            },
-          ],
-        },
-      }),
-    ).toBe("gated");
+    const pinned = rsc(["a / a"]);
+    pinned.rules[0].parameters.required_status_checks = [
+      { context: "a / a" },
+      { context: "b / b", integration_id: 15368 },
+    ];
+    expect(verdict(rulesetPut(rsc(["a / a"]), pinned))).toBe("gated");
   });
+
+  // [kind, key, live, desired, expected verdict]
+  const flagOrPermission = (rows) =>
+    rows.forEach(([kind, key, live, desired, expected]) =>
+      expect(verdict({ kind, key, live, desired }), `${kind} ${key}: ${live} -> ${desired}`).toBe(
+        expected,
+      ),
+    );
 
   test("repo flags are allowlisted by VALUE, not by key", () => {
     // Disabling a merge method removes a way to land code; enabling one adds
-    // one. Same key, opposite verdicts.
-    expect(
-      verdict({ kind: "flag", key: "allow_rebase_merge", live: true, desired: false }),
-    ).toBe("safe");
-    expect(
-      verdict({ kind: "flag", key: "allow_rebase_merge", live: false, desired: true }),
-    ).toBe("gated");
-    expect(
-      verdict({ kind: "flag", key: "delete_branch_on_merge", live: false, desired: true }),
-    ).toBe("safe");
-    // Cosmetic keys are deliberately absent from the list — unmodelled means
-    // gated, which costs a click and never a surprise.
-    expect(
-      verdict({ kind: "flag", key: "squash_merge_commit_title", live: "COMMIT_OR_PR_TITLE", desired: "PR_TITLE" }),
-    ).toBe("gated");
+    // one. Same key, opposite verdicts. Cosmetic keys are deliberately absent
+    // from the list — unmodelled means gated, which costs a click and never a
+    // surprise.
+    flagOrPermission([
+      ["flag", "allow_rebase_merge", true, false, "safe"],
+      ["flag", "allow_rebase_merge", false, true, "gated"],
+      ["flag", "delete_branch_on_merge", false, true, "safe"],
+      ["flag", "squash_merge_commit_title", "COMMIT_OR_PR_TITLE", "PR_TITLE", "gated"],
+    ]);
   });
 
   test("Actions permissions follow the same direction rule", () => {
-    expect(
-      verdict({ kind: "actions-permission", key: "sha_pinning_required", live: false, desired: true }),
-    ).toBe("safe");
-    expect(
-      verdict({ kind: "actions-permission", key: "sha_pinning_required", live: true, desired: false }),
-    ).toBe("gated");
-    expect(
-      verdict({
-        kind: "actions-permission",
-        key: "approval_policy",
-        live: "first_time_contributors",
-        desired: "all_external_contributors",
-      }),
-    ).toBe("safe");
-    expect(
-      verdict({
-        kind: "actions-permission",
-        key: "approval_policy",
-        live: "all_external_contributors",
-        desired: "first_time_contributors",
-      }),
-    ).toBe("gated");
-    // An unknown live value means the DIRECTION is unknown, not that the move
-    // is fine.
-    expect(
-      verdict({
-        kind: "actions-permission",
-        key: "approval_policy",
-        live: null,
-        desired: "all_external_contributors",
-      }),
-    ).toBe("gated");
+    const AP = "actions-permission";
+    const FIRST = "first_time_contributors";
+    const ALL = "all_external_contributors";
+    flagOrPermission([
+      [AP, "sha_pinning_required", false, true, "safe"],
+      [AP, "sha_pinning_required", true, false, "gated"],
+      [AP, "approval_policy", FIRST, ALL, "safe"],
+      [AP, "approval_policy", ALL, FIRST, "gated"],
+      // An unknown live value means the DIRECTION is unknown, not that the
+      // move is fine.
+      [AP, "approval_policy", null, ALL, "gated"],
+    ]);
   });
 
   test("creating a ruleset or an environment only ever adds", () => {
@@ -3113,28 +2133,16 @@ test.describe("repo-settings write-risk classification", () => {
   });
 
   test("classifyPlan aggregates, and one gated write gates the whole plan", () => {
-    const risk = loadRisk();
-    const plan = [
-      {
-        repo: "o/r",
-        patchBody: { allow_rebase_merge: false },
-        flagLive: { allow_rebase_merge: true },
-        puts: [],
-        posts: [],
-        actionsPuts: [],
-        envPuts: [],
-      },
-      {
-        repo: "o/r2",
-        patchBody: { allow_rebase_merge: true },
-        flagLive: { allow_rebase_merge: false },
-        puts: [],
-        posts: [],
-        actionsPuts: [],
-        envPuts: [],
-      },
-    ];
-    const c = risk.classifyPlan(plan);
+    const flagPlan = (repo, live) => ({
+      repo,
+      patchBody: { allow_rebase_merge: !live },
+      flagLive: { allow_rebase_merge: live },
+      puts: [],
+      posts: [],
+      actionsPuts: [],
+      envPuts: [],
+    });
+    const c = risk.classifyPlan([flagPlan("o/r", true), flagPlan("o/r2", false)]);
     expect(c.writes.length).toBe(2);
     expect(c.safe.length).toBe(1);
     expect(c.gated.length).toBe(1);
@@ -3145,7 +2153,6 @@ test.describe("repo-settings write-risk classification", () => {
     // The other half of the noise problem: a plan can be non-empty and contain
     // nothing this tool will write. Asking a human to approve THAT is asking
     // for something they cannot give through this workflow.
-    const risk = loadRisk();
     const un = risk.planUnfixables([
       {
         repo: "o/r",
@@ -3158,7 +2165,9 @@ test.describe("repo-settings write-risk classification", () => {
     expect(un.length).toBe(4);
     expect(un.join("\n")).toContain("default_branch");
     expect(un.join("\n")).toContain("repo-settings");
-    expect(risk.classifyPlan([{ repo: "o/r", manualOnly: ["default_branch"] }]).writes.length).toBe(0);
+    expect(risk.classifyPlan([{ repo: "o/r", manualOnly: ["default_branch"] }]).writes.length).toBe(
+      0,
+    );
   });
 });
 
@@ -3185,25 +2194,18 @@ test.describe("repo-settings write-risk classification", () => {
 //
 // AST, not regex (the house rule): the subject is which properties a specific
 // object literal carries, which is a question about code STRUCTURE.
-const acorn = require("acorn");
-const walk = require("acorn-walk");
-
 test.describe("write-risk classifier vs. the real fix plan", () => {
   function planPushKeys() {
-    const src = fs.readFileSync(SCRIPT_PATH, "utf8");
-    const ast = acorn.parse(src, { ecmaVersion: "latest" });
+    const ast = acorn.parse(fs.readFileSync(SCRIPT_PATH, "utf8"), { ecmaVersion: "latest" });
     const found = [];
     walk.simple(ast, {
       CallExpression(n) {
         const c = n.callee;
         if (
           c.type === "MemberExpression" &&
-          c.object &&
-          c.object.name === "plan" &&
-          c.property &&
-          c.property.name === "push" &&
-          n.arguments[0] &&
-          n.arguments[0].type === "ObjectExpression"
+          c.object?.name === "plan" &&
+          c.property?.name === "push" &&
+          n.arguments[0]?.type === "ObjectExpression"
         ) {
           for (const p of n.arguments[0].properties) {
             const k = p.key && (p.key.name || p.key.value);
@@ -3224,8 +2226,7 @@ test.describe("write-risk classifier vs. the real fix plan", () => {
       "found no plan.push({...}) in audit-repo-settings.js — the walk is broken, " +
         "not the code under test",
     ).toBeGreaterThan(5);
-    const known = loadRisk().PLAN_KNOWN_KEYS;
-    const unknown = keys.filter((k) => !known.has(k));
+    const unknown = keys.filter((k) => !risk.PLAN_KNOWN_KEYS.has(k));
     expect(
       unknown,
       `buildFixPlan emits ${JSON.stringify(unknown)}, which scripts/repo-settings-write-risk.js ` +
@@ -3238,7 +2239,6 @@ test.describe("write-risk classifier vs. the real fix plan", () => {
   test("an unrecognised bucket is GATED, not skipped", () => {
     // The structural half: even with the cross-check above, a bucket added
     // without running these lints must still fail closed at runtime.
-    const risk = loadRisk();
     const c = risk.classifyPlan([{ repo: "o/r", someFutureSurface: [{ x: 1 }] }]);
     expect(c.writes.length, "an unknown bucket must COUNT as a write").toBe(1);
     expect(c.gated.length).toBe(1);
@@ -3248,28 +2248,18 @@ test.describe("write-risk classifier vs. the real fix plan", () => {
     expect(risk.classifyPlan([{ repo: "o/r", someFutureSurface: [] }]).writes.length).toBe(0);
   });
 
+  const securityPlan = (writes, extra = {}) =>
+    risk.classifyPlan([{ repo: "o/r", ...extra, securityWrites: writes }]);
+
   test("security analysis: enabling is safe, DISABLING needs a human", () => {
-    const risk = loadRisk();
-    const enable = risk.classifyPlan([
-      {
-        repo: "o/r",
-        securityWrites: [
-          { key: "vulnerability_alerts", desired: true, method: "PUT" },
-          { key: "automated_security_fixes", desired: true, method: "PUT" },
-        ],
-      },
+    const enable = securityPlan([
+      { key: "vulnerability_alerts", desired: true, method: "PUT" },
+      { key: "automated_security_fixes", desired: true, method: "PUT" },
     ]);
     expect(enable.gated).toEqual([]);
     expect(enable.safe.length).toBe(2);
 
-    const disable = risk.classifyPlan([
-      {
-        repo: "o/r",
-        securityWrites: [
-          { key: "vulnerability_alerts", desired: false, method: "DELETE" },
-        ],
-      },
-    ]);
+    const disable = securityPlan([{ key: "vulnerability_alerts", desired: false, method: "DELETE" }]);
     expect(disable.safe).toEqual([]);
     expect(disable.gated.length).toBe(1);
     expect(disable.gated[0].reason).toMatch(/DISABLED/);
@@ -3278,22 +2268,27 @@ test.describe("write-risk classifier vs. the real fix plan", () => {
   test("a security write mixed with a safe write still gates the whole plan", () => {
     // The exact shape that would have slipped through: one write the
     // classifier likes, one it never saw.
-    const risk = loadRisk();
-    const c = risk.classifyPlan([
-      {
-        repo: "o/r",
-        patchBody: { allow_rebase_merge: false },
-        flagLive: { allow_rebase_merge: true },
-        securityWrites: [
-          { key: "automated_security_fixes", desired: false, method: "DELETE" },
-        ],
-      },
-    ]);
+    const c = securityPlan([{ key: "automated_security_fixes", desired: false, method: "DELETE" }], {
+      patchBody: { allow_rebase_merge: false },
+      flagLive: { allow_rebase_merge: true },
+    });
     expect(c.writes.length).toBe(2);
     expect(c.safe.length).toBe(1);
     expect(c.gated.length).toBe(1);
   });
 });
+
+// The live state of adamdaniel.ai with the bypass actor removed from its
+// feature ruleset — so the manifest is ADDING one — and its fix plan.
+function bypassActorScan(manifest, feature = fixture("adamdaniel.ruleset-feature.json")) {
+  return diffAgainstFixtures(manifest, ADAM, {
+    rulesets: [fixture("adamdaniel.ruleset-main.json"), { ...feature, bypass_actors: [] }],
+  });
+}
+function bypassActorPlan(feature) {
+  const manifest = loadManifest();
+  return script.buildFixPlan(manifest, [bypassActorScan(manifest, feature)]);
+}
 
 // ── the classifier must compare like with like ─────────────────────────────
 //
@@ -3319,25 +2314,11 @@ test.describe("write-risk classifier vs. the real fix plan", () => {
 // through — and `body` stays raw because that is what gets PUT.
 test.describe("write-risk classification is not fooled by array order", () => {
   test("a bypass-actor add is named as such, not as a `conditions` diff", () => {
-    const script = loadScript();
-    const risk = loadRisk();
-    const manifest = loadManifest();
     // The real incident, reproduced: `cms-feature-branches` is the one library
     // entry that declares a bypass actor, and live carries none — so the
     // manifest is ADDING one. (Live-has / manifest-hasn't is the mirror case
     // and is safe: fewer ways around the rules.)
-    const scan = diffAgainstFixtures(
-      script,
-      manifest,
-      "Adam-S-Daniel/adamdaniel.ai",
-      {
-        rulesets: [
-          fixture("adamdaniel.ruleset-main.json"),
-          { ...fixture("adamdaniel.ruleset-feature.json"), bypass_actors: [] },
-        ],
-      },
-    );
-    const plan = script.buildFixPlan(manifest, [scan]);
+    const plan = bypassActorPlan();
     expect(plan.length).toBe(1);
     expect(plan[0].puts.length).toBe(1);
     expect(plan[0].puts[0].name).toBe("cms-feature-branches");
@@ -3360,36 +2341,18 @@ test.describe("write-risk classification is not fooled by array order", () => {
 
   test("array order alone is never a delta", () => {
     // The direct form of the same property, at the level the bug lived.
-    const risk = loadRisk();
-    const sorted = {
-      name: "main",
-      target: "branch",
-      enforcement: "active",
-      conditions: {
-        ref_name: { include: ["refs/heads/a/**", "refs/heads/b/**"], exclude: [] },
-      },
-      bypass_actors: [],
-      rules: [
-        { type: "deletion" },
-        {
-          type: "required_status_checks",
-          parameters: {
-            strict_required_status_checks_policy: true,
-            do_not_enforce_on_create: false,
-            required_status_checks: [{ context: "a / a" }],
-          },
-        },
-      ],
-    };
+    const sorted = rsc(["a / a"]);
+    sorted.conditions.ref_name.include = ["refs/heads/a/**", "refs/heads/b/**"];
+    sorted.rules.unshift({ type: "deletion" });
     // Same ruleset, human-written order, plus ONE added required check.
-    const scrambled = JSON.parse(JSON.stringify(sorted));
+    const scrambled = structuredClone(sorted);
     scrambled.conditions.ref_name.include = ["refs/heads/b/**", "refs/heads/a/**"];
     scrambled.rules.reverse();
     scrambled.rules.find(
       (r) => r.type === "required_status_checks",
     ).parameters.required_status_checks = [{ context: "b / b" }, { context: "a / a" }];
 
-    const plan = [
+    const c = risk.classifyPlan([
       {
         repo: "o/r",
         puts: [
@@ -3397,12 +2360,11 @@ test.describe("write-risk classification is not fooled by array order", () => {
             name: "main",
             live: sorted,
             body: scrambled,
-            desiredSorted: loadScript().sortRuleset(scrambled),
+            desiredSorted: script.sortRuleset(scrambled),
           },
         ],
       },
-    ];
-    const c = risk.classifyPlan(plan);
+    ]);
     expect(c.gated, "only the ADDED check differs; order must not gate").toEqual([]);
     expect(c.safe.length).toBe(1);
     expect(c.safe[0].reason).toMatch(/required check\(s\) added — b \/ b/);
@@ -3416,43 +2378,26 @@ test.describe("write-risk classification is not fooled by array order", () => {
 // per-facet delta the audit already computed, and the gated reason names the
 // actor.
 test.describe("the plan carries a concise per-write diff (#396)", () => {
-  function bypassActorPlan() {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const scan = diffAgainstFixtures(script, manifest, "Adam-S-Daniel/adamdaniel.ai", {
-      rulesets: [
-        fixture("adamdaniel.ruleset-main.json"),
-        { ...fixture("adamdaniel.ruleset-feature.json"), bypass_actors: [] },
-      ],
-    });
-    return { script, plan: script.buildFixPlan(manifest, [scan]) };
-  }
-
   test("a ruleset PUT carries `changes`: only the facets that differ, live -> desired", () => {
-    const { plan } = bypassActorPlan();
-    expect(plan[0].puts[0].changes).toEqual([
-      {
-        facet: "bypass_actors",
-        live: [],
-        desired: [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }],
-      },
+    expect(bypassActorPlan()[0].puts[0].changes).toEqual([
+      { facet: "bypass_actors", live: [], desired: [actor(5, "RepositoryRole")] },
     ]);
   });
 
   test("the gated reason NAMES the added actor, not just a count", () => {
-    const { plan } = bypassActorPlan();
-    const c = loadRisk().classifyPlan(plan);
+    const c = risk.classifyPlan(bypassActorPlan());
     expect(c.gated.length).toBe(1);
-    expect(c.gated[0].reason).toMatch(/bypass actor\(s\) added: RepositoryRole 5 = admin \(bypass: always\)/);
+    expect(c.gated[0].reason).toMatch(
+      /bypass actor\(s\) added: RepositoryRole 5 = admin \(bypass: always\)/,
+    );
   });
 
   test("planDocument renders every write with its verdict, reason and changes", () => {
-    const { script, plan } = bypassActorPlan();
-    const risk = loadRisk().classifyPlan(plan);
-    const doc = script.planDocument(plan, risk);
+    const plan = bypassActorPlan();
+    const doc = script.planDocument(plan, risk.classifyPlan(plan));
     expect(doc.writes.length).toBe(1);
     expect(doc.writes[0]).toMatchObject({
-      repo: "Adam-S-Daniel/adamdaniel.ai",
+      repo: ADAM,
       kind: "ruleset-put",
       name: "cms-feature-branches",
       verdict: "gated",
@@ -3464,7 +2409,6 @@ test.describe("the plan carries a concise per-write diff (#396)", () => {
   });
 
   test("planDocument: a flag, an actions permission and a security write each carry a one-facet change", () => {
-    const script = loadScript();
     const plan = [
       {
         repo: "o/r",
@@ -3479,11 +2423,16 @@ test.describe("the plan carries a concise per-write diff (#396)", () => {
           },
         ],
         securityWrites: [
-          { endpoint: "repos/o/r/vulnerability-alerts", method: "PUT", key: "vulnerability_alerts", desired: true },
+          {
+            endpoint: "repos/o/r/vulnerability-alerts",
+            method: "PUT",
+            key: "vulnerability_alerts",
+            desired: true,
+          },
         ],
       },
     ];
-    const doc = script.planDocument(plan, loadRisk().classifyPlan(plan));
+    const doc = script.planDocument(plan, risk.classifyPlan(plan));
     expect(doc.writes.map((w) => w.changes)).toEqual([
       [{ facet: "allow_rebase_merge", live: true, desired: false }],
       [{ facet: "sha_pinning_required", live: false, desired: true }],
@@ -3493,19 +2442,14 @@ test.describe("the plan carries a concise per-write diff (#396)", () => {
   });
 
   test("printFixPlan prints the changes ABOVE the full body, so the log reads the same way the issue does", () => {
-    const { script, plan } = bypassActorPlan();
-    const lines = [];
-    const orig = console.log;
-    console.log = (...a) => lines.push(a.join(" "));
-    try {
-      script.printFixPlan(plan);
-    } finally {
-      console.log = orig;
-    }
-    const put = lines.findIndex((l) => /^   PUT repos\/Adam-S-Daniel\/adamdaniel\.ai\/rulesets\//.test(l));
+    const plan = bypassActorPlan();
+    const lines = captureLog(() => script.printFixPlan(plan));
+    const put = lines.findIndex((l) =>
+      /^ {3}PUT repos\/Adam-S-Daniel\/adamdaniel\.ai\/rulesets\//.test(l),
+    );
     expect(put).toBeGreaterThan(-1);
-    expect(lines[put + 1]).toMatch(/^     bypass_actors: \[\] -> \[\{"actor_id":5/);
-    expect(lines[put + 2]).toMatch(/^     full body: \{"name":"cms-feature-branches"/);
+    expect(lines[put + 1]).toMatch(/^ {5}bypass_actors: \[\] -> \[\{"actor_id":5/);
+    expect(lines[put + 2]).toMatch(/^ {5}full body: \{"name":"cms-feature-branches"/);
   });
 });
 
@@ -3515,63 +2459,45 @@ test.describe("the plan carries a concise per-write diff (#396)", () => {
 // with nothing to click.
 test.describe("the plan says WHAT the actor and the ruleset are (#397 review)", () => {
   test("describeActor decodes GitHub's fixed RepositoryRole ids", () => {
-    const { describeActor } = loadRisk();
-    expect(describeActor({ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" })).toBe(
-      "RepositoryRole 5 = admin (bypass: always)",
-    );
-    expect(describeActor({ actor_id: 4, actor_type: "RepositoryRole", bypass_mode: "pull_request" })).toBe(
-      "RepositoryRole 4 = write (bypass: pull_request)",
-    );
-    expect(describeActor({ actor_id: 2, actor_type: "RepositoryRole" })).toBe("RepositoryRole 2 = maintain");
-    // An id this table does not know is shown raw, never guessed.
-    expect(describeActor({ actor_id: 9, actor_type: "RepositoryRole" })).toBe("RepositoryRole 9");
-    expect(describeActor({ actor_id: 1, actor_type: "OrganizationAdmin", bypass_mode: "always" })).toBe(
-      "OrganizationAdmin (bypass: always)",
-    );
-    expect(describeActor({ actor_id: 123, actor_type: "Team" })).toBe("Team 123");
+    const { describeActor } = risk;
+    for (const [input, expected] of [
+      [actor(5, "RepositoryRole"), "RepositoryRole 5 = admin (bypass: always)"],
+      [
+        { actor_id: 4, actor_type: "RepositoryRole", bypass_mode: "pull_request" },
+        "RepositoryRole 4 = write (bypass: pull_request)",
+      ],
+      [{ actor_id: 2, actor_type: "RepositoryRole" }, "RepositoryRole 2 = maintain"],
+      // An id this table does not know is shown raw, never guessed.
+      [{ actor_id: 9, actor_type: "RepositoryRole" }, "RepositoryRole 9"],
+      [actor(1, "OrganizationAdmin"), "OrganizationAdmin (bypass: always)"],
+      [{ actor_id: 123, actor_type: "Team" }, "Team 123"],
+    ]) {
+      expect(describeActor(input)).toBe(expected);
+    }
   });
 
+  const RULES_URL = "https://github.com/Adam-S-Daniel/adamdaniel.ai/rules/15756474";
+
   test("a ruleset PUT carries `context`: the live ruleset's id, its settings URL and the refs it covers", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const scan = diffAgainstFixtures(script, manifest, "Adam-S-Daniel/adamdaniel.ai", {
-      rulesets: [
-        fixture("adamdaniel.ruleset-main.json"),
-        { ...fixture("adamdaniel.ruleset-feature.json"), bypass_actors: [] },
-      ],
-    });
-    const plan = script.buildFixPlan(manifest, [scan]);
+    const plan = bypassActorPlan();
     const put = plan[0].puts[0];
     expect(put.context).toEqual({
       id: 15756474,
-      url: "https://github.com/Adam-S-Daniel/adamdaniel.ai/rules/15756474",
+      url: RULES_URL,
       target: "branch",
-      refs: [
-        "refs/heads/chore/**",
-        "refs/heads/ci/**",
-        "refs/heads/claude/**",
-        "refs/heads/cms/**",
-        "refs/heads/docs/**",
-        "refs/heads/feat/**",
-        "refs/heads/fix/**",
-        "refs/heads/test/**",
-      ],
+      refs: ["chore", "ci", "claude", "cms", "docs", "feat", "fix", "test"].map(
+        (b) => `refs/heads/${b}/**`,
+      ),
     });
     // …and it reaches the document the issue renders from.
-    const doc = script.planDocument(plan, loadRisk().classifyPlan(plan));
+    const doc = script.planDocument(plan, risk.classifyPlan(plan));
     expect(doc.writes[0].context).toEqual(put.context);
   });
 
   test("the URL is derived when the live body carries no _links (older captures, other callers)", () => {
-    const script = loadScript();
-    const manifest = loadManifest();
-    const live = { ...fixture("adamdaniel.ruleset-feature.json"), bypass_actors: [] };
-    delete live._links;
-    const scan = diffAgainstFixtures(script, manifest, "Adam-S-Daniel/adamdaniel.ai", {
-      rulesets: [fixture("adamdaniel.ruleset-main.json"), live],
-    });
-    const put = script.buildFixPlan(manifest, [scan])[0].puts[0];
-    expect(put.context.url).toBe("https://github.com/Adam-S-Daniel/adamdaniel.ai/rules/15756474");
+    const put = bypassActorPlan(fixtureWithout("adamdaniel.ruleset-feature.json", "_links"))[0]
+      .puts[0];
+    expect(put.context.url).toBe(RULES_URL);
   });
 });
 
@@ -3579,23 +2505,26 @@ test.describe("the plan says WHAT the actor and the ruleset are (#397 review)", 
 // runIssueLifecycle takes an injectable `api` (default: the gh-backed one), so
 // the whole lifecycle runs here against a recording fake with no network.
 test.describe("audit-repo-settings.js — issue lifecycle and the apply workflow (#954)", () => {
+  const s = script;
   const NOW = "2026-11-03T09:17:00Z";
-  const ISSUE_ENDPOINT = (s) =>
-    `repos/${s.ISSUE_REPO}/issues?state=open&labels=ci&per_page=100`;
-  const RUNS = (s, status) =>
+  const ISSUE_ENDPOINT = `repos/${s.ISSUE_REPO}/issues?state=open&labels=ci&per_page=100`;
+  const RUNS = (status) =>
     `repos/${s.ISSUE_REPO}/actions/workflows/${s.APPLY_WORKFLOW_FILE}/runs?status=${status}&per_page=100`;
-  const FINDING = [
-    { repo: "o/r", kind: "flag-drift", key: "has_wiki", live: true, desired: false },
-  ];
+  const FINDING = [{ repo: "o/r", kind: "flag-drift", key: "has_wiki", live: true, desired: false }];
+  const IN_PROGRESS = { in_progress: [{ html_url: "https://github.com/o/r/actions/runs/1" }] };
 
   // Recording fake: routes GETs by exact endpoint, records every write.
-  function lifecycleApi(s, { issue = null, applyRuns = {}, applyThrows = false } = {}) {
+  function lifecycleApi({ issue = null, applyRuns = {}, applyThrows = false } = {}) {
     const calls = [];
     const api = (endpoint, opts = {}) => {
-      calls.push({ endpoint, method: opts.method || (opts.fields ? "POST" : "GET"), fields: opts.fields });
-      if (endpoint === ISSUE_ENDPOINT(s)) return JSON.stringify(issue ? [issue] : []);
+      calls.push({
+        endpoint,
+        method: opts.method || (opts.fields ? "POST" : "GET"),
+        fields: opts.fields,
+      });
+      if (endpoint === ISSUE_ENDPOINT) return JSON.stringify(issue ? [issue] : []);
       for (const status of ["in_progress", "queued"]) {
-        if (endpoint === RUNS(s, status)) {
+        if (endpoint === RUNS(status)) {
           if (applyThrows) throw new Error("HTTP 403: Resource not accessible");
           return JSON.stringify({ workflow_runs: applyRuns[status] || [] });
         }
@@ -3618,8 +2547,8 @@ test.describe("audit-repo-settings.js — issue lifecycle and the apply workflow
       console.error = err;
     }
   };
-  const open = (s) => ({ number: 949, body: `${s.MARKER}\nold body` });
-  const run = (s, api, over = {}) =>
+  const open = () => ({ number: 949, body: `${s.MARKER}\nold body` });
+  const run = (api, over = {}) =>
     quiet(() =>
       s.runIssueLifecycle({
         findings: FINDING,
@@ -3634,20 +2563,16 @@ test.describe("audit-repo-settings.js — issue lifecycle and the apply workflow
     );
 
   test("drift with an apply run in progress files NOTHING (the #949 shape)", () => {
-    const s = loadScript();
-    const { api, calls } = lifecycleApi(s, {
-      applyRuns: { in_progress: [{ html_url: "https://github.com/o/r/actions/runs/1" }] },
-    });
-    expect(run(s, api)).toBe(0);
+    const { api, calls } = lifecycleApi({ applyRuns: IN_PROGRESS });
+    expect(run(api)).toBe(0);
     expect(writes(calls)).toEqual([]);
   });
 
   test("a QUEUED apply run defers too; a run parked at the reviewer gate (status `waiting`) is never asked about", () => {
-    const s = loadScript();
-    const queued = lifecycleApi(s, {
+    const queued = lifecycleApi({
       applyRuns: { queued: [{ html_url: "https://github.com/o/r/actions/runs/2" }] },
     });
-    expect(run(s, queued.api)).toBe(0);
+    expect(run(queued.api)).toBe(0);
     expect(writes(queued.calls)).toEqual([]);
     expect(s.findApplyRunsInFlight(queued.api)).toEqual(["https://github.com/o/r/actions/runs/2"]);
     // `waiting` can last for days; deferring on it would mute the alert.
@@ -3655,43 +2580,33 @@ test.describe("audit-repo-settings.js — issue lifecycle and the apply workflow
   });
 
   test("drift with an existing issue and an apply in flight does not comment either", () => {
-    const s = loadScript();
-    const { api, calls } = lifecycleApi(s, {
-      issue: open(s),
-      applyRuns: { in_progress: [{ html_url: "https://github.com/o/r/actions/runs/1" }] },
-    });
-    expect(run(s, api)).toBe(0);
+    const { api, calls } = lifecycleApi({ issue: open(), applyRuns: IN_PROGRESS });
+    expect(run(api)).toBe(0);
     expect(writes(calls)).toEqual([]);
   });
 
   test("drift with no apply in flight still opens the tracking issue", () => {
-    const s = loadScript();
-    const { api, calls } = lifecycleApi(s);
-    expect(run(s, api)).toBe(0);
+    const { api, calls } = lifecycleApi();
+    expect(run(api)).toBe(0);
     const w = writes(calls);
     expect(w).toHaveLength(2); // label create + issue create
     expect(w[1].endpoint).toBe(`repos/${s.ISSUE_REPO}/issues`);
   });
 
   test("an unreadable apply-run list fails OPEN: the alert is still filed", () => {
-    const s = loadScript();
-    const { api, calls } = lifecycleApi(s, { applyThrows: true });
-    expect(run(s, api)).toBe(0);
+    const { api, calls } = lifecycleApi({ applyThrows: true });
+    expect(run(api)).toBe(0);
     expect(writes(calls).some((c) => c.endpoint === `repos/${s.ISSUE_REPO}/issues`)).toBe(true);
   });
 
   test("a clean scan comments (linking the clean run) and closes the open tracking issue, even with an apply in flight", () => {
-    const s = loadScript();
-    const { api, calls } = lifecycleApi(s, {
-      issue: open(s),
-      applyRuns: { in_progress: [{ html_url: "https://github.com/o/r/actions/runs/1" }] },
-    });
+    const { api, calls } = lifecycleApi({ issue: open(), applyRuns: IN_PROGRESS });
     const env = {
       GITHUB_SERVER_URL: "https://github.com",
       GITHUB_REPOSITORY: "Adam-S-Daniel/cms-platform",
       GITHUB_RUN_ID: "123456",
     };
-    expect(run(s, api, { findings: [], env })).toBe(0);
+    expect(run(api, { findings: [], env })).toBe(0);
     const w = writes(calls);
     expect(w.map((c) => c.endpoint)).toEqual([
       `repos/${s.ISSUE_REPO}/issues/949/comments`,
@@ -3704,30 +2619,26 @@ test.describe("audit-repo-settings.js — issue lifecycle and the apply workflow
   });
 
   test("--dry-run closes and files nothing", () => {
-    const s = loadScript();
-    const open949 = lifecycleApi(s, { issue: open(s) });
-    expect(run(s, open949.api, { findings: [], dryRun: true })).toBe(0);
+    const open949 = lifecycleApi({ issue: open() });
+    expect(run(open949.api, { findings: [], dryRun: true })).toBe(0);
     expect(writes(open949.calls)).toEqual([]);
   });
 
   test("buildCloseComment omits the run link outside Actions; runUrlFromEnv needs all three vars", () => {
-    const s = loadScript();
     expect(s.buildCloseComment({ nowIso: NOW })).not.toContain("clean run");
     expect(s.runUrlFromEnv({})).toBe("");
-    expect(s.runUrlFromEnv({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r" })).toBe("");
+    expect(
+      s.runUrlFromEnv({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r" }),
+    ).toBe("");
   });
 
   test("the audit workflow can read the apply workflow's runs and has no write-credential trigger", () => {
     const { parseYaml, events } = require("./workflow-yaml-utils");
-    const doc = parseYaml(
-      fs.readFileSync(
-        path.resolve(__dirname, "../.github/workflows/repo-settings-audit.yml"),
-        "utf8",
-      ),
-    );
+    const workflows = path.resolve(__dirname, "../.github/workflows");
+    const doc = parseYaml(fs.readFileSync(path.join(workflows, "repo-settings-audit.yml"), "utf8"));
     expect(doc.permissions).toMatchObject({ contents: "read", issues: "write", actions: "read" });
     // `issues: write` under workflow_run breaks the trust-boundary lint.
     expect(events(doc.on)).not.toContain("workflow_run");
-    expect(fs.existsSync(path.resolve(__dirname, "../.github/workflows", require(SCRIPT_PATH).APPLY_WORKFLOW_FILE))).toBe(true);
+    expect(fs.existsSync(path.join(workflows, s.APPLY_WORKFLOW_FILE))).toBe(true);
   });
 });
