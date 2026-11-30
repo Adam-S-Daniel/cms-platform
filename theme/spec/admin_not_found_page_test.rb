@@ -94,6 +94,9 @@ class AdminNotFoundPageTest < Minitest::Test
         # `<script>` XML sees inside the comment is live markup to a browser.
         # (`--!>`, the other HTML-only ending, is already an XML parse error.)
         found << "comment opening #{node.string[0, 2].inspect}" if node.string.start_with?(">", "->")
+        # A browser reads <style> as raw text, where `<!--` is an ignorable CSS
+        # token: rules "inside the comment" still apply, unseen by the Text check.
+        found << "comment inside <style>" if node.parent.is_a?(REXML::Element) && node.parent.name == "style"
       else
         found << node.class.name # CDATA, processing instruction, entity declaration...
       end
@@ -152,6 +155,7 @@ class AdminNotFoundPageTest < Minitest::Test
       %(<html><head><style>body { background: image-set("https://example.com/x" 1x) }</style></head></html>),
       %(<html><head><style>body { background: u\\72l(https://example.com/x) }</style></head></html>),
       %(<html><head><style media="print">p { color: red }</style></head></html>),
+      %(<html><head><style><!-- body { background: url(https://example.com/x) } --></style></head></html>),
       # Well-formed XML whose only <script> is inside a comment or doctype as
       # XML reads it, but live markup as a browser's HTML parser reads it.
       %(<html><body><!--><script>x()</script>--></body></html>),

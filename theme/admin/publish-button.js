@@ -316,6 +316,8 @@
       body: JSON.stringify({ labels: ["cms/ready"] }),
     });
     if (!res.ok && res.status !== 422) {
+      // The owner's message is plain words; the status stays here to diagnose.
+      console.warn("publish-button: label add failed (HTTP " + res.status + ")");
       throw new Error("GitHub returned " + res.status);
     }
   }

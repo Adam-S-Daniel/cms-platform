@@ -128,8 +128,11 @@ suite can exercise a slow real-time behaviour without waiting on the clock.
 `admin-kit.js` holds helpers the scripts used to copy, as `window.CMSAdminKit`:
 `whenCMS(tryFn)` (wait for the DOM, then poll until Decap is ready, giving up
 after 30 s) and `toast(msg, attr, css, ms)`. It loads non-deferred and first in
-every shell (`e2e/admin-shim-load-order.test.js`); a publish or save script
-checks for it, so a cached shell without it loses only an advisory toast.
+every shell (`e2e/admin-shim-load-order.test.js`). The publish and
+backup-dialog scripts check for it, so without it they lose only an advisory
+toast; the five `whenCMS` callers (code-block language, the two editor
+components, the preview bridge and pane) need it and do nothing without it, so
+a page or test harness that loads one of them alone must load the kit first.
 
 `sign-in-renewal.js` (#516) keeps typed work when the GitHub sign-in ends
 mid-edit: it shows a "Sign in again" notice, renews the sign-in in the same tab
