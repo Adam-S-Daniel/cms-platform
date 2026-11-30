@@ -87,6 +87,38 @@ class DestinationConflictsTest < Minitest::Test
     assert_includes out, '"/assets/css/main.css"'
   end
 
+  # /admin/ is the editor's address space. On the admin host it is served
+  # beside the sign-in token every editor's browser holds, so a page or post
+  # written there puts site content (an HTML embed, a layout's scripts) on
+  # that origin. The theme copies its own admin files in after the build, so
+  # nothing collides and the first check above stays quiet.
+  def test_a_page_whose_permalink_is_under_admin_fails
+    write('pages/help.md', "---\ntitle: Help\npermalink: /admin/help/\n---\n<script>x</script>\n")
+    out, code = run_script
+    assert_equal 1, code, out
+    assert_includes out, 'FAIL "pages/help.md" is written to "/admin/help/index.html"'
+    assert_includes out, '1 file(s) are written under /admin/'
+  end
+
+  def test_a_post_or_a_page_file_under_admin_fails_too
+    write('_posts/2026-06-01-x.md', "---\ntitle: X\npermalink: /admin/index.html\n---\nx\n")
+    write('admin/extra.html', "---\n---\nrendered\n")
+    out, code = run_script
+    assert_equal 1, code, out
+    assert_includes out, '"_posts/2026-06-01-x.md" is written to "/admin/index.html"'
+    assert_includes out, '"admin/extra.html" is written to "/admin/extra/index.html"'
+  end
+
+  # The site-owned seam and a vendored copy of the admin (the platform's own
+  # fixture sites) are static files with no front matter: allowed.
+  def test_static_files_under_admin_and_other_addresses_that_start_with_admin_pass
+    write('admin/collections.site.yml', "collections: []\n")
+    write('admin/index.html', "<!doctype html><title>Editor</title>\n")
+    write('pages/administration.md', "---\ntitle: A\npermalink: /administration/\n---\nx\n")
+    out, code = run_script
+    assert_equal 0, code, out
+  end
+
   def test_every_shared_address_is_reported_not_only_the_first
     write('pages/sneaky.md', "---\ntitle: Sneaky\npermalink: /tags/\n---\nx\n")
     write('_posts/2026-06-01-another.md', "---\ntitle: First again\nslug: first\n---\nx\n")
