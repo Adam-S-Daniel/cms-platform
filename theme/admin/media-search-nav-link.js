@@ -24,6 +24,9 @@
   "use strict";
 
   if (typeof window === "undefined" || typeof document === "undefined") return;
+  // Only a site that runs the search has mentions to show (both render
+  // paths set this from the site's .github/media-discovery.yml).
+  if (window.CMS_MEDIA_SEARCH !== true) return;
   if (window.__mediaSearchNavLinkInstalled) return;
   window.__mediaSearchNavLinkInstalled = true;
 

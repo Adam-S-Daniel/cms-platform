@@ -154,6 +154,13 @@ module CmsPlatformTheme
       profiles = cross_post.is_a?(Hash) ? cross_post["profiles"] : nil
       cross_post_js = JSON.generate(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
 
+      # Whether the site uses the weekly search for new mentions: it is on
+      # only where the site has `.github/media-discovery.yml`
+      # (docs/MEDIA-DISCOVERY.md). admin/media-search-nav-link.js adds its
+      # "New mentions" nav item, and admin/media-search.js shows its page,
+      # only when this is true.
+      media_search = File.exist?(File.join(site.source, ".github", "media-discovery.yml"))
+
       # The branch the config was RENDERED with — `backend.branch` of the
       # config.yml written above, read back with a real YAML parse so the
       # global and the file cannot disagree. deploy-preview.yml later patches
@@ -168,7 +175,7 @@ module CmsPlatformTheme
       # into BOTH the Decap shells (index*.html) AND the review dashboards
       # (reviews/*.html). Kept in lockstep with the script by
       # e2e/decap-config-render-parity.test.js — update both or the lint fails.
-      js = %{<script>window.CMS_REPO=#{repo.inspect};window.CMS_SITE_ORIGIN=#{url.inspect};window.CMS_ADMIN_ORIGIN=#{admin_origin.inspect};window.CMS_APEX=#{apex.inspect};window.CMS_OAUTH_BASE_URL=#{oauth.inspect};window.CMS_SITE_TITLE=#{title.inspect};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{prod_branch.inspect};window.CMS_CROSS_POST=#{cross_post_js};</script>}
+      js = %{<script>window.CMS_REPO=#{repo.inspect};window.CMS_SITE_ORIGIN=#{url.inspect};window.CMS_ADMIN_ORIGIN=#{admin_origin.inspect};window.CMS_APEX=#{apex.inspect};window.CMS_OAUTH_BASE_URL=#{oauth.inspect};window.CMS_SITE_TITLE=#{title.inspect};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{prod_branch.inspect};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{media_search};</script>}
       # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
       shells = Dir.glob(File.join(out, "index*.html")) + Dir.glob(File.join(out, "reviews", "*.html")) +
                Dir.glob(File.join(out, "media-search.html"))
