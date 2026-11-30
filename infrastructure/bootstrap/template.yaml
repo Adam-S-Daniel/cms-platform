@@ -37,8 +37,7 @@ Parameters:
     AllowedPattern: "^[a-z0-9-]+$"
     Description: >
       Lowercase prefix for the named AWS resources this stack creates and for
-      the IAM scoping (the GitHub Actions role, plus the CloudFormation /
-      Lambda / Logs ARNs that role may touch). Convention: the apex domain with
+      the names of the two GitHub Actions roles. Convention: the apex domain with
       dots as hyphens, e.g. `example-com`. Buckets are named separately below.
 
   ArtifactBucketName:

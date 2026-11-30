@@ -164,7 +164,8 @@ A later `oauth-proxy/deploy.sh` with both credentials empty keeps the stack's
 live ones ([docs/ADMIN-AUTH-SECURITY.md](../docs/ADMIN-AUTH-SECURITY.md),
 "Deploying without touching the credentials").
 
-Copy the stack outputs (`RoleArn` → `AWS_ROLE_ARN` secret; CloudFront ids;
+Copy the stack outputs (`RoleArn` → `AWS_ROLE_ARN` secret, `PreviewRoleArn` →
+`AWS_PREVIEW_ROLE_ARN`; CloudFront ids;
 RUM `AppMonitorId`/`IdentityPoolId` → `_config.yml`) as printed by each script.
 
 ## Consumer sites delegate (they don't vendor templates)

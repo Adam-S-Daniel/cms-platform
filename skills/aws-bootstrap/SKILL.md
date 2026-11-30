@@ -30,7 +30,8 @@ All resource names below are derived; `${ResourcePrefix}` and
 | CloudFront distribution (admin) — only when `AdminDomainName` is set | (no id output; `AdminURL` is the output) | Serves only `/admin/` from the production bucket's REST endpoint at `${AdminDomainName}`, with caching disabled; brings its own ACM certificate, `${AWS::StackName}-admin-site` Function and Route53 A-alias. Empty `AdminDomainName` (the default) creates none of it |
 | Route53 records | `*.${ProductionDomainName}`, `${ProductionDomainName}`, `www.${ProductionDomainName}` | Wildcard alias → preview CloudFront; apex + www → production CloudFront |
 | OIDC provider | `token.actions.githubusercontent.com` | Conditional via `CreateOIDCProvider` — skip if it already exists in the account |
-| IAM role | `${ResourcePrefix}-github-actions` | Assumed by GitHub Actions via OIDC; trust scoped to `repo:${GitHubOrg}/${GitHubRepo}:*` |
+| IAM role (production) | `${ResourcePrefix}-github-actions` | Assumed by `deploy-production` via OIDC; trusts `repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main` (also `:pull_request` while `DeployRoleTrust=shared`) |
+| IAM role (preview) | `${ResourcePrefix}-github-actions-preview` | Assumed by `deploy-preview` and `visual-regression` via OIDC; trusts `repo:${GitHubOrg}/${GitHubRepo}:pull_request` only |
 
 The bootstrap stack manages every bucket and distribution above directly —
 nothing is created out-of-band.
@@ -115,6 +116,7 @@ After deploying, add these as GitHub Actions secrets (repo → Settings → Secr
 | Output key | Secret name |
 |---|---|
 | `RoleArn` | `AWS_ROLE_ARN` |
+| `PreviewRoleArn` | `AWS_PREVIEW_ROLE_ARN` |
 | `PreviewDistributionId` | `PREVIEW_CLOUDFRONT_ID` |
 | `ProductionDistributionId` | `PRODUCTION_CLOUDFRONT_ID` |
 
@@ -160,17 +162,18 @@ Safe to re-run `deploy.sh` — CloudFormation will create a new changeset.
 
 ## IAM role permissions (scope)
 
-All policies are scoped to `${ResourcePrefix}-*` prefixed resources (and the
-account-scoped ARNs the role legitimately needs):
-- **S3**: get/put/delete objects, list — artifacts, preview, and production buckets only
-- **CloudFormation**: full stack management on `${ResourcePrefix}-*` stacks
-- **CloudFront**: all distribution operations (global resource, wildcard)
-- **ACM**: request/describe/delete certificates (global resource, wildcard)
-- **Route53**: change/list records in the site's hosted zone
-- **IAM**: create/manage roles named `${ResourcePrefix}-*`
-- **Lambda**: all operations on functions named `${ResourcePrefix}-*`
-- **API Gateway**: manage APIs and tags
-- **CloudWatch Logs**: manage log groups for `/aws/lambda/${ResourcePrefix}-*`
+Each role holds only what its workflows call (security pass, 2026-11-30):
+- **Production role**: S3 object get/put/delete and list on the production
+  bucket; `cloudfront:CreateInvalidation`/`GetInvalidation`/`ListInvalidations`
+  on this stack's production distribution only; read-only on the media archive.
+  While `DeployRoleTrust=shared` it can also write the preview bucket.
+- **Preview role**: S3 object get/put/delete and list on the preview bucket;
+  read-only on the media archive.
+
+Neither can touch IAM, Lambda, CloudFormation, ACM, Route53, API Gateway or
+Logs: the stacks are deployed with an operator's own credentials. The
+transition (`DEPLOY_ROLE_TRUST`, `shared` → `split`) and the OIDC subject
+caveats are in `docs/CONSUMER-PROVISIONING.md`, "Deploy roles".
 
 ## Template location
 

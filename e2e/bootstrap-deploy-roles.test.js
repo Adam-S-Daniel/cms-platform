@@ -183,3 +183,24 @@ test("the outputs name both secrets", () => {
   expect(template.Outputs.PreviewRoleArn.Value).toEqual({ "Fn::GetAtt": "GitHubActionsPreviewRole.Arn" });
   expect(template.Outputs.PreviewRoleArn.Description).toContain("AWS_PREVIEW_ROLE_ARN");
 });
+
+// The callers decide which role a run gets, so they are locked too: a revert
+// of either preview caller would pass every other check and break previews
+// only once a site moves to `split`.
+const EXAMPLES = path.join(__dirname, "..", "examples/site/.github/workflows");
+const callerSecrets = (file) => {
+  const wf = YAML.parse(fs.readFileSync(path.join(EXAMPLES, file), "utf8"));
+  const jobs = Object.values(wf.jobs).filter((j) => j.secrets && "AWS_ROLE_ARN" in j.secrets);
+  expect(jobs, `${file}: one job passes AWS_ROLE_ARN`).toHaveLength(1);
+  return jobs[0].secrets.AWS_ROLE_ARN;
+};
+
+for (const file of ["deploy-preview.yml", "visual-regression.yml"]) {
+  test(`${file} hands the reusable the preview role, falling back to AWS_ROLE_ARN`, () => {
+    expect(callerSecrets(file)).toBe("${{ secrets.AWS_PREVIEW_ROLE_ARN || secrets.AWS_ROLE_ARN }}");
+  });
+}
+
+test("deploy-production.yml hands the reusable the production role only", () => {
+  expect(callerSecrets("deploy-production.yml")).toBe("${{ secrets.AWS_ROLE_ARN }}");
+});

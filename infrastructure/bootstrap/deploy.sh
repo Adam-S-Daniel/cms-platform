@@ -315,6 +315,10 @@ else
   esac
 fi
 
+if [[ "$DEPLOY_ROLE_TRUST" == "shared" ]]; then
+  warn "Deploy role trust is shared: pull_request runs can still assume the production role. Once AWS_PREVIEW_ROLE_ARN is set and the site's preview callers use it, re-run with DEPLOY_ROLE_TRUST=split (docs/CONSUMER-PROVISIONING.md, \"Deploy roles\")."
+fi
+
 if [[ -n "${PUBLIC_CSP_CONNECT_SRC+set}" ]]; then
   info "Public CSP extra connect-src: set by PUBLIC_CSP_CONNECT_SRC"
 else
