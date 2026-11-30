@@ -21,8 +21,16 @@
     label: "Image",
     fields: [
       { label: "Image", name: "image", widget: "image", media_library: { allow_multiple: false } },
-      { label: "Alt Text", name: "alt" },
-      { label: "Title", name: "title" },
+      {
+        label: "Alt Text",
+        name: "alt",
+        hint: "Describe the image for people who can't see it. Leave blank if it's purely decorative.",
+      },
+      {
+        label: "Title",
+        name: "title",
+        hint: "Text shown when the pointer rests on the image. Most images don't need one.",
+      },
     ],
     // Same pattern and parser as Decap's stock Image component.
     pattern: /^!\[([^\]]*)\]\((.*?)(\s"([^"]*)")?\)/,

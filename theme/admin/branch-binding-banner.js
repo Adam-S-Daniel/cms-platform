@@ -254,10 +254,10 @@
         // NO position:fixed — see the placement block in the header.
         "box-sizing:border-box",
         "width:100%",
-        "padding:0.7rem 1.1rem",
-        "background:#0b2f5e",
-        "color:#dbe9ff",
-        "font:600 0.85rem/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "padding:0.5rem 1rem",
+        "background:var(--cms-ui-info-bg, #e7f0fb)",
+        "color:var(--cms-ui-info-text, #10345f);border-bottom:1px solid var(--cms-ui-info-line)",
+        "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.45;font-weight:600",
         "display:flex",
         "flex-wrap:wrap",
         "align-items:center",
@@ -265,7 +265,7 @@
       ].join(";") + ";";
 
     var text = document.createElement("span");
-    text.style.cssText = "flex:1 1 20rem;min-width:14rem;font-weight:500;";
+    text.style.cssText = "flex:1 1 20rem;min-width:14rem;max-width:80ch;font-weight:500;";
     // This banner identifies the preview tab the editor opened. Publication
     // copy uses destination(); this tab's identity intentionally uses current().
     text.appendChild(
@@ -302,7 +302,7 @@
       a.target = "_blank";
       a.rel = "noopener";
       a.textContent = pr ? "\u201c" + pr.title + "\u201d" : "its pull request";
-      a.style.cssText = "color:#dbe9ff;font-weight:700;text-decoration:underline;";
+      a.style.cssText = "color:inherit;font-weight:600;text-decoration:underline;";
       text.appendChild(a);
     } else {
       text.appendChild(document.createTextNode("its pull request"));

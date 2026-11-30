@@ -258,7 +258,7 @@ Every entry, in the list and in the editor, carries exactly one badge:
 |---|---|---|
 | **Live** | On the public site right now | No open `cms/*` PR for it, and the last deploy carrying it succeeded |
 | **Draft — not on the site yet** | Saved, not on the site | Open `cms/*` PR, auto-merge not armed |
-| **Going live… (about 10 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
+| **Going live… (about 5 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
 | **Needs attention** | Something stopped it | A required check failed, a merge conflict, or a park on the review gate |
 
 Two **modifiers** sit alongside the badge and are never merged into it,

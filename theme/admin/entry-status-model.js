@@ -93,7 +93,7 @@
   // broken, so an overrun says "taking a little longer than usual" instead.
   var CHECKS_NOMINAL_MIN = 4;
   var DEPLOY_NOMINAL_MIN = 1;
-  var TYPICAL_PHRASE = "usually about " + (CHECKS_NOMINAL_MIN + DEPLOY_NOMINAL_MIN) + " minutes";
+  var TYPICAL_PHRASE = "about " + (CHECKS_NOMINAL_MIN + DEPLOY_NOMINAL_MIN) + " minutes";
   var MS_PER_MIN = 60 * 1000;
   // How long "nothing left to wait for, still not merged" has to hold before
   // it is a stall rather than the ordinary few seconds between the last check
@@ -121,10 +121,10 @@
 
   // One palette, shared by the bar's background and the list chip's fill.
   var BADGE_COLORS = {};
-  BADGE_COLORS[BADGE.LIVE] = "#1a7f37";
-  BADGE_COLORS[BADGE.DRAFT] = "#57606a";
-  BADGE_COLORS[BADGE.GOING_LIVE] = "#0969da";
-  BADGE_COLORS[BADGE.NEEDS_ATTENTION] = "#cf222e";
+  BADGE_COLORS[BADGE.LIVE] = "var(--cms-ui-success, #1a7f37)";
+  BADGE_COLORS[BADGE.DRAFT] = "var(--cms-ui-muted, #57606a)";
+  BADGE_COLORS[BADGE.GOING_LIVE] = "var(--cms-ui-accent, #0969da)";
+  BADGE_COLORS[BADGE.NEEDS_ATTENTION] = "var(--cms-ui-danger, #cf222e)";
 
   // ── What a publish of THIS entry will do (#636) ───────────────────────
   // The four badges say where the edit is in the pipeline. They said

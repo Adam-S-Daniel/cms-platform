@@ -29,15 +29,24 @@
     }
   }
 
-  // A role=status pill: attr marks it for specs, css places it (each caller
-  // owns its look), and it removes itself after ms.
+  // The look every admin toast shares, from admin-tokens.css (fallbacks for
+  // a cached shell without it). validation-feedback.js paints its own error
+  // toast with the same values; keep the two in step.
+  var TOAST_CSS =
+    "box-sizing:border-box;background:var(--cms-ui-toast-bg,#1f2937);color:var(--cms-ui-toast-text,#fff);" +
+    "padding:var(--cms-ui-space-3) var(--cms-ui-space-4);border-radius:var(--cms-ui-radius-lg);" +
+    "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.4;" +
+    "max-width:min(560px,calc(100vw - 32px));z-index:2147483647;box-shadow:0 8px 24px var(--cms-ui-scrim);";
+
+  // A role=status pill in the shared look: attr marks it for specs, css
+  // places it (and may override the look), and it removes itself after ms.
   function toast(msg, attr, css, ms) {
     try {
       var t = document.createElement("div");
       t.textContent = msg;
       t.setAttribute("role", "status");
       t.setAttribute(attr, "");
-      t.style.cssText = css;
+      t.style.cssText = TOAST_CSS + css;
       document.body.appendChild(t);
       setTimeout(function () {
         try {
@@ -51,5 +60,5 @@
     }
   }
 
-  window.CMSAdminKit = { whenCMS: whenCMS, toast: toast };
+  window.CMSAdminKit = { whenCMS: whenCMS, toast: toast, TOAST_CSS: TOAST_CSS };
 })();
