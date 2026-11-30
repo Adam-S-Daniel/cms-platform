@@ -32,6 +32,9 @@
  * before it can render any field, so in practice the read has settled first.
  * The read is abandoned after CONFIG_READ_TIMEOUT_MS and treated as
  * unreadable, so a stalled connection cannot leave the raw token on screen.
+ * Only a read that answered is kept: an unreadable one (timed out, failed,
+ * not OK) is read again on the next binding() call, so a caller that retries
+ * (deploy-status-pill.js, every 30 s) is not stuck with it for the page's life.
  *
  * destinationOrigin(fallbackOrigin) preserves the HTTP(S) protocol and port
  * of site_url, with paths and credentials removed. Local config
@@ -161,6 +164,8 @@
       })
       .then(function (result) {
         if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+        // Concurrent callers shared this read; the next call reads again.
+        if (result === UNKNOWN) servedRead = null;
         served = result;
         return result;
       });
