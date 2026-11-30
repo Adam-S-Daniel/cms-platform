@@ -162,18 +162,10 @@ Safe to re-run `deploy.sh` — CloudFormation will create a new changeset.
 
 ## IAM role permissions (scope)
 
-Each role holds only what its workflows call (security pass, 2026-11-30):
-- **Production role**: S3 object get/put/delete and list on the production
-  bucket; `cloudfront:CreateInvalidation`/`GetInvalidation`/`ListInvalidations`
-  on this stack's production distribution only; read-only on the media archive.
-  While `DeployRoleTrust=shared` it can also write the preview bucket.
-- **Preview role**: S3 object get/put/delete and list on the preview bucket;
-  read-only on the media archive.
-
-Neither can touch IAM, Lambda, CloudFormation, ACM, Route53, API Gateway or
-Logs: the stacks are deployed with an operator's own credentials. The
-transition (`DEPLOY_ROLE_TRUST`, `shared` → `split`) and the OIDC subject
-caveats are in `docs/CONSUMER-PROVISIONING.md`, "Deploy roles".
+Production: S3 objects on the production bucket, invalidations on its own
+distribution, archive read. Preview: S3 objects on the preview bucket, archive
+read. No IAM, Lambda, CloudFormation, ACM, Route53, API Gateway or Logs; the
+transition is in `docs/CONSUMER-PROVISIONING.md`, "Deploy roles".
 
 ## Template location
 
