@@ -51,6 +51,10 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None):
         return status, None
 
 
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
 class GitHub:
     def __init__(self, token: str, *, transport=urllib_transport, api: str = API):
         self._token = token
@@ -119,16 +123,12 @@ class GitHub:
             if not self._create_media_branch(r, entry, title, sha):
                 return None
         else:
-            status, _ = self._call("POST", f"/repos/{r}/git/refs", "POST /repos/{repo}/git/refs",
-                                   {"ref": f"refs/heads/{entry.branch}", "sha": sha},
-                                   ok=(201, 422))
-            if status == 422:
+            if not self._create_ref(r, entry.branch, sha):
                 return None
             status, _ = self._call(
                 "PUT", f"/repos/{r}/contents/{quote(entry.path, safe='/')}",
                 "PUT /repos/{repo}/contents/{path}",
-                {"message": title, "branch": entry.branch,
-                 "content": base64.b64encode(entry.content.encode("utf-8")).decode("ascii")},
+                {"message": title, "branch": entry.branch, "content": _b64(entry.content)},
                 ok=(200, 201, 422))
             if status == 422:  # the file is already on the default branch
                 self._call("DELETE", f"/repos/{r}/git/refs/heads/{quote(entry.branch, safe='/')}",
@@ -184,9 +184,12 @@ class GitHub:
                       for p, c in [(entry.path, content), *moves]]})
         _, new = self._call("POST", f"/repos/{r}/git/commits", "POST /repos/{repo}/git/commits",
                             {"message": title, "tree": tree["sha"], "parents": [sha]})
+        return self._create_ref(r, entry.branch, new["sha"])
+
+    def _create_ref(self, r: str, branch: str, sha: str) -> bool:
+        """Create `branch` at `sha`; False when it already exists (HTTP 422)."""
         status, _ = self._call("POST", f"/repos/{r}/git/refs", "POST /repos/{repo}/git/refs",
-                               {"ref": f"refs/heads/{entry.branch}", "sha": new["sha"]},
-                               ok=(201, 422))
+                               {"ref": f"refs/heads/{branch}", "sha": sha}, ok=(201, 422))
         return status == 201
 
     def read_json(self, repo: str, branch: str, path: str):
@@ -195,18 +198,16 @@ class GitHub:
         file that is not UTF-8 JSON reads as (None, sha); callers treat that as
         unreadable and do not overwrite it. A file over 1 MB is fetched raw."""
         r = self._repo(repo)
-        status, data = self._call(
-            "GET", f"/repos/{r}/contents/{quote(path, safe='/')}?ref={quote(branch, safe='')}",
-            "GET /repos/{repo}/contents/{path}", ok=(200, 404))
+        url = f"/repos/{r}/contents/{quote(path, safe='/')}?ref={quote(branch, safe='')}"
+        status, data = self._call("GET", url, "GET /repos/{repo}/contents/{path}", ok=(200, 404))
         if status == 404 or not isinstance(data, dict):
             return None, None
         sha = data.get("sha")
         if data.get("encoding") == "none" or (not data.get("content") and data.get("size")):
             # Over 1 MB the contents API leaves `content` empty; the raw media
             # type still returns the file, which the transport parses as JSON.
-            _, doc = self._call(
-                "GET", f"/repos/{r}/contents/{quote(path, safe='/')}?ref={quote(branch, safe='')}",
-                "GET /repos/{repo}/contents/{path}", accept="application/vnd.github.raw+json")
+            _, doc = self._call("GET", url, "GET /repos/{repo}/contents/{path}",
+                                accept="application/vnd.github.raw+json")
             return doc, sha
         try:
             raw = base64.b64decode(data.get("content") or "")
@@ -221,8 +222,7 @@ class GitHub:
         with status 409 or 422. Returns the new blob sha."""
         r = self._repo(repo)
         text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-        payload = {"message": message, "branch": branch,
-                   "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+        payload = {"message": message, "branch": branch, "content": _b64(text)}
         if sha:
             payload["sha"] = sha
         _, resp = self._call("PUT", f"/repos/{r}/contents/{quote(path, safe='/')}",
@@ -239,7 +239,4 @@ class GitHub:
                                "GET /repos/{repo}/git/ref/heads/{branch}", ok=(200, 404))
         if status == 200:
             return False
-        _, sha = self.default_branch_sha(repo)
-        status, _ = self._call("POST", f"/repos/{r}/git/refs", "POST /repos/{repo}/git/refs",
-                               {"ref": f"refs/heads/{branch}", "sha": sha}, ok=(201, 422))
-        return status == 201
+        return self._create_ref(r, branch, self.default_branch_sha(repo)[1])

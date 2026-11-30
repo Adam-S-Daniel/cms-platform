@@ -435,6 +435,30 @@
     padding-bottom: 5rem !important;
   }
 
+  /* ── 9b. One left and right edge, even gaps, on the entries list ────────
+   * Stacked, the Collections card touched the list header with no gap, the
+   * header and the controls each kept a 22px margin (a 44px hole above
+   * "Filter by"), and Decap's cards sit in a grid offset by 12px, so the
+   * status bar and the cards stopped 12px short of the header's right edge. */
+  aside[class*="SidebarContainer"] {
+    margin-bottom: 12px !important;
+  }
+  [class*="CollectionContainer"] [class*="CollectionControlsContainer"] {
+    margin-top: 0 !important;
+  }
+  [class*="CollectionContainer"] [class*="CardsGrid"] {
+    margin-left: 0 !important;
+  }
+  [class*="CollectionContainer"] [class*="CardsGrid"] > li {
+    margin-left: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  [class*="CollectionContainer"] #cms-ple-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
   /* ── 10. Empty band above the editor header (cms-platform#625.11) ───────
    * Decap reserves the height of its absolutely-positioned toolbar with a
    * top margin on the editor box. Rule 3 makes the toolbar and the editor

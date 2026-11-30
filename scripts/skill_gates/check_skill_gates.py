@@ -133,6 +133,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+from collections import Counter
 from fractions import Fraction
 from typing import Dict, List, Optional, Tuple
 
@@ -190,9 +191,7 @@ class GateError(Exception):
     """The check could not run at all (exit 2)."""
 
 
-# ---------------------------------------------------------------------------
-# git
-# ---------------------------------------------------------------------------
+# --- git ---
 
 def _git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *_GIT_VERBATIM, *args],
@@ -254,9 +253,7 @@ def changed_lines(base: str, head: str, path: str) -> Optional[int]:
     return total
 
 
-# ---------------------------------------------------------------------------
-# docs/skill-impact.md
-# ---------------------------------------------------------------------------
+# --- docs/skill-impact.md ---
 
 def _parse_heading(heading: str) -> Tuple[Optional[dict], Optional[str]]:
     """(fields, None) for an entry heading, (None, why) for a dated heading of
@@ -341,22 +338,18 @@ def new_entries(head: List[dict], base: List[dict]) -> List[dict]:
 def append_only_violations(head: List[dict], base: List[dict]) -> List[str]:
     """Headings of merge-base entries no longer present byte for byte at head
     (multiset membership; order is not enforced)."""
-    counts: Dict[str, int] = {}
-    for e in head:
-        counts[identity(e)] = counts.get(identity(e), 0) + 1
+    counts = Counter(identity(e) for e in head)
     lost = []
     for e in base:
         key = identity(e)
-        if counts.get(key, 0) > 0:
+        if counts[key] > 0:
             counts[key] -= 1
         else:
             lost.append(e["heading"])
     return lost
 
 
-# ---------------------------------------------------------------------------
-# Eval evidence
-# ---------------------------------------------------------------------------
+# --- Eval evidence ---
 
 def is_negated(text: str) -> bool:
     return bool(_NEGATION.search(text))
@@ -424,9 +417,7 @@ def is_green(text: str) -> bool:
     return bool(_RUN_ID.search(text) or _RESULTS_LINK.search(text))
 
 
-# ---------------------------------------------------------------------------
-# census
-# ---------------------------------------------------------------------------
+# --- census ---
 
 def load_census(source: str) -> Tuple[Optional[Dict[str, List[dict]]], Optional[str]]:
     """({skill: [rows]} for registry cms-platform, None) or (None, why)."""
@@ -465,9 +456,7 @@ def census_status(census, skill: str) -> Optional[str]:
     return status if isinstance(status, str) else None
 
 
-# ---------------------------------------------------------------------------
-# the gates
-# ---------------------------------------------------------------------------
+# --- the gates ---
 
 class Report:
     def __init__(self):
@@ -476,6 +465,9 @@ class Report:
 
     def fail(self, who: str, what: str, why: str, fix: str) -> None:
         self.failures.append(f"skill-gates: {who}: {what}. {why}. {fix}")
+
+    def fail_file(self, text: str) -> None:
+        self.failures.append(f"skill-gates: {IMPACT_FILE}: {text}")
 
     def warn(self, who: str, text: str) -> None:
         self.warnings.append(f"{who}: {text}")
@@ -594,21 +586,21 @@ def run(base: str, head: str, census_source: str) -> Tuple[int, List[str], Repor
 
     if impact_changed:
         for heading in append_only_violations(head_entries, base_entries):
-            rep.failures.append(
-                f"skill-gates: {IMPACT_FILE}: the entry \"{heading}\" present at the merge-base "
+            rep.fail_file(
+                f"the entry \"{heading}\" present at the merge-base "
                 "is missing or changed at head. The file is append-only, so the history of what "
                 "was tried stays intact. Add a correcting entry instead of editing an old one")
         old_bad = {identity(b) for b in base_bad}
         for bad in head_bad:
             if identity(bad) not in old_bad:
-                rep.failures.append(
-                    f"skill-gates: {IMPACT_FILE}: the new heading \"{bad['heading']}\" {bad['why']}. "
+                rep.fail_file(
+                    f"the new heading \"{bad['heading']}\" {bad['why']}. "
                     "A malformed entry satisfies no gate. Write it as "
                     f"`## YYYY-MM-DD — {BUNDLE}/<skill> — <{'|'.join(KINDS)}>`")
         for e in added:
             if e["bundle"] != BUNDLE:
-                rep.failures.append(
-                    f"skill-gates: {IMPACT_FILE}: the new entry \"{e['heading']}\" names bundle "
+                rep.fail_file(
+                    f"the new entry \"{e['heading']}\" names bundle "
                     f"`{e['bundle']}`. Every skill here is in the `{BUNDLE}` bundle, so it "
                     f"satisfies no gate. Write `{BUNDLE}/<skill>`")
 

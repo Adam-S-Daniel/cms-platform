@@ -27,22 +27,34 @@ const SINGLEPAGE = path.join(HARNESS, "fixture-site-singlepage");
 // rather than ENOENT-fail (mirrors the existing rendered-config self-skips).
 const FULL_BUILT = fs.existsSync(path.join(FULL, "_site", "admin", "config.yml"));
 const SINGLEPAGE_BUILT = fs.existsSync(path.join(SINGLEPAGE, "_site", "admin", "config.yml"));
+const BASE = ["posts", "tags", "projects", "pages", "e2e"];
+
+// Throwaway site roots from { "relative/path": "contents" }, reaped after all tests.
+const SCRATCH = [];
+test.afterAll(() => {
+  for (const dir of SCRATCH.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+function siteTree(files, prefix = "home-layout-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  SCRATCH.push(dir);
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), body);
+  }
+  return dir;
+}
 
 test.describe("site-capabilities: base_collections keep-list semantics", () => {
   test("full fixture keeps all base collections (cms.base_collections unset)", () => {
     // Unset keep-list ⇒ null ⇒ every base collection kept (back-compat default).
     expect(cap.baseCollectionsKeepList(FULL)).toBeNull();
-    for (const name of ["posts", "tags", "projects", "pages", "e2e"]) {
-      expect(cap.keepsBaseCollection(FULL, name), `full keeps ${name}`).toBe(true);
-    }
+    for (const name of BASE) expect(cap.keepsBaseCollection(FULL, name), `full keeps ${name}`).toBe(true);
     expect(cap.isSinglePageConsumer(FULL)).toBe(false);
   });
 
   test("opted-out fixture keeps NO base collections (cms.base_collections: [])", () => {
     expect(cap.baseCollectionsKeepList(SINGLEPAGE)).toEqual([]);
-    for (const name of ["posts", "tags", "projects", "pages", "e2e"]) {
-      expect(cap.keepsBaseCollection(SINGLEPAGE, name), `singlepage drops ${name}`).toBe(false);
-    }
+    for (const name of BASE) expect(cap.keepsBaseCollection(SINGLEPAGE, name), `singlepage drops ${name}`).toBe(false);
     expect(cap.isSinglePageConsumer(SINGLEPAGE)).toBe(true);
   });
 });
@@ -51,21 +63,16 @@ test.describe("site-capabilities: admin collection presence (rendered config)", 
   test("full fixture's rendered admin config exposes the generic collections", () => {
     test.skip(!FULL_BUILT, `${FULL}/_site/admin/config.yml not built — run the meta-test build`);
     const names = cap.adminCollections(FULL);
-    for (const name of ["posts", "tags", "projects", "pages", "e2e"]) {
+    for (const name of BASE) {
       expect(names, `full admin config lists ${name}`).toContain(name);
       expect(cap.hasAdminCollection(FULL, name)).toBe(true);
     }
   });
 
   test("opted-out fixture's rendered admin config drops the generic collections", () => {
-    test.skip(
-      !SINGLEPAGE_BUILT,
-      `${SINGLEPAGE}/_site/admin/config.yml not built — run the meta-test build`,
-    );
+    test.skip(!SINGLEPAGE_BUILT, `${SINGLEPAGE}/_site/admin/config.yml not built — run the meta-test build`);
     const names = cap.adminCollections(SINGLEPAGE);
-    for (const name of ["posts", "tags", "projects", "pages", "e2e"]) {
-      expect(cap.hasAdminCollection(SINGLEPAGE, name), `singlepage drops ${name}`).toBe(false);
-    }
+    for (const name of BASE) expect(cap.hasAdminCollection(SINGLEPAGE, name), `singlepage drops ${name}`).toBe(false);
     // …but the site's OWN custom collection survives the opt-out.
     expect(names, "singlepage keeps its custom 'notes' collection").toContain("notes");
     expect(cap.hasAdminCollection(SINGLEPAGE, "notes")).toBe(true);
@@ -82,10 +89,7 @@ test.describe("site-capabilities: E2E canary presence", () => {
   });
 
   test("rendered canary pages: full has them, singlepage does not", () => {
-    test.skip(
-      !FULL_BUILT || !SINGLEPAGE_BUILT,
-      "both fixtures must be built for the rendered-canary check",
-    );
+    test.skip(!FULL_BUILT || !SINGLEPAGE_BUILT, "both fixtures must be built for the rendered-canary check");
     expect(cap.hasRenderedCanary(FULL, "canary-post")).toBe(true);
     expect(cap.hasRenderedCanary(SINGLEPAGE, "canary-post")).toBe(false);
   });
@@ -106,12 +110,7 @@ test.describe("site-capabilities: posts/source content", () => {
 // now opts `articles` in through its own seam; these lints keep it that way and
 // keep the spec from sliding back to a silent skip.
 test.describe("site-capabilities: archived_pdf_fields opt-in (#527)", () => {
-  function seamSite(seam) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-seam-"));
-    fs.mkdirSync(path.join(dir, "admin"));
-    if (seam != null) fs.writeFileSync(path.join(dir, "admin", "collections.site.yml"), seam);
-    return dir;
-  }
+  const seamSite = (seam) => siteTree(seam == null ? { "admin/.keep": "" } : { "admin/collections.site.yml": seam }, "pdf-seam-");
 
   test("full fixture opts a folder collection into the shared PDF fields", () => {
     expect(
@@ -127,56 +126,16 @@ test.describe("site-capabilities: archived_pdf_fields opt-in (#527)", () => {
   });
 
   test("the predicate reads a $ref opt-in, an inline opt-in, and nothing else", () => {
-    const ref = seamSite(
-      [
-        "  - name: articles",
-        "    folder: _articles",
-        "    fields:",
-        "      - { name: title, widget: string }",
-        `      - $ref: "${cap.ARCHIVED_PDF_FIELDS_REF}"`,
-        "",
-      ].join("\n"),
-    );
-    const inline = seamSite(
-      [
-        "  - name: media",
-        "    folder: _media",
-        "    fields:",
-        ...cap.ARCHIVED_PDF_FIELD_NAMES.map((n) => `      - { name: ${n}, widget: string }`),
-        "",
-      ].join("\n"),
-    );
-    const partial = seamSite(
-      [
-        "  - name: notes",
-        "    folder: _notes",
-        "    fields:",
-        "      - { name: pdf_public, widget: boolean }",
-        "",
-      ].join("\n"),
-    );
-    const fileCollection = seamSite(
-      [
-        "  - name: settings",
-        "    files:",
-        "      - { name: s, file: _data/s.yml, fields: [] }",
-        "    fields:",
-        `      - $ref: "${cap.ARCHIVED_PDF_FIELDS_REF}"`,
-        "",
-      ].join("\n"),
-    );
-    const none = seamSite(null);
-    try {
-      expect(cap.archivedPdfSourceCollections(ref)).toEqual(["articles"]);
-      expect(cap.archivedPdfSourceCollections(inline)).toEqual(["media"]);
-      expect(cap.archivedPdfSourceCollections(partial)).toEqual([]);
-      expect(cap.archivedPdfSourceCollections(fileCollection)).toEqual([]);
-      expect(cap.archivedPdfSourceCollections(none)).toEqual([]);
-    } finally {
-      for (const d of [ref, inline, partial, fileCollection, none]) {
-        fs.rmSync(d, { recursive: true, force: true });
-      }
-    }
+    const REF = `      - $ref: "${cap.ARCHIVED_PDF_FIELDS_REF}"\n`;
+    const inlineFields = cap.ARCHIVED_PDF_FIELD_NAMES.map((n) => `      - { name: ${n}, widget: string }\n`).join("");
+    const seams = [
+      [`  - name: articles\n    folder: _articles\n    fields:\n      - { name: title, widget: string }\n${REF}`, ["articles"]],
+      [`  - name: media\n    folder: _media\n    fields:\n${inlineFields}`, ["media"]],
+      ["  - name: notes\n    folder: _notes\n    fields:\n      - { name: pdf_public, widget: boolean }\n", []],
+      [`  - name: settings\n    files:\n      - { name: s, file: _data/s.yml, fields: [] }\n    fields:\n${REF}`, []],
+      [null, []],
+    ];
+    for (const [seam, want] of seams) expect(cap.archivedPdfSourceCollections(seamSite(seam)), String(seam)).toEqual(want);
   });
 
   // AST, not regex: which calls sit inside which `if` is code SHAPE.
@@ -210,9 +169,7 @@ test.describe("site-capabilities: archived_pdf_fields opt-in (#527)", () => {
         `${where} must be preceded by cap.archivedPdfSourceCollections(SITE_ROOT) — a site that ` +
           "declares the shared PDF fields must FAIL when the render drops them, not skip (#527)",
       ).toBe(true);
-      expect(before, `${where} must be preceded by an expect() on the declared opt-ins`).toContain(
-        "expect",
-      );
+      expect(before, `${where} must be preceded by an expect() on the declared opt-ins`).toContain("expect");
     }
   });
 });
@@ -227,61 +184,24 @@ test.describe("site-capabilities: archived_pdf_fields opt-in (#527)", () => {
 test.describe("site-capabilities: homeUsesThemeLayout", () => {
   const THEME = cap.themeLayoutsDirCandidates()[0];
 
-  // Builds a throwaway site root from { "relative/path": "contents" }.
-  function siteTree(files) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "home-layout-"));
-    for (const [rel, body] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-      fs.writeFileSync(path.join(dir, rel), body);
-    }
-    return dir;
-  }
   const page = (frontMatter) => `---\n${frontMatter}\n---\n<p>body</p>\n`;
   const DOC = "<!DOCTYPE html>\n<html><body>{{ content }}</body></html>\n";
 
   const cases = [
     // adamdaniel.ai's shape: index.html `layout: default`, a site _layouts/
     // holding only an unrelated layout.
-    [
-      "theme default (adamdaniel.ai shape)",
-      { "index.html": page("layout: default\ntitle: Home"), "_layouts/tool.html": DOC },
-      true,
-    ],
+    ["theme default (adamdaniel.ai shape)", { "index.html": page("layout: default\ntitle: Home"), "_layouts/tool.html": DOC }, true],
     // jodidaniel.com's shape: `layout: home`, the site's own full-document home.html.
-    [
-      "site home.html with no parent (jodidaniel.com shape)",
-      { "index.html": page("layout: home"), "_layouts/home.html": DOC },
-      false,
-    ],
-    [
-      "site layout chaining to the theme default",
-      { "index.html": page("layout: landing"), "_layouts/landing.html": page("layout: default") },
-      true,
-    ],
+    ["site home.html with no parent (jodidaniel.com shape)", { "index.html": page("layout: home"), "_layouts/home.html": DOC }, false],
+    ["site layout chaining to the theme default", { "index.html": page("layout: landing"), "_layouts/landing.html": page("layout: default") }, true],
     ["theme layout that chains to default", { "index.html": page("layout: page") }, true],
-    [
-      "site override of default.html",
-      { "index.html": page("layout: default"), "_layouts/default.html": DOC },
-      false,
-    ],
+    ["site override of default.html", { "index.html": page("layout: default"), "_layouts/default.html": DOC }, false],
     [
       "site layout chaining to a site-overridden default",
-      {
-        "index.html": page("layout: landing"),
-        "_layouts/landing.html": page("layout: default"),
-        "_layouts/default.html": DOC,
-      },
+      { "index.html": page("layout: landing"), "_layouts/landing.html": page("layout: default"), "_layouts/default.html": DOC },
       false,
     ],
-    [
-      "layout cycle",
-      {
-        "index.html": page("layout: a"),
-        "_layouts/a.html": page("layout: b"),
-        "_layouts/b.html": page("layout: a"),
-      },
-      false,
-    ],
+    ["layout cycle", { "index.html": page("layout: a"), "_layouts/a.html": page("layout: b"), "_layouts/b.html": page("layout: a") }, false],
     ["layout found nowhere", { "index.html": page("layout: missing") }, false],
     ["layout: null", { "index.html": page("layout: null") }, false],
     ["layout: none", { "index.html": page("layout: none") }, false],
@@ -290,11 +210,7 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
     ["index.md on the theme default", { "index.md": page("layout: default") }, true],
     [
       "no layout key, _config.yml default for all pages",
-      {
-        "index.html": page("title: Home"),
-        "_config.yml":
-          'defaults:\n  - scope: { path: "", type: pages }\n    values: { layout: default }\n',
-      },
+      { "index.html": page("title: Home"), "_config.yml": 'defaults:\n  - scope: { path: "", type: pages }\n    values: { layout: default }\n' },
       true,
     ],
     [
@@ -329,12 +245,7 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
   ];
   for (const [name, files, expected] of cases) {
     test(`${name} → ${expected}`, () => {
-      const dir = siteTree(files);
-      try {
-        expect(cap.homeUsesThemeLayout(dir, THEME)).toBe(expected);
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
+      expect(cap.homeUsesThemeLayout(siteTree(files), THEME)).toBe(expected);
     });
   }
 
@@ -350,17 +261,13 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
       "404.html": "---\npermalink: /404.html\ntitle: Page Not Found\n---\n" + DOC,
       "about.html": page("layout: page"),
     });
-    try {
-      expect(cap.pageUsesThemeLayout(site, "404.html", THEME)).toBe(false);
-      expect(cap.pageUsesThemeLayout(site, "about.html", THEME)).toBe(true);
-      expect(cap.pageUsesThemeLayout(site, "missing.html", THEME)).toBe(false);
-      // The fixture carries the scaffolder's seed; both consumers wrap theirs
-      // in `layout: default`, as the single-page fixture does.
-      expect(cap.pageUsesThemeLayout(FULL, "404.html", THEME)).toBe(false);
-      expect(cap.pageUsesThemeLayout(SINGLEPAGE, "404.html", THEME)).toBe(true);
-    } finally {
-      fs.rmSync(site, { recursive: true, force: true });
-    }
+    expect(cap.pageUsesThemeLayout(site, "404.html", THEME)).toBe(false);
+    expect(cap.pageUsesThemeLayout(site, "about.html", THEME)).toBe(true);
+    expect(cap.pageUsesThemeLayout(site, "missing.html", THEME)).toBe(false);
+    // The fixture carries the scaffolder's seed; both consumers wrap theirs
+    // in `layout: default`, as the single-page fixture does.
+    expect(cap.pageUsesThemeLayout(FULL, "404.html", THEME)).toBe(false);
+    expect(cap.pageUsesThemeLayout(SINGLEPAGE, "404.html", THEME)).toBe(true);
   });
 
   test("a top-level page with `permalink: /` is the home page, over index.*", () => {
@@ -375,13 +282,8 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
       "broken.html": "---\nlayout: [unclosed\n---\n",
       "_layouts/home.html": DOC,
     });
-    try {
-      expect(cap.homeUsesThemeLayout(viaPermalink, THEME)).toBe(false);
-      expect(cap.homeUsesThemeLayout(indexOnly, THEME)).toBe(true);
-    } finally {
-      fs.rmSync(viaPermalink, { recursive: true, force: true });
-      fs.rmSync(indexOnly, { recursive: true, force: true });
-    }
+    expect(cap.homeUsesThemeLayout(viaPermalink, THEME)).toBe(false);
+    expect(cap.homeUsesThemeLayout(indexOnly, THEME)).toBe(true);
   });
 
   // The consumer local lane COPIES the harness to `<site>/e2e`, so
@@ -394,14 +296,9 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
       ".cms-platform/theme/_layouts/page.html": page("layout: default"),
       ".cms-platform/theme/_layouts/default.html": DOC,
     });
-    try {
-      const harness = path.join(site, "e2e");
-      const dir = cap.resolveThemeLayoutsDir(site, harness);
-      expect(dir).toBe(path.join(site, ".cms-platform", "theme", "_layouts"));
-      expect(cap.homeUsesThemeLayout(site, dir)).toBe(true);
-    } finally {
-      fs.rmSync(site, { recursive: true, force: true });
-    }
+    const dir = cap.resolveThemeLayoutsDir(site, path.join(site, "e2e"));
+    expect(dir).toBe(path.join(site, ".cms-platform", "theme", "_layouts"));
+    expect(cap.homeUsesThemeLayout(site, dir)).toBe(true);
   });
 
   test("the harness's own platform checkout is preferred when it has a theme", () => {
@@ -412,17 +309,12 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
   test("no theme found: `default` still resolves, another theme layout throws", () => {
     const site = siteTree({ "index.html": page("layout: default"), "e2e/x.js": "" });
     const viaPage = siteTree({ "index.html": page("layout: page"), "e2e/x.js": "" });
-    try {
-      expect(cap.resolveThemeLayoutsDir(site, path.join(site, "e2e"))).toBeNull();
-      // The theme always ships `default`; deciding that needs no theme files.
-      expect(cap.homeUsesThemeLayout(site, null)).toBe(true);
-      expect(() => cap.homeUsesThemeLayout(viaPage, null)).toThrow(
-        /layout "page" is not site-owned and no theme layouts directory was found/,
-      );
-    } finally {
-      fs.rmSync(site, { recursive: true, force: true });
-      fs.rmSync(viaPage, { recursive: true, force: true });
-    }
+    expect(cap.resolveThemeLayoutsDir(site, path.join(site, "e2e"))).toBeNull();
+    // The theme always ships `default`; deciding that needs no theme files.
+    expect(cap.homeUsesThemeLayout(site, null)).toBe(true);
+    expect(() => cap.homeUsesThemeLayout(viaPage, null)).toThrow(
+      /layout "page" is not site-owned and no theme layouts directory was found/,
+    );
   });
 
   // A throw at spec-file load empties the whole consumer suite (Playwright
@@ -439,11 +331,7 @@ test.describe("site-capabilities: homeUsesThemeLayout", () => {
       gated.push(spec);
       expect(loadTime, `${spec}: a layout predicate must not run at file load`).toEqual([]);
     }
-    for (const spec of [
-      "not-found.spec.js",
-      "public-a11y-polish.spec.js",
-      "reduced-motion.spec.js",
-    ]) {
+    for (const spec of ["not-found.spec.js", "public-a11y-polish.spec.js", "reduced-motion.spec.js"]) {
       expect(gated, `${spec} must gate on a layout predicate`).toContain(spec);
     }
   });
@@ -488,12 +376,7 @@ function layoutPredicateLoadTimeCalls(src) {
   const fns = new Map();
   walk.full(ast, (node) => {
     if (node.type === "FunctionDeclaration" && node.id) fns.set(node.id.name, node);
-    if (
-      node.type === "VariableDeclarator" &&
-      node.id.type === "Identifier" &&
-      node.init &&
-      /Function/.test(node.init.type)
-    ) {
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init && /Function/.test(node.init.type)) {
       fns.set(node.id.name, node.init);
     }
   });

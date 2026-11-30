@@ -18,28 +18,24 @@
 //      PRs land. So the run script must resolve the release COMMIT sha and
 //      rewrite the Gemfile / Gemfile.lock revision too.
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { readWorkflow, parseYaml } = require("./workflow-yaml-utils");
 
 const wf = parseYaml(readWorkflow("platform-bump.yml"));
 const steps = wf.jobs.bump.steps;
 const checkout = steps.find((s) => typeof s.uses === "string" && /actions\/checkout/.test(s.uses));
-// The bump step, by id. It used to be found as "the run step that reads
-// /releases/latest", but since #238 the App-token mint step ahead of it reads
-// the same endpoint (to pin the script it fetches to the release the bump
-// targets), so content no longer identifies it — `id: bump` does. The step
-// calls `gh api repos/$PLATFORM/releases/latest` (cms-platform#244), NOT
-// `gh release view`, which it no longer calls (see the test below locking that
-// it stays gone).
+// The bump step, by `id: bump`: since #238 the App-token mint step ahead of it
+// reads /releases/latest too, so content no longer identifies it. It calls
+// `gh api repos/$PLATFORM/releases/latest` (cms-platform#244), NOT
+// `gh release view` (locked below to stay gone).
 const runStep = steps.find((s) => s.id === "bump");
 
-// Drop full-line `#` comments before checking that a call does NOT reappear.
-// The run script's own header comment quotes the OLD `gh release view` line
-// verbatim as incident documentation (house style — comments carry the WHY,
-// with evidence), so a plain substring/regex check over the whole script
-// would false-positive on its own explanatory prose. Only the EXECUTABLE
-// text is what the regression guard cares about.
+// Drop full-line `#` comments before checking that a call does NOT reappear:
+// the run script's header quotes the OLD `gh release view` line verbatim as
+// incident documentation, and only EXECUTABLE text matters to the guard.
 function stripBashComments(script) {
   return script
     .split("\n")
@@ -47,14 +43,36 @@ function stripBashComments(script) {
     .join("\n");
 }
 
+// Lift a loop out of the run script: from the line `isStart` matches to the
+// `done` at that line's own indent.
+function liftLoop(isStart, startWhat, loopWhat) {
+  const lines = runStep.run.split("\n");
+  const start = lines.findIndex(isStart);
+  expect(start, `the run script must ${startWhat}`).toBeGreaterThan(-1);
+  const indent = lines[start].match(/^\s*/)[0];
+  const end = lines.findIndex((l, i) => i > start && l === `${indent}done`);
+  expect(end, `the ${loopWhat} loop must close with \`done\` at its own indent`).toBeGreaterThan(start);
+  return lines.slice(start, end + 1).join("\n");
+}
+
+// A scratch dir with `bin/gh` holding `ghLines`; `fn(dir, bin)` runs inside it.
+function withStubGh(prefix, ghLines, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "gh"), ["#!/usr/bin/env bash", ...ghLines].join("\n"), { mode: 0o755 });
+    return fn(dir, bin);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 test.describe("platform-bump reusable — pushable + atomic (#13)", () => {
   test("checks out with a workflows:write credential so the workflow-file push is authorised", () => {
     expect(checkout, "an actions/checkout step must exist").toBeTruthy();
     expect(checkout.with, "checkout must pass a token").toBeTruthy();
-    // The PAT must remain in the chain: it is the fallback a consumer runs on
-    // until it provisions the App, and what the FIRST bump to an App-capable
-    // release runs on. The App-first ORDER of that chain is locked separately,
-    // in app-token-platform-writers.test.js (#238).
+    // The App-first ORDER of the chain is locked in app-token-platform-writers.test.js (#238).
     expect(
       String(checkout.with.token),
       "checkout MUST persist the App installation token (workflows:write) " +
@@ -71,47 +89,23 @@ test.describe("platform-bump reusable — pushable + atomic (#13)", () => {
     expect(runStep, "the bump run-step must exist").toBeTruthy();
     const run = runStep.run;
 
-    // Queries the /releases/latest endpoint (not `gh release view`) so a
-    // "no release yet" 404 is DISTINGUISHABLE from every other failure —
-    // cms-platform is a public repo, so a 404 here can only mean "nothing
-    // published yet," never "you lack access."
-    expect(run, "must query the /releases/latest endpoint so 404 is unambiguous").toMatch(
-      /gh api "repos\/\$PLATFORM\/releases\/latest"/,
+    // The endpoint (not `gh release view`) makes "no release yet" a 404
+    // DISTINGUISHABLE from every other failure: cms-platform is public, so a
+    // 404 can only mean "nothing published yet", which is a quiet GREEN no-op.
+    expect(run, "must query the /releases/latest endpoint so 404 is unambiguous").toMatch(/gh api "repos\/\$PLATFORM\/releases\/latest"/);
+    expect(run, "a 404 (no release yet) must still exit 0, not fail the job").toMatch(/REL_CODE" = "404"[\s\S]{0,200}exit 0/);
+    // Every OTHER failure (an expired/under-scoped CMS_PLATFORM_PAT, a revoked
+    // grant, an outage) must explain itself in an `::error::` and exit non-zero,
+    // as must an empty tag_name from a call that succeeded.
+    expect(run, "a non-404 lookup failure must emit ::error:: naming the token to check, and exit 1").toMatch(
+      /::error::could not read the latest release[\s\S]{0,400}exit 1/,
     );
-
-    // The benign path: a 404 (genuinely no release yet) is a quiet, GREEN
-    // no-op — this is the one case the old line got right.
-    expect(run, "a 404 (no release yet) must still exit 0, not fail the job").toMatch(
-      /REL_CODE" = "404"[\s\S]{0,200}exit 0/,
-    );
-
-    // Every OTHER failure — an expired/under-scoped CMS_PLATFORM_PAT, a
-    // revoked cross-repo grant, an API outage — must emit an `::error::`
-    // annotation and exit non-zero. A red run here has to explain the
-    // incident on its face, not just fail silently: it must name what to
-    // check (the token) and reference the issue that root-caused the fix.
-    expect(
-      run,
-      "a non-404 lookup failure must emit ::error:: naming the token to check, and exit 1",
-    ).toMatch(/::error::could not read the latest release[\s\S]{0,400}exit 1/);
-
-    // An empty tag_name (the API call itself succeeded but returned no
-    // usable release) is its own distinct failure — also loud, also non-zero.
-    expect(run, "an empty tag_name response must also be loud, not silently swallowed").toMatch(
-      /returned no tag_name[\s\S]{0,100}exit 1/,
-    );
-
-    // The old swallow-everything-into-green form must never reappear as
-    // EXECUTABLE code in this step (comments are stripped first — see
-    // stripBashComments — because the step's own header comment quotes the
-    // old line verbatim as incident documentation). `gh release view`
-    // legitimately exists elsewhere in this repo (release.yml's own,
-    // unrelated, use) — this assertion is scoped to THIS step's `run`
-    // script, not the whole file.
+    expect(run, "an empty tag_name response must also be loud, not silently swallowed").toMatch(/returned no tag_name[\s\S]{0,100}exit 1/);
+    // The old swallow-into-green form must not return as EXECUTABLE code in THIS
+    // step (release.yml has its own, unrelated `gh release view`).
     expect(
       stripBashComments(run),
-      "the old 'gh release view ... || echo \"\"' swallow must not come back as executable code " +
-        "in this step",
+      "the old 'gh release view ... || echo \"\"' swallow must not come back as executable code in this step",
     ).not.toMatch(/gh\s+release\s+view/);
   });
 
@@ -155,9 +149,7 @@ test.describe("platform-bump reusable — seeds newly-dictated workflow callers"
   });
 
   test("only seeds a caller that's wholly MISSING — never touches one that already exists", () => {
-    expect(runStep.run, "must skip seeding when the destination file already exists").toMatch(
-      /\[ -f "\$dest" \] && continue/,
-    );
+    expect(runStep.run, "must skip seeding when the destination file already exists").toMatch(/\[ -f "\$dest" \] && continue/);
   });
 
   test("stamps the seeded file's platform-ref pin to $LATEST (not the example's own, possibly stale, pin)", () => {
@@ -169,52 +161,33 @@ test.describe("platform-bump reusable — seeds newly-dictated workflow callers"
   });
 
   test("detects an add-only diff (untracked seeded file), not just a modified-file diff", () => {
-    expect(runStep.run, "git diff --quiet alone misses brand-new untracked files").toMatch(
-      /git status --porcelain/,
-    );
+    expect(runStep.run, "git diff --quiet alone misses brand-new untracked files").toMatch(/git status --porcelain/);
   });
 });
 
 test.describe("platform-bump reusable — closes superseded platform/bump-* PRs", () => {
-  // Each bump PR is an ATOMIC absolute rewrite (see #13 above), so it fully
-  // supersedes whatever an older `platform/bump-*` PR proposed. Without a
-  // closure step these pile up every time a release is cut before a
-  // consumer merges the previous bump PR (observed live: a consumer accrued
-  // 4 open bump PRs at once). These lints lock the closure step in place
-  // and its fail-open shape — this is cosmetic cleanup, never worth failing
-  // the bump over.
+  // Each bump PR is an ATOMIC absolute rewrite (#13), so it supersedes any older
+  // `platform/bump-*` PR; without closure they pile up (a consumer once had 4
+  // open at once). Cosmetic cleanup, so it is fail-open: never fail the bump.
   test("closes other open PRs, scoped to the platform/bump- prefix", () => {
     const run = runStep.run;
     expect(run, "must list open PRs to find other bump PRs").toMatch(/gh pr list --state open/);
-    expect(run, "must filter the enumeration to the platform/bump- prefix").toMatch(
-      /startswith\(\\"platform\/bump-\\"\)/,
-    );
+    expect(run, "must filter the enumeration to the platform/bump- prefix").toMatch(/startswith\(\\"platform\/bump-\\"\)/);
     expect(run, "must close the matched PRs").toMatch(/gh pr close/);
   });
 
   test("excludes the current $BRANCH from the closure candidates", () => {
-    expect(runStep.run, "must select .headRefName != the current bump's own $BRANCH").toMatch(
-      /select\(\.headRefName\s*!=\s*\\"\$\{BRANCH\}\\"\)/,
-    );
+    expect(runStep.run, "must select .headRefName != the current bump's own $BRANCH").toMatch(/select\(\.headRefName\s*!=\s*\\"\$\{BRANCH\}\\"\)/);
   });
 
   test("the closure step is fail-open under set -euo pipefail", () => {
     const run = runStep.run;
-    expect(run, "the run block must be strict (set -euo pipefail)").toMatch(
-      /set -euo pipefail/,
-    );
-    // Under `set -euo pipefail` a bare `gh pr close` would fail the whole
-    // job on the first stale PR it can't close. It must be guarded inline —
-    // `|| echo "::warning::..."` — exactly like the `gh pr merge --auto`
-    // line it follows, never a bare unguarded call.
-    expect(run, "gh pr close must degrade to a warning, not fail the job").toMatch(
-      /gh pr close[\s\S]{0,300}\|\|\s*echo "::warning::/,
-    );
-    // The enumeration itself (gh pr list piped through mapfile) must also
-    // be guarded — a transient `gh pr list` failure must not abort the bump.
-    expect(run, "the gh pr list enumeration must also be fail-open").toMatch(
-      /2>\/dev\/null \|\| true/,
-    );
+    expect(run, "the run block must be strict (set -euo pipefail)").toMatch(/set -euo pipefail/);
+    // A bare `gh pr close` would fail the job on the first stale PR; it is
+    // guarded inline like the `gh pr merge --auto` line it follows, and so is
+    // the `gh pr list` enumeration.
+    expect(run, "gh pr close must degrade to a warning, not fail the job").toMatch(/gh pr close[\s\S]{0,300}\|\|\s*echo "::warning::/);
+    expect(run, "the gh pr list enumeration must also be fail-open").toMatch(/2>\/dev\/null \|\| true/);
   });
 });
 
@@ -226,60 +199,42 @@ test.describe("platform-bump reusable — closes superseded release-candidate dr
   // stable bump now closes the drafts at or below the release it targets. This
   // EXECUTES the loop, lifted out of the run script, with a stub `gh` whose
   // `pr list` applies the script's own --jq filter (real jq) to a fixture.
-  const os = require("node:os");
-  const { spawnSync } = require("node:child_process");
-
-  function candidateLoop() {
-    const lines = runStep.run.split("\n");
-    const start = lines.findIndex((l) => /^\s*mapfile -t OLD_CANDIDATES < <\($/.test(l));
-    expect(start, "the run script must enumerate OLD_CANDIDATES").toBeGreaterThan(-1);
-    const indent = lines[start].match(/^\s*/)[0];
-    const end = lines.findIndex((l, i) => i > start && l === `${indent}done`);
-    expect(end, "the candidate loop must close with `done` at its own indent").toBeGreaterThan(start);
-    return lines.slice(start, end + 1).join("\n");
-  }
+  const GH = [
+    'if [ "$1 $2" = "pr list" ]; then',
+    '  [ -n "$LIST_FAILS" ] && exit 1',
+    '  while [ $# -gt 0 ]; do [ "$1" = "--jq" ] && { jq -r "$2" "$FIXTURE"; exit; }; shift; done',
+    "  exit 1",
+    "fi",
+    'if [ "$1 $2" = "pr close" ]; then',
+    '  printf "%s\\n" "$*" >> "$CLOSE_LOG"',
+    '  [ -n "$CLOSE_FAILS" ] && exit 1',
+    "  exit 0",
+    "fi",
+    "exit 1",
+  ];
 
   function runLoop({ prs, latest = "v0.1.167", newPr = "4489", listFails = false, closeFails = false }) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-candidates-"));
-    const bin = path.join(dir, "bin");
-    fs.mkdirSync(bin);
-    const fixture = path.join(dir, "prs.json");
-    const log = path.join(dir, "closed.log");
-    fs.writeFileSync(fixture, JSON.stringify(prs));
-    fs.writeFileSync(
-      path.join(bin, "gh"),
-      [
-        "#!/usr/bin/env bash",
-        'if [ "$1 $2" = "pr list" ]; then',
-        '  [ -n "$LIST_FAILS" ] && exit 1',
-        '  while [ $# -gt 0 ]; do [ "$1" = "--jq" ] && { jq -r "$2" "$FIXTURE"; exit; }; shift; done',
-        "  exit 1",
-        "fi",
-        'if [ "$1 $2" = "pr close" ]; then',
-        '  printf "%s\\n" "$*" >> "$CLOSE_LOG"',
-        '  [ -n "$CLOSE_FAILS" ] && exit 1',
-        "  exit 0",
-        "fi",
-        "exit 1",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    const res = spawnSync("bash", ["-euo", "pipefail", "-c", candidateLoop()], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        FIXTURE: fixture,
-        CLOSE_LOG: log,
-        LATEST: latest,
-        NEW_PR: newPr,
-        LIST_FAILS: listFails ? "1" : "",
-        CLOSE_FAILS: closeFails ? "1" : "",
-      },
+    const loop = liftLoop((l) => /^\s*mapfile -t OLD_CANDIDATES < <\($/.test(l), "enumerate OLD_CANDIDATES", "candidate");
+    return withStubGh("bump-candidates-", GH, (dir, bin) => {
+      const fixture = path.join(dir, "prs.json");
+      const log = path.join(dir, "closed.log");
+      fs.writeFileSync(fixture, JSON.stringify(prs));
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", loop], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          FIXTURE: fixture,
+          CLOSE_LOG: log,
+          LATEST: latest,
+          NEW_PR: newPr,
+          LIST_FAILS: listFails ? "1" : "",
+          CLOSE_FAILS: closeFails ? "1" : "",
+        },
+      });
+      const closed = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+      return { res, closed, closedNums: closed.map((l) => l.split(" ")[2]) };
     });
-    const closed = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
-    fs.rmSync(dir, { recursive: true, force: true });
-    return { res, closed, closedNums: closed.map((l) => l.split(" ")[2]) };
   }
 
   const pr = (number, headRefName, isDraft = true) => ({ number, headRefName, isDraft });
@@ -343,30 +298,18 @@ test.describe("platform-bump reusable — closes superseded release-candidate dr
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// #315. Seeding moves a wholly-MISSING file INTO a consumer. Two other kinds of
-// consumer-side change a release can require had no mechanism at all, and both
-// reddened a required check on both consumers as delivered:
-//
-//   1. a caller that LEFT the canonical set was rewritten to a tag at which its
-//      reusable no longer exists, instead of being deleted;
-//   2. an input the platform dictates inside an EXISTING caller
-//      (`required_contexts`) was never rewritten, so it went stale in the very
-//      commit that moved the pin.
-//
-// Neither can be split into its own PR: pin-consistency compares the consumer's
-// workflow set against the platform at that consumer's OWN pinned ref, so each
-// half fails in the mirror-image direction on its own. They have to ride the
-// bump commit, which is why they belong here rather than in a follow-up.
-// ─────────────────────────────────────────────────────────────────────────────
+// #315. Two consumer-side changes a release can require had no mechanism, and
+// both reddened a required check on both consumers: (1) a caller that LEFT the
+// canonical set was re-pinned to a tag where its reusable no longer exists
+// instead of being deleted; (2) a dictated input inside an EXISTING caller
+// (`required_contexts`) went stale in the very commit that moved the pin.
+// Neither can be its own PR: pin-consistency compares against the platform at
+// the consumer's OWN pinned ref, so each must ride the bump commit.
 test.describe("platform-bump reusable — retires de-dictated callers (#315)", () => {
   test("it reads the canonical set at the OLD ref, not just the new one", () => {
-    // The whole judgement call: "was this file ever platform-dictated?" is
-    // answered by the canonical set at $CUR. Deciding from "the consumer has a
-    // file we don't recognise" would delete site-authored workflows.
-    expect(runStep.run).toMatch(
-      /contents\/examples\/site\/\.github\/workflows\?ref=\$CUR/,
-    );
+    // "Was this file ever platform-dictated?" is answered by the set at $CUR;
+    // "a file we don't recognize" would delete site-authored workflows.
+    expect(runStep.run).toMatch(/contents\/examples\/site\/\.github\/workflows\?ref=\$CUR/);
     expect(runStep.run, "the new set is still read at the NEW ref").toMatch(
       /contents\/examples\/site\/\.github\/workflows\?ref=\$LATEST/,
     );
@@ -387,9 +330,7 @@ test.describe("platform-bump reusable — retires de-dictated callers (#315)", (
     // "Could not tell" must never become "not in the new set, so retire it".
     // An empty listing is exactly what a $CUR predating examples/site returns.
     const script = stripBashComments(runStep.run);
-    expect(script).toMatch(
-      /if \[ "\$\{#DICTATED\[@\]\}" -eq 0 \] \|\| \[ "\$\{#WAS_DICTATED\[@\]\}" -eq 0 \]; then/,
-    );
+    expect(script).toMatch(/if \[ "\$\{#DICTATED\[@\]\}" -eq 0 \] \|\| \[ "\$\{#WAS_DICTATED\[@\]\}" -eq 0 \]; then/);
     // …and the guard must come BEFORE the loop it guards, or it guards nothing.
     expect(script.indexOf('-eq 0 ] || [ "${#WAS_DICTATED[@]}" -eq 0 ]')).toBeLessThan(
       script.indexOf('for name in "${WAS_DICTATED[@]}"'),
@@ -412,48 +353,33 @@ test.describe("platform-bump reusable — retires de-dictated callers (#315)", (
 
 test.describe("platform-bump reusable — reconciles dictated caller inputs (#315)", () => {
   test("it derives the list from the MANIFEST at the new ref, not from the template", () => {
-    // A consumer may map `main` to a library entry other than `consumer-main`.
-    // Copying the template's list would silently impose the wrong set on it —
-    // and a `required_contexts` shorter than the repo's real required set asks
-    // the nudge for a merge it has not established (jodidaniel.com#156).
+    // A consumer may map `main` to another library entry; the template's list
+    // would impose the wrong set, and a SHORTER one asks the nudge for a merge
+    // it has not established (jodidaniel.com#156).
     expect(runStep.run).toMatch(/contents\/repo-settings\.yml\?ref=\$LATEST/);
     expect(runStep.run).toMatch(/contents\/scripts\/reconcile-nudge-contexts\.py\?ref=\$LATEST/);
-    expect(runStep.run, "the consumer's own slug is what selects the ruleset").toMatch(
-      /SLUG="\$GITHUB_REPOSITORY"/,
-    );
+    expect(runStep.run, "the consumer's own slug is what selects the ruleset").toMatch(/SLUG="\$GITHUB_REPOSITORY"/);
   });
 
   test("a caller the consumer does not have is not conjured up", () => {
-    const script = stripBashComments(runStep.run);
-    expect(script).toMatch(/if \[ -f "\$NUDGE" \]; then/);
+    expect(stripBashComments(runStep.run)).toMatch(/if \[ -f "\$NUDGE" \]; then/);
   });
 
   test("every non-success outcome reaches the PR body instead of passing quietly", () => {
-    // Direction 3 of #315 as the fallback for directions 1-2: when it cannot be
-    // done automatically the PR must SAY so. A silent skip is the failure mode
-    // the issue exists to end ("the bump PR arrives red and a human works out
-    // why"), and it is worse when the PR is green and merely wrong.
+    // Direction 3 of #315: what cannot be done automatically the PR must SAY;
+    // a silent skip is the failure the issue exists to end.
     const script = stripBashComments(runStep.run);
     for (const arm of ["UPDATED*", "MANUAL*"]) {
       expect(script, `the ${arm} outcome must be handled explicitly`).toContain(arm);
     }
     expect(script).toMatch(/CONTEXT_NOTE=/);
-    expect(script, "and the note must actually reach the PR body").toMatch(
-      /SEED_NOTE="\$\{SEED_NOTE\}\$\{CONTEXT_NOTE\}/,
-    );
+    expect(script, "and the note must actually reach the PR body").toMatch(/SEED_NOTE="\$\{SEED_NOTE\}\$\{CONTEXT_NOTE\}/);
   });
 
   test("the reconciler exists, parses both sides, and verifies its own splice", () => {
-    // The script is the reviewable home for this logic — the workflow only
-    // fetches and runs it. These assert the three properties that make a text
-    // splice of a YAML block scalar defensible at all.
-    const src = fs.readFileSync(
-      path.resolve(__dirname, "..", "scripts", "reconcile-nudge-contexts.py"),
-      "utf8",
-    );
-    expect(src, "both sides are read with a real parser, never line-scanned").toMatch(
-      /yaml\.safe_load/,
-    );
+    // The three properties that make a text splice of a YAML block scalar defensible.
+    const src = fs.readFileSync(path.resolve(__dirname, "..", "scripts", "reconcile-nudge-contexts.py"), "utf8");
+    expect(src, "both sides are read with a real parser, never line-scanned").toMatch(/yaml\.safe_load/);
     expect(
       src,
       "the write is a splice so the caller's comments survive — including the " +
@@ -471,84 +397,57 @@ test.describe("platform-bump reusable — seeds a missing delegating deploy wrap
   // jodidaniel.com was scaffolded at v0.1.0, before the wrappers existed
   // (v0.1.29), and nothing delivered them later, so it has neither. The bump
   // seeds a wholly-missing one. This EXECUTES the loop, lifted out of the run
-  // script, in a scratch repo with a stub `gh` on PATH.
-  const os = require("node:os");
-  const { spawnSync } = require("node:child_process");
+  // script, in a scratch repo with a stub `gh` on PATH: base64 of "WRAPPER
+  // <path>" for a contents call at v9.9.9, failing (as a 404 would) for a path
+  // listed in UNREADABLE.
+  const GH = [
+    'for u in $UNREADABLE; do [[ "$2" == *"/contents/$u.delegating?"* ]] && exit 1; done',
+    '[[ "$2" =~ ^repos/example/platform/contents/(.+)\\.delegating\\?ref=v9\\.9\\.9$ ]] || exit 1',
+    'printf "WRAPPER %s\\n" "${BASH_REMATCH[1]}" | base64',
+  ];
 
-  function seedLoop() {
-    const lines = runStep.run.split("\n");
-    const start = lines.findIndex((l) => l.trim() === "SEEDED_WRAPPERS=()");
-    expect(start, "the run script must declare SEEDED_WRAPPERS=()").toBeGreaterThan(-1);
-    const indent = lines[start].match(/^\s*/)[0];
-    const end = lines.findIndex((l, i) => i > start && l === `${indent}done`);
-    expect(end, "the wrapper loop must close with `done` at its own indent").toBeGreaterThan(start);
-    return lines.slice(start, end + 1).join("\n");
-  }
-
-  function runLoop({ existing = {}, unreadable = [] }) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-wrappers-"));
-    const bin = path.join(dir, "bin");
-    const work = path.join(dir, "work");
-    fs.mkdirSync(bin);
-    fs.mkdirSync(work);
-    for (const [rel, body] of Object.entries(existing)) {
-      fs.mkdirSync(path.join(work, path.dirname(rel)), { recursive: true });
-      fs.writeFileSync(path.join(work, rel), body);
-    }
-    // Stub gh: base64 of "WRAPPER <path>" for a contents call at v9.9.9;
-    // fails (as a 404 would) for a path listed in UNREADABLE.
-    fs.writeFileSync(
-      path.join(bin, "gh"),
-      [
-        "#!/usr/bin/env bash",
-        'for u in $UNREADABLE; do [[ "$2" == *"/contents/$u.delegating?"* ]] && exit 1; done',
-        '[[ "$2" =~ ^repos/example/platform/contents/(.+)\\.delegating\\?ref=v9\\.9\\.9$ ]] || exit 1',
-        'printf "WRAPPER %s\\n" "${BASH_REMATCH[1]}" | base64',
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    const res = spawnSync("bash", ["-euo", "pipefail", "-c", `${seedLoop()}\necho "seeded=\${SEEDED_WRAPPERS[*]}"`], {
-      cwd: work,
-      encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PLATFORM: "example/platform", LATEST: "v9.9.9", UNREADABLE: unreadable.join(" ") },
+  // Runs the loop, then `check(res, work)` while the scratch tree still exists.
+  function runLoop({ existing = {}, unreadable = [] }, check) {
+    const loop = liftLoop((l) => l.trim() === "SEEDED_WRAPPERS=()", "declare SEEDED_WRAPPERS=()", "wrapper");
+    return withStubGh("bump-wrappers-", GH, (dir, bin) => {
+      const work = path.join(dir, "work");
+      fs.mkdirSync(work);
+      for (const [rel, body] of Object.entries(existing)) {
+        fs.mkdirSync(path.join(work, path.dirname(rel)), { recursive: true });
+        fs.writeFileSync(path.join(work, rel), body);
+      }
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", `${loop}\necho "seeded=\${SEEDED_WRAPPERS[*]}"`], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PLATFORM: "example/platform", LATEST: "v9.9.9", UNREADABLE: unreadable.join(" ") },
+      });
+      expect(res.status, res.stderr).toBe(0);
+      check(res, work);
     });
-    return { res, work, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
   }
 
   test("a missing wrapper is written from <path>.delegating at $LATEST, executable", () => {
-    const { res, work, cleanup } = runLoop({});
-    try {
-      expect(res.status, res.stderr).toBe(0);
+    runLoop({}, (res, work) => {
       for (const rel of ["oauth-proxy/deploy.sh", "infrastructure/bootstrap/deploy.sh"]) {
         expect(fs.readFileSync(path.join(work, rel), "utf8")).toBe(`WRAPPER ${rel}\n`);
         expect(fs.statSync(path.join(work, rel)).mode & 0o111).not.toBe(0);
       }
       expect(res.stdout).toContain("seeded=oauth-proxy/deploy.sh infrastructure/bootstrap/deploy.sh");
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   test("an existing wrapper is left byte-for-byte alone", () => {
-    const { res, work, cleanup } = runLoop({ existing: { "oauth-proxy/deploy.sh": "SITE-OWNED\n" } });
-    try {
-      expect(res.status, res.stderr).toBe(0);
+    runLoop({ existing: { "oauth-proxy/deploy.sh": "SITE-OWNED\n" } }, (res, work) => {
       expect(fs.readFileSync(path.join(work, "oauth-proxy/deploy.sh"), "utf8")).toBe("SITE-OWNED\n");
       expect(res.stdout).toContain("seeded=infrastructure/bootstrap/deploy.sh");
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   test("an unreadable template warns and seeds nothing for that path, without failing the bump", () => {
-    const { res, work, cleanup } = runLoop({ unreadable: ["oauth-proxy/deploy.sh"] });
-    try {
-      expect(res.status, res.stderr).toBe(0);
+    runLoop({ unreadable: ["oauth-proxy/deploy.sh"] }, (res, work) => {
       expect(fs.existsSync(path.join(work, "oauth-proxy/deploy.sh"))).toBe(false);
       expect(res.stdout).toMatch(/::warning::could not read oauth-proxy\/deploy\.sh\.delegating/);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   test("the PR body names the seeded wrappers", () => {

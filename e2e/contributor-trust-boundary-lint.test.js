@@ -104,6 +104,8 @@ test.describe("the contributor trust boundary holds on the real tree", () => {
 // one. Every fixture runs through the same lintWorkflows() as the real tree.
 
 const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const GH_SCRIPT = "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd";
+const WORKFLOW_RUN = { workflow_run: { workflows: ["x"] } };
 
 // `permissions: null` omits the key.
 function wf(on, jobs, permissions = { contents: "read" }) {
@@ -113,6 +115,12 @@ function wf(on, jobs, permissions = { contents: "read" }) {
 }
 const steps = (...s) => ({ "runs-on": "ubuntu-latest", steps: s });
 const checkout = (withMap) => ({ uses: CHECKOUT, with: withMap });
+const TRUE = steps({ run: "true" });
+// A workflow_run fixture with one job `a`.
+const onRun = (a, permissions) => wf(WORKFLOW_RUN, { a }, permissions);
+// A workflow_run fixture whose job `a` runs one github-script body.
+const runScript = (script) => onRun(steps({ uses: GH_SCRIPT, with: { script } }));
+const reusable = (extra) => ({ uses: "./.github/workflows/r.yml", ...extra });
 
 function rulesFor(files, opts = { platformRepo: PLATFORM_REPO }) {
   const list = files.map((f, i) => ({ file: f.name || `fixture-${i}.yml`, name: f.name || `fixture-${i}.yml`, origin: f.origin || "platform", text: f.text }));
@@ -123,121 +131,88 @@ const one = (text) => rulesFor([{ text }]);
 const CASES = [
   {
     rule: "no-pull-request-target",
-    bad: wf({ pull_request_target: { types: ["opened"] } }, { a: steps({ run: "true" }) }),
-    good: wf({ pull_request: { types: ["opened"] } }, { a: steps({ run: "true" }) }),
+    bad: wf({ pull_request_target: { types: ["opened"] } }, { a: TRUE }),
+    good: wf({ pull_request: { types: ["opened"] } }, { a: TRUE }),
   },
   {
     rule: "permissions-declared",
     name: "missing on a pull_request workflow",
-    bad: wf("pull_request", { a: steps({ run: "true" }) }, null),
-    good: wf("pull_request", { a: steps({ run: "true" }) }),
+    bad: wf("pull_request", { a: TRUE }, null),
+    good: wf("pull_request", { a: TRUE }),
   },
   {
     rule: "permissions-declared",
     name: "write-all on a job",
-    bad: wf("push", { a: { ...steps({ run: "true" }), permissions: "write-all" } }),
-    good: wf("push", { a: { ...steps({ run: "true" }), permissions: { contents: "write" } } }),
+    bad: wf("push", { a: { ...TRUE, permissions: "write-all" } }),
+    good: wf("push", { a: { ...TRUE, permissions: { contents: "write" } } }),
   },
   {
     rule: "privileged-read-only-token",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps({ run: "true" }) }, { contents: "read", "pull-requests": "write" }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: steps({ run: "true" }) }, { contents: "read", "pull-requests": "read" }),
+    bad: onRun(TRUE, { contents: "read", "pull-requests": "write" }),
+    good: onRun(TRUE, { contents: "read", "pull-requests": "read" }),
   },
   {
     rule: "no-secrets-inherit",
-    bad: wf("pull_request", { a: { uses: "./.github/workflows/r.yml", secrets: "inherit" } }),
-    good: wf("pull_request", { a: { uses: "./.github/workflows/r.yml", secrets: { T: "${{ secrets.T }}" } } }),
+    bad: wf("pull_request", { a: reusable({ secrets: "inherit" }) }),
+    good: wf("pull_request", { a: reusable({ secrets: { T: "${{ secrets.T }}" } }) }),
   },
   {
     rule: "privileged-no-head-ref",
     name: "workflow_run checkout of the triggering run's head",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ ref: "${{ github.event.workflow_run.head_sha }}" })) }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ ref: "${{ inputs.platform_ref }}" })) }),
+    bad: onRun(steps(checkout({ ref: "${{ github.event.workflow_run.head_sha }}" }))),
+    good: onRun(steps(checkout({ ref: "${{ inputs.platform_ref }}" }))),
   },
   {
     rule: "privileged-no-head-ref",
     name: "respelled head_ref (index syntax, case-folded)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ repository: "${{ GITHUB['HEAD_REF'] }}" })) }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ repository: "${{ github.repository }}" })) }),
+    bad: onRun(steps(checkout({ repository: "${{ GITHUB['HEAD_REF'] }}" }))),
+    good: onRun(steps(checkout({ repository: "${{ github.repository }}" }))),
   },
   {
     rule: "privileged-no-head-ref",
     name: "refs/pull/ literal",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ ref: "refs/pull/1/merge" })) }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ ref: "main" })) }),
+    bad: onRun(steps(checkout({ ref: "refs/pull/1/merge" }))),
+    good: onRun(steps(checkout({ ref: "main" }))),
   },
   {
     rule: "privileged-no-head-ref",
     name: "head data passed to a reusable",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: { uses: "./.github/workflows/r.yml", with: { ref: "${{ github.event.workflow_run.head_branch }}" } } }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: {
-        uses: "./.github/workflows/r.yml",
-        with: { n: "${{ (github.event.workflow_run.pull_requests[0] && github.event.workflow_run.pull_requests[0].number) || '' }}" },
-      },
-    }),
+    bad: onRun(reusable({ with: { ref: "${{ github.event.workflow_run.head_branch }}" } })),
+    good: onRun(
+      reusable({ with: { n: "${{ (github.event.workflow_run.pull_requests[0] && github.event.workflow_run.pull_requests[0].number) || '' }}" } }),
+    ),
   },
   {
     rule: "privileged-no-head-ref",
     name: "whole payload serialized",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: { uses: "./.github/workflows/r.yml", with: { p: "${{ toJSON(github.event) }}" } } }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: { uses: "./.github/workflows/r.yml", with: { p: "${{ github.event_name }}" } } }),
+    bad: onRun(reusable({ with: { p: "${{ toJSON(github.event) }}" } })),
+    good: onRun(reusable({ with: { p: "${{ github.event_name }}" } })),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "download-artifact action",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps({ uses: "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" }) }),
+    bad: onRun(steps({ uses: "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" })),
     good: wf("pull_request", { a: steps({ uses: "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" }) }),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "github-script artifact API (acorn)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "const r = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: context.payload.workflow_run.id });\nreturn r;" },
-      }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        // The method name inside a COMMENT and a STRING is not a call.
-        with: { script: "// listWorkflowRunArtifacts is not called here\nconst s = 'downloadArtifact';\nawait github.rest.issues.createComment({ ...context.repo, issue_number: 1, body: s });" },
-      }),
-    }),
+    bad: runScript("const r = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: context.payload.workflow_run.id });\nreturn r;"),
+    // The method name inside a COMMENT and a STRING is not a call.
+    good: runScript("// listWorkflowRunArtifacts is not called here\nconst s = 'downloadArtifact';\nawait github.rest.issues.createComment({ ...context.repo, issue_number: 1, body: s });"),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "github-script request() route (acorn)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "await github.request(`GET /repos/{owner}/{repo}/actions/runs/${context.payload.workflow_run.id}/artifacts`);" },
-      }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "await github.request('GET /repos/{owner}/{repo}/issues', context.repo);" },
-      }),
-    }),
+    bad: runScript("await github.request(`GET /repos/{owner}/{repo}/actions/runs/${context.payload.workflow_run.id}/artifacts`);"),
+    good: runScript("await github.request('GET /repos/{owner}/{repo}/issues', context.repo);"),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "github-script call through a computed member (acorn)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "const m = 'download' + 'Artifact';\nawait github.rest.actions[m]({});" },
-      }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        // Computed READS (an index, a key) are data access, not a dynamic call.
-        with: { script: "const prs = context.payload.workflow_run.pull_requests;\nconst k = 'number';\ncore.info(String(prs[0] && prs[0][k]));" },
-      }),
-    }),
+    bad: runScript("const m = 'download' + 'Artifact';\nawait github.rest.actions[m]({});"),
+    // Computed READS (an index, a key) are data access, not a dynamic call.
+    good: runScript("const prs = context.payload.workflow_run.pull_requests;\nconst k = 'number';\ncore.info(String(prs[0] && prs[0][k]));"),
   },
   {
     rule: "privileged-no-head-ref",
@@ -248,68 +223,44 @@ const CASES = [
   {
     rule: "privileged-read-only-token",
     name: "issues is privileged",
-    bad: wf("issues", { a: steps({ run: "true" }) }, { contents: "read", issues: "write" }),
-    good: wf("issues", { a: steps({ run: "true" }) }, { contents: "read", issues: "read" }),
+    bad: wf("issues", { a: TRUE }, { contents: "read", issues: "write" }),
+    good: wf("issues", { a: TRUE }, { contents: "read", issues: "read" }),
   },
   {
     rule: "privileged-read-only-token",
     name: "discussion_comment is privileged",
-    bad: wf("discussion_comment", { a: { ...steps({ run: "true" }), permissions: { discussions: "write" } } }),
-    good: wf("pull_request_review_comment", { a: { ...steps({ run: "true" }), permissions: { "pull-requests": "write" } } }),
+    bad: wf("discussion_comment", { a: { ...TRUE, permissions: { discussions: "write" } } }),
+    good: wf("pull_request_review_comment", { a: { ...TRUE, permissions: { "pull-requests": "write" } } }),
   },
   {
     rule: "no-secrets-inherit",
     name: "pull_request_review_comment is contributor-reachable",
-    bad: wf("pull_request_review_comment", { a: { uses: "./.github/workflows/r.yml", secrets: "inherit" } }),
-    good: wf("pull_request_review_comment", { a: { uses: "./.github/workflows/r.yml" } }),
+    bad: wf("pull_request_review_comment", { a: reusable({ secrets: "inherit" }) }),
+    good: wf("pull_request_review_comment", { a: reusable() }),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "third-party download-artifact action",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, { a: steps({ uses: "dawidd6/action-download-artifact@ac66b43f0e6a346234dd65d4d0c8fbb31cb316e5" }) }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, { a: steps({ uses: "dawidd6/action-send-mail@ac66b43f0e6a346234dd65d4d0c8fbb31cb316e5" }) }),
+    bad: onRun(steps({ uses: "dawidd6/action-download-artifact@ac66b43f0e6a346234dd65d4d0c8fbb31cb316e5" })),
+    good: onRun(steps({ uses: "dawidd6/action-send-mail@ac66b43f0e6a346234dd65d4d0c8fbb31cb316e5" })),
   },
   {
     rule: "privileged-no-head-ref",
     name: "action name in another case",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({ uses: "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: "${{ github.event.workflow_run.head_sha }}" } }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({ uses: "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: "${{ inputs.platform_ref }}" } }),
-    }),
+    bad: onRun(steps({ uses: "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: "${{ github.event.workflow_run.head_sha }}" } })),
+    good: onRun(steps({ uses: "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: "${{ inputs.platform_ref }}" } })),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "github-script destructured artifact method (acorn)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "const { downloadArtifact } = github.rest.actions;\nawait downloadArtifact({ ...context.repo, artifact_id: 1, archive_format: 'zip' });" },
-      }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "const { owner, repo } = context.repo;\ncore.info(owner + '/' + repo);" },
-      }),
-    }),
+    bad: runScript("const { downloadArtifact } = github.rest.actions;\nawait downloadArtifact({ ...context.repo, artifact_id: 1, archive_format: 'zip' });"),
+    good: runScript("const { owner, repo } = context.repo;\ncore.info(owner + '/' + repo);"),
   },
   {
     rule: "privileged-no-run-artifacts",
     name: "github-script request() with a variable route (acorn)",
-    bad: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "const r = 'GET /repos/{owner}/{repo}/actions/' + 'artifacts';\nawait github.request(r, context.repo);" },
-      }),
-    }),
-    good: wf({ workflow_run: { workflows: ["x"] } }, {
-      a: steps({
-        uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd",
-        with: { script: "await github.request(`GET /repos/{owner}/{repo}/pulls`, context.repo);" },
-      }),
-    }),
+    bad: runScript("const r = 'GET /repos/{owner}/{repo}/actions/' + 'artifacts';\nawait github.request(r, context.repo);"),
+    good: runScript("await github.request(`GET /repos/{owner}/{repo}/pulls`, context.repo);"),
   },
   {
     rule: "head-checkout-by-sha",
@@ -327,7 +278,7 @@ test.describe("each trust-boundary rule fires on its bad shape only", () => {
   }
 
   test("a reusable inherits its caller's trigger (the consumer-called path)", () => {
-    const reusable = {
+    const build = {
       name: "build.yml",
       text: wf("workflow_call", { a: steps(checkout({ ref: "${{ github.event.pull_request.head.sha }}" })) }),
     };
@@ -338,10 +289,10 @@ test.describe("each trust-boundary rule fires on its bad shape only", () => {
     });
     // Under pull_request_target the reusable's head checkout runs fork code with
     // secrets: both the caller's trigger and the reusable's checkout are named.
-    const bad = rulesFor([reusable, caller({ pull_request_target: {} })]);
+    const bad = rulesFor([build, caller({ pull_request_target: {} })]);
     expect(bad).toContain("no-pull-request-target");
     expect(bad).toContain("privileged-no-head-ref");
-    expect(rulesFor([reusable, caller({ pull_request: {} })])).toEqual([]);
+    expect(rulesFor([build, caller({ pull_request: {} })])).toEqual([]);
     // Consumer mode without the platform tree cannot resolve the reusable: the
     // caller's own trigger is still judged.
     expect(rulesFor([caller({ pull_request_target: {} })], {})).toEqual(["no-pull-request-target"]);
@@ -353,26 +304,16 @@ test.describe("each trust-boundary rule fires on its bad shape only", () => {
         "issue_comment",
         {
           build: steps(checkout({ ref: "refs/pull/${{ github.event.issue.number }}/head" })),
-          deploy: { uses: "./.github/workflows/r.yml", secrets: "inherit" },
+          deploy: reusable({ secrets: "inherit" }),
         },
         { contents: "write" },
       ),
     );
-    expect(rules).toContain("privileged-read-only-token");
-    expect(rules).toContain("no-secrets-inherit");
-    expect(rules).toContain("privileged-no-head-ref");
+    for (const rule of ["privileged-read-only-token", "no-secrets-inherit", "privileged-no-head-ref"]) expect(rules).toContain(rule);
   });
 
   test("an unreadable expression and an unparseable script are denied", () => {
-    expect(one(wf({ workflow_run: { workflows: ["x"] } }, { a: steps(checkout({ ref: "${{ github.event['" })) }))).toContain(
-      "privileged-no-head-ref",
-    );
-    expect(
-      one(
-        wf({ workflow_run: { workflows: ["x"] } }, {
-          a: steps({ uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd", with: { script: "const = ;" } }),
-        }),
-      ),
-    ).toContain("privileged-no-run-artifacts");
+    expect(one(onRun(steps(checkout({ ref: "${{ github.event['" }))))).toContain("privileged-no-head-ref");
+    expect(one(runScript("const = ;"))).toContain("privileged-no-run-artifacts");
   });
 });
