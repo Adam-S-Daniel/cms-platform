@@ -79,6 +79,21 @@ jobs:
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
 
     steps:
+      # A caller's `workflow_dispatch` accepts any ref, so without this a
+      # branch nobody reviewed and no required check ran on could be built
+      # and synced to production by anyone able to push a branch and start a
+      # run. Production is only ever the default branch. An empty default
+      # branch (an event without one) refuses too.
+      - name: Refuse any ref but the default branch
+        env:
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::Production deploys only from the default branch; this run is on another ref."
+            exit 1
+          fi
+
       - name: Register GitHub Deployment (in_progress)
         id: deploy-start
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

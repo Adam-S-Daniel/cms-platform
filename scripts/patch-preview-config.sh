@@ -35,7 +35,12 @@ sed -i -E "s|^display_url:.*|display_url: ${PREVIEW_URL}|" "$CONFIG"
 #    branch is listed here, not whichever branch the preview was *built*
 #    from. Without repointing, Decap reads stale `main` copies and the
 #    editor sees last-merged content instead of this PR's.
-sed -i -E "s|^(  branch:).*|\\1 ${BRANCH}|" "$CONFIG"
+#    A branch name is chosen by whoever opens the pull request and may hold
+#    `|`, `&` or `\`, which sed would read as the end of the replacement
+#    (then as flags and commands), the whole match, or an escape. Escape them
+#    so the name is written as text.
+BRANCH_ESCAPED=$(printf '%s' "$BRANCH" | sed -e 's/[\\&|]/\\&/g')
+sed -i -E "s|^(  branch:).*|\\1 ${BRANCH_ESCAPED}|" "$CONFIG"
 
 # preview_path is intentionally left alone: pages on the subdomain live
 # at the same paths as on prod (/blog/:slug/), so the checked-in template
