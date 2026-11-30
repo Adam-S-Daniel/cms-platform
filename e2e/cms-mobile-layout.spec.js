@@ -413,9 +413,11 @@ test.describe(
     // backend in a fresh page and writes no file, so no test depends on another.
     test.describe.configure({ timeout: 180_000 });
 
-    // Three read-only checks of one freshly opened iPhone 16 editor share its
-    // Decap boot; each step carries the title it had as its own test.
-    test("iPhone 16 editor: fits the viewport, ≥16px inputs, Save and Delete on-screen", async ({ page }) => {
+    // Four checks of one freshly opened iPhone 16 editor share its Decap boot;
+    // each step carries the title it had as its own test.
+    test("iPhone 16 editor: fits the viewport, ≥16px inputs, Save and Delete on-screen, eye preview", async ({
+      page,
+    }) => {
       await page.setViewportSize(IPHONE_16);
       await openEditor(page);
 
@@ -498,6 +500,23 @@ test.describe(
           expect(box.x, `Toolbar control ${name} is off the left edge`).toBeGreaterThanOrEqual(-1);
         }
       });
+
+      // Last: it toggles the preview, and ends back on the form.
+      await test.step("#645: the eye shows a full-width preview; the eye or Back returns to the form", async () => {
+        await expectFormView(page);
+
+        const eye = page.getByRole("button", { name: "Toggle preview" });
+        await eye.click();
+        const back = await expectPreviewView(page);
+
+        await back.click();
+        await expectFormView(page);
+
+        await eye.click();
+        await expectPreviewView(page);
+        await eye.click();
+        await expectFormView(page);
+      });
     });
 
     test("742px: no empty band above the toolbar; list reserves room for the floating stamps", async ({
@@ -563,26 +582,6 @@ test.describe(
       await expect(page.locator('[class*="PreviewPaneFrame"]').first()).toBeHidden();
       await expect(page.getByRole("button", { name: "Back to editing" })).toBeHidden();
     }
-
-    test("#645: the eye shows a full-width preview; the eye or Back returns to the form", async ({
-      page,
-    }) => {
-      await page.setViewportSize(IPHONE_16);
-      await openEditor(page);
-      await expectFormView(page);
-
-      const eye = page.getByRole("button", { name: "Toggle preview" });
-      await eye.click();
-      const back = await expectPreviewView(page);
-
-      await back.click();
-      await expectFormView(page);
-
-      await eye.click();
-      await expectPreviewView(page);
-      await eye.click();
-      await expectFormView(page);
-    });
 
     test("#645: one tap previews even when Decap's preview was switched off", async ({ page }) => {
       // A stored `cms.right-pane=none` (the eye turned off on a desktop; Decap
