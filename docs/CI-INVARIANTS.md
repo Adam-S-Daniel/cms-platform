@@ -1137,7 +1137,9 @@ and the host loop's `cms/e2e/canary-*` + `cms/e2e-fixture/*`. Two defences:
 
 - **Per-loop `if: always()` cleanup step** in each loop reusable
   (`cms-publish-loop-prod.yml`, `cms-media-roundtrip.yml`,
-  `cms-publish-loop-host.yml`): runs on success/failure/cancel,
+  `cms-publish-loop-host.yml`, `cms-scheduled-publish-loop.yml`), each calling
+  the `prune-ephemeral-branches` composite with its own `prefixes` (one per
+  line, each starting `cms/`): runs on success/failure/cancel,
   `continue-on-error: true` + every delete `|| echo`-guarded (**FAIL-OPEN** — a
   cleanup hiccup never fails the loop). Since runId is `Date.now()`, it
   **pattern-deletes** every branch on the loop's OWN prefix that has **no open
@@ -1150,8 +1152,8 @@ and the host loop's `cms/e2e/canary-*` + `cms/e2e-fixture/*`. Two defences:
   signature is NEVER human-authored (unlike a bare `cms/posts/<slug>` draft).
 
 Locked by `e2e/workflow-loop-branch-cleanup.test.js` (parses with the `yaml`
-lib). If you add a new ephemeral loop branch prefix, add its cleanup step AND
-extend that lint + the sweep safelist.
+lib). If you add a new ephemeral loop branch prefix, add it to the loop's
+`prefixes` AND extend that lint + the sweep safelist.
 
 The sweep's PR-listing steps send their READS through `gh_read`, which retries
 a transient 5xx or network error twice (5s, 15s) before failing with gh's own

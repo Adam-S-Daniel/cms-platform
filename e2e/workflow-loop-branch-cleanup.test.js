@@ -51,11 +51,25 @@ const LOOPS = {
 };
 const LOOP_WORKFLOWS = Object.keys(LOOPS);
 
-// A cleanup step's branch prefix can live in the run: script OR in the
-// step's env: block (parameterised). Search both.
-function stepText(step) {
-  const envVals = Object.values((step && step.env) || {}).map(String);
-  return [String((step && step.run) || ""), ...envVals].join("\n");
+// Every loop's cleanup step calls this one composite with its own prefixes;
+// the delete logic lives once, in the composite's run: script.
+const PRUNE_ACTION = "prune-ephemeral-branches";
+const PRUNE_USES = `./.cms-platform/.github/actions/${PRUNE_ACTION}`;
+const PRUNE_FILE = path.resolve(__dirname, "..", ".github", "actions", PRUNE_ACTION, "action.yml");
+
+function pruneScript() {
+  const doc = parseYaml(fs.readFileSync(PRUNE_FILE, "utf8"));
+  const steps = (doc.runs && doc.runs.steps) || [];
+  expect(steps.length, `${PRUNE_ACTION} must have exactly one run: step`).toBe(1);
+  return String(steps[0].run || "");
+}
+
+// The prefixes a cleanup step hands the composite, one per line.
+function stepPrefixes(step) {
+  return String(((step && step.with) || {}).prefixes || "")
+    .split("\n")
+    .map((p) => p.trim())
+    .filter(Boolean);
 }
 
 // A step is the branch-cleanup step if its name calls it out.
@@ -97,24 +111,23 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
         step["continue-on-error"],
         `${wf}: the branch-cleanup step must be continue-on-error (fail-open) — a cleanup failure must NOT fail the loop (#22)`,
       ).toBe(true);
-      const run = String(step.run || "");
-      expect(run, `${wf}: cleanup step must be a run: script`).toBeTruthy();
-      // Idempotent + fail-open at the shell level too: deletes guarded
-      // with `|| true` (or `|| echo`) so a missing/already-gone branch is
-      // a no-op, never an error.
-      expect(
-        run,
-        `${wf}: each branch delete must be guarded (\`|| true\`/\`|| echo\`) so a missing branch is a no-op (#22)`,
-      ).toMatch(/\|\|\s*(true|echo)/);
-      // Must NOT `set -e` without a guard that would propagate a delete
-      // failure — if it sets -e it must also continue-on-error (asserted
-      // above) AND guard the deletes (asserted above). Belt-and-braces:
-      // the delete itself must tolerate failure.
-      expect(
-        run,
-        `${wf}: cleanup must delete refs via the git refs API or \`gh\``,
-      ).toMatch(/git\/refs\/heads|gh api .*git\/refs|gh api -X DELETE/);
+      expect(step.uses, `${wf}: the cleanup step must call the ${PRUNE_ACTION} composite`).toBe(
+        PRUNE_USES,
+      );
+      expect(step.with.token, `${wf}: the cleanup needs a contents-write token`).toBe(
+        "${{ secrets.CMS_E2E_PAT }}",
+      );
     }
+    const run = pruneScript();
+    // Idempotent + fail-open at the shell level too: deletes guarded with
+    // `|| true` (or `|| echo`) so a missing/already-gone branch is a no-op,
+    // never an error, and refs are deleted through the git refs API.
+    expect(run, `${PRUNE_ACTION}: each branch delete must be guarded (#22)`).toMatch(
+      /\|\|\s*(true|echo)/,
+    );
+    expect(run, `${PRUNE_ACTION}: must delete refs via the git refs API`).toMatch(
+      /gh api -X DELETE .*git\/refs\/heads/,
+    );
   });
 
   test("the cleanup deletes ONLY this loop's own ephemeral branch pattern(s)", () => {
@@ -122,10 +135,10 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
       const doc = parseYaml(readWorkflow(wf));
       const loopJob = doc.jobs[LOOPS[wf].job];
       const step = findCleanupStep(loopJob.steps);
-      const text = stepText(step);
+      const prefixes = stepPrefixes(step);
       for (const pat of LOOPS[wf].patterns) {
         expect(
-          text,
+          prefixes,
           `${wf}: cleanup must scope to its own branch pattern "${pat}" (#22)`,
         ).toContain(pat);
       }
@@ -134,25 +147,61 @@ test.describe("loop reusables clean up ephemeral canary branches (#22)", () => {
       // Assert a _posts_ loop's cleanup does NOT touch cms/e2e* branches.
       if (LOOPS[wf].job !== "host-loop") {
         expect(
-          text,
+          prefixes.join("\n"),
           `${wf}: a _posts_ loop must NOT touch cms/e2e* branches`,
         ).not.toMatch(/cms\/e2e\b/);
       }
     }
   });
 
-  test("the cleanup only deletes branches with NO open PR (scoped + safe)", () => {
-    for (const wf of LOOP_WORKFLOWS) {
-      const doc = parseYaml(readWorkflow(wf));
-      const loopJob = doc.jobs[LOOPS[wf].job];
-      const step = findCleanupStep(loopJob.steps);
-      const run = String((step && step.run) || "");
-      // It must consult open PRs for the branch before deleting (a branch
-      // with an in-flight PR could still be a live cycle / a real draft).
-      expect(
-        run,
-        `${wf}: cleanup must check for an open PR on the branch before deleting it (#22)`,
-      ).toMatch(/pulls\?|pr list|--state open|state=open/);
+  test("the composite deletes only prefixed branches with NO open PR (executed)", () => {
+    // Runs the composite's real script with a stub `gh` that ignores the jq
+    // filter and lists every branch, so the belt-and-braces prefix re-check
+    // is exercised too. #1 has an open PR (a live cycle); the rest do not.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prune-branches-"));
+    const log = path.join(dir, "calls.jsonl");
+    fs.writeFileSync(
+      path.join(dir, "gh"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n");
+if (argv[0] === "api" && argv[1] === "--paginate") {
+  process.stdout.write(["cms/e2e/canary-1", "cms/e2e/canary-2", "cms/posts/real-post", "main"].join("\\n") + "\\n");
+} else if (argv[0] === "pr" && argv[1] === "list") {
+  process.stdout.write(argv.includes("head:cms/e2e/canary-1") ? "1\\n" : "0\\n");
+}
+`,
+      { mode: 0o755 },
+    );
+    const run = (env) => {
+      fs.rmSync(log, { force: true });
+      const res = spawnSync("bash", ["-c", pruneScript()], {
+        encoding: "utf8",
+        env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, GH_REPO: "o/r", ...env },
+      });
+      const calls = fs.existsSync(log)
+        ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+        : [];
+      const deleted = calls.filter((a) => a[1] === "-X" && a[2] === "DELETE").map((a) => a[3]);
+      return { code: res.status, out: res.stdout + res.stderr, calls, deleted };
+    };
+    try {
+      const ok = run({ GH_TOKEN: "stub", BRANCH_PREFIXES: "cms/e2e/canary-\ncms/e2e-fixture/\n" });
+      expect(ok.code, ok.out).toBe(0);
+      expect(ok.deleted).toEqual(["repos/o/r/git/refs/heads/cms/e2e/canary-2"]);
+
+      const noToken = run({ GH_TOKEN: "", BRANCH_PREFIXES: "cms/e2e/canary-" });
+      expect(noToken.code, noToken.out).toBe(0);
+      expect(noToken.calls, "no token must skip without calling gh").toEqual([]);
+
+      for (const bad of ["", "\n", "posts/", "cms/e2e/canary-\n*"]) {
+        const r = run({ GH_TOKEN: "stub", BRANCH_PREFIXES: bad });
+        expect(r.code, `prefixes ${JSON.stringify(bad)} must be refused`).toBe(1);
+        expect(r.calls, `prefixes ${JSON.stringify(bad)} must not reach gh`).toEqual([]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
