@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves (cms-platform#638) ───────────────────────────────────
 // Posts' Tags is Decap's plain `list` widget: one text box split on commas.
@@ -47,10 +48,7 @@ async function openNewPost(page) {
   });
   // Open the new-entry route before signing in, so Decap boots once and
   // renders no collection list (whose shims would decorate the page).
-  await page.goto("/admin/index-test.html#/collections/posts/new");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
+  await signInAt(page, "#/collections/posts/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(/^Title$/).fill("Tags input check");
   const body = page.locator('[role="textbox"][contenteditable="true"]').last();

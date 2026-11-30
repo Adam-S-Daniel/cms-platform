@@ -82,8 +82,10 @@ function readDraftStatus(page) {
 // toolbar shape differs (Status dropdown + Publish button instead of
 // the simple-mode split Publish control).
 async function openWorkflowEntry(page, status) {
-  await loadTestAdmin(page, { seed: seedWithDraftAt(status) });
-  await page.goto(`/admin/index-test.html#/collections/tags/entries/${WORKFLOW_TAG_SLUG}`);
+  await loadTestAdmin(page, {
+    seed: seedWithDraftAt(status),
+    route: `#/collections/tags/entries/${WORKFLOW_TAG_SLUG}`,
+  });
   // Name field is the canary — confirms the entry editor mounted on
   // the seeded draft (not a 404 / empty form / collection list).
   await expect(page.getByLabel(/^Name$/)).toBeVisible({ timeout: 60_000 });

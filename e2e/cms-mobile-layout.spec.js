@@ -21,6 +21,7 @@
  */
 const { test, expect } = require("./base");
 const { expectReachable } = require("./ui-visibility");
+const { signInAt } = require("./cms-test-backend");
 
 const IPHONE_16 = { width: 393, height: 852 };
 const DESKTOP = { width: 1400, height: 900 };
@@ -235,10 +236,7 @@ async function login(page, { collectionLabel = "Posts", publishMode = "editorial
 
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto(`/admin/index-test.html${route}`);
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
+  await signInAt(page, route);
   if (route) {
     await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
     return;

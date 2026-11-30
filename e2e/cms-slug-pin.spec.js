@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves (adamdaniel.ai#3857) ─────────────────────────────────
 // A post is served at `/blog/<front-matter slug>/`, falling back to its FILE
@@ -59,14 +60,6 @@ async function seedAdmin(page, posts) {
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 }
 
-async function login(page) {
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-}
-
 // Every editorial draft's committed file text, keyed by its content key.
 async function drafts(page) {
   return page.evaluate(() => {
@@ -101,8 +94,7 @@ test.describe(
 
     test("an existing post with a blank URL Slug keeps its address when its title is edited", async ({ page }) => {
       await seedAdmin(page, { [`${FILE_SLUG}.md`]: seedPost({ slugLine: "slug: ''" }) });
-      await login(page);
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${FILE_SLUG}`);
+      await signInAt(page, `#/collections/posts/entries/${FILE_SLUG}`);
 
       const title = page.getByLabel(/^Title$/);
       await expect(title).toBeVisible({ timeout: 60_000 });
@@ -122,8 +114,7 @@ test.describe(
 
     test("an explicit URL Slug is left exactly as typed", async ({ page }) => {
       await seedAdmin(page, { [`${FILE_SLUG}.md`]: seedPost({ slugLine: "slug: my-chosen-address" }) });
-      await login(page);
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${FILE_SLUG}`);
+      await signInAt(page, `#/collections/posts/entries/${FILE_SLUG}`);
 
       const title = page.getByLabel(/^Title$/);
       await expect(title).toBeVisible({ timeout: 60_000 });
@@ -136,8 +127,7 @@ test.describe(
 
     test("a new post gets its title's slug on its first save, and a later title edit keeps it", async ({ page }) => {
       await seedAdmin(page, {});
-      await login(page);
-      await page.goto("/admin/index-test.html#/collections/posts/new");
+      await signInAt(page, "#/collections/posts/new");
 
       const title = page.getByLabel(/^Title$/);
       await expect(title).toBeVisible({ timeout: 60_000 });

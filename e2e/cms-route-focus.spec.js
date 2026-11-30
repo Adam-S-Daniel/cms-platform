@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -33,19 +34,13 @@ async function openList(page) {
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-  // Reload WITHOUT the hash. Decap lands on posts by itself, and a load that
+  // Sign in WITHOUT the hash: Decap lands on posts by itself, while a load that
   // already carries `#/collections/posts` starts single-entry-collection-shortcut.js's
-  // 700 ms settle timer at first paint, before Decap has rendered: on a slow
-  // runner it then finds the harness banner's one "Replacement test post 1"
-  // link with no "+ New" link beside it, takes it for a one-entry collection
-  // and jumps to an entry that does not exist, so the list never appears. Here
-  // the shim only starts its timer on the hashchange Decap makes once rendered.
-  await page.goto("/admin/index-test.html");
+  // 700 ms settle timer at first paint, before Decap has rendered (on a slow
+  // runner it then takes the harness banner's one entry link for a one-entry
+  // collection and jumps to an entry that does not exist). Pinning the route
+  // by hash once the list is up starts no such timer.
+  await signInAt(page, "");
   await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
   await page.evaluate(() => {
     location.hash = "#/collections/posts";

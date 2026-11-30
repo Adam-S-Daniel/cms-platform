@@ -78,8 +78,7 @@ test.describe(
       test("Save → no `decap-cms/`-prefixed status string leaks into repoFilesUnpublished", async ({
         page,
       }) => {
-        await loadTestAdmin(page);
-        await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+        await loadTestAdmin(page, { route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
         const titleField = page.getByLabel(/^Title$/);
         await expect(titleField).toBeVisible({ timeout: 60_000 });
         await titleField.fill("Replacement test post 1 — label-contract probe");
