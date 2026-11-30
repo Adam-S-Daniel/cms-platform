@@ -1153,6 +1153,13 @@ Locked by `e2e/workflow-loop-branch-cleanup.test.js` (parses with the `yaml`
 lib). If you add a new ephemeral loop branch prefix, add its cleanup step AND
 extend that lint + the sweep safelist.
 
+The sweep's PR-listing steps send their READS through `gh_read`, which retries
+a transient 5xx or network error twice (5s, 15s) before failing with gh's own
+message: one GraphQL 504 turned the daily run red (adamdaniel.ai run
+46265393992). Writes (`pr close --comment`, ref deletes) are not retried, since
+a timed-out write that landed would double-comment. Locked by
+`e2e/workflow-loop-branch-cleanup.test.js`.
+
 ### A bump push fires ALL THREE loops, so the bump-skip must not be brittle
 
 The `recursion-gate`'s bump-skip (#57) is what stops a platform-version bump from

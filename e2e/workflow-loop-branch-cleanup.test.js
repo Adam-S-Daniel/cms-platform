@@ -640,3 +640,92 @@ process.exit(1);
     expect(step.if, `${RETIRE_STEP_NAME} must not be step-gated by inputs.dry_run`).toBeFalsy();
   });
 });
+
+// ── Transient read errors are retried (adamdaniel.ai run 46265393992) ──────
+// One HTTP 504 from GitHub's GraphQL endpoint on a `gh pr list` turned the
+// daily sweep red and filed a health-audit issue (2026-11-29). The sweep's
+// PR-listing steps route their READ calls through `gh_read`, which retries a
+// transient 5xx / network error twice (5s, then 15s) and fails loudly on a 4xx
+// or once the tries run out. These tests execute each step's real script with
+// a stub `gh` that fails its first N calls with a given stderr, then answers
+// an empty list, and a stub `sleep` that only records its argument.
+const { writeStubs, runStep } = require("./workflow-step-harness");
+
+const RETRY_STEPS = [
+  "Sweep stale Decap-managed PRs",
+  "Retire stale scheduled-publish PRs that only flip loop fixtures",
+];
+const GATEWAY_TIMEOUT = "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)";
+
+function sweepStepNamed(name) {
+  const step = parseYaml(readWorkflow("sweep-stale-cms-prs.yml")).jobs.sweep.steps.find(
+    (s) => s && s.name === name,
+  );
+  expect(step, `sweep-stale-cms-prs.yml must have a step named "${name}"`).toBeTruthy();
+  return step;
+}
+
+function runWithFlakyGh(stepName, { failures, stderr }) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-read-retry-"));
+  try {
+    const calls = path.join(scratch, "gh-calls");
+    const sleeps = path.join(scratch, "sleeps");
+    const bin = writeStubs(path.join(scratch, "bin"), {
+      gh: `echo "$*" >> '${calls}'
+n=$(wc -l < '${calls}')
+if [ "$n" -le ${failures} ]; then echo '${stderr}' >&2; exit 1; fi
+exit 0`,
+      sleep: `echo "$1" >> '${sleeps}'`,
+    });
+    const res = runStep(sweepStepNamed(stepName), {
+      cwd: scratch,
+      scratch,
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: scratch },
+      stepEnv: { GH_TOKEN: "stub", GH_REPO: "o/r", DRY_RUN: "false", THRESHOLD_HOURS: "6" },
+    });
+    const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
+    return { ...res, out: `${res.stdout}${res.stderr}`, ghCalls: lines(calls), sleeps: lines(sleeps) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+for (const name of RETRY_STEPS) {
+  test.describe(`sweep-stale-cms-prs "${name}" retries transient read errors`, () => {
+    test("one 504 on the first PR list is retried and the step succeeds", () => {
+      const r = runWithFlakyGh(name, { failures: 1, stderr: GATEWAY_TIMEOUT });
+      expect(r.status, r.out).toBe(0);
+      expect(r.sleeps).toEqual(["5"]);
+      expect(r.ghCalls[0]).toBe(r.ghCalls[1]);
+      expect(r.out).toContain("hit a transient GitHub error (try 1/3)");
+    });
+
+    test("a persistent 504 fails the step after three tries, with gh's message", () => {
+      const r = runWithFlakyGh(name, { failures: 99, stderr: GATEWAY_TIMEOUT });
+      expect(r.status, r.out).not.toBe(0);
+      expect(r.sleeps).toEqual(["5", "15"]);
+      expect(r.ghCalls).toHaveLength(3);
+      expect(r.stderr).toContain(GATEWAY_TIMEOUT);
+    });
+
+    for (const stderr of ["gh: Not Found (HTTP 404)", "HTTP 422: Validation Failed"]) {
+      test(`"${stderr}" is not retried and fails the step`, () => {
+        const r = runWithFlakyGh(name, { failures: 99, stderr });
+        expect(r.status, r.out).not.toBe(0);
+        expect(r.sleeps).toEqual([]);
+        expect(r.ghCalls).toHaveLength(1);
+        expect(r.stderr).toContain(stderr);
+      });
+    }
+  });
+}
+
+test("both steps carry the same gh_read helper", () => {
+  const helper = (name) => {
+    const text = String(sweepStepNamed(name).run);
+    const start = text.indexOf("gh_read() {");
+    expect(start, `${name} defines gh_read`).toBeGreaterThan(-1);
+    return text.slice(start, text.indexOf("\n}", start));
+  };
+  expect(helper(RETRY_STEPS[1])).toBe(helper(RETRY_STEPS[0]));
+});
