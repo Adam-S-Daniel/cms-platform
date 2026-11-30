@@ -436,8 +436,10 @@ page of both consumers. Same shadowing pattern as the logo:
   (`seedFavicon()` in `scaffold/create-site.js`, like `seedLogo()`).
 - **SVG only, deliberately.** A declared icon stops the `/favicon.ico` probe in
   every supported browser (Chromium/Firefox since ~2021, Safari 16.4+), and an
-  `.ico`/`.png` would be the gem's only raster asset. A site needing older
-  browsers or `apple-touch-icon` adds those tags itself.
+  `.ico`/`.png` would be the gem's only raster asset. A site that ships its own
+  `/favicon.ico` or `/apple-touch-icon.png` gets each linked automatically (the
+  include checks `site.static_files`; no file, no tag), so it needs no
+  `favicon.html` override (`theme/spec/public_theme_seams_build_test.rb`).
 
 Locked by `theme/spec/neutral_favicon_test.rb` (wordless, square viewBox,
 override comment) and `e2e/scaffold-seeds-favicon.test.js` (scaffold output,
