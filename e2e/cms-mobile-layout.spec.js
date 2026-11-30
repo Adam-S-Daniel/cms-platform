@@ -609,7 +609,9 @@ test.describe(
 
     // #757.1 — on a 390px phone the fixed bottom-right "Live Preview" button
     // floated over the Markdown / Rich Text toggle label and the Published
-    // toggle while an editor scrolled the form. The button lives in the SHELLS
+    // toggle while an editor scrolled the form, and as a bare eye circle it
+    // looked like Decap's own eye (the in-page preview). On a phone it now
+    // sits in normal flow with its label visible. The button lives in the SHELLS
     // (admin/index.html, admin/index-local.html), not in the test-repo shell
     // this spec drives, so the shell's own element and inline styles are lifted
     // into the editor page with the real HTML parser; admin-mobile.css (linked
@@ -641,7 +643,8 @@ test.describe(
               document.head.appendChild(document.importNode(style, true));
             }
           }
-          document.body.appendChild(document.importNode(link, true));
+          // First in <body>, where the shells put it (it is in flow on a phone).
+          document.body.insertBefore(document.importNode(link, true), document.body.firstChild);
           return true;
         }, shell);
         expect(lifted, `admin/${shell} must carry #live-preview-link`).toBe(true);
@@ -649,9 +652,7 @@ test.describe(
         const button = page.getByRole("link", { name: "Live Preview" });
         await expect(button).toBeVisible();
 
-        // The label is visually clipped to a 1px box inside the circle, yet it
-        // stays in the accessible name (getByRole above). An unwrapped text
-        // node would spill "Live Preview" out of the 44px circle.
+        // The label is visible text, so it cannot be mistaken for Decap's eye.
         const label = await button.evaluate((link) => {
           const span = link.querySelector(".floating-link-label");
           const r = span ? span.getBoundingClientRect() : null;
@@ -669,8 +670,12 @@ test.describe(
         expect(label.hasSpan, "the label must sit in .floating-link-label").toBe(true);
         expect(label.bareTextNodes, "label text outside .floating-link-label spills out").toBe(0);
         expect(label.text).toBe("Live Preview");
-        expect(label.width, "label box is clipped to <= 1px").toBeLessThanOrEqual(1);
-        expect(label.height, "label box is clipped to <= 1px").toBeLessThanOrEqual(1);
+        expect(label.width, "the label is visible on a phone").toBeGreaterThan(1);
+        expect(label.height, "the label is visible on a phone").toBeGreaterThan(1);
+        expect(
+          await button.evaluate((link) => getComputedStyle(link).position),
+          "on a phone the link is in normal flow, not floating over the form",
+        ).toBe("static");
 
         // Reachable and tappable: fully inside the viewport, >= 44 CSS px.
         const box = await button.boundingBox();
@@ -721,14 +726,6 @@ test.describe(
           expect.arrayContaining(["modeToggle", "switch", "publishedLabel"]),
         );
         expect(overlaps.hits, "Live Preview overlaps an editor toggle").toEqual([]);
-
-        // With a text field focused (keyboard up) the button steps aside, and
-        // comes back on blur. It keeps its accessible name either way.
-        const title = page.getByLabel(/^Title$/);
-        await title.focus();
-        await expect(button).toBeHidden();
-        await title.blur();
-        await expect(button).toBeVisible();
 
         // Desktop keeps the labeled pill.
         await page.setViewportSize(DESKTOP);
