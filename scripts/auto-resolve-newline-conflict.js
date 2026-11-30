@@ -151,9 +151,7 @@ async function gh(endpoint, opts = {}) {
     if (!(e instanceof SyntaxError)) throw e;
     // A JSON SyntaxError's message (and stack, which main() also logs)
     // quotes the body; keep only the status.
-    const err = new SyntaxError(
-      `GH API ${opts.method || "GET"} ${endpoint} → ${res.status}: body is not JSON`,
-    );
+    const err = new SyntaxError(`GH API ${opts.method || "GET"} ${endpoint} → ${res.status}: body is not JSON`);
     err.status = res.status;
     throw err;
   }
@@ -170,25 +168,12 @@ async function fetchFileAtRef(repo, ref, path) {
   }
 }
 
-async function fetchComments(repo, prNumber) {
-  return gh(`/repos/${repo}/issues/${prNumber}/comments?per_page=100`);
+function sendJson(endpoint, method, payload) {
+  return gh(endpoint, { method, body: JSON.stringify(payload), headers: { "Content-Type": "application/json" } });
 }
 
-async function postComment(repo, prNumber, body) {
-  return gh(`/repos/${repo}/issues/${prNumber}/comments`, {
-    method: "POST",
-    body: JSON.stringify({ body }),
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-async function closePr(repo, prNumber) {
-  return gh(`/repos/${repo}/pulls/${prNumber}`, {
-    method: "PATCH",
-    body: JSON.stringify({ state: "closed" }),
-    headers: { "Content-Type": "application/json" },
-  });
-}
+const SOURCE_LINK =
+  "Source: [`scripts/auto-resolve-newline-conflict.js`](../blob/main/scripts/auto-resolve-newline-conflict.js)";
 
 function formatAbortComment(idemKey, reasons) {
   return [
@@ -207,7 +192,7 @@ function formatAbortComment(idemKey, reasons) {
     "",
     "If the diff *isn't* pure-newline-mangling — i.e. there's a real content change — the resolver aborts (as it just did here).",
     "",
-    "Source: [`scripts/auto-resolve-newline-conflict.js`](../blob/main/scripts/auto-resolve-newline-conflict.js)",
+    SOURCE_LINK,
     "</details>",
   ].join("\n");
 }
@@ -232,7 +217,7 @@ function formatCloseComment(idemKey, paths) {
     "",
     "If this close was incorrect, reopen the PR and add a comment explaining the intent.",
     "",
-    "Source: [`scripts/auto-resolve-newline-conflict.js`](../blob/main/scripts/auto-resolve-newline-conflict.js)",
+    SOURCE_LINK,
     "</details>",
   ].join("\n");
 }
@@ -240,42 +225,40 @@ function formatCloseComment(idemKey, paths) {
 async function run({ repo, prNumber, dryRun, log }) {
   log(`PR #${prNumber} in ${repo} (dry_run=${dryRun})`);
 
+  const skip = (why, reason) => (log(`skip: ${why}`), { outcome: "skip", reason });
   const pr = await gh(`/repos/${repo}/pulls/${prNumber}`);
 
-  if (pr.state !== "open") {
-    log(`skip: PR state is ${pr.state}`);
-    return { outcome: "skip", reason: `state=${pr.state}` };
-  }
+  if (pr.state !== "open") return skip(`PR state is ${pr.state}`, `state=${pr.state}`);
   // PRs surface mergeable_state asynchronously; the first call after a
   // push may return `unknown`. Caller (workflow) should retry; here we
   // exit cleanly.
   if (pr.mergeable_state === "unknown") {
-    log(`skip: mergeable_state is unknown (GitHub still computing)`);
-    return { outcome: "skip", reason: "mergeable_state=unknown" };
+    return skip(`mergeable_state is unknown (GitHub still computing)`, "mergeable_state=unknown");
   }
   if (pr.mergeable_state !== "dirty") {
-    log(`skip: mergeable_state is ${pr.mergeable_state} (only resolving dirty)`);
-    return { outcome: "skip", reason: `mergeable_state=${pr.mergeable_state}` };
+    return skip(`mergeable_state is ${pr.mergeable_state} (only resolving dirty)`, `mergeable_state=${pr.mergeable_state}`);
   }
   if (!isHeadRefAllowed(pr.head.ref)) {
-    log(`skip: head ref '${pr.head.ref}' not in HEAD_REF_ALLOWLIST`);
-    return { outcome: "skip", reason: `head-ref=${pr.head.ref}` };
+    return skip(`head ref '${pr.head.ref}' not in HEAD_REF_ALLOWLIST`, `head-ref=${pr.head.ref}`);
   }
   if (!isAuthorAllowed(pr.user.login)) {
-    log(`skip: author '${pr.user.login}' not in AUTHOR_ALLOWLIST`);
-    return { outcome: "skip", reason: `author=${pr.user.login}` };
+    return skip(`author '${pr.user.login}' not in AUTHOR_ALLOWLIST`, `author=${pr.user.login}`);
   }
   if (!pr.head.repo || pr.head.repo.full_name !== repo) {
-    log(`skip: fork PR (head repo ${pr.head.repo && pr.head.repo.full_name})`);
-    return { outcome: "skip", reason: "fork-pr" };
+    return skip(`fork PR (head repo ${pr.head.repo && pr.head.repo.full_name})`, "fork-pr");
   }
 
   const idemKey = idempotencyKey(pr.base.sha, pr.head.sha);
-  const comments = await fetchComments(repo, prNumber);
+  const comments = await gh(`/repos/${repo}/issues/${prNumber}/comments?per_page=100`);
   if (comments.some((c) => c.body && c.body.includes(idemKey))) {
-    log(`skip: idempotency comment already present for ${idemKey}`);
-    return { outcome: "skip", reason: "idempotent-already-resolved" };
+    return skip(`idempotency comment already present for ${idemKey}`, "idempotent-already-resolved");
   }
+  const postComment = (body) => sendJson(`/repos/${repo}/issues/${prNumber}/comments`, "POST", { body });
+  const abort = async (why, reasons) => {
+    log(why);
+    if (!dryRun) await postComment(formatAbortComment(idemKey, reasons));
+    return { outcome: "abort", reasons };
+  };
 
   // Collect everything the PR changes. The API caps `files` at 300 per
   // page; CMS-managed PRs almost always touch one file. If we ever see
@@ -283,77 +266,43 @@ async function run({ repo, prNumber, dryRun, log }) {
   // remit.
   const files = await gh(`/repos/${repo}/pulls/${prNumber}/files?per_page=300`);
   if (files.length >= 300) {
-    const reasons = ["PR has 300+ changed files (this resolver only handles small CMS edits)"];
-    log(`abort: ${reasons.join(", ")}`);
-    if (!dryRun) {
-      await postComment(repo, prNumber, formatAbortComment(idemKey, reasons));
-    }
-    return { outcome: "abort", reasons };
+    const reason = "PR has 300+ changed files (this resolver only handles small CMS edits)";
+    return abort(`abort: ${reason}`, [reason]);
   }
 
   const reasons = [];
   for (const f of files) {
     if (!isPathAllowed(f.filename)) {
       reasons.push(`path \`${f.filename}\` not in PATH_ALLOWLIST`);
-      continue;
-    }
-    if (f.status === "removed") {
+    } else if (f.status === "removed") {
       reasons.push(`\`${f.filename}\` was removed in this PR — resolver doesn't handle deletes`);
-      continue;
-    }
-    if (f.status === "added") {
-      reasons.push(
-        `\`${f.filename}\` is a new file in this PR — newline-equivalence with main is not meaningful`,
-      );
-      continue;
-    }
-    // Binary detection: GitHub omits `patch` for binaries, and `changes` is
-    // populated as line counts only for text. Use both signals defensively.
-    if (typeof f.patch !== "string" && f.changes > 0) {
+    } else if (f.status === "added") {
+      reasons.push(`\`${f.filename}\` is a new file in this PR — newline-equivalence with main is not meaningful`);
+    } else if (typeof f.patch !== "string" && f.changes > 0) {
+      // Binary detection: GitHub omits `patch` for binaries, and `changes` is
+      // populated as line counts only for text. Use both signals defensively.
       reasons.push(`\`${f.filename}\` appears to be binary`);
-      continue;
     }
   }
-
-  if (reasons.length > 0) {
-    log(`abort (path/status checks): ${reasons.length} reason(s)`);
-    if (!dryRun) {
-      await postComment(repo, prNumber, formatAbortComment(idemKey, reasons));
-    }
-    return { outcome: "abort", reasons };
-  }
+  if (reasons.length > 0) return abort(`abort (path/status checks): ${reasons.length} reason(s)`, reasons);
 
   // Per-file equivalence
   const resolvedPaths = [];
   for (const f of files) {
     const baseContent = await fetchFileAtRef(repo, pr.base.ref, f.filename);
     const headContent = await fetchFileAtRef(repo, pr.head.ref, f.filename);
+    const side = (c) => (c === null ? "null" : "ok");
     if (baseContent === null || headContent === null) {
-      reasons.push(
-        `\`${f.filename}\` missing on one side (base=${baseContent === null ? "null" : "ok"}, head=${headContent === null ? "null" : "ok"})`,
-      );
-      continue;
-    }
-    if (hasCodeFence(baseContent) || hasCodeFence(headContent)) {
-      reasons.push(
-        `\`${f.filename}\` contains a markdown code fence — meaningful blank lines may exist`,
-      );
-      continue;
-    }
-    if (canonical(baseContent) !== canonical(headContent)) {
+      reasons.push(`\`${f.filename}\` missing on one side (base=${side(baseContent)}, head=${side(headContent)})`);
+    } else if (hasCodeFence(baseContent) || hasCodeFence(headContent)) {
+      reasons.push(`\`${f.filename}\` contains a markdown code fence — meaningful blank lines may exist`);
+    } else if (canonical(baseContent) !== canonical(headContent)) {
       reasons.push(`\`${f.filename}\` diff is not newline-only (canonical-collapse mismatch)`);
-      continue;
+    } else {
+      resolvedPaths.push(f.filename);
     }
-    resolvedPaths.push(f.filename);
   }
-
-  if (reasons.length > 0) {
-    log(`abort (equivalence checks): ${reasons.length} reason(s)`);
-    if (!dryRun) {
-      await postComment(repo, prNumber, formatAbortComment(idemKey, reasons));
-    }
-    return { outcome: "abort", reasons };
-  }
+  if (reasons.length > 0) return abort(`abort (equivalence checks): ${reasons.length} reason(s)`, reasons);
 
   // All files pass: the PR's diff is purely newline-mangling. Main
   // already has the canonical content, so closing the PR loses no
@@ -363,8 +312,8 @@ async function run({ repo, prNumber, dryRun, log }) {
     return { outcome: "would-close", paths: resolvedPaths };
   }
 
-  await postComment(repo, prNumber, formatCloseComment(idemKey, resolvedPaths));
-  await closePr(repo, prNumber);
+  await postComment(formatCloseComment(idemKey, resolvedPaths));
+  await sendJson(`/repos/${repo}/pulls/${prNumber}`, "PATCH", { state: "closed" });
   log(`closed PR #${prNumber}`);
   return { outcome: "closed", paths: resolvedPaths };
 }
@@ -391,17 +340,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  PATH_ALLOWLIST,
-  HEAD_REF_ALLOWLIST,
-  AUTHOR_ALLOWLIST,
-  COMMENT_MARKER,
-  canonical,
-  isPathAllowed,
-  isHeadRefAllowed,
-  isAuthorAllowed,
-  hasCodeFence,
-  idempotencyKey,
-  formatAbortComment,
-  formatCloseComment,
-  run,
+  PATH_ALLOWLIST, HEAD_REF_ALLOWLIST, AUTHOR_ALLOWLIST, COMMENT_MARKER, canonical, isPathAllowed,
+  isHeadRefAllowed, isAuthorAllowed, hasCodeFence, idempotencyKey, formatAbortComment, formatCloseComment, run,
 };

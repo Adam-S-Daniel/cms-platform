@@ -104,6 +104,13 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ## 2026-11-30 — cms-platform/platform-release-and-bump — edit
 
+- Change: the "wait for the real e2e run, not just the docs-stub" sentence named only adamdaniel.ai; jodidaniel.com ships the same `e2e-stub.yml` and requires `e2e / e2e`, so it now says either site (follow-up to PR #1144's review)
+- Eval: wording-only: corrects which sites one existing sentence applies to, to match both consumers' `.github/workflows/e2e-stub.yml`; the bump procedure, verifier and merge rule are unchanged
+
+---
+
+## 2026-11-30 — cms-platform/platform-release-and-bump — edit
+
 - Change: both consumers' `Gemfile.lock` carries a git `revision:` (not only jodidaniel.com's), and both consumers' rulesets require `e2e / e2e` and `parity / parity` (jodidaniel.com's were called non-required); found in an accuracy pass over the consumer trees (PR pending)
 - Eval: wording-only: corrects two descriptive facts to match the consumers' `Gemfile.lock` and `cms-automerge-nudge.yml` `required_contexts`; the bump procedure, verifier and merge rule are unchanged
 

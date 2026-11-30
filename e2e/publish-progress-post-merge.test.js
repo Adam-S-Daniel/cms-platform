@@ -13,10 +13,8 @@
  * and holds "going live" until a production deployment that covers the merge
  * has succeeded.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 const { API, loadProgress } = require("./publish-progress-harness");
 
 const MERGE_SHA = "3e40000000000000000000000000000000000000";
@@ -139,8 +137,7 @@ test.describe("publish-progress.js holds 'going live' from merge until productio
 // state, for the whole merge watch.
 function derive(facts) {
   const sandbox = { window: {}, Math, isFinite };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../theme/admin/entry-status-model.js"), "utf8"), sandbox);
+  runInSandbox(readAdmin("entry-status-model.js"), sandbox);
   return sandbox.window.CMSEntryStatus.derive(facts, {
     now: NOW,
     currentHostname: "example.com",
@@ -272,8 +269,7 @@ function previewRoutes({ previewDeploy, headSha, checkRuns } = {}) {
 
 function deriveOnPreview(facts, now = NOW) {
   const sandbox = { window: {}, Math, isFinite };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../theme/admin/entry-status-model.js"), "utf8"), sandbox);
+  runInSandbox(readAdmin("entry-status-model.js"), sandbox);
   return sandbox.window.CMSEntryStatus.derive(facts, {
     now,
     currentHostname: "preview-pr4072.example.com",

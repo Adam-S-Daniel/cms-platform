@@ -89,41 +89,44 @@ test.describe("repo-settings.yml — manifest shape (#109)", () => {
     expect(Object.keys(data.repos).sort()).toEqual([...CANONICAL_REPOS].sort());
   });
 
-  test("every settings key is a MANAGED_REPO_KEY (the --fix PATCH SSOT)", () => {
-    const { MANAGED_REPO_KEYS } = loadScript();
-    for (const key of Object.keys(data.settings_defaults || {})) {
-      expect(
-        MANAGED_REPO_KEYS,
-        `settings_defaults.${key} is not in MANAGED_REPO_KEYS (scripts/audit-repo-settings.js)`,
-      ).toContain(key);
-    }
-    for (const [repo, entry] of Object.entries(data.repos)) {
-      for (const key of Object.keys((entry && entry.settings) || {})) {
+  // Each managed section: its fleet-wide defaults key, its per-repo key, and
+  // the script constant listing the keys --fix may write there.
+  const SECTIONS = [
+    {
+      title: "every settings key is a MANAGED_REPO_KEY (the --fix PATCH SSOT)",
+      defaults: "settings_defaults",
+      perRepo: "settings",
+      managed: "MANAGED_REPO_KEYS",
+    },
+    {
+      title: "every actions_permissions key is a MANAGED_ACTIONS_PERMISSION_KEY (the --fix PUT SSOT)",
+      defaults: "actions_permissions_defaults",
+      perRepo: "actions_permissions",
+      managed: "MANAGED_ACTIONS_PERMISSION_KEYS",
+    },
+    {
+      title: "every security_analysis key is a MANAGED_SECURITY_ANALYSIS_KEY (the --fix write SSOT)",
+      defaults: "security_analysis_defaults",
+      perRepo: "security_analysis",
+      managed: "MANAGED_SECURITY_ANALYSIS_KEYS",
+    },
+  ];
+  for (const s of SECTIONS) {
+    test(s.title, () => {
+      const managed = loadScript()[s.managed];
+      for (const key of Object.keys(data[s.defaults] || {})) {
         expect(
-          MANAGED_REPO_KEYS,
-          `repos.${repo}.settings.${key} is not in MANAGED_REPO_KEYS`,
+          managed,
+          `${s.defaults}.${key} is not in ${s.managed} (scripts/audit-repo-settings.js)`,
         ).toContain(key);
       }
-    }
-  });
-
-  test("every actions_permissions key is a MANAGED_ACTIONS_PERMISSION_KEY (the --fix PUT SSOT)", () => {
-    const { MANAGED_ACTIONS_PERMISSION_KEYS } = loadScript();
-    for (const key of Object.keys(data.actions_permissions_defaults || {})) {
-      expect(
-        MANAGED_ACTIONS_PERMISSION_KEYS,
-        `actions_permissions_defaults.${key} is not in MANAGED_ACTIONS_PERMISSION_KEYS (scripts/audit-repo-settings.js)`,
-      ).toContain(key);
-    }
-    for (const [repo, entry] of Object.entries(data.repos)) {
-      for (const key of Object.keys((entry && entry.actions_permissions) || {})) {
-        expect(
-          MANAGED_ACTIONS_PERMISSION_KEYS,
-          `repos.${repo}.actions_permissions.${key} is not in MANAGED_ACTIONS_PERMISSION_KEYS`,
-        ).toContain(key);
+      for (const [repo, entry] of Object.entries(data.repos)) {
+        for (const key of Object.keys((entry && entry[s.perRepo]) || {})) {
+          expect(managed, `repos.${repo}.${s.perRepo}.${key} is not in ${s.managed}`).toContain(key);
+        }
       }
-    }
-  });
+    });
+  }
 
   test("actions_permissions: SHA pinning required + the SHORT fork-approval form on all three", () => {
     // Locks the desired baseline (#109 Actions-permissions extension): the two
@@ -157,45 +160,6 @@ test.describe("repo-settings.yml — manifest shape (#109)", () => {
     }
   });
 
-  test("every actions_permissions leaf carries a `# why:` comment", () => {
-    const defaults = doc.get("actions_permissions_defaults", true);
-    expect(mapPairs(defaults).length).toBeGreaterThan(0);
-    mapPairs(defaults).forEach((pair, i) => {
-      expect(
-        pairCommentText(pair, defaults, i),
-        `actions_permissions_defaults.${pair.key} has no \`# why:\` comment`,
-      ).toMatch(/why:/);
-    });
-    const repos = doc.get("repos", true);
-    for (const repoPair of mapPairs(repos)) {
-      const ap = repoPair.value && repoPair.value.get && repoPair.value.get("actions_permissions", true);
-      mapPairs(ap).forEach((pair, i) => {
-        expect(
-          pairCommentText(pair, ap, i),
-          `repos.${repoPair.key}.actions_permissions.${pair.key} has no \`# why:\` comment`,
-        ).toMatch(/why:/);
-      });
-    }
-  });
-
-  test("every security_analysis key is a MANAGED_SECURITY_ANALYSIS_KEY (the --fix write SSOT)", () => {
-    const { MANAGED_SECURITY_ANALYSIS_KEYS } = loadScript();
-    for (const key of Object.keys(data.security_analysis_defaults || {})) {
-      expect(
-        MANAGED_SECURITY_ANALYSIS_KEYS,
-        `security_analysis_defaults.${key} is not in MANAGED_SECURITY_ANALYSIS_KEYS (scripts/audit-repo-settings.js)`,
-      ).toContain(key);
-    }
-    for (const [repo, entry] of Object.entries(data.repos)) {
-      for (const key of Object.keys((entry && entry.security_analysis) || {})) {
-        expect(
-          MANAGED_SECURITY_ANALYSIS_KEYS,
-          `repos.${repo}.security_analysis.${key} is not in MANAGED_SECURITY_ANALYSIS_KEYS`,
-        ).toContain(key);
-      }
-    }
-  });
-
   test("security_analysis: Dependabot alerts + security updates enabled on all three", () => {
     // Locks the desired baseline (#109 security-analysis extension, added
     // 2026-08-31): Dependabot alerts + Dependabot security updates were
@@ -215,47 +179,38 @@ test.describe("repo-settings.yml — manifest shape (#109)", () => {
     }
   });
 
-  test("every security_analysis leaf carries a `# why:` comment", () => {
-    const defaults = doc.get("security_analysis_defaults", true);
-    expect(mapPairs(defaults).length).toBeGreaterThan(0);
-    mapPairs(defaults).forEach((pair, i) => {
-      expect(
-        pairCommentText(pair, defaults, i),
-        `security_analysis_defaults.${pair.key} has no \`# why:\` comment`,
-      ).toMatch(/why:/);
-    });
-    const repos = doc.get("repos", true);
-    for (const repoPair of mapPairs(repos)) {
-      const sa = repoPair.value && repoPair.value.get && repoPair.value.get("security_analysis", true);
-      mapPairs(sa).forEach((pair, i) => {
+  const WHY_CASES = [
+    { title: "every actions_permissions leaf carries a `# why:` comment", section: SECTIONS[1] },
+    { title: "every security_analysis leaf carries a `# why:` comment", section: SECTIONS[2] },
+    {
+      title: "every settings leaf carries a `# why:` comment (the captured rationale)",
+      section: SECTIONS[0],
+      why:
+        " — the historical rationale living NEXT TO the value is the whole point of #109",
+    },
+  ];
+  for (const c of WHY_CASES) {
+    test(c.title, () => {
+      const { defaults: defaultsKey, perRepo } = c.section;
+      const defaults = doc.get(defaultsKey, true);
+      expect(mapPairs(defaults).length).toBeGreaterThan(0);
+      mapPairs(defaults).forEach((pair, i) => {
         expect(
-          pairCommentText(pair, sa, i),
-          `repos.${repoPair.key}.security_analysis.${pair.key} has no \`# why:\` comment`,
+          pairCommentText(pair, defaults, i),
+          `${defaultsKey}.${pair.key} has no \`# why:\` comment${c.why || ""}`,
         ).toMatch(/why:/);
       });
-    }
-  });
-
-  test("every settings leaf carries a `# why:` comment (the captured rationale)", () => {
-    const defaults = doc.get("settings_defaults", true);
-    mapPairs(defaults).forEach((pair, i) => {
-      expect(
-        pairCommentText(pair, defaults, i),
-        `settings_defaults.${pair.key} has no \`# why:\` comment — the historical ` +
-          `rationale living NEXT TO the value is the whole point of #109`,
-      ).toMatch(/why:/);
+      for (const repoPair of mapPairs(doc.get("repos", true))) {
+        const node = repoPair.value && repoPair.value.get && repoPair.value.get(perRepo, true);
+        mapPairs(node).forEach((pair, i) => {
+          expect(
+            pairCommentText(pair, node, i),
+            `repos.${repoPair.key}.${perRepo}.${pair.key} has no \`# why:\` comment`,
+          ).toMatch(/why:/);
+        });
+      }
     });
-    const repos = doc.get("repos", true);
-    for (const repoPair of mapPairs(repos)) {
-      const settings = repoPair.value && repoPair.value.get && repoPair.value.get("settings", true);
-      mapPairs(settings).forEach((pair, i) => {
-        expect(
-          pairCommentText(pair, settings, i),
-          `repos.${repoPair.key}.settings.${pair.key} has no \`# why:\` comment`,
-        ).toMatch(/why:/);
-      });
-    }
-  });
+  }
 
   test("every ruleset_library entry carries a `# why:` comment", () => {
     const lib = doc.get("ruleset_library", true);

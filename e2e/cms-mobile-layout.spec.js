@@ -188,7 +188,9 @@ const SEED_POST_SLUG = "2026-04-25-replacement-test-post-1";
 // Decap's "+ New" button on a collection list (absent from the entry editor).
 const NEW_BUTTON = '[class*="CollectionTopNewButton"]';
 
-async function login(page, { collectionLabel = "Posts", publishMode = "editorial_workflow" } = {}) {
+// `route` opens that hash route before signing in, so Decap boots once and
+// lands straight in its editor (no collection list renders first).
+async function login(page, { collectionLabel = "Posts", publishMode = "editorial_workflow", route = "" } = {}) {
   if (collectionLabel !== "Posts" || publishMode !== "editorial_workflow") {
     // Rename the seeded collection in the served config, so the editor reads
     // "Writing in <label> collection" (jodidaniel.com's longest is "Media
@@ -233,18 +235,22 @@ async function login(page, { collectionLabel = "Posts", publishMode = "editorial
 
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto("/admin/index-test.html");
+  await page.goto(`/admin/index-test.html${route}`);
   const loginBtn = page.getByRole("button", { name: /login/i });
   await expect(loginBtn).toBeVisible({ timeout: 60_000 });
   await loginBtn.click();
+  if (route) {
+    await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
+    return;
+  }
   await expect(page.getByRole("link", { name: new RegExp(`^${collectionLabel}$`, "i") })).toBeVisible({
     timeout: 30_000,
   });
 }
 
-async function openEditor(page) {
-  await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
-  await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
+// Sign in straight into the seeded post's editor.
+async function openEditor(page, options = {}) {
+  await login(page, { ...options, route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
   await waitForNativeViewLiveHidden(page);
 }
 
@@ -255,8 +261,7 @@ test.describe("CMS admin — production Publish bar (#731)", { tag: ["@admin-rea
   for (const width of [320, 390]) {
     test(`${width}px: production Publish and confirmation stay below the scrolling toolbar`, async ({ page }) => {
       await page.setViewportSize({ width, height: PHONE_390.height });
-      await login(page, { collectionLabel: "Media Items" });
-      await openEditor(page);
+      await openEditor(page, { collectionLabel: "Media Items" });
       await waitForNativeViewLiveHidden(page);
       const githubRequests = await installProductionPublish(page);
       const bar = page.locator("#cms-publish-state");
@@ -338,20 +343,24 @@ test.describe("CMS admin — production Publish bar (#731)", { tag: ["@admin-rea
     });
   }
 
-  for (const width of [601, 1400]) {
-    test(`${width}px: production Publish bar keeps its ordinary desktop flow`, async ({ page }) => {
-      await page.setViewportSize({ width, height: DESKTOP.height });
-      await login(page);
-      await openEditor(page);
-      const githubRequests = await installProductionPublish(page);
-      const bar = page.locator("#cms-publish-state");
-      await expect(bar).toHaveCSS("position", "static");
-      await expect(bar).toHaveCSS("top", "auto");
-      await expect(bar).toHaveCSS("background-color", "rgb(253, 243, 216)");
-      await expectReachable(page, page.locator("#cms-publish-button"), "desktop Publish");
-      expect(githubRequests, "layout must never read or publish through GitHub").toEqual([]);
-    });
-  }
+  // One Decap boot for both widths: the layout is CSS, so a resize re-applies
+  // it (the phone test above resizes the same way).
+  test("601px and 1400px: production Publish bar keeps its ordinary desktop flow", async ({ page }) => {
+    await page.setViewportSize({ width: 601, height: DESKTOP.height });
+    await openEditor(page);
+    const githubRequests = await installProductionPublish(page);
+    const bar = page.locator("#cms-publish-state");
+    for (const width of [601, 1400]) {
+      await test.step(`${width}px: production Publish bar keeps its ordinary desktop flow`, async () => {
+        await page.setViewportSize({ width, height: DESKTOP.height });
+        await expect(bar).toHaveCSS("position", "static");
+        await expect(bar).toHaveCSS("top", "auto");
+        await expect(bar).toHaveCSS("background-color", "rgb(253, 243, 216)");
+        await expectReachable(page, page.locator("#cms-publish-button"), `${width}px desktop Publish`);
+      });
+    }
+    expect(githubRequests, "layout must never read or publish through GitHub").toEqual([]);
+  });
 });
 
 // Decap's native "View Live" toolbar anchor is hidden by
@@ -406,96 +415,91 @@ test.describe(
     // backend in a fresh page and writes no file, so no test depends on another.
     test.describe.configure({ timeout: 180_000 });
 
-    test("entry editor fits the viewport with no dead horizontal scroll", async ({ page }) => {
+    // Three read-only checks of one freshly opened iPhone 16 editor share its
+    // Decap boot; each step carries the title it had as its own test.
+    test("iPhone 16 editor: fits the viewport, ≥16px inputs, Save and Delete on-screen", async ({ page }) => {
       await page.setViewportSize(IPHONE_16);
-      await login(page);
       await openEditor(page);
 
-      // 1. The document must not scroll horizontally. overflow-x:hidden
-      //    clamps scrollWidth, so this is a sanity floor; the element-edge
-      //    checks below are what actually prove the layout reflowed.
-      const widths = await page.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        clientWidth: document.documentElement.clientWidth,
-      }));
-      expect(
-        widths.scrollWidth,
-        "Document scrolls horizontally on a phone — the shell isn't reflowing",
-      ).toBeLessThanOrEqual(widths.clientWidth + 1);
-
-      // 2. The live-preview iframe pane is dropped on mobile (the form
-      //    gets the full width; /preview/ is the editor's WYSIWYG).
-      const previewFrame = page.locator('[class*="PreviewPaneFrame"]');
-      if (await previewFrame.count()) {
-        await expect(previewFrame.first()).toBeHidden();
-      }
-
-      // 3. Every visible form field is laid out within the viewport — no
-      //    field is clipped off the right edge or pushed past the left.
-      const fieldOverflow = await page.evaluate(() => {
-        const vw = window.innerWidth;
-        const bad = [];
-        for (const el of document.querySelectorAll('[class*="ControlContainer"]')) {
-          const r = el.getBoundingClientRect();
-          if (r.width === 0 && r.height === 0) continue;
-          if (r.right > vw + 1 || r.left < -1) {
-            bad.push({ right: Math.round(r.right), left: Math.round(r.left) });
-          }
-        }
-        return bad;
-      });
-      expect(
-        fieldOverflow,
-        `Form fields overflow the viewport: ${JSON.stringify(fieldOverflow)}`,
-      ).toEqual([]);
-    });
-
-    test("form inputs are ≥16px so iOS Safari doesn't zoom on focus", async ({ page }) => {
-      await page.setViewportSize(IPHONE_16);
-      await login(page);
-      await openEditor(page);
-
-      const tooSmall = await page.evaluate(() => {
-        const out = [];
-        const fields = document.querySelectorAll(
-          '[class*="AppMainContainer"] input:not([type=hidden]), ' +
-            '[class*="AppMainContainer"] textarea, ' +
-            '[class*="AppMainContainer"] [role="textbox"]',
-        );
-        for (const el of fields) {
-          const r = el.getBoundingClientRect();
-          if (r.width === 0 && r.height === 0) continue; // not rendered
-          const fs = parseFloat(getComputedStyle(el).fontSize);
-          if (fs < 16) out.push({ tag: el.tagName, fontSize: fs });
-        }
-        return out;
-      });
-      expect(
-        tooSmall,
-        `Inputs under 16px trigger iOS focus-zoom: ${JSON.stringify(tooSmall)}`,
-      ).toEqual([]);
-    });
-
-    test("Save and Delete toolbar controls are on-screen with full accessible names", async ({ page }) => {
-      await page.setViewportSize(IPHONE_16);
-      await login(page);
-      await openEditor(page);
-
-      // The Save button and the "Delete published entry" control must be
-      // visible AND inside the viewport (the desktop toolbar pushed them
-      // off the right edge). Delete's phone icon keeps its full accessible
-      // name, while Save keeps its visible label.
-      for (const name of [/^Save$/, /Delete published entry/]) {
-        const btn = page.getByRole("button", { name }).first();
-        await expect(btn).toBeVisible();
-        const box = await btn.boundingBox();
-        const vw = page.viewportSize().width;
+      await test.step("entry editor fits the viewport with no dead horizontal scroll", async () => {
+        // 1. The document must not scroll horizontally. overflow-x:hidden
+        //    clamps scrollWidth, so this is a sanity floor; the element-edge
+        //    checks below are what actually prove the layout reflowed.
+        const widths = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
         expect(
-          box.x + box.width,
-          `Toolbar control ${name} is clipped off the right edge`,
-        ).toBeLessThanOrEqual(vw + 1);
-        expect(box.x, `Toolbar control ${name} is off the left edge`).toBeGreaterThanOrEqual(-1);
-      }
+          widths.scrollWidth,
+          "Document scrolls horizontally on a phone — the shell isn't reflowing",
+        ).toBeLessThanOrEqual(widths.clientWidth + 1);
+
+        // 2. The live-preview iframe pane is dropped on mobile (the form
+        //    gets the full width; /preview/ is the editor's WYSIWYG).
+        const previewFrame = page.locator('[class*="PreviewPaneFrame"]');
+        if (await previewFrame.count()) {
+          await expect(previewFrame.first()).toBeHidden();
+        }
+
+        // 3. Every visible form field is laid out within the viewport — no
+        //    field is clipped off the right edge or pushed past the left.
+        const fieldOverflow = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad = [];
+          for (const el of document.querySelectorAll('[class*="ControlContainer"]')) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            if (r.right > vw + 1 || r.left < -1) {
+              bad.push({ right: Math.round(r.right), left: Math.round(r.left) });
+            }
+          }
+          return bad;
+        });
+        expect(
+          fieldOverflow,
+          `Form fields overflow the viewport: ${JSON.stringify(fieldOverflow)}`,
+        ).toEqual([]);
+      });
+
+      await test.step("form inputs are ≥16px so iOS Safari doesn't zoom on focus", async () => {
+        const tooSmall = await page.evaluate(() => {
+          const out = [];
+          const fields = document.querySelectorAll(
+            '[class*="AppMainContainer"] input:not([type=hidden]), ' +
+              '[class*="AppMainContainer"] textarea, ' +
+              '[class*="AppMainContainer"] [role="textbox"]',
+          );
+          for (const el of fields) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue; // not rendered
+            const fs = parseFloat(getComputedStyle(el).fontSize);
+            if (fs < 16) out.push({ tag: el.tagName, fontSize: fs });
+          }
+          return out;
+        });
+        expect(
+          tooSmall,
+          `Inputs under 16px trigger iOS focus-zoom: ${JSON.stringify(tooSmall)}`,
+        ).toEqual([]);
+      });
+
+      await test.step("Save and Delete toolbar controls are on-screen with full accessible names", async () => {
+        // The Save button and the "Delete published entry" control must be
+        // visible AND inside the viewport (the desktop toolbar pushed them
+        // off the right edge). Delete's phone icon keeps its full accessible
+        // name, while Save keeps its visible label.
+        for (const name of [/^Save$/, /Delete published entry/]) {
+          const btn = page.getByRole("button", { name }).first();
+          await expect(btn).toBeVisible();
+          const box = await btn.boundingBox();
+          const vw = page.viewportSize().width;
+          expect(
+            box.x + box.width,
+            `Toolbar control ${name} is clipped off the right edge`,
+          ).toBeLessThanOrEqual(vw + 1);
+          expect(box.x, `Toolbar control ${name} is off the left edge`).toBeGreaterThanOrEqual(-1);
+        }
+      });
     });
 
     test("742px: no empty band above the toolbar; list reserves room for the floating stamps", async ({
@@ -506,7 +510,6 @@ test.describe(
       // goes static), and the collection list had no bottom clearance for the
       // fixed commit/platform pills, so its last row could not scroll clear.
       await page.setViewportSize({ width: 742, height: 900 });
-      await login(page);
       await openEditor(page);
       const gap = await page.evaluate(() => {
         // The editor box starts where the notice banner (if any) ends; its toolbar
@@ -567,7 +570,6 @@ test.describe(
       page,
     }) => {
       await page.setViewportSize(IPHONE_16);
-      await login(page);
       await openEditor(page);
       await expectFormView(page);
 
@@ -596,7 +598,6 @@ test.describe(
         }
       });
       await page.setViewportSize(IPHONE_16);
-      await login(page);
       await openEditor(page);
       await expectFormView(page);
 
@@ -618,7 +619,6 @@ test.describe(
         page,
       }) => {
         await page.setViewportSize(PHONE_390);
-        await login(page);
         await openEditor(page);
 
         const lifted = await page.evaluate(async (shellFile) => {
@@ -744,7 +744,6 @@ test.describe(
       // Guard against the breakpoint creeping up and stealing the
       // side-by-side preview from desktop editors.
       await page.setViewportSize(DESKTOP);
-      await login(page);
       await openEditor(page);
 
       const previewFrame = page.locator('[class*="PreviewPaneFrame"]').first();
@@ -770,8 +769,7 @@ test.describe("CMS admin — phone toolbar (#731)", { tag: ["@admin-read"] }, ()
   ]) {
     test(`${width}px: one native row, full accessible names, 44px controls ("${collectionLabel}")`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: PHONE_390.height });
-      await login(page, { collectionLabel });
-      await openEditor(page);
+      await openEditor(page, { collectionLabel });
       await expectCompactNativeToolbar(page);
       if (width === 390 && collectionLabel === "Media Items") {
         await page.screenshot({ path: testInfo.outputPath("phone-toolbar-published.png") });
@@ -821,15 +819,13 @@ test.describe("CMS admin — compact phone Save states (#731)", { tag: ["@admin-
             githubRequests.push(route.request().method());
             await route.abort();
           });
-          await login(page, { collectionLabel: "Media Items", publishMode });
           // Each save starts in a fresh editor. Navigating from an edited
           // entry while its asynchronous save is still finishing can trigger
           // Decap's unsaved-change guard and leave the previous title in place.
           if (entry === "existing") {
-            await openEditor(page);
+            await openEditor(page, { collectionLabel: "Media Items", publishMode });
           } else {
-            await page.goto("/admin/index-test.html#/collections/posts/new");
-            await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
+            await login(page, { collectionLabel: "Media Items", publishMode, route: "#/collections/posts/new" });
             await expect(page.getByLabel(/^Title$/)).toHaveValue("");
             await page.getByLabel(/^Date$/).fill("2026-04-25T16:33");
             await waitForNativeViewLiveHidden(page);
@@ -902,8 +898,7 @@ test.describe(
           page,
         }) => {
           await page.setViewportSize({ width: 820, height: 1180 });
-          await login(page, { collectionLabel });
-          await openEditor(page);
+          await openEditor(page, { collectionLabel });
           if (edited) {
             await page.getByLabel(/^Title$/).fill("Replacement test post 1, edited");
             await expect(

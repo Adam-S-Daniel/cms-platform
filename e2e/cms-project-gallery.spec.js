@@ -4,7 +4,7 @@ const path = require("node:path");
 const http = require("node:http");
 const { test, expect } = require("./base");
 const { contentOrEmpty } = require("./fs-poll");
-const { jekyllBuild } = require("./jekyll-build");
+const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
 
 // Verifies the contributor capability "Build a multi-image project gallery":
@@ -59,7 +59,10 @@ function findUploadedFixtures() {
   return matches;
 }
 
-function cleanup() {
+// Under the build lock: an upload deleted while another worker builds fails
+// that build with ENOENT (jekyll-build.js, withBuildLock).
+const cleanup = () => withBuildLock(REPO_ROOT, removeFixtureFiles);
+function removeFixtureFiles() {
   if (fs.existsSync(SMOKE_FILE)) fs.unlinkSync(SMOKE_FILE);
   for (const up of findUploadedFixtures()) {
     fs.unlinkSync(up);

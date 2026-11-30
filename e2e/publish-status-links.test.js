@@ -16,25 +16,11 @@
  * (publish-progress.js) finds WHICH run; the bar (publish-step-hint.js) renders
  * it. No network, no clock: fetch is a stub and `now` is fixed.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, loadEntryStatusModel, readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
 const NOW = Date.parse("2026-09-28T12:00:00Z");
 const JOB = "https://github.com/owner/repo/actions/runs/123/job/456";
-
-function read(name) {
-  return fs.readFileSync(path.join(ADMIN, name), "utf8");
-}
-
-function loadModel() {
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(read("entry-status-model.js"), sandbox);
-  return sandbox.window.CMSEntryStatus;
-}
 
 function facts(overrides) {
   return Object.assign(
@@ -57,7 +43,7 @@ function facts(overrides) {
 // ── 1a. The model ──────────────────────────────────────────────────────
 test.describe("entry-status-model — which phrase links to the run", () => {
   test("a failed check links “did not pass” to its run", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(facts({ hasOpenPr: true, armed: true, checksFailed: true, checksUrl: JOB }), {
       now: NOW,
     });
@@ -67,7 +53,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("checks still running link the phrase naming what it is waiting for", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(
       facts({ hasOpenPr: true, armed: true, waitingOn: "one last check (e2e)", checksUrl: JOB }),
       { now: NOW },
@@ -78,7 +64,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("no run URL means no link — the sentence stands alone", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(facts({ hasOpenPr: true, armed: true, checksFailed: true }), { now: NOW }).detailLink).toBeNull();
     expect(
       m.derive(facts({ hasOpenPr: true, armed: true, waitingOn: "2 checks" }), { now: NOW }).detailLink,
@@ -89,7 +75,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   // is whatever the app that created it chose. Only a github.com https URL is
   // ever put in an href.
   test("a non-GitHub URL is never linked", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     for (const bad of [
       "javascript:alert(1)",
       "https://example.com/x",
@@ -102,7 +88,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("the deploy phase and the other states carry no check link", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const cases = [
       facts({ merged: true, deployState: "in_progress", checksUrl: JOB }),
       facts({ hasOpenPr: true, checksUrl: JOB }),
@@ -155,8 +141,7 @@ async function progressFacts(checkRuns, prs) {
     console: { info() {}, warn() {} },
     Date,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(read("publish-progress.js"), sandbox);
+  runInSandbox(readAdmin("publish-progress.js"), sandbox);
   const api = sandbox.window.CMSPublishProgress;
   await api.refresh();
   return api.get().facts;
@@ -385,14 +370,13 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
     Math,
     JSON,
   };
-  vm.createContext(sandbox);
   const scripts = [];
   if (options.siteHostname) scripts.push("site-hostname.js");
   if (options.liveDerive) scripts.push("live-url-derive.js");
   if (options.model !== false) scripts.push("entry-status-model.js");
   scripts.push("publish-step-hint.js");
   if (options.publish !== false) scripts.push("publish-button.js");
-  for (const f of scripts) vm.runInContext(read(f), sandbox);
+  for (const f of scripts) runInSandbox(readAdmin(f), sandbox);
   const tick = () => intervals.forEach((fn) => fn());
   tick();
   return {
@@ -703,16 +687,7 @@ test("publish-step-hint fallback updates after the served config settles (#533)"
   expect(doc.getElementById("cms-publish-state-text").textContent).toContain("not on preview-pr42.example.com yet");
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   for (const liveDerive of [false, true]) {
     test(`publish-button publication URL ${liveDerive ? "entry" : "site fallback"}: ${access} -> ${destinationOrigin}`, () => {
       const { doc } = loadBar(facts({ hasOpenPr: true }), {

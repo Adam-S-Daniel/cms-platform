@@ -8,18 +8,15 @@
  * itself from an allowlist. The script is loaded in a vm sandbox with a stub
  * window.CMS and a recording `h`; the real pane is checked in a browser.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const yaml = require("yaml");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const SRC = fs.readFileSync(path.join(ADMIN, "preview-pane.js"), "utf8");
+const SRC = readAdmin("preview-pane.js");
 // The shells load admin-kit.js (window.CMSAdminKit) before this script.
-const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
+const KIT = readAdmin("admin-kit.js");
 
 function boot({ hash = "", lookup = true } = {}) {
   const styles = [];
@@ -39,9 +36,8 @@ function boot({ hash = "", lookup = true } = {}) {
   };
   const document = { readyState: "complete", addEventListener: listen("document") };
   const sandbox = { window, document, URL, Date, setTimeout };
-  vm.createContext(sandbox);
-  vm.runInContext(KIT, sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(KIT, sandbox);
+  runInSandbox(SRC, sandbox);
   // A press on a link: what Decap's collection list and "+ New" button are.
   const press = (href) =>
     (listeners.document.pointerdown || []).forEach((fn) =>
@@ -232,7 +228,7 @@ test.describe("preview-pane.js", () => {
     // The platform's own folder collections, read from config.base.yml, are the
     // field lists a template is really handed (the list in this file's constants
     // would otherwise drift from it).
-    const doc = yaml.parse(fs.readFileSync(path.join(ADMIN, "config.base.yml"), "utf8"));
+    const doc = yaml.parse(readAdmin("config.base.yml"));
     const b = boot();
     for (const c of doc.collections) {
       b.press("#/collections/" + c.name);
@@ -820,7 +816,7 @@ test.describe("preview-pane.js", () => {
 
   test("every admin shell loads it after decap-cms.js", () => {
     for (const f of ["index.html", "index-local.html", "index-test.html"]) {
-      const html = fs.readFileSync(path.join(ADMIN, f), "utf8");
+      const html = readAdmin(f);
       const decap = html.indexOf("decap-cms");
       const mine = html.indexOf('src="preview-pane.js"');
       expect(mine, f).toBeGreaterThan(decap);

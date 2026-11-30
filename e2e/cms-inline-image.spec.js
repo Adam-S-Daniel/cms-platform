@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const { fileReady } = require("./fs-poll");
-const { jekyllBuild } = require("./jekyll-build");
+const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
 
 // B1 — Inline markdown image in post body.
@@ -66,7 +66,10 @@ function findSmokePostFile() {
   return match ? path.join(POSTS_DIR, match) : null;
 }
 
-function cleanup() {
+// Under the build lock: an upload deleted while another worker builds fails
+// that build with ENOENT (jekyll-build.js, withBuildLock).
+const cleanup = () => withBuildLock(REPO_ROOT, removeFixtureFiles);
+function removeFixtureFiles() {
   // Remove the post file the test wrote into _posts/.
   const f = findSmokePostFile();
   if (f) fs.unlinkSync(f);

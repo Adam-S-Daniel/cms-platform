@@ -42,6 +42,7 @@
 #
 #   - name: Resolve failure summary on success
 #     if: ${{ success() && github.event_name == 'pull_request' }}
+#     continue-on-error: true  # fail-open, lint-locked (why: e2e/resolve-summary-fail-open.test.js)
 #     uses: ./.github/actions/post-failure-comment
 #     with:
 #       mode: resolve

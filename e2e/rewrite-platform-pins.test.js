@@ -24,7 +24,9 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const REWRITE = path.join(REPO_ROOT, "scripts", "rewrite-platform-pins.js");
 const CHECKER = path.join(REPO_ROOT, "scripts", "check-platform-pin-consistency.js");
 const SENTINEL_REL = "assets/images/uploads/e2e-preview-media-probe.png";
-const SENTINEL_SRC = path.join(__dirname, "fixtures", "tiny-pixel.png");
+const SENTINEL_PNG = fs.readFileSync(path.join(__dirname, "fixtures", "tiny-pixel.png"));
+const SITE_WORKFLOWS = path.join(REPO_ROOT, "examples", "site", ".github", "workflows");
+const RELEASE = `v${JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8")).version}`;
 const SLUG = "Adam-S-Daniel/cms-platform";
 const OLD = "v0.1.123";
 const NEW = "v0.1.124";
@@ -137,6 +139,20 @@ function tree(pin, sha) {
 // Gemfile + Gemfile.lock's tag.
 const PIN_COUNT = 8;
 
+// Every fixture lives under one per-worker temp dir, removed after this
+// file's tests in that worker.
+let tmpRoot;
+let controls;
+test.afterAll(() => {
+  if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
+  tmpRoot = undefined;
+  controls = undefined;
+});
+function mkTemp(prefix) {
+  tmpRoot ??= fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-tests-"));
+  return fs.mkdtempSync(path.join(tmpRoot, prefix));
+}
+
 function write(root, rel, content) {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -144,7 +160,7 @@ function write(root, rel, content) {
 }
 
 function materialize(files) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-"));
+  const root = mkTemp("tree-");
   for (const [rel, body] of Object.entries(files)) write(root, rel, body);
   return root;
 }
@@ -152,14 +168,21 @@ function materialize(files) {
 function snapshot(root, rels) {
   return Object.fromEntries(rels.map((rel) => [rel, fs.readFileSync(path.join(root, rel), "utf8")]));
 }
+// `root` still holds exactly `files`.
+const expectUnchanged = (root, files) => expect(snapshot(root, Object.keys(files))).toEqual(files);
 
-function rewrite(root, extra = []) {
-  return spawnSync(
-    process.execPath,
-    [REWRITE, "--root", root, "--slug", SLUG, "--from", OLD, "--to", NEW, "--new-sha", NEW_SHA, ...extra],
-    { encoding: "utf8", env: HERMETIC_ENV },
-  );
+// These fixtures' Gemfile.lock is not a real lock and the tests must not reach
+// rubygems.org or GitHub, so every run here skips the Bundler relock; the
+// relock's own tests (below) stub `gem` and `bundle` instead.
+const HERMETIC_ENV = { ...process.env, CMS_PIN_REWRITE_NO_RELOCK: "1" };
+
+function run(root, from, to, extra = [], env = HERMETIC_ENV) {
+  return spawnSync(process.execPath, [REWRITE, "--root", root, "--slug", SLUG, "--from", from, "--to", to, ...extra], {
+    encoding: "utf8",
+    env,
+  });
 }
+const rewrite = (root) => run(root, OLD, NEW, ["--new-sha", NEW_SHA]);
 
 function checker(root, canon) {
   return spawnSync(
@@ -171,10 +194,21 @@ function checker(root, canon) {
 
 const out = (r) => `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`;
 
-// These fixtures' Gemfile.lock is not a real lock and the tests must not reach
-// rubygems.org or GitHub, so every run here skips the Bundler relock; the
-// relock's own tests (below) stub `gem` and `bundle` instead.
-const HERMETIC_ENV = { ...process.env, CMS_PIN_REWRITE_NO_RELOCK: "1" };
+// A consumer copied from examples/site's workflows with platform.lock at
+// RELEASE and the media sentinel.
+function siteConsumer() {
+  const root = mkTemp("site-");
+  fs.cpSync(path.dirname(SITE_WORKFLOWS), path.join(root, ".github"), { recursive: true });
+  write(root, "platform.lock", `platform_repo: ${SLUG}\nplatform_ref: ${RELEASE}\n`);
+  write(root, SENTINEL_REL, SENTINEL_PNG);
+  return root;
+}
+const workflowRels = (root) => fs.readdirSync(path.join(root, ".github", "workflows")).map((n) => `.github/workflows/${n}`);
+// The stale-ref scan verify-consumer-pins.sh runs as its step 2 finds nothing.
+function expectNoStaleRefs(files, ref) {
+  const stale = Object.entries(files).flatMap(([rel, text]) => scanStalePlatformRefs(text, { ref, slug: SLUG, file: rel }));
+  expect(stale, "verify-consumer-pins.sh step 2 must find no stale platform ref").toEqual([]);
+}
 
 test.describe("rewrite-platform-pins.js — only pins move (#530)", () => {
   test("every pin moves and every decoy stays, byte-for-byte", () => {
@@ -204,12 +238,11 @@ test.describe("rewrite-platform-pins.js — only pins move (#530)", () => {
     expect(again.status, out(again)).toBe(0);
     expect(again.stdout).toContain(`SUMMARY: moved 0 pin(s) in 0 file(s)`);
     expect(again.stdout).not.toMatch(/^REWROTE/m);
-    expect(snapshot(root, Object.keys(once))).toEqual(once);
+    expectUnchanged(root, once);
   });
 
   test("the result passes check-platform-pin-consistency.js --require-canonical", () => {
-    const root = materialize(tree(OLD, OLD_SHA));
-    write(root, SENTINEL_REL, fs.readFileSync(SENTINEL_SRC));
+    const root = materialize({ ...tree(OLD, OLD_SHA), [SENTINEL_REL]: SENTINEL_PNG });
     // The canonical set at the NEW ref: the same two callers, at NEW.
     const want = tree(NEW, NEW_SHA);
     const canon = materialize({
@@ -232,7 +265,7 @@ test.describe("rewrite-platform-pins.js — only pins move (#530)", () => {
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toMatch(/^ERROR \.github\/workflows\/broken\.yml: does not parse as YAML/m);
     expect(r.stdout).toContain("NOTHING was written");
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 
   test("refs and the commit are validated before they reach a consumer's file", () => {
@@ -250,16 +283,11 @@ test.describe("rewrite-platform-pins.js — only pins move (#530)", () => {
 });
 
 test.describe("rewrite-platform-pins.js — edge cases the main fixture cannot reach", () => {
-  const run = (root, from, to, extra = []) =>
-    spawnSync(process.execPath, [REWRITE, "--root", root, "--slug", SLUG, "--from", from, "--to", to, ...extra], {
-      encoding: "utf8",
-      env: HERMETIC_ENV,
-    });
-
   test("a version that changes LENGTH moves every pin (offsets shift, so edits apply back to front)", () => {
     const from = "v0.1.99";
     const to = "v0.1.100";
-    const wf = (v) => `name: Lengths
+    const files = (v, sha) => ({
+      ".github/workflows/lengths.yml": `name: Lengths
 jobs:
   a:
     uses: ${SLUG}/.github/workflows/a.yml@${v}
@@ -271,26 +299,16 @@ jobs:
       - uses: ${SLUG}/.github/actions/one@${v}
       - uses: ${SLUG}/.github/actions/two@${v}
       # platform_ref: ${v}
-`;
-    const lock = (v) => `platform_repo: ${SLUG}\nplatform_ref: ${v}\n`;
-    const gem = (v) => `gem "cms-platform-theme", git: "https://github.com/${SLUG}", tag: "${v}"\n`;
-    const glock = (v, sha) =>
-      `GIT\n  remote: https://github.com/${SLUG}\n  revision: ${sha}\n  tag: ${v}\n  specs:\n    cms-platform-theme (0.1.4)\n`;
-    const root = materialize({
-      ".github/workflows/lengths.yml": wf(from),
-      "platform.lock": lock(from),
-      Gemfile: gem(from),
-      "Gemfile.lock": glock(from, OLD_SHA),
+`,
+      "platform.lock": `platform_repo: ${SLUG}\nplatform_ref: ${v}\n`,
+      Gemfile: `gem "cms-platform-theme", git: "https://github.com/${SLUG}", tag: "${v}"\n`,
+      "Gemfile.lock": `GIT\n  remote: https://github.com/${SLUG}\n  revision: ${sha}\n  tag: ${v}\n  specs:\n    cms-platform-theme (0.1.4)\n`,
     });
+    const root = materialize(files(from, OLD_SHA));
     const r = run(root, from, to, ["--new-sha", NEW_SHA]);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toContain(`SUMMARY: moved 8 pin(s) in 4 file(s) from ${from} to ${to}`);
-    expect(snapshot(root, [".github/workflows/lengths.yml", "platform.lock", "Gemfile", "Gemfile.lock"])).toEqual({
-      ".github/workflows/lengths.yml": wf(to),
-      "platform.lock": lock(to),
-      Gemfile: gem(to),
-      "Gemfile.lock": glock(to, NEW_SHA),
-    });
+    expectUnchanged(root, files(to, NEW_SHA));
   });
 
   test("a `uses:` from another owner never moves, even when its owner/repo is as long as the slug", () => {
@@ -315,7 +333,7 @@ jobs:
     const r = rewrite(root);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toContain(`SUMMARY: moved 1 pin(s) in 1 file(s)`);
-    expect(snapshot(root, [".github/workflows/decoys.yml"])[".github/workflows/decoys.yml"]).toBe(wf(NEW));
+    expectUnchanged(root, { ".github/workflows/decoys.yml": wf(NEW) });
   });
 
   test("a cms-platform-theme gem from another source never moves", () => {
@@ -327,7 +345,7 @@ gem "cms-platform-theme", git: "https://github.com/${SLUG}", tag: "${v}"
     const r = rewrite(root);
     expect(r.status, out(r)).toBe(0);
     expect(r.stdout).toContain(`SUMMARY: moved 1 pin(s) in 1 file(s)`);
-    expect(snapshot(root, ["Gemfile"]).Gemfile).toBe(gem(NEW));
+    expectUnchanged(root, { Gemfile: gem(NEW) });
   });
 
   test("a --to that would re-type a plain `platform_ref:` value is refused and nothing is written", () => {
@@ -342,7 +360,7 @@ gem "cms-platform-theme", git: "https://github.com/${SLUG}", tag: "${v}"
     const r = run(root, OLD, "1.5");
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toMatch(/does not re-parse to the expected pins/);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 });
 
@@ -355,11 +373,6 @@ test.describe("rewrite-platform-pins.js — a commit-SHA target writes Bundler's
   // candidate shape back to `tag:`.
   const CAND = "ab".repeat(20);
   const CAND2 = "cd".repeat(20);
-  const run = (root, from, to, extra = []) =>
-    spawnSync(process.execPath, [REWRITE, "--root", root, "--slug", SLUG, "--from", from, "--to", to, ...extra], {
-      encoding: "utf8",
-      env: HERMETIC_ENV,
-    });
 
   for (const [label, from, fromSha, to, extra, toSha] of [
     ["tag -> sha", OLD, OLD_SHA, CAND, [], CAND],
@@ -372,8 +385,7 @@ test.describe("rewrite-platform-pins.js — a commit-SHA target writes Bundler's
       const r = run(root, from, to, extra);
       expect(r.status, out(r)).toBe(0);
       expect(r.stdout).toContain(`SUMMARY: moved ${PIN_COUNT} pin(s) in 4 file(s) from ${from} to ${to}`);
-      const want = tree(to, toSha);
-      expect(snapshot(root, Object.keys(want))).toEqual(want);
+      expectUnchanged(root, tree(to, toSha));
       const key = bundlerKey(to);
       const gone = key === "ref" ? "tag" : "ref";
       const got = snapshot(root, ["Gemfile", "Gemfile.lock"]);
@@ -389,28 +401,17 @@ test.describe("rewrite-platform-pins.js — a commit-SHA target writes Bundler's
   test("the candidate-shaped result passes the checker's candidate path and the stale-ref scan", () => {
     // The platform's own dictated callers, a Gemfile and lock, at the current
     // release, re-pinned to a candidate SHA the way platform-bump does it.
-    const version = `v${JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8")).version}`;
-    const canonical = path.join(REPO_ROOT, "examples", "site", ".github", "workflows");
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-cand-"));
-    fs.cpSync(path.join(REPO_ROOT, "examples", "site", ".github"), path.join(root, ".github"), { recursive: true });
-    write(root, "platform.lock", `platform_repo: ${SLUG}\nplatform_ref: ${version}\n`);
-    write(root, "Gemfile", `gem "cms-platform-theme", git: "https://github.com/${SLUG}", glob: "theme/*.gemspec", tag: "${version}"\n`);
-    write(root, "Gemfile.lock", `GIT\n  remote: https://github.com/${SLUG}\n  revision: ${OLD_SHA}\n  tag: ${version}\n  glob: theme/*.gemspec\n  specs:\n    cms-platform-theme (0.1.4)\n\nPLATFORMS\n  ruby\n`);
-    write(root, SENTINEL_REL, fs.readFileSync(SENTINEL_SRC));
-    const r = run(root, version, CAND);
+    const root = siteConsumer();
+    write(root, "Gemfile", `gem "cms-platform-theme", git: "https://github.com/${SLUG}", glob: "theme/*.gemspec", tag: "${RELEASE}"\n`);
+    write(root, "Gemfile.lock", `GIT\n  remote: https://github.com/${SLUG}\n  revision: ${OLD_SHA}\n  tag: ${RELEASE}\n  glob: theme/*.gemspec\n  specs:\n    cms-platform-theme (0.1.4)\n\nPLATFORMS\n  ruby\n`);
+    const r = run(root, RELEASE, CAND);
     expect(r.status, out(r)).toBe(0);
-    const got = snapshot(root, ["Gemfile", "Gemfile.lock", "platform.lock"]);
+    const got = snapshot(root, ["platform.lock", "Gemfile", "Gemfile.lock", ...workflowRels(root)]);
     expect(got.Gemfile).toContain(`ref: "${CAND}"`);
     expect(got["Gemfile.lock"]).toContain(`  revision: ${CAND}\n  ref: ${CAND}\n`);
     expect(got["platform.lock"]).toContain(`platform_ref: ${CAND}\n`);
-
-    const files = ["platform.lock", "Gemfile", "Gemfile.lock",
-      ...fs.readdirSync(path.join(root, ".github", "workflows")).map((n) => `.github/workflows/${n}`)];
-    const stale = files.flatMap((rel) =>
-      scanStalePlatformRefs(fs.readFileSync(path.join(root, rel), "utf8"), { ref: CAND, slug: SLUG, file: rel }),
-    );
-    expect(stale, "verify-consumer-pins.sh step 2 must find no stale platform ref").toEqual([]);
-    const c = checker(root, canonical);
+    expectNoStaleRefs(got, CAND);
+    const c = checker(root, SITE_WORKFLOWS);
     expect(c.status, out(c)).toBe(0);
     expect(c.stdout).toContain("Pins are consistent.");
   });
@@ -430,7 +431,7 @@ test.describe("rewrite-platform-pins.js — a commit-SHA target writes Bundler's
     const r = run(root, OLD, CAND);
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toMatch(/^ERROR Gemfile\.lock: the cms-platform GIT block names more than one/m);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 });
 
@@ -439,19 +440,13 @@ test.describe("rewrite-platform-pins.js — against the platform's own examples/
   // to a made-up next one. Both of a consumer's bump gates must pass on the
   // result: the stale-ref scan (verify-consumer-pins.sh's step 2, which also
   // reads the commented-out `# platform_ref:` opt-in line) and the checker.
-  const version = `v${JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8")).version}`;
-  const next = version.replace(/(\d+)$/, (n) => String(Number(n) + 1));
-  const canonical = path.join(REPO_ROOT, "examples", "site", ".github", "workflows");
+  const next = RELEASE.replace(/(\d+)$/, (n) => String(Number(n) + 1));
 
   test("only pin lines change, and both bump gates pass", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-site-"));
-    fs.cpSync(path.join(REPO_ROOT, "examples", "site", ".github"), path.join(root, ".github"), { recursive: true });
-    write(root, "platform.lock", `platform_repo: ${SLUG}\nplatform_ref: ${version}\n`);
-    write(root, SENTINEL_REL, fs.readFileSync(SENTINEL_SRC));
-    const rels = fs.readdirSync(path.join(root, ".github", "workflows")).map((n) => `.github/workflows/${n}`);
-    const before = snapshot(root, ["platform.lock", ...rels]);
+    const root = siteConsumer();
+    const before = snapshot(root, ["platform.lock", ...workflowRels(root)]);
 
-    const r = spawnSync(process.execPath, [REWRITE, "--root", root, "--from", version, "--to", next], {
+    const r = spawnSync(process.execPath, [REWRITE, "--root", root, "--from", RELEASE, "--to", next], {
       encoding: "utf8",
     });
     expect(r.status, out(r)).toBe(0);
@@ -469,20 +464,16 @@ test.describe("rewrite-platform-pins.js — against the platform's own examples/
       a.forEach((line, i) => {
         if (line === b[i]) return;
         changedLines += 1;
-        expect(b[i], `${rel}:${i + 1}`).toBe(line.split(version).join(next));
+        expect(b[i], `${rel}:${i + 1}`).toBe(line.split(RELEASE).join(next));
       });
     }
     expect(changedLines).toBe(moved);
     const dormant = after[".github/workflows/deploy-production.yml"];
-    if (before[".github/workflows/deploy-production.yml"].includes(`# platform_ref: ${version}`)) {
+    if (before[".github/workflows/deploy-production.yml"].includes(`# platform_ref: ${RELEASE}`)) {
       expect(dormant, "the commented-out opt-in pin moves with the live one").toContain(`# platform_ref: ${next}`);
     }
-
-    const stale = Object.entries(after).flatMap(([rel, text]) =>
-      scanStalePlatformRefs(text, { ref: next, slug: SLUG, file: rel }),
-    );
-    expect(stale, "verify-consumer-pins.sh step 2 must find no stale platform ref").toEqual([]);
-    const c = checker(root, canonical);
+    expectNoStaleRefs(after, next);
+    const c = checker(root, SITE_WORKFLOWS);
     expect(c.status, out(c)).toBe(0);
   });
 });
@@ -492,10 +483,15 @@ test.describe("platform-bump.yml — runs the rewrite (#530)", () => {
   // scratch consumer with stub `gh` (serves this checkout's script) and `npm`
   // (the yaml parser comes from e2e/node_modules via NODE_PATH).
   const { readWorkflow, parseYaml } = require("./workflow-yaml-utils");
-  const run = parseYaml(readWorkflow("platform-bump.yml")).jobs.bump.steps.find((s) => s.id === "bump").run;
+  const script = parseYaml(readWorkflow("platform-bump.yml")).jobs.bump.steps.find((s) => s.id === "bump").run;
+  const lines = script.split("\n");
+  // The index of the `fi` closing the `if` at `start` (same indentation).
+  const closingFi = (start) => {
+    const indent = lines[start].match(/^\s*/)[0];
+    return lines.findIndex((l, i) => i > start && l === `${indent}fi`);
+  };
 
   function lockReadBlock() {
-    const lines = run.split("\n");
     const latest = lines.findIndex((l) => l.trim() === 'if [ -z "$LATEST" ]; then');
     expect(latest).toBeGreaterThan(-1);
     const start = lines.findIndex((l, i) => i > latest && l.trim() === "fi") + 1;
@@ -507,24 +503,21 @@ test.describe("platform-bump.yml — runs the rewrite (#530)", () => {
   }
 
   function rewriteBlock() {
-    const lines = run.split("\n");
     const start = lines.findIndex((l) => l.trim() === 'if [ -n "$CUR" ]; then');
     expect(start, 'the run script must guard the rewrite with `if [ -n "$CUR" ]`').toBeGreaterThan(-1);
-    const indent = lines[start].match(/^\s*/)[0];
-    const end = lines.findIndex((l, i) => i > start && l === `${indent}fi`);
+    const end = closingFi(start);
     expect(end).toBeGreaterThan(start);
     return lines.slice(start, end + 1).join("\n");
   }
 
+  // Writes executable `name` = `body` into `bin`.
+  const stub = (bin, name, body) => fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
+
   function runBlock(files, cur, latest = NEW, extraEnv = {}) {
     const root = materialize(files);
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-bin-"));
-    fs.writeFileSync(
-      path.join(bin, "gh"),
-      `#!/usr/bin/env bash\n[[ "$2" == "repos/${SLUG}/contents/scripts/rewrite-platform-pins.js?ref=${NEW_SHA}" ]] || exit 1\ncat "${REWRITE}"\n`,
-      { mode: 0o755 },
-    );
-    fs.writeFileSync(path.join(bin, "npm"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const bin = mkTemp("bin-");
+    stub(bin, "gh", `#!/usr/bin/env bash\n[[ "$2" == "repos/${SLUG}/contents/scripts/rewrite-platform-pins.js?ref=${NEW_SHA}" ]] || exit 1\ncat "${REWRITE}"\n`);
+    stub(bin, "npm", "#!/usr/bin/env bash\nexit 0\n");
     const res = spawnSync("bash", ["-euo", "pipefail", "-c", rewriteBlock()], {
       cwd: root,
       encoding: "utf8",
@@ -532,7 +525,7 @@ test.describe("platform-bump.yml — runs the rewrite (#530)", () => {
         ...HERMETIC_ENV,
         PATH: [bin, extraEnv.PATH_PREFIX, process.env.PATH].filter(Boolean).join(":"),
         NODE_PATH: path.join(__dirname, "node_modules"),
-        RUNNER_TEMP: fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-rewrite-tmp-")),
+        RUNNER_TEMP: mkTemp("runner-tmp-"),
         PLATFORM: SLUG,
         CUR: cur,
         LATEST: latest,
@@ -546,70 +539,48 @@ test.describe("platform-bump.yml — runs the rewrite (#530)", () => {
   test("the step moves exactly the pins", () => {
     const { res, root } = runBlock(tree(OLD, OLD_SHA), OLD);
     expect(res.status, out(res)).toBe(0);
-    const want = tree(NEW, NEW_SHA);
-    expect(snapshot(root, Object.keys(want))).toEqual(want);
+    expectUnchanged(root, tree(NEW, NEW_SHA));
   });
 
-  test("a v0.1.125 dev-hooks sync bump preserves its historical credential comment", () => {
-    const file = ".github/workflows/dev-hooks-sync.yml";
-    const before = `jobs:
+  // A historical `since v0.1.125` comment in a caller bumped FROM v0.1.125
+  // stays put while its pins move.
+  for (const [title, file, moved, body] of [
+    ["a v0.1.125 dev-hooks sync bump preserves its historical credential comment", ".github/workflows/dev-hooks-sync.yml", 2,
+      (v) => `jobs:
   sync:
-    uses: ${SLUG}/.github/workflows/dev-hooks-sync.yml@v0.1.125
+    uses: ${SLUG}/.github/workflows/dev-hooks-sync.yml@${v}
     with:
-      platform_ref: v0.1.125
+      platform_ref: ${v}
     secrets:
       # key, with vars.CMS_AUTOMATION_APP_ID set on this repo. The only credential
       # since v0.1.125 — the CMS_PLATFORM_PAT fallback is gone. Without it the PR
       # is opened by GITHUB_TOKEN and fires no CI (a warning, not a failure).
       app_private_key: \${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}
-`;
-    const want = `jobs:
-  sync:
-    uses: ${SLUG}/.github/workflows/dev-hooks-sync.yml@v0.1.126
-    with:
-      platform_ref: v0.1.126
-    secrets:
-      # key, with vars.CMS_AUTOMATION_APP_ID set on this repo. The only credential
-      # since v0.1.125 — the CMS_PLATFORM_PAT fallback is gone. Without it the PR
-      # is opened by GITHUB_TOKEN and fires no CI (a warning, not a failure).
-      app_private_key: \${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}
-`;
-    const { res, root } = runBlock({ [file]: before }, "v0.1.125", "v0.1.126");
-    expect(res.status, out(res)).toBe(0);
-    expect(res.stdout).toContain("SUMMARY: moved 2 pin(s) in 1 file(s) from v0.1.125 to v0.1.126");
-    expect(snapshot(root, [file])).toEqual({ [file]: want });
-  });
-
-  test("a v0.1.125 platform-bump caller preserves its historical credential comment", () => {
-    const file = ".github/workflows/platform-bump.yml";
-    const before = `jobs:
+`],
+    ["a v0.1.125 platform-bump caller preserves its historical credential comment", ".github/workflows/platform-bump.yml", 1,
+      (v) => `jobs:
   bump:
-    uses: ${SLUG}/.github/workflows/platform-bump.yml@v0.1.125
+    uses: ${SLUG}/.github/workflows/platform-bump.yml@${v}
     secrets:
       # The push credential, and the ONLY one since v0.1.125: the CMS automation
       # App's private key.
       app_private_key: \${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}
-`;
-    const want = `jobs:
-  bump:
-    uses: ${SLUG}/.github/workflows/platform-bump.yml@v0.1.126
-    secrets:
-      # The push credential, and the ONLY one since v0.1.125: the CMS automation
-      # App's private key.
-      app_private_key: \${{ secrets.CMS_AUTOMATION_APP_PRIVATE_KEY }}
-`;
-    const { res, root } = runBlock({ [file]: before }, "v0.1.125", "v0.1.126");
-    expect(res.status, out(res)).toBe(0);
-    expect(res.stdout).toContain("SUMMARY: moved 1 pin(s) in 1 file(s) from v0.1.125 to v0.1.126");
-    expect(snapshot(root, [file])).toEqual({ [file]: want });
-  });
+`],
+  ]) {
+    test(title, () => {
+      const { res, root } = runBlock({ [file]: body("v0.1.125") }, "v0.1.125", "v0.1.126");
+      expect(res.status, out(res)).toBe(0);
+      expect(res.stdout).toContain(`SUMMARY: moved ${moved} pin(s) in 1 file(s) from v0.1.125 to v0.1.126`);
+      expectUnchanged(root, { [file]: body("v0.1.126") });
+    });
+  }
 
   test("a first adoption (no platform.lock, so no $CUR) skips the rewrite instead of failing", () => {
     const files = tree(OLD, OLD_SHA);
     delete files["platform.lock"];
     const { res, root } = runBlock(files, "");
     expect(res.status, out(res)).toBe(0);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 
   test("a platform.lock value that is not a bare tag fails with a message naming it", () => {
@@ -641,32 +612,31 @@ test.describe("platform-bump.yml — runs the rewrite (#530)", () => {
       const files = tree(pin, OLD_SHA);
       files["platform.lock"] = files["platform.lock"].replace(/\n/g, "\r\n");
       const root = materialize(files);
-      try {
-        const res = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", lockReadBlock()], {
-          cwd: root, encoding: "utf8", env: { PATH: "/usr/bin:/bin", LATEST: NEW },
-        });
-        expect(res.status, out(res)).toBe(1);
-        expect(res.stdout).toMatch(/::error::.*platform\.lock.*CRLF.*LF/);
-        expect(res.stdout).not.toContain("already on");
-        expect(snapshot(root, Object.keys(files))).toEqual(files);
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
+      const res = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", lockReadBlock()], {
+        cwd: root, encoding: "utf8", env: { PATH: "/usr/bin:/bin", LATEST: NEW },
+      });
+      expect(res.status, out(res)).toBe(1);
+      expect(res.stdout).toMatch(/::error::.*platform\.lock.*CRLF.*LF/);
+      expect(res.stdout).not.toContain("already on");
+      expectUnchanged(root, files);
     });
   }
 
+  // Runs the tag lookup through the rewrite against a `gh` stub serving the
+  // given SHAs, on a fresh tree(OLD); returns the result, the API paths it
+  // fetched, and the tree before and after.
   function resolveAndRewrite({ initial = NEW_SHA, type = "commit", dereferenced = NEW_SHA }) {
     const files = tree(OLD, OLD_SHA);
     const root = materialize(files);
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-sha-"));
+    const scratch = mkTemp("sha-");
     const bin = path.join(scratch, "bin");
     fs.mkdirSync(bin);
     fs.mkdirSync(path.join(scratch, "tmp"));
     const log = path.join(scratch, "calls");
     for (const name of ["cat", "mkdir", "rm"]) fs.symlinkSync(`/usr/bin/${name}`, path.join(bin, name));
     fs.symlinkSync(process.execPath, path.join(bin, "node"));
-    fs.writeFileSync(path.join(bin, "npm"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash
+    stub(bin, "npm", "#!/bin/bash\nexit 0\n");
+    stub(bin, "gh", `#!/bin/bash
 printf '%s\\0' "$2" >> "$STUB_LOG"
 case "$2" in
   "repos/$PLATFORM/git/refs/tags/$LATEST")
@@ -675,39 +645,36 @@ case "$2" in
   "repos/$PLATFORM/contents/scripts/rewrite-platform-pins.js?ref="*) cat "$REWRITE_SCRIPT" ;;
   *) exit 99 ;;
 esac
-`, { mode: 0o755 });
-    const lines = run.split("\n");
+`);
     // The tag lookup sits in the else arm of the candidate-mode branch, so the
     // lifted block starts at that branch (run here with no candidate).
     const lookup = lines.findIndex((l) => l.trim().startsWith("NEW_SHA=$(gh"));
     const start = lines.findLastIndex((l, i) => i < lookup && l.trim() === 'if [ -n "$CANDIDATE_SHA" ]; then');
-    const rewrite = lines.findIndex((l, i) => i > start && l.trim() === 'if [ -n "$CUR" ]; then');
-    const indent = lines[rewrite].match(/^\s*/)[0];
-    const end = lines.findIndex((l, i) => i > rewrite && l === `${indent}fi`);
+    const rewriteAt = lines.findIndex((l, i) => i > start && l.trim() === 'if [ -n "$CUR" ]; then');
+    const end = closingFi(rewriteAt);
     expect(start).toBeGreaterThan(-1);
-    expect(rewrite).toBeGreaterThan(start);
-    expect(end).toBeGreaterThan(rewrite);
-    try {
-      const res = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", lines.slice(start, end + 1).join("\n")], {
-        cwd: root, encoding: "utf8",
-        env: {
-          PATH: bin, HOME: scratch, NODE_PATH: path.join(__dirname, "node_modules"), CMS_PIN_REWRITE_NO_RELOCK: "1",
-          RUNNER_TEMP: path.join(scratch, "tmp"), PLATFORM: SLUG, LATEST: NEW, CUR: OLD, CANDIDATE_SHA: "",
-          INITIAL_SHA: initial, TAG_TYPE: type, DEREFERENCED_SHA: dereferenced,
-          STUB_LOG: log, REWRITE_SCRIPT: REWRITE,
-        },
-      });
-      return {
-        res,
-        calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\0").filter(Boolean) : [],
-        before: files,
-        after: snapshot(root, Object.keys(files)),
-      };
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    expect(rewriteAt).toBeGreaterThan(start);
+    expect(end).toBeGreaterThan(rewriteAt);
+    const res = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", lines.slice(start, end + 1).join("\n")], {
+      cwd: root, encoding: "utf8",
+      env: {
+        PATH: bin, HOME: scratch, NODE_PATH: path.join(__dirname, "node_modules"), CMS_PIN_REWRITE_NO_RELOCK: "1",
+        RUNNER_TEMP: path.join(scratch, "tmp"), PLATFORM: SLUG, LATEST: NEW, CUR: OLD, CANDIDATE_SHA: "",
+        INITIAL_SHA: initial, TAG_TYPE: type, DEREFERENCED_SHA: dereferenced,
+        STUB_LOG: log, REWRITE_SCRIPT: REWRITE,
+      },
+    });
+    return {
+      res,
+      calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\0").filter(Boolean) : [],
+      before: files,
+      after: snapshot(root, Object.keys(files)),
+    };
   }
+  // The valid commit and annotated-tag lookups every invalid-SHA case checks
+  // against. Their inputs never vary, so they run once per worker.
+  const validLookups = () =>
+    (controls ??= ["commit", "tag"].map((type) => [type, resolveAndRewrite({ initial: type === "tag" ? OLD_SHA : NEW_SHA, type })]));
 
   for (const [label, invalid] of [
     ["uppercase", "A".repeat(40)],
@@ -728,8 +695,7 @@ esac
           ? [`repos/${SLUG}/git/refs/tags/${NEW}`]
           : [`repos/${SLUG}/git/refs/tags/${NEW}`, `repos/${SLUG}/git/refs/tags/${NEW}`, `repos/${SLUG}/git/tags/${OLD_SHA}`]);
         expect(r.after).toEqual(r.before);
-        for (const type of ["commit", "tag"]) {
-          const control = resolveAndRewrite({ initial: type === "tag" ? OLD_SHA : NEW_SHA, type });
+        for (const [type, control] of validLookups()) {
           expect(control.res.status, out(control.res)).toBe(0);
           expect(control.calls.at(-1)).toBe(`repos/${SLUG}/contents/scripts/rewrite-platform-pins.js?ref=${NEW_SHA}`);
           expect(control.calls).toHaveLength(type === "tag" ? 4 : 3);
@@ -770,7 +736,7 @@ esac
     const { res, root } = runBlock(files, OLD);
     expect(res.status, out(res)).not.toBe(0);
     expect(res.stdout).toMatch(/::error::the pin rewrite could not move every pin/);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 });
 
@@ -780,7 +746,7 @@ esac
 // jekyll-seo-tag 2.9.0 to 2.9.1 the way a real re-resolve would; `fail` exits
 // 7; `drift` moves the platform revision off the commit the rewrite pinned.
 function relockStubs() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-relock-stubs-"));
+  const dir = mkTemp("relock-stubs-");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   const log = path.join(dir, "calls");
@@ -817,23 +783,17 @@ test.describe("rewrite-platform-pins.js — re-resolves Gemfile.lock after movin
   const relockTree = (bundled) => ({ ...tree(OLD, OLD_SHA), "Gemfile.lock": lockWithBundler(OLD, OLD_SHA, bundled) });
   const CMD = `bundle _${BUNDLED}_ lock --update cms-platform-theme --conservative`;
 
-  function run(files, env = {}) {
+  function relock(files, env = {}) {
     const root = materialize(files);
     const stubs = relockStubs();
-    const r = spawnSync(
-      process.execPath,
-      [REWRITE, "--root", root, "--slug", SLUG, "--from", OLD, "--to", NEW, "--new-sha", NEW_SHA],
-      {
-        encoding: "utf8",
-        env: { ...process.env, CMS_PIN_REWRITE_NO_RELOCK: "", PATH: `${stubs.bin}:${process.env.PATH}`,
-          RELOCK_LOG: stubs.log, ...env },
-      },
-    );
+    const r = run(root, OLD, NEW, ["--new-sha", NEW_SHA], {
+      ...process.env, CMS_PIN_REWRITE_NO_RELOCK: "", PATH: `${stubs.bin}:${process.env.PATH}`, RELOCK_LOG: stubs.log, ...env,
+    });
     return { r, root, calls: stubs.calls() };
   }
 
   test("runs the lock's own Bundler, conservatively, in --root, from a throwaway GEM_HOME", () => {
-    const { r, root, calls } = run(relockTree());
+    const { r, root, calls } = relock(relockTree());
     expect(r.status, out(r)).toBe(0);
     expect(calls.map((c) => c.args)).toEqual([`gem install bundler --version ${BUNDLED} --no-document`, CMD]);
     for (const c of calls) {
@@ -850,54 +810,52 @@ test.describe("rewrite-platform-pins.js — re-resolves Gemfile.lock after movin
   });
 
   test("a lock with no BUNDLED WITH relocks with whatever `bundle` is on PATH", () => {
-    const { r, calls } = run(relockTree(null));
+    const { r, calls } = relock(relockTree(null));
     expect(r.status, out(r)).toBe(0);
     expect(calls.map((c) => c.args)).toEqual(["bundle lock --update cms-platform-theme --conservative"]);
   });
 
   test("a relock that fails exits 1, names the command, and restores every file", () => {
     const files = relockTree();
-    const { r, root } = run(files, { STUB_BUNDLE: "fail" });
+    const { r, root } = relock(files, { STUB_BUNDLE: "fail" });
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toContain(`ERROR relock: \`${CMD}\` exited 7 in ${root}`);
     expect(r.stdout).toContain(`::error::relock: \`${CMD}\` exited 7`);
     expect(r.stdout).toContain("NOTHING was written");
     expect(r.stdout).not.toMatch(/^RELOCKED/m);
     expect(r.stderr, "Bundler's own output reaches the log").toContain("Could not find gem");
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 
   test("a missing `bundle` fails the same way, never silently skipping the relock", () => {
     const files = relockTree();
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "cms-pin-relock-nobin-"));
-    const { r, root } = run(files, { PATH: empty });
+    const { r, root } = relock(files, { PATH: mkTemp("relock-nobin-") });
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toMatch(/ERROR relock: `gem install bundler --version 4\.0\.10 --no-document` could not run in .* \(ENOENT\)/);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 
   test("a relock that moves the platform pin off the release commit is refused and undone", () => {
     const files = relockTree();
-    const { r, root } = run(files, { STUB_BUNDLE: "drift" });
+    const { r, root } = relock(files, { STUB_BUNDLE: "drift" });
     expect(r.status, out(r)).toBe(1);
     expect(r.stdout).toContain(`no longer pins tag: ${NEW} at revision ${NEW_SHA}`);
-    expect(snapshot(root, Object.keys(files))).toEqual(files);
+    expectUnchanged(root, files);
   });
 
   test("CMS_PIN_REWRITE_NO_RELOCK=1 skips it (tests only), and a tree whose lock did not move never relocks", () => {
-    const skipped = run(relockTree(), { CMS_PIN_REWRITE_NO_RELOCK: "1" });
+    const skipped = relock(relockTree(), { CMS_PIN_REWRITE_NO_RELOCK: "1" });
     expect(skipped.r.status, out(skipped.r)).toBe(0);
     expect(skipped.calls).toEqual([]);
     expect(skipped.r.stdout).not.toMatch(/^RELOCKED/m);
 
     const noLock = relockTree();
     delete noLock["Gemfile.lock"];
-    const none = run(noLock);
+    const none = relock(noLock);
     expect(none.r.status, out(none.r)).toBe(0);
     expect(none.calls).toEqual([]);
 
-    const elsewhere = { ...relockTree(), "Gemfile.lock": lockWithBundler("v0.1.1", OLD_SHA) };
-    const unmoved = run(elsewhere);
+    const unmoved = relock({ ...relockTree(), "Gemfile.lock": lockWithBundler("v0.1.1", OLD_SHA) });
     expect(unmoved.r.status, out(unmoved.r)).toBe(0);
     expect(unmoved.calls).toEqual([]);
   });

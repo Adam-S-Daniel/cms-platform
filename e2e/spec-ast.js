@@ -32,6 +32,22 @@ function parse(src) {
   }
 }
 
+// `src` with every comment blanked to spaces (newlines kept, so offsets and
+// line numbers still match the original). The tokenizer finds the comments,
+// so a `//` inside a string, template or URL is code, never a comment: what a
+// forbidden-token lint scans is exactly what runs.
+function stripComments(src) {
+  const ranges = [];
+  Array.from(acorn.tokenizer(src, { ecmaVersion: "latest", allowHashBang: true, onComment: ranges }));
+  let out = "";
+  let at = 0;
+  for (const { start, end } of ranges) {
+    out += src.slice(at, start) + src.slice(start, end).replace(/[^\n]/g, " ");
+    at = end;
+  }
+  return out + src.slice(at);
+}
+
 // Reconstruct a string-ish value from a Literal or TemplateLiteral. A
 // TemplateLiteral's interpolations become the literal token "${…}" so a dynamic
 // segment is visible structurally without resolving it. Returns null for any
@@ -244,4 +260,5 @@ module.exports = {
   calleeTail,
   subtreeHasCall,
   subtreeStrings,
+  stripComments,
 };

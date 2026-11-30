@@ -14,15 +14,10 @@
  * The real-Decap DOM coupling (Save button found by text, editorial draft
  * lands) stays in e2e/cms-autosave.spec.js.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_SOURCE = fs.readFileSync(
-  path.resolve(__dirname, "../theme/admin/autosave-on-hide.js"),
-  "utf8",
-);
+const SHIM_SOURCE = readAdmin("autosave-on-hide.js");
 
 /**
  * fields: [{ id, label, tag?, value?, role? }] — rendered the way Decap's
@@ -97,8 +92,7 @@ function boot({ hash = "#/collections/media/new", fields = [], saveText = " Save
     },
     clearTimeout: () => {},
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
 
   return {
     clicks,

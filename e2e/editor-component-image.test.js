@@ -5,14 +5,12 @@
  * broken image. editor-component-image.js re-registers the component under
  * the same id with a `toBlock` that writes nothing when no image was chosen.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/editor-component-image.js"), "utf8");
+const SRC = readAdmin("editor-component-image.js");
 // The shells load admin-kit.js (window.CMSAdminKit) before this script.
-const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
+const KIT = readAdmin("admin-kit.js");
 
 function load() {
   const registered = [];
@@ -22,9 +20,8 @@ function load() {
     setTimeout() {},
     Date,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(KIT, sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(KIT, sandbox);
+  runInSandbox(SRC, sandbox);
   return registered;
 }
 

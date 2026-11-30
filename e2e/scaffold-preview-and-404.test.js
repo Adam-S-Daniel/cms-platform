@@ -35,13 +35,12 @@
 // FOR it, the page emits its own `<meta name="robots">` reading the front
 // matter field directly — so it still carries a real noindex,nofollow.
 const { test, expect } = require("./base");
+const { scaffoldSite } = require("./test-support");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const SCAFFOLDER = path.join(REPO_ROOT, "scaffold", "create-site.js");
 const FIXTURE_ROOT = path.join(REPO_ROOT, "e2e", "fixture-site");
 
 // Pull the value of a single-line `key: value` front-matter field (value may be
@@ -114,13 +113,7 @@ test.describe("scaffolder + fixture expose /preview/ and a 404 page (#23)", () =
   let scaff404;
 
   test.beforeAll(() => {
-    target = fs.mkdtempSync(path.join(os.tmpdir(), "cms23-scaffold-"));
-    // --platform-ref pins the version so this test never hits the network.
-    execFileSync(
-      "node",
-      [SCAFFOLDER, target, "--yes", "--domain", "test.local", "--repo", "test", "--owner", "test-owner", "--platform-ref", "v0.1.52"],
-      { stdio: "pipe" },
-    );
+    target = scaffoldSite("cms23-scaffold-");
     const previewPath = path.join(target, "preview.md");
     const notFoundPath = path.join(target, "404.html");
     expect(fs.existsSync(previewPath), `scaffolder must seed ${previewPath}`).toBe(true);

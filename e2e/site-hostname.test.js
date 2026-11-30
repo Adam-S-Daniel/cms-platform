@@ -3,8 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox, flush } = require("./test-support");
 
-const SRC = path.resolve(__dirname, "../theme/admin/site-hostname.js");
 
 function load({
   origin = "https://preview-pr0.example.com/admin/",
@@ -42,8 +42,7 @@ function load({
       }));
     };
   }
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   const names = window.CMSHostname;
   names.fetchCalls = fetchCalls;
   return names;
@@ -98,7 +97,7 @@ test("an empty origin falls through to a validated apex", () => {
 
 test("all admin shells load hostname identity before copy consumers", () => {
   for (const name of ["index.html", "index-local.html", "index-test.html"]) {
-    const html = fs.readFileSync(path.resolve(__dirname, "../theme/admin", name), "utf8");
+    const html = readAdmin(name);
     expect(html.indexOf('src="site-hostname.js"')).toBeGreaterThan(-1);
     expect(html.indexOf('src="site-hostname.js"')).toBeLessThan(html.indexOf('src="entry-status-model.js"'));
   }
@@ -191,15 +190,14 @@ test("runtime token replacement is limited to owned Decap field labels and hint 
         answerConfig = () => resolve({ ok: true, status: 200, text: () => Promise.resolve(servedConfig()) });
       }),
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   // Until the served config is read the token is held, not guessed.
   expect(hint.textNode.nodeValue).toBe("Show on {{CMS_CURRENT_HOST}}");
   observerCallback([{ type: "characterData", target: hint.textNode, addedNodes: [] }]);
   expect(hint.textNode.nodeValue).toBe("Show on {{CMS_CURRENT_HOST}}");
   answerConfig();
   await window.CMSHostname.binding();
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(hint.textNode.nodeValue).toBe("Show on example.com");
   expect(label.textNode.nodeValue).toBe("Publish on example.com");
   expect(authoredContent.textNode.nodeValue).toBe("Authored {{CMS_CURRENT_HOST}}");
@@ -251,10 +249,9 @@ test("live-url-derive.js builds live URLs on the public site from the admin orig
     CMS_ADMIN_ORIGIN: "https://admin.example.com",
   };
   const sandbox = { window, document, URL, MutationObserver: class {}, NodeFilter: { SHOW_TEXT: 4 } };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   vm.runInContext(
-    fs.readFileSync(path.resolve(__dirname, "../theme/admin/live-url-derive.js"), "utf8"),
+    readAdmin("live-url-derive.js"),
     sandbox,
   );
   expect(window.LiveURL.compute().url).toBe("https://example.com/blog/hello-world/");
@@ -350,18 +347,17 @@ test("a config read that never answers is abandoned after 10 s and treated as un
       return new Promise(() => {}); // a connection that stalls forever
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   const names = sandbox.window.CMSHostname;
   expect(pending.map((t) => t.ms), "one read timer, 10 s").toEqual([10000]);
   let settled = null;
   names.binding().then((r) => {
     settled = r;
   });
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(settled, "still waiting before the timer fires").toBeNull();
   pending[0].fn();
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(settled).toEqual({ branch: null, destination: null, destinationOrigin: null });
   expect(names.destinationOrigin()).toBe("https://preview-pr7.example.com");
   expect(signal && signal.aborted, "the stalled request is aborted, not left running").toBe(true);
@@ -415,16 +411,7 @@ test("parses the branch and site_url patch-preview-config.sh writes into the rea
   });
 });
 
-for (const [access, siteURL] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, siteURL] of HOST_PAIRS) {
   test(`destinationOrigin follows served config: ${access} -> ${siteURL}`, async () => {
     const names = load({ origin: access + "/admin/", config: servedConfig({ siteURL }) });
     expect(names.destinationOrigin()).toBe(access);

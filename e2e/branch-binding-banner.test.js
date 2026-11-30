@@ -27,9 +27,9 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("./base");
+const { runInSandbox, flush } = require("./test-support");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const ADMIN = path.join(REPO_ROOT, "theme", "admin");
@@ -150,8 +150,6 @@ function findAnchor(node) {
   return null;
 }
 
-const flush = () => new Promise((r) => setImmediate(r));
-
 // site-hostname.js's parseServedConfig branch rule (pinned against the real
 // reader in site-gate-banner.test.js and below).
 function servedRef(text) {
@@ -235,12 +233,11 @@ function sandboxFor({
   if (noHostname) delete sandbox.window.CMSHostname;
   // site-hostname.js keeps an unknown read (a timeout or failed fetch) for the page's life.
   if (bindingUnknown) sandbox.window.CMSHostname.binding = () => Promise.resolve({ branch: null, destination: null });
-  vm.createContext(sandbox);
   return { sandbox, document, fetchCalls };
 }
 
 function run(sandbox, file) {
-  vm.runInContext(fs.readFileSync(file, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(file, "utf8"), sandbox);
 }
 
 async function loadShim(opts) {

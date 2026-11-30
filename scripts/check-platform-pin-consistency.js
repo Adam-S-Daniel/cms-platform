@@ -147,24 +147,14 @@ function parseCandidateGemfile(text, slug, productionRef = null) {
 }
 
 // ── Resolve the `yaml` parser robustly ───────────────────────────────────────
-// This script ships in the platform and is run by consumers from a
-// `.cms-platform/` checkout, so `yaml` may live in a sibling node_modules
-// (the repo's e2e/) rather than next to the script. Try the standard
-// resolution, then a few known locations, before failing with guidance.
+// Consumers run this from a `.cms-platform/` checkout, so `yaml` may live in a
+// sibling node_modules (e2e/) rather than next to the script.
 function loadYaml() {
-  const candidates = [
-    undefined, // standard node resolution (script's own node_modules chain)
-    path.resolve(__dirname, "..", "e2e", "node_modules"),
-    path.resolve(__dirname, "..", "node_modules"),
-    path.resolve(process.cwd(), "e2e", "node_modules"),
-    path.resolve(process.cwd(), "node_modules"),
-  ];
-  for (const base of candidates) {
+  for (const base of [undefined, __dirname + "/../e2e", __dirname + "/..", process.cwd() + "/e2e",
+    process.cwd()]) {
     try {
-      const resolved = base
-        ? require.resolve("yaml", { paths: [base] })
-        : require.resolve("yaml");
-      return require(resolved);
+      const paths = base && [path.resolve(base, "node_modules")];
+      return require(paths ? require.resolve("yaml", { paths }) : require.resolve("yaml"));
     } catch {
       /* try next */
     }
@@ -176,7 +166,6 @@ function loadYaml() {
 }
 const YAML = loadYaml();
 
-// ── CLI / env args ────────────────────────────────────────────────────────────
 function argOf(name, envName, def) {
   const i = process.argv.indexOf(`--${name}`);
   if (i !== -1 && process.argv[i + 1]) return process.argv[i + 1];
@@ -222,11 +211,8 @@ function readPlatformLock() {
   if (!ref || typeof ref !== "string" || !ref.trim()) {
     die(`${LOCK_REL} has no 'platform_ref:' value (the canonical version).`);
   }
-  const repoSlug =
-    typeof doc.platform_repo === "string" && doc.platform_repo.trim()
-      ? doc.platform_repo.trim()
-      : null;
-  return { platformRef: ref.trim(), repoSlug };
+  const slug = typeof doc.platform_repo === "string" && doc.platform_repo.trim();
+  return { platformRef: ref.trim(), repoSlug: slug || null };
 }
 
 // This CLI does all of its work at TOP LEVEL (it reads the consumer tree and
@@ -267,6 +253,12 @@ function record(absFile, kind, found, detail) {
   }
 }
 
+// A counted check that failed outright (no comparable value was found).
+function fail(v) {
+  checked += 1;
+  violations.push({ expected: platformRef, ...v });
+}
+
 // ── Workflows: parse every .github/workflows/**/*.yml ─────────────────────────
 function listWorkflowFiles() {
   const dir = path.join(ROOT, ".github", "workflows");
@@ -295,14 +287,10 @@ function classifyUses(usesStr) {
   const prefix = `${SLUG}/`;
   if (!target.startsWith(prefix)) return null;
   const subpath = target.slice(prefix.length);
-  if (/^\.github\/workflows\/.+\.ya?ml$/i.test(subpath)) {
-    return { type: "reusable", ref, subpath };
-  }
-  if (/^\.github\/actions\/.+$/i.test(subpath)) {
-    return { type: "composite", ref, subpath };
-  }
-  // Some other path under the platform repo (e.g. a script ref) — ignore by
-  // default; not part of the version-pin contract.
+  if (/^\.github\/workflows\/.+\.ya?ml$/i.test(subpath)) return { type: "reusable", ref, subpath };
+  if (/^\.github\/actions\/.+$/i.test(subpath)) return { type: "composite", ref, subpath };
+  // Some other path under the platform repo (e.g. a script ref) is not part of
+  // the version-pin contract.
   return null;
 }
 
@@ -352,42 +340,27 @@ function pinNodesWithLines(text) {
 // RUN_AS_CLI-guarded: on `require` (the unit test drives the pure helpers) this
 // scan must not walk a tree.
 for (const wf of RUN_AS_CLI ? listWorkflowFiles() : []) {
-  let text;
-  try {
-    text = fs.readFileSync(wf, "utf8");
-  } catch (e) {
-    violations.push({
-      file: rel(wf),
-      kind: "workflow-read",
-      found: `unreadable (${e.message})`,
-      expected: platformRef,
-      detail: "could not read workflow file",
-    });
-    continue;
-  }
+  let read = true;
   let nodes;
   try {
+    const text = fs.readFileSync(wf, "utf8");
+    read = false;
     nodes = pinNodesWithLines(text);
   } catch (e) {
     violations.push({
       file: rel(wf),
-      kind: "workflow-parse",
-      found: `unparseable YAML (${e.message})`,
+      kind: read ? "workflow-read" : "workflow-parse",
+      found: read ? `unreadable (${e.message})` : `unparseable YAML (${e.message})`,
       expected: platformRef,
-      detail: "could not parse workflow YAML",
+      detail: read ? "could not read workflow file" : "could not parse workflow YAML",
     });
     continue;
   }
   for (const { uses } of nodes.out) {
     const cls = classifyUses(uses);
-    if (!cls) continue; // not a cms-platform ref → ignore
-    // Reusable workflow OR composite action: the pinned ref IS the version, and
-    // it must equal platform_ref. Composites used to be SHA-pinned with the
-    // version carried in a trailing `# vX.Y.Z` comment; that comment was retired
-    // (it drifted silently and Dependabot rewrote it inconsistently), so a
-    // cross-repo composite now takes the same TAG form the reusables already
-    // use. One rule, one thing to read, and no comment to parse.
-    record(wf, `${cls.type} uses:@${cls.subpath}`, cls.ref, `uses: ${uses}`);
+    // A reusable's or composite's pinned ref IS the version (both TAG-pinned;
+    // the composite's retired `# vX.Y.Z` comment is never read).
+    if (cls) record(wf, `${cls.type} uses:@${cls.subpath}`, cls.ref, `uses: ${uses}`);
   }
   // The `platform_ref` INPUT — the ref the reusable's platform checkout obeys (#220).
   for (const { ref, line } of nodes.platformRefs) {
@@ -408,43 +381,28 @@ function checkGemfile() {
     try {
       record(gf, 'gem "cms-platform-theme" ref:', parseCandidateGemfile(text, SLUG).ref);
     } catch (error) {
-      checked += 1;
-      violations.push({ file: "Gemfile", kind: "candidate gem ref:", found: error.message, expected: platformRef });
+      fail({ file: "Gemfile", kind: "candidate gem ref:", found: error.message });
     }
     return;
   }
-  // Find the gem line(s) referencing cms-platform-theme on the platform git source.
-  // A gem block can wrap lines, so scan logical statements (collapse continuations
-  // ending in a comma onto the next line).
+  // A gem block can wrap lines, so scan logical statements: a `,` or `\` at EOL
+  // continues the statement onto the next line.
   const lines = text.split("\n");
-  let found = false;
   for (let i = 0; i < lines.length; i++) {
     let stmt = lines[i];
-    // Join Ruby line continuations (a `,` or `\` at EOL continues the statement).
     let j = i;
     while (/[,\\]\s*$/.test(stmt) && j + 1 < lines.length) {
       j += 1;
       stmt += " " + lines[j].trim();
     }
     if (/gem\s+['"]cms-platform-theme['"]/.test(stmt) && stmt.includes(SLUG)) {
-      found = true;
       const m = stmt.match(/\btag:\s*['"]([^'"]+)['"]/);
-      if (!m) {
-        violations.push({
-          file: "Gemfile",
-          kind: 'gem "cms-platform-theme" tag:',
-          found: "(no tag: pin)",
-          expected: platformRef,
-          detail: stmt.trim(),
-        });
-        checked += 1;
-      } else {
-        record(gf, 'gem "cms-platform-theme" tag:', m[1], stmt.trim());
-      }
+      const kind = 'gem "cms-platform-theme" tag:';
+      if (m) record(gf, kind, m[1], stmt.trim());
+      else fail({ file: "Gemfile", kind, found: "(no tag: pin)", detail: stmt.trim() });
       i = j;
     }
   }
-  return found;
 }
 
 // ── Gemfile.lock (optional) ──────────────────────────────────────────────────
@@ -458,13 +416,13 @@ function checkGemfile() {
 function checkGemfileLock() {
   const lf = path.join(ROOT, "Gemfile.lock");
   if (!fs.existsSync(lf)) return;
-  const text = fs.readFileSync(lf, "utf8");
-  const lines = text.split("\n");
+  const lines = fs.readFileSync(lf, "utf8").split("\n");
+  const exactRemotes = [`https://github.com/${SLUG}`, `https://github.com/${SLUG}.git`];
   let candidateSources = 0;
-  // Walk top-level sections; a GIT section starts at column 0 with "GIT".
+  // Walk top-level sections; a GIT section starts at column 0 with "GIT", and
+  // its indented body runs until the next column-0 line.
   for (let i = 0; i < lines.length; i++) {
     if (lines[i] !== "GIT") continue;
-    // Collect this section's indented body until the next column-0 line.
     let remote = null;
     let tag = null;
     let tagLine = -1;
@@ -472,60 +430,45 @@ function checkGemfileLock() {
     let k = i + 1;
     for (; k < lines.length; k++) {
       const ln = lines[k];
-      if (ln.length && !/^\s/.test(ln)) break; // next top-level section
+      if (ln.length && !/^\s/.test(ln)) break;
       // Bundler's lockfile is a data format, rather than Ruby source code.
       if (ln.startsWith("  ") && !ln.startsWith("    ")) {
         const colon = ln.indexOf(":");
         if (colon > 2) {
           const key = ln.slice(2, colon);
-          const values = candidateFields.get(key) || [];
-          values.push(ln.slice(colon + 1).trim());
-          candidateFields.set(key, values);
+          candidateFields.set(key, [...(candidateFields.get(key) || []), ln.slice(colon + 1).trim()]);
         }
       }
       const rm = ln.match(/^\s*remote:\s*(\S+)\s*$/);
       if (rm) remote = rm[1];
       const tg = ln.match(/^\s*tag:\s*(\S+)\s*$/);
-      if (tg) {
-        tag = tg[1];
-        tagLine = k;
-      }
-    }
-    const matchesSlug =
-      remote &&
-      (remote === `https://github.com/${SLUG}` ||
-        remote === `https://github.com/${SLUG}.git` ||
-        remote.replace(/\.git$/, "").endsWith(`/${SLUG}`));
-    if (matchesSlug) {
-      if (FULL_SHA.test(platformRef)) {
-        candidateSources += 1;
-        const exactRemote = [`https://github.com/${SLUG}`, `https://github.com/${SLUG}.git`].includes(remote);
-        for (const key of ["remote", "ref", "revision"]) {
-          const values = candidateFields.get(key) || [];
-          record(lf, `candidate GIT source ${key}: (cms-platform)`,
-            values.length === 1 && (key !== "remote" || exactRemote)
-              ? key === "remote" ? platformRef : values[0] : "(missing, duplicate, or invalid field)");
-        }
-        if (candidateFields.has("tag") || candidateFields.has("branch")) {
-          record(lf, "candidate GIT source pin shape", "(tag or branch pin)");
-        }
-        i = k - 1;
-        continue;
-      }
-      if (tag === null) {
-        violations.push({
-          file: "Gemfile.lock",
-          kind: "GIT source tag: (cms-platform)",
-          found: "(no tag: in the cms-platform GIT block)",
-          expected: platformRef,
-          detail: `remote: ${remote}`,
-        });
-        checked += 1;
-      } else {
-        record(lf, "GIT source tag: (cms-platform)", tag, `remote: ${remote} (line ${tagLine + 1})`);
-      }
+      if (tg) [tag, tagLine] = [tg[1], k];
     }
     i = k - 1;
+    if (!remote || !(exactRemotes.includes(remote) || remote.replace(/\.git$/, "").endsWith(`/${SLUG}`))) {
+      continue;
+    }
+    if (FULL_SHA.test(platformRef)) {
+      candidateSources += 1;
+      for (const key of ["remote", "ref", "revision"]) {
+        const values = candidateFields.get(key) || [];
+        record(lf, `candidate GIT source ${key}: (cms-platform)`,
+          values.length === 1 && (key !== "remote" || exactRemotes.includes(remote))
+            ? key === "remote" ? platformRef : values[0] : "(missing, duplicate, or invalid field)");
+      }
+      if (candidateFields.has("tag") || candidateFields.has("branch")) {
+        record(lf, "candidate GIT source pin shape", "(tag or branch pin)");
+      }
+    } else if (tag === null) {
+      fail({
+        file: "Gemfile.lock",
+        kind: "GIT source tag: (cms-platform)",
+        found: "(no tag: in the cms-platform GIT block)",
+        detail: `remote: ${remote}`,
+      });
+    } else {
+      record(lf, "GIT source tag: (cms-platform)", tag, `remote: ${remote} (line ${tagLine + 1})`);
+    }
   }
   if (FULL_SHA.test(platformRef) && candidateSources !== 1) {
     record(lf, "candidate GIT source count", `(found ${candidateSources}, expected exactly one)`);
@@ -620,18 +563,11 @@ function checkWorkflowSetParity() {
 // objects compare equal regardless of source key order / formatting.
 function stableStringify(v) {
   if (Array.isArray(v)) return "[" + v.map(stableStringify).join(",") + "]";
-  if (v && typeof v === "object") {
-    return (
-      "{" +
-      Object.keys(v)
-        .sort()
-        .map((k) => JSON.stringify(k) + ":" + stableStringify(v[k]))
-        .join(",") +
-      "}"
-    );
-  }
-  return JSON.stringify(v);
+  if (!v || typeof v !== "object") return JSON.stringify(v);
+  const keys = Object.keys(v).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(v[k])).join(",") + "}";
 }
+const differs = (a, b) => stableStringify(a) !== stableStringify(b);
 
 // The CALL INTERFACE of a thin caller — the part that is strictly
 // template-dictated (how it INVOKES the reusable): top-level `permissions`, and
@@ -674,7 +610,6 @@ const OPTIONAL_WITH_KEYS = {
 };
 
 function structuralShape(text, basename = null) {
-  const YAML = loadYaml();
   const obj = YAML.parse(text) || {};
   const jobs = obj.jobs || {};
   const shape = { permissions: obj.permissions || null, jobs: {} };
@@ -707,29 +642,24 @@ function structuralShape(text, basename = null) {
 // Human-readable facets that differ (so a DRIFT is actionable, not just "differs").
 function shapeFacetDiff(canon, cons) {
   const out = [];
-  if (stableStringify(canon.permissions) !== stableStringify(cons.permissions)) {
-    out.push("top-level `permissions`");
-  }
+  if (differs(canon.permissions, cons.permissions)) out.push("top-level `permissions`");
   const cj = Object.keys(canon.jobs || {});
   const sj = Object.keys(cons.jobs || {});
-  if (stableStringify([...cj].sort()) !== stableStringify([...sj].sort())) {
-    out.push(`job set (canonical [${cj}] vs consumer [${sj}])`);
-  }
+  if (differs([...cj].sort(), [...sj].sort())) out.push(`job set (canonical [${cj}] vs consumer [${sj}])`);
+  const json = JSON.stringify;
   for (const jn of cj) {
     const a = (canon.jobs && canon.jobs[jn]) || {};
     const b = (cons.jobs && cons.jobs[jn]) || {};
-    if (stableStringify(a.uses) !== stableStringify(b.uses)) {
-      out.push(`job \`${jn}\` uses: target (canonical ${JSON.stringify(a.uses)} vs ${JSON.stringify(b.uses)})`);
+    if (differs(a.uses, b.uses)) {
+      out.push(`job \`${jn}\` uses: target (canonical ${json(a.uses)} vs ${json(b.uses)})`);
     }
-    if (stableStringify(a.withKeys) !== stableStringify(b.withKeys)) {
+    if (differs(a.withKeys, b.withKeys)) {
       out.push(`job \`${jn}\` with: keys (canonical [${a.withKeys}] vs [${b.withKeys}])`);
     }
-    if (stableStringify(a.secrets) !== stableStringify(b.secrets)) {
-      out.push(
-        `job \`${jn}\` secrets: map (canonical ${JSON.stringify(a.secrets)} vs ${JSON.stringify(b.secrets)})`,
-      );
+    if (differs(a.secrets, b.secrets)) {
+      out.push(`job \`${jn}\` secrets: map (canonical ${json(a.secrets)} vs ${json(b.secrets)})`);
     }
-    if (stableStringify(a.permissions) !== stableStringify(b.permissions)) out.push(`job \`${jn}\` permissions`);
+    if (differs(a.permissions, b.permissions)) out.push(`job \`${jn}\` permissions`);
   }
   return out;
 }
@@ -767,7 +697,7 @@ function checkWorkflowContentParity() {
       });
       continue;
     }
-    if (stableStringify(canon) === stableStringify(cons)) continue;
+    if (!differs(canon, cons)) continue;
     const facets = shapeFacetDiff(canon, cons);
     violations.push({
       file: `.github/workflows/${name}`,
@@ -812,15 +742,13 @@ function checkOptionalInputPairing() {
   }
   if (!doc || typeof doc !== "object" || !doc.jobs || typeof doc.jobs !== "object") return;
   checked += 1;
+  const set = (v) => typeof v === "string" && v.trim() !== "";
   for (const [jobName, job] of Object.entries(doc.jobs)) {
     const w = job && typeof job === "object" ? job.with : null;
     if (!w || typeof w !== "object") continue;
     const bucket = w.media_archive_bucket;
-    const hasBucket = typeof bucket === "string" && bucket.trim() !== "";
-    if (!hasBucket) continue; // bucket unset/empty → opt-in not adopted, nothing to pair
-    const ref = w.platform_ref;
-    const hasRef = typeof ref === "string" && ref.trim() !== "";
-    if (hasRef) continue; // paired correctly
+    // An unset bucket has not adopted the opt-in; a set platform_ref is paired.
+    if (!set(bucket) || set(w.platform_ref)) continue;
     violations.push({
       file: ".github/workflows/deploy-production.yml",
       kind: "workflow-content: media_archive_bucket without platform_ref",
@@ -950,15 +878,8 @@ if (RUN_AS_CLI) {
     // Exit code UNCHANGED when parity was merely SKIPPED (no --require-canonical):
     // a canonical set we could not resolve is not skew, so it must not break an
     // existing caller. Only the wording above distinguishes the two runs.
-    process.stdout.write(
-      `${okSummary({
-        checked,
-        root: rel(ROOT) || ".",
-        platformRef,
-        lockRel: LOCK_REL,
-        parityVerified,
-      })}\n`,
-    );
+    const root = rel(ROOT) || ".";
+    process.stdout.write(`${okSummary({ checked, root, platformRef, lockRel: LOCK_REL, parityVerified })}\n`);
     process.exit(0);
   }
 

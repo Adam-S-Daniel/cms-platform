@@ -20,14 +20,11 @@
  * The slugify is the REAL window.LiveURL.slugify, loaded from
  * live-url-derive.js — the one slugify-parity.test.js locks to Jekyll's.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const LIVE_URL_DERIVE = fs.readFileSync(path.join(ADMIN, "live-url-derive.js"), "utf8");
-const SLUG_PIN = fs.readFileSync(path.join(ADMIN, "slug-pin.js"), "utf8");
+const LIVE_URL_DERIVE = readAdmin("live-url-derive.js");
+const SLUG_PIN = readAdmin("slug-pin.js");
 
 // The two Immutable.Map methods the handler may use, with Immutable's
 // persistent semantics: set() returns a NEW map and leaves the old one alone.
@@ -113,9 +110,8 @@ function load({
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  if (withLiveUrl) vm.runInContext(LIVE_URL_DERIVE, sandbox);
-  vm.runInContext(SLUG_PIN, sandbox);
+  if (withLiveUrl) runInSandbox(LIVE_URL_DERIVE, sandbox);
+  runInSandbox(SLUG_PIN, sandbox);
   const preSave = registered.filter((e) => e.name === "preSave");
   // What the editor typing into the URL Slug field looks like to the shim.
   const typeSlug = () => inputListeners.forEach((fn) => fn({ target: { id: "slug-field-3" } }));
@@ -290,16 +286,7 @@ test.describe("slug-pin.js pins a post's address at save (#3857)", () => {
   });
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   test(`slug collision probe uses the tab origin: ${access} -> ${destinationOrigin}`, async () => {
     const { preSave, heads } = load({ access, destinationOrigin, head: 200 });
     const out = await preSave[0].handler({ entry: entry({ newRecord: true, data: { title: "Hello" } }) });

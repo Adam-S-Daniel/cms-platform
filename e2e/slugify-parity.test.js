@@ -26,10 +26,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 const { slugify: nodeSlugify } = require("./public-content");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -44,8 +44,7 @@ const POSTS_LIST_ENHANCE_PATH = path.join(REPO_ROOT, "theme", "admin/posts-list-
 function loadBrowserSlugify() {
   const src = fs.readFileSync(LIVE_URL_DERIVE_PATH, "utf8");
   const sandbox = { window: {}, document: {} };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   expect(
     sandbox.window.LiveURL && typeof sandbox.window.LiveURL.slugify,
     "admin/live-url-derive.js must expose window.LiveURL.slugify",

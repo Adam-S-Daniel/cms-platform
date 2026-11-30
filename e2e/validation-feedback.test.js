@@ -24,7 +24,7 @@ const DECAP_DEFAULT = "%{fieldLabel} didn't match the pattern: %{pattern}.";
 const messageOf = (toast) => toast.children[0].textContent;
 
 function fakeEl(props = {}) {
-  const el = {
+  return {
     attrs: {},
     style: {},
     children: [],
@@ -35,46 +35,23 @@ function fakeEl(props = {}) {
     focused: null,
     listeners: {},
     ...props,
-    setAttribute(k, v) {
-      this.attrs[k] = v;
-    },
-    remove() {
-      this.removed = true;
-    },
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    remove() { this.removed = true; },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
     // A button's own click(): runs its listener, as the DOM does.
     click() {
       this.clicked++;
       if (this.listeners.click) this.listeners.click({ target: this });
     },
-    querySelector(sel) {
-      return (this.found || {})[sel] || null;
-    },
-    matches(sel) {
-      return sel === this.isRow;
-    },
-    closest(sel) {
-      return (this.ancestors || {})[sel] || null;
-    },
-    scrollIntoView(opts) {
-      this.scrolled = opts;
-    },
-    focus(opts) {
-      this.focused = opts || {};
-    },
-    appendChild(c) {
-      this.children.push(c);
-    },
-    getAttribute(k) {
-      return this.attrs[k] === undefined ? null : this.attrs[k];
-    },
-    querySelectorAll(sel) {
-      return sel === "li" ? this.items || [] : [];
-    },
+    querySelector(sel) { return (this.found || {})[sel] || null; },
+    matches(sel) { return sel === this.isRow; },
+    closest(sel) { return (this.ancestors || {})[sel] || null; },
+    scrollIntoView(opts) { this.scrolled = opts; },
+    focus(opts) { this.focused = opts || {}; },
+    appendChild(c) { this.children.push(c); },
+    getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+    querySelectorAll(sel) { return sel === "li" ? this.items || [] : []; },
   };
-  return el;
 }
 
 // A click target that answers closest() the way the browser does for a button.
@@ -107,6 +84,7 @@ const ROW = '[class*="SortableListItem"]';
 const ROW_LABEL = '[class*="NestedObjectLabel"]';
 const ROW_TOGGLE = '[class*="StyledListItemTopBar"] button';
 const CONTROL = '[class*="ControlContainer"]';
+const CLOSE = '[class*="Toastify__close-button"]';
 
 // A Decap toast as react-toastify marks it; `error` is the red variant.
 const MISSING_EN = "Oops, you've missed a required field. Please complete before saving.";
@@ -142,9 +120,7 @@ function load({
   // before the click; one the click raised is pushed during it.
   const decapToasts = staleDecapToast ? [decapToastEl(staleText)] : [];
   const stale = decapToasts[0];
-  if (stale) {
-    stale.found = { '[class*="Toastify__close-button"]': fakeEl() };
-  }
+  if (stale) stale.found = { [CLOSE]: fakeEl() };
   const body = fakeEl();
   body.appendChild = (c) => {
     toasts.push(c);
@@ -219,7 +195,7 @@ function load({
   const addDecapToast = (text, extra = {}) => {
     const el = decapToastEl(text);
     Object.assign(el, extra);
-    el.found = { '[class*="Toastify__close-button"]': fakeEl() };
+    el.found = { [CLOSE]: fakeEl() };
     decapToasts.push(el);
     return el;
   };
@@ -231,18 +207,10 @@ function load({
       get nodeValue() { return value; },
       set nodeValue(next) { value = next; writes++; },
     };
-    const inner = { nodeType: 1, childNodes: [leaf] };
-    const message = {
-      nodeType: 1,
-      childNodes: [inner],
-      get textContent() { return value; },
-    };
+    const message = { nodeType: 1, childNodes: [{ nodeType: 1, childNodes: [leaf] }], get textContent() { return value; } };
     const close = fakeEl();
     const toast = addDecapToast(text, { className });
-    toast.found = {
-      '[class*="Toastify__toast-body"]': message,
-      '[class*="Toastify__close-button"]': close,
-    };
+    toast.found = { '[class*="Toastify__toast-body"]': message, [CLOSE]: close };
     return { toast, message, close, get writes() { return writes; } };
   };
   // The state Decap's re-render leaves behind: what a later click will see.
@@ -252,10 +220,19 @@ function load({
   };
   return {
     widget, listeners, toasts, styles, errorEls, click, press, setErrors, decapToasts,
-    stale, raiseDecapToast, addDecapToast, addMessageToast, flushToastMutations: () => toastObserver(),
+    stale, staleClose: stale && stale.found[CLOSE],
+    raiseDecapToast, addDecapToast, addMessageToast, flushToastMutations: () => toastObserver(),
     cmsEvents, win: sandbox.window,
   };
 }
+
+// The common fixture: one bad field, optionally already clicked/pressed.
+const loadBad = (opts = {}) => load({ errors: ["Permalink: bad"], ...opts });
+const savedBad = (opts) => {
+  const t = loadBad(opts);
+  t.click(button("Save"));
+  return t;
+};
 
 test.describe("validation-feedback.js (#730)", () => {
   test("only the exact English fetch failure gets plain save copy, without losing Dismiss", () => {
@@ -268,7 +245,7 @@ test.describe("validation-feedback.js (#730)", () => {
     expect(failed.message.textContent).toBe(
       "Couldn't save. Your changes are still in this editor. Check your connection and try again before leaving this page.",
     );
-    expect(failed.toast.querySelector('[class*="Toastify__close-button"]')).toBe(failed.close);
+    expect(failed.toast.querySelector(CLOSE)).toBe(failed.close);
     expect(unrelated.message.textContent).toBe("Failed to persist entry: permission denied");
     expect(translated.message.textContent).toBe("Speichern fehlgeschlagen: TypeError: Failed to fetch");
     expect(success.message.textContent).toBe("Failed to persist entry: TypeError: Failed to fetch");
@@ -285,8 +262,7 @@ test.describe("validation-feedback.js (#730)", () => {
 
   test("a locale shape it does not recognize is left alone, without throwing", () => {
     expect(() => load({ hasGetLocale: false })).not.toThrow();
-    const { widget } = load({ phrase: 42 });
-    expect(widget.regexPattern).toBe(42);
+    expect(load({ phrase: 42 }).widget.regexPattern).toBe(42);
   });
 
   test("turns off the upper-casing on field error lists", () => {
@@ -335,7 +311,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("clicks on other controls do nothing", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.click(button("Delete entry"));
     t.click(button("Saved drafts"));
     expect(t.toasts).toHaveLength(0);
@@ -343,14 +319,13 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("it waits for Decap to re-render before looking (no answer on the click itself)", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.listeners.click.fn({ target: button("Save") });
     expect(t.toasts, "nothing before the frames run").toHaveLength(0);
   });
 
   test("a toast from a blocked save is removed when the next save goes through", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
+    const t = savedBad();
     expect(t.toasts).toHaveLength(1);
     expect(t.toasts[0].removed).toBe(false);
     t.setErrors([]); // the editor fixed the field; Decap re-renders without the list
@@ -360,7 +335,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("opening the toolbar's Publish menu (aria-haspopup) is not a publish attempt", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.click(button("Publish", { "aria-haspopup": "true", role: "button" }));
     expect(t.toasts).toHaveLength(0);
     expect(t.errorEls[0].scrolled).toBeNull();
@@ -391,23 +366,26 @@ test.describe("validation-feedback.js (#730)", () => {
     rows.forEach((r) => (r.el.parentElement = parent));
     return parent;
   }
+  // `error` raised inside `rowEl`, then `target` clicked; returns the toast text.
+  const toastInRow = (rowEl, error, target = "Save") => {
+    const t = load({ errors: [error] });
+    t.errorEls[0].ancestors = { [ROW]: rowEl };
+    t.click(button(target));
+    return messageOf(t.toasts[0]);
+  };
 
   test("a field inside a list row names the row by position and summary", () => {
     const rows = [row({ summary: "Alpha" }), row({ summary: "Beta" })];
     listOf(rows);
-    const t = load({ errors: ["URL: http(s) or mailto URL."] });
-    t.errorEls[0].ancestors = { [ROW]: rows[1].el };
-    t.click(button("Publish now"));
-    expect(messageOf(t.toasts[0])).toBe("Not saved yet. Item 2 (Beta): URL: http(s) or mailto URL.");
+    expect(toastInRow(rows[1].el, "URL: http(s) or mailto URL.", "Publish now")).toBe(
+      "Not saved yet. Item 2 (Beta): URL: http(s) or mailto URL.",
+    );
   });
 
   test("a row with no summary is named by its position alone", () => {
     const rows = [row({ summary: "  " }), row({ summary: "" })];
     listOf(rows);
-    const t = load({ errors: ["URL: bad."] });
-    t.errorEls[0].ancestors = { [ROW]: rows[0].el };
-    t.click(button("Save"));
-    expect(messageOf(t.toasts[0])).toBe("Not saved yet. Item 1: URL: bad.");
+    expect(toastInRow(rows[0].el, "URL: bad.")).toBe("Not saved yet. Item 1: URL: bad.");
   });
 
   test("a row inside a row is named outermost first", () => {
@@ -415,16 +393,11 @@ test.describe("validation-feedback.js (#730)", () => {
     listOf([outer]);
     const inner = [row({ summary: "A" }), row({ summary: "B" })];
     listOf(inner, outer);
-    const t = load({ errors: ["URL: bad."] });
-    t.errorEls[0].ancestors = { [ROW]: inner[1].el };
-    t.click(button("Save"));
-    expect(messageOf(t.toasts[0])).toBe("Not saved yet. Item 1 (Links) > Item 2 (B): URL: bad.");
+    expect(toastInRow(inner[1].el, "URL: bad.")).toBe("Not saved yet. Item 1 (Links) > Item 2 (B): URL: bad.");
   });
 
   test("a field outside any list row gets no row prefix", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
-    expect(messageOf(t.toasts[0])).toBe("Not saved yet. Permalink: bad");
+    expect(messageOf(savedBad().toasts[0])).toBe("Not saved yet. Permalink: bad");
   });
 
   test("a collapsed row is opened so the field is on screen; an open row is left alone", () => {
@@ -440,8 +413,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("the toast lets clicks through, and only its close button takes one", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
+    const t = savedBad();
     const [text, close] = t.toasts[0].children;
     expect(t.toasts[0].style.cssText).toMatch(/pointer-events:none/);
     expect(text.textContent).toContain("Permalink: bad");
@@ -454,9 +426,8 @@ test.describe("validation-feedback.js (#730)", () => {
 
   test("the toast sits on the screen edge the field is not near", () => {
     const at = (top, height) => {
-      const t = load({ errors: ["Permalink: bad"], innerHeight: 800 });
-      const control = fakeEl({ getBoundingClientRect: () => ({ top, height }) });
-      t.errorEls[0].ancestors = { [CONTROL]: control };
+      const t = loadBad({ innerHeight: 800 });
+      t.errorEls[0].ancestors = { [CONTROL]: fakeEl({ getBoundingClientRect: () => ({ top, height }) }) };
       t.click(button("Save"));
       return t.toasts[0].style.cssText;
     };
@@ -467,37 +438,32 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("with no measurable field the toast keeps the bottom edge", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
-    expect(t.toasts[0].style.cssText).toMatch(/bottom:24px/);
+    expect(savedBad().toasts[0].style.cssText).toMatch(/bottom:24px/);
   });
 
   test("a Decap toast left over from an earlier click does not hide a format error", () => {
     // 'Oops, you missed a required field' from an empty Save lives 8 s; a
     // retry inside that time must still be told about the bad format.
     const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true });
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
     t.click(button("Publish now"));
     expect(t.toasts).toHaveLength(1);
     expect(messageOf(t.toasts[0])).toBe("Not saved yet. Start date: Use YYYY-MM-DD");
-    expect(close.clicked, "and the stale 'missed a required field' toast is closed").toBe(1);
+    expect(t.staleClose.clicked, "and the stale 'missed a required field' toast is closed").toBe(1);
   });
 
   test("a stale Decap toast stays when this click raised one of its own", () => {
     const t = load({ errors: ["Content is required."], staleDecapToast: true });
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
     t.click(button("Publish now"), t.raiseDecapToast);
     expect(t.toasts).toHaveLength(0);
-    expect(close.clicked).toBe(0);
+    expect(t.staleClose.clicked).toBe(0);
   });
 
   test("a stale Decap toast that is not an error is left open", () => {
-    const t = load({ errors: ["Permalink: bad"], staleDecapToast: true });
+    const t = loadBad({ staleDecapToast: true });
     t.stale.className = "Toastify__toast Toastify__toast--success";
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
     t.click(button("Save"));
     expect(t.toasts).toHaveLength(1);
-    expect(close.clicked).toBe(0);
+    expect(t.staleClose.clicked).toBe(0);
   });
 
   // ── Publish by keyboard (UX round 3) ────────────────────────────────────
@@ -522,7 +488,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("a keydown report waits for Decap to re-render, like a click", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.listeners.keydown.fn({ target: menuItem("Publish now"), key: "Enter" });
     expect(t.toasts, "nothing before the frames run").toHaveLength(0);
   });
@@ -535,52 +501,51 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("other keys on the menu item (arrows, Tab, Escape) are not an attempt", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     for (const key of ["ArrowDown", "ArrowUp", "Tab", "Escape", "a"]) t.press(menuItem("Publish now"), key);
     expect(t.toasts).toHaveLength(0);
     expect(t.errorEls[0].scrolled).toBeNull();
   });
 
   test("Enter on a menu item that is not a Save or Publish is not an attempt", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.press(menuItem("Delete unpublished entry"), "Enter");
     t.press(menuItem("Set status to Ready"), " ");
     expect(t.toasts).toHaveLength(0);
   });
 
   test("Enter on a <button> is left to its own click, so a Save reports once", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     // The browser turns Enter on a button into a click: only that reports.
     t.press(plainButton("Save"), "Enter");
     expect(t.toasts, "the keydown alone adds nothing").toHaveLength(0);
     t.click(plainButton("Save"));
     expect(t.toasts).toHaveLength(1);
     // A menu item that is itself a <button> clicks on Enter too.
-    const u = load({ errors: ["Permalink: bad"] });
+    const u = loadBad();
     u.press(menuItem("Publish now", "BUTTON"), "Enter");
     expect(u.toasts).toHaveLength(0);
   });
 
   test("Enter on the Publish trigger only opens the menu: not an attempt", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.press(plainButton("Publish", { "aria-haspopup": "true" }), "Enter");
     expect(t.toasts).toHaveLength(0);
     expect(t.errorEls[0].scrolled).toBeNull();
   });
 
   test("a keydown on something with no closest() (the document) does nothing, without throwing", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     expect(() => t.press({}, "Enter")).not.toThrow();
     expect(() => t.press(undefined, "Enter")).not.toThrow();
     expect(t.toasts).toHaveLength(0);
   });
 
   // A failing field's control, as Decap nests it: the error list sits in the
-  // field's container, which also holds the input.
-  function withControl(t) {
-    const input = fakeEl();
+  // field's container, which also holds `input` (whose querySelector `find`s).
+  function withControl(t, input = fakeEl(), find = (sel) => (/input|textarea|contenteditable/.test(sel) ? input : null)) {
     const box = fakeEl();
-    box.querySelector = (sel) => (/input|textarea|contenteditable/.test(sel) ? input : null);
+    box.querySelector = find;
     t.errorEls[0].ancestors = { [CONTROL]: box };
     return input;
   }
@@ -594,7 +559,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("focus moves also on a click, for Save as for Publish", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     const input = withControl(t);
     t.click(button("Save"));
     expect(input.focused).toEqual({ preventScroll: true });
@@ -623,14 +588,14 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("a scripted click (autosave on tab hide or idle) toasts but never scrolls or moves focus", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     const input = withControl(t);
     t.click(button("Save"), undefined, false);
     expect(t.toasts, "the report itself is unchanged").toHaveLength(1);
     expect(t.errorEls[0].scrolled, "the page does not jump while she reads").toBeNull();
     expect(input.focused, "focus stays where the editor was typing").toBeNull();
     // ... and an event with no isTrusted at all is not taken as the editor's.
-    const u = load({ errors: ["Permalink: bad"] });
+    const u = loadBad();
     const field = withControl(u);
     u.click(button("Save"), undefined, "absent");
     expect(u.toasts).toHaveLength(1);
@@ -661,7 +626,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("a held Enter or Space (repeat) is not another attempt", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.press(menuItem("Publish now"), "Enter", undefined, { repeat: true });
     t.press(menuItem("Publish now"), " ", undefined, { repeat: true });
     expect(t.toasts).toHaveLength(0);
@@ -706,27 +671,23 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("a field with no control, or one that cannot focus, still toasts and does not throw", () => {
-    const none = load({ errors: ["Permalink: bad"] });
-    const empty = fakeEl();
-    empty.querySelector = () => null;
-    none.errorEls[0].ancestors = { [CONTROL]: empty };
+    const none = loadBad();
+    withControl(none, fakeEl(), () => null);
     expect(() => none.press(menuItem("Publish now"), "Enter")).not.toThrow();
     expect(none.toasts).toHaveLength(1);
 
-    const broken = load({ errors: ["Permalink: bad"] });
+    const broken = loadBad();
     const input = fakeEl();
     input.focus = () => {
       throw new Error("detached");
     };
-    const box = fakeEl();
-    box.querySelector = () => input;
-    broken.errorEls[0].ancestors = { [CONTROL]: box };
+    withControl(broken, input, () => input);
     expect(() => broken.press(menuItem("Publish now"), "Enter")).not.toThrow();
     expect(broken.toasts).toHaveLength(1);
   });
 
   test("the toast's close button is a real <button>, reachable and pressable by keyboard", () => {
-    const t = load({ errors: ["Permalink: bad"] });
+    const t = loadBad();
     t.press(menuItem("Publish now"), "Enter");
     const [, close] = t.toasts[0].children;
     // createElement is stubbed to a plain fake, so read what the shim set.
@@ -741,43 +702,30 @@ test.describe("validation-feedback.js (#730)", () => {
     // not have been read; a format-error Save must not dismiss them.
     const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true });
     const other = t.addDecapToast("You have been logged out. Please log in again.");
-    const missingClose = t.stale.found['[class*="Toastify__close-button"]'];
-    const otherClose = other.found['[class*="Toastify__close-button"]'];
     t.click(button("Save"));
     expect(t.toasts).toHaveLength(1);
-    expect(missingClose.clicked, "the stale missing-field toast is closed").toBe(1);
-    expect(otherClose.clicked, "the unrelated error toast is left open").toBe(0);
+    expect(t.staleClose.clicked, "the stale missing-field toast is closed").toBe(1);
+    expect(other.found[CLOSE].clicked, "the unrelated error toast is left open").toBe(0);
   });
 
-  test("a stale missing-field toast in the site's configured locale is closed too", () => {
-    const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true, staleText: MISSING_DE });
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
-    t.click(button("Save"));
-    expect(t.toasts).toHaveLength(1);
-    expect(close.clicked).toBe(1);
-  });
-
-  test("an error toast in a locale it cannot read is left open", () => {
-    const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true, staleText: "Unrecognized wording" });
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
-    t.click(button("Save"));
-    expect(t.toasts).toHaveLength(1);
-    expect(close.clicked).toBe(0);
-  });
-
-  test("with no readable locale API no stale toast is closed (and nothing throws)", () => {
-    const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true, hasGetLocale: false });
-    const close = t.stale.found['[class*="Toastify__close-button"]'];
-    t.click(button("Save"));
-    expect(t.toasts).toHaveLength(1);
-    expect(close.clicked).toBe(0);
-  });
+  // A stale missing-field toast is closed only when its wording is readable
+  // through the site's locale API.
+  for (const [title, opts, closed] of [
+    ["a stale missing-field toast in the site's configured locale is closed too", { staleText: MISSING_DE }, 1],
+    ["an error toast in a locale it cannot read is left open", { staleText: "Unrecognized wording" }, 0],
+    ["with no readable locale API no stale toast is closed (and nothing throws)", { hasGetLocale: false }, 0],
+  ]) {
+    test(title, () => {
+      const t = load({ errors: ["Start date: Use YYYY-MM-DD"], staleDecapToast: true, ...opts });
+      t.click(button("Save"));
+      expect(t.toasts).toHaveLength(1);
+      expect(t.staleClose.clicked).toBe(closed);
+    });
+  }
 
   test("the Dismiss button is at least 24 x 24, and 44 x 44 on a touch screen", () => {
     const sizeOf = (coarsePointer) => {
-      const t = load({ errors: ["Permalink: bad"], coarsePointer });
-      t.click(button("Save"));
-      const css = t.toasts[0].children[1].style.cssText;
+      const css = savedBad({ coarsePointer }).toasts[0].children[1].style.cssText;
       return [Number(/min-width:(\d+)px/.exec(css)[1]), Number(/min-height:(\d+)px/.exec(css)[1])];
     };
     expect(sizeOf(false)).toEqual([24, 24]);
@@ -785,9 +733,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("the close glyph is aria-hidden, so the alert reads as its message alone", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
-    const close = t.toasts[0].children[1];
+    const close = savedBad().toasts[0].children[1];
     expect(close.attrs["aria-label"]).toBe("Dismiss");
     expect(close.textContent, "no bare glyph text on the button").toBeUndefined();
     expect(close.children).toHaveLength(1);
@@ -796,9 +742,7 @@ test.describe("validation-feedback.js (#730)", () => {
   });
 
   test("the toast is centered by auto margins, not left:50% (which halved its width on a phone)", () => {
-    const t = load({ errors: ["Permalink: bad"] });
-    t.click(button("Save"));
-    const css = t.toasts[0].style.cssText;
+    const css = savedBad().toasts[0].style.cssText;
     expect(css).not.toMatch(/left:50%/);
     expect(css).not.toMatch(/translateX/);
     expect(css).toMatch(/left:0;right:0;margin:0 auto;width:fit-content/);

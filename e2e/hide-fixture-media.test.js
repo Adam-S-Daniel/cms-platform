@@ -13,15 +13,14 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 const { hasCssDisplayNoneHide, removeChildReceivers } = require("./admin-shim-rules");
 
-const ADMIN_DIR = path.resolve(__dirname, "../theme/admin");
 const SHIM = "hide-fixture-media.js";
-const SHIM_SOURCE = fs.readFileSync(path.join(ADMIN_DIR, SHIM), "utf8");
+const SHIM_SOURCE = readAdmin(SHIM);
 
 function fakeCard(name) {
   const styles = {};
@@ -69,8 +68,7 @@ function boot(names) {
     },
     window: {},
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
   // A mutation queues one pass per frame; `pass` is a mutation plus that frame.
   const pass = () => {
     observers[0]();
@@ -128,7 +126,7 @@ test.describe("hide-fixture-media.js (unit, #652)", () => {
 test.describe("admin shells + probe invariants (#652)", () => {
   for (const shell of ["index.html", "index-local.html", "index-test.html"]) {
     test(`${shell} loads ${SHIM} deferred`, () => {
-      const html = fs.readFileSync(path.join(ADMIN_DIR, shell), "utf8");
+      const html = readAdmin(shell);
       const m = new RegExp(`<script\\s+src="${SHIM.replace(".", "\\.")}"([^>]*)>\\s*</script>`).exec(html);
       expect(m, `${shell} must load ${SHIM}`).not.toBeNull();
       expect(/\bdefer\b/.test(m[1])).toBe(true);

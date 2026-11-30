@@ -18,13 +18,11 @@
 // code-shape lint, so no AST is needed here (mirrors scaffold-preview-and-
 // 404.test.js / scaffold-seeds-neutral-logo.test.js).
 const { test, expect } = require("./base");
+const { scaffoldSite } = require("./test-support");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const SCAFFOLDER = path.join(REPO_ROOT, "scaffold", "create-site.js");
 const CANONICAL_PNG = path.join(REPO_ROOT, "e2e", "fixtures", "tiny-pixel.png");
 const PROBE_REL = path.join("assets", "images", "uploads", "e2e-preview-media-probe.png");
 
@@ -34,13 +32,7 @@ test.describe("scaffolder + fixtures seed the preview-media probe sentinel (#84)
 
   test.beforeAll(() => {
     canonicalBytes = fs.readFileSync(CANONICAL_PNG);
-    target = fs.mkdtempSync(path.join(os.tmpdir(), "cms84-scaffold-"));
-    // --platform-ref pins the version so this test never hits the network.
-    execFileSync(
-      "node",
-      [SCAFFOLDER, target, "--yes", "--domain", "test.local", "--repo", "test", "--owner", "test-owner", "--platform-ref", "v0.1.52"],
-      { stdio: "pipe" },
-    );
+    target = scaffoldSite("cms84-scaffold-");
   });
 
   test.afterAll(() => {

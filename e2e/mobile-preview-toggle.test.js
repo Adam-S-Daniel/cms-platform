@@ -11,16 +11,13 @@
  * real parser. The browser behavior is locked in cms-mobile-layout.spec.js on
  * the webkit-iphone16 project.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const postcss = require("postcss");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 const { fixedPositionEvidence, removeChildReceivers } = require("./admin-shim-rules");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const SRC = fs.readFileSync(path.join(ADMIN, "mobile-preview-toggle.js"), "utf8");
-const CSS = fs.readFileSync(path.join(ADMIN, "admin-mobile.css"), "utf8");
+const SRC = readAdmin("mobile-preview-toggle.js");
+const CSS = readAdmin("admin-mobile.css");
 
 function makeClassList() {
   const set = new Set();
@@ -120,8 +117,7 @@ function boot({ mobile = true, paneMounted = true } = {}) {
     return { observe() {} };
   }
   const sandbox = { window, document, MutationObserver };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   function api() {
     return window.__cmsMobilePreviewToggle;
   }
@@ -263,7 +259,7 @@ test.describe("mobile-preview-toggle.js — shim behavior", () => {
 
   test("every admin shell loads it after decap-cms.js", () => {
     for (const f of ["index.html", "index-local.html", "index-test.html"]) {
-      const html = fs.readFileSync(path.join(ADMIN, f), "utf8");
+      const html = readAdmin(f);
       const decap = html.indexOf("decap-cms");
       const mine = html.indexOf('<script src="mobile-preview-toggle.js" defer></script>');
       expect(mine, `${f} loads mobile-preview-toggle.js`).toBeGreaterThan(-1);

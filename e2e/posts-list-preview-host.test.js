@@ -13,14 +13,11 @@
  *     whenever the bar had no deployment to show — e.g. landing back on the
  *     list after a delete, before the refresh had answered.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/posts-list-enhance.js"), "utf8");
-const LIVE_URL_SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/live-url-derive.js"), "utf8");
-const CONFIG_BASE = path.resolve(__dirname, "../theme/admin/config.base.yml");
+const SRC = readAdmin("posts-list-enhance.js");
+const LIVE_URL_SRC = readAdmin("live-url-derive.js");
 const API = "https://api.github.com/repos/owner/repo";
 const PULLS = `${API}/pulls?state=open&per_page=100`;
 const PREVIEW_ORIGIN = "https://preview-pr7.example.com";
@@ -92,11 +89,10 @@ function load({
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
   // live-url-derive.js owns the slugify the list reuses; the real admin loads
   // it first (index*.html), so a test that checks slugification does too.
-  if (withLiveUrl) vm.runInContext(LIVE_URL_SRC, sandbox);
-  vm.runInContext(SRC, sandbox);
+  if (withLiveUrl) runInSandbox(LIVE_URL_SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   return { hook: window.__postsListEnhance, calls, cacheWrites };
 }
 
@@ -411,7 +407,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
 
   test("the posts summary in config.base.yml writes the tail in the layout the list reads", () => {
     const YAML = require("yaml");
-    const cfg = YAML.parse(fs.readFileSync(CONFIG_BASE, "utf8"));
+    const cfg = YAML.parse(readAdmin("config.base.yml"));
     const summary = cfg.collections.find((c) => c.name === "posts").summary;
     // Stand in for Decap's stringTemplate: the two field tokens get values,
     // every other token renders empty (a published, unscheduled post).

@@ -49,13 +49,8 @@ const path = require("node:path");
 const { structuralShape } = require("./check-platform-pin-consistency.js");
 
 function loadYaml() {
-  const candidates = [
-    undefined,
-    path.resolve(__dirname, "..", "e2e", "node_modules"),
-    path.resolve(__dirname, "..", "node_modules"),
-    path.resolve(process.cwd(), "node_modules"),
-  ];
-  for (const base of candidates) {
+  for (const base of [undefined, path.resolve(__dirname, "..", "e2e", "node_modules"),
+    path.resolve(__dirname, "..", "node_modules"), path.resolve(process.cwd(), "node_modules")]) {
     try {
       return require(base ? require.resolve("yaml", { paths: [base] }) : require.resolve("yaml"));
     } catch {
@@ -75,14 +70,13 @@ function argOf(name) {
 
 function stable(v) {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (v && typeof v === "object") {
-    return `{${Object.keys(v)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${stable(v[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(v);
+  if (!v || typeof v !== "object") return JSON.stringify(v);
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
 }
+
+// "added a, b; removed c" from [verb, keys] pairs, skipping empty key lists.
+const describe = (parts) =>
+  parts.filter(([, keys]) => keys.length).map(([verb, keys]) => `${verb} ${keys.join(", ")}`).join("; ");
 
 // ── Source-position helpers ──────────────────────────────────────────────────
 function lineStarts(src) {
@@ -108,6 +102,15 @@ function parse(src) {
   const doc = YAML.parseDocument(src);
   if (doc.errors.length) throw new Manual("does not parse");
   return doc;
+}
+
+// Both sides parsed, with their line-start offsets and lines (template: `c*`).
+function sources(src, canonSrc) {
+  return {
+    doc: parse(src), cdoc: parse(canonSrc),
+    starts: lineStarts(src), lines: src.split("\n"),
+    cstarts: lineStarts(canonSrc), clines: canonSrc.split("\n"),
+  };
 }
 
 // The last source line a node's CONTENT occupies (never a trailing comment or
@@ -169,7 +172,7 @@ function jobsOf(doc, label) {
 }
 
 // Column of a job's items and the file's per-level unit, read from the source.
-function style(jobs, jobPair, starts, lines) {
+function style(jobPair, starts, lines) {
   const job = jobPair.value;
   const jobCol = indentOf(lines[lineOf(starts, jobPair.key.range[0])]);
   const itemCol = job.items.length
@@ -181,45 +184,47 @@ function style(jobs, jobPair, starts, lines) {
 function diffKeys(canon, cons) {
   const c = canon && typeof canon === "object" ? canon : {};
   const s = cons && typeof cons === "object" ? cons : {};
-  const added = Object.keys(c).filter((k) => !(k in s));
-  const removed = Object.keys(s).filter((k) => !(k in c));
-  const changed = Object.keys(c).filter((k) => k in s && stable(c[k]) !== stable(s[k]));
-  const parts = [];
-  if (added.length) parts.push(`added ${added.join(", ")}`);
-  if (removed.length) parts.push(`removed ${removed.join(", ")}`);
-  if (changed.length) parts.push(`changed ${changed.join(", ")}`);
-  if (!parts.length) parts.push(`replaced ${JSON.stringify(cons)} with the template's map`);
-  return parts.join("; ");
+  return describe([
+    ["added", Object.keys(c).filter((k) => !(k in s))],
+    ["removed", Object.keys(s).filter((k) => !(k in c))],
+    ["changed", Object.keys(c).filter((k) => k in s && stable(c[k]) !== stable(s[k]))],
+  ]) || `replaced ${JSON.stringify(cons)} with the template's map`;
+}
+
+// Job `jn` on both sides (each must be a block map), with its item spans.
+function jobSides(x, jn) {
+  const jobPair = jobsOf(x.doc, "the caller").items.find((p) => String(p.key.value) === jn);
+  const cjobPair = jobsOf(x.cdoc, "the template").items.find((p) => String(p.key.value) === jn);
+  if (!YAML.isMap(jobPair.value) || jobPair.value.flow) throw new Manual(`job ${jn} is not a block map`);
+  if (!YAML.isMap(cjobPair.value) || cjobPair.value.flow) {
+    throw new Manual(`the template's job ${jn} is not a block map`);
+  }
+  const jobLine = lineOf(x.starts, jobPair.key.range[0]);
+  const cjobLine = lineOf(x.cstarts, cjobPair.key.range[0]);
+  return {
+    jobPair, cjobPair, jobLine, cjobLine,
+    spans: itemSpans(jobPair.value, x.starts, x.lines, jobLine),
+    cspans: itemSpans(cjobPair.value, x.cstarts, x.clines, cjobLine),
+  };
+}
+
+// Where a job key the consumer lacks goes: after the nearest key that precedes
+// it in the template and exists here, else first or last among the job's keys.
+function insertLine(spans, cspans, cp, jobLine) {
+  const before = cspans.slice(0, cspans.indexOf(cp)).reverse();
+  const anchor = before.map((c) => spans.find((x) => x.key === c.key)).find(Boolean);
+  if (anchor) return anchor.last + 1;
+  if (!spans.length) return jobLine + 1;
+  return cspans.indexOf(cp) === 0 ? spans[0].first : spans[spans.length - 1].last + 1;
 }
 
 // One job's splice. Returns the new source text.
 function spliceJob(src, canonSrc, jn) {
-  const doc = parse(src);
-  const cdoc = parse(canonSrc);
-  const starts = lineStarts(src);
-  const lines = src.split("\n");
-  const cstarts = lineStarts(canonSrc);
-  const clines = canonSrc.split("\n");
-
-  const jobs = jobsOf(doc, "the caller");
-  const cjobs = jobsOf(cdoc, "the template");
-  const jobPair = jobs.items.find((p) => String(p.key.value) === jn);
-  const cjobPair = cjobs.items.find((p) => String(p.key.value) === jn);
-  if (!YAML.isMap(jobPair.value) || jobPair.value.flow) {
-    throw new Manual(`job ${jn} is not a block map`);
-  }
-  if (!YAML.isMap(cjobPair.value) || cjobPair.value.flow) {
-    throw new Manual(`the template's job ${jn} is not a block map`);
-  }
-  const job = jobPair.value;
-  const cjob = cjobPair.value;
-  const jobLine = lineOf(starts, jobPair.key.range[0]);
-  const cjobLine = lineOf(cstarts, cjobPair.key.range[0]);
-  const s = style(jobs, jobPair, starts, lines);
-  const cs = style(cjobs, cjobPair, cstarts, clines);
-
-  const spans = itemSpans(job, starts, lines, jobLine);
-  const cspans = itemSpans(cjob, cstarts, clines, cjobLine);
+  const x = sources(src, canonSrc);
+  const { starts, lines, cstarts, clines } = x;
+  const { jobPair, cjobPair, jobLine, spans, cspans } = jobSides(x, jn);
+  const s = style(jobPair, starts, lines);
+  const cs = style(cjobPair, cstarts, clines);
   const sp = spans.find((x) => x.key === "secrets");
   const cp = cspans.find((x) => x.key === "secrets");
   const jobLevel = (textLines) =>
@@ -233,14 +238,8 @@ function spliceJob(src, canonSrc, jn) {
   // Consumer lacks the map: insert the template's (with its comments) after the
   // nearest key that precedes `secrets` in the template and exists here.
   if (!sp && cp) {
-    const block = jobLevel(clines.slice(cp.first, cp.last + 1));
-    const before = cspans.slice(0, cspans.indexOf(cp)).reverse();
-    const anchor = before.map((c) => spans.find((x) => x.key === c.key)).find(Boolean);
-    let at;
-    if (anchor) at = anchor.last + 1;
-    else if (cspans.indexOf(cp) === 0) at = spans.length ? spans[0].first : jobLine + 1;
-    else at = spans.length ? spans[spans.length - 1].last + 1 : jobLine + 1;
-    return [...lines.slice(0, at), ...block, ...lines.slice(at)].join("\n");
+    const at = insertLine(spans, cspans, cp, jobLine);
+    return [...lines.slice(0, at), ...jobLevel(clines.slice(cp.first, cp.last + 1)), ...lines.slice(at)].join("\n");
   }
 
   const val = sp.pair.value;
@@ -354,20 +353,9 @@ function setDiff(a, b) {
 // One job's `with:` key splice. Returns { text, expected } where `expected`
 // maps each added key to the value it must parse to.
 function spliceWith(src, canonSrc, jn, add, drop) {
-  const doc = parse(src);
-  const cdoc = parse(canonSrc);
-  const starts = lineStarts(src);
-  const lines = src.split("\n");
-  const cstarts = lineStarts(canonSrc);
-  const clines = canonSrc.split("\n");
-  const jobPair = jobsOf(doc, "the caller").items.find((p) => String(p.key.value) === jn);
-  const cjobPair = jobsOf(cdoc, "the template").items.find((p) => String(p.key.value) === jn);
-  if (!YAML.isMap(jobPair.value) || jobPair.value.flow) throw new Manual(`job ${jn} is not a block map`);
-  if (!YAML.isMap(cjobPair.value) || cjobPair.value.flow) throw new Manual(`the template's job ${jn} is not a block map`);
-  const jobLine = lineOf(starts, jobPair.key.range[0]);
-  const cjobLine = lineOf(cstarts, cjobPair.key.range[0]);
-  const spans = itemSpans(jobPair.value, starts, lines, jobLine);
-  const cspans = itemSpans(cjobPair.value, cstarts, clines, cjobLine);
+  const x = sources(src, canonSrc);
+  const { starts, lines, cstarts, clines, cdoc } = x;
+  const { jobPair, jobLine, cjobLine, spans, cspans } = jobSides(x, jn);
   const wp = spans.find((x) => x.key === "with");
   const cwp = cspans.find((x) => x.key === "with");
   const cwith = cdoc.toJS().jobs[jn].with || {};
@@ -387,16 +375,9 @@ function spliceWith(src, canonSrc, jn, add, drop) {
     expected[c.key] = v;
     return clines.slice(c.first, c.last + 1);
   };
-  // Where a missing `with:` goes: after the nearest key that precedes it in the
-  // template and exists here (the secrets insert's rule), else after `uses:`.
-  let at = jobLine + 1;
-  if (cwp) {
-    const before = cspans.slice(0, cspans.indexOf(cwp)).reverse();
-    const anchor = before.map((c) => spans.find((x) => x.key === c.key)).find(Boolean);
-    if (anchor) at = anchor.last + 1;
-    else if (spans.length) at = cspans.indexOf(cwp) === 0 ? spans[0].first : spans[spans.length - 1].last + 1;
-  }
-  const s = style(null, jobPair, starts, lines);
+  // A missing `with:` goes where the secrets insert would put it.
+  const at = cwp ? insertLine(spans, cspans, cwp, jobLine) : jobLine + 1;
+  const s = style(jobPair, starts, lines);
   const next = mergeMap({
     lines, starts, clines, cstarts,
     pair: wp && wp.pair, pairFloor: wp ? (spans[spans.indexOf(wp) - 1]?.last ?? jobLine) : 0,
@@ -425,8 +406,7 @@ function inputKeys(obj) {
 // The `workflow_dispatch` inputs splice, when BOTH sides have that trigger.
 // Returns null when there is nothing to do.
 function spliceInputs(src, canonSrc) {
-  const doc = parse(src);
-  const cdoc = parse(canonSrc);
+  const { doc, cdoc, starts, lines, cstarts, clines } = sources(src, canonSrc);
   const d = dispatchPair(doc);
   const cd = dispatchPair(cdoc);
   if (!d || !d.wd || !cd || !cd.wd) return null;
@@ -435,10 +415,6 @@ function spliceInputs(src, canonSrc) {
   const add = setDiff(want, have);
   const drop = setDiff(have, want);
   if (!add.length && !drop.length) return null;
-  const starts = lineStarts(src);
-  const lines = src.split("\n");
-  const cstarts = lineStarts(canonSrc);
-  const clines = canonSrc.split("\n");
   const wdLine = lineOf(starts, d.wd.key.range[0]);
   const cwdLine = lineOf(cstarts, cd.wd.key.range[0]);
   const wdCol = indentOf(lines[wdLine]);
@@ -516,13 +492,8 @@ function splicePermissions(src, canonSrc, name) {
   const add = [...setDiff(keysOf(want), keysOf(have)), ...changed];
   const drop = [...setDiff(keysOf(have), keysOf(want)), ...changed];
   if (!add.length && !drop.length) throw new Manual("`permissions:` differs in a form the splice cannot read");
-  const doc = parse(src);
-  const cdoc = parse(canonSrc);
+  const { doc, cdoc, starts, lines, cstarts, clines } = sources(src, canonSrc);
   if (!YAML.isMap(doc.contents) || !YAML.isMap(cdoc.contents)) throw new Manual("the workflow is not a block map");
-  const starts = lineStarts(src);
-  const lines = src.split("\n");
-  const cstarts = lineStarts(canonSrc);
-  const clines = canonSrc.split("\n");
   const top = itemSpans(doc.contents, starts, lines, -1);
   const ctop = itemSpans(cdoc.contents, cstarts, clines, -1);
   const at = top.findIndex((x) => x.key === "permissions");
@@ -560,17 +531,8 @@ function reconcileFile(name, canonSrc, src) {
     const have = shape.jobs[jn].secrets;
     if (stable(want) === stable(have)) continue;
     const next = spliceJob(text, canonSrc, jn);
-    let verified;
-    try {
-      parse(next);
-      verified = structuralShape(next, name).jobs[jn]?.secrets;
-    } catch {
-      throw new Manual(`job ${jn}: the spliced file no longer parses`);
-    }
-    if (stable(verified) !== stable(want)) throw new Manual(`job ${jn}: the splice did not verify`);
-    if (withoutSecrets(next) !== withoutSecrets(text)) {
-      throw new Manual(`job ${jn}: the splice changed more than the secrets map`);
-    }
+    verifyBlock(text, next, `job ${jn}`, "the secrets map", want, withoutSecrets,
+      () => structuralShape(next, name).jobs[jn]?.secrets);
     report.push(`job ${jn}: ${diffKeys(want, have)}`);
     text = next;
   }
@@ -578,23 +540,10 @@ function reconcileFile(name, canonSrc, src) {
   // The top-level `permissions:` block.
   const perms = splicePermissions(text, canonSrc, name);
   if (perms) {
-    let verified;
-    try {
-      parse(perms.text);
-      verified = structuralShape(perms.text, name).permissions;
-    } catch {
-      throw new Manual("permissions: the spliced file no longer parses");
-    }
-    if (stable(verified) !== stable(canonShape.permissions)) throw new Manual("permissions: the splice did not verify");
-    if (withoutPermissions(perms.text) !== withoutPermissions(text)) {
-      throw new Manual("permissions: the splice changed more than the permissions block");
-    }
-    const parts = [];
+    verifyBlock(text, perms.text, "permissions", "the permissions block", canonShape.permissions,
+      withoutPermissions, () => structuralShape(perms.text, name).permissions);
     const added = setDiff(perms.add, perms.changed);
-    if (added.length) parts.push(`added ${added.join(", ")}`);
-    if (perms.changed.length) parts.push(`changed ${perms.changed.join(", ")}`);
-    if (perms.drop.length) parts.push(`removed ${perms.drop.join(", ")}`);
-    report.push(`permissions: ${parts.join("; ")}`);
+    report.push(`permissions: ${describe([["added", added], ["changed", perms.changed], ["removed", perms.drop]])}`);
     text = perms.text;
   }
 
@@ -618,10 +567,7 @@ function reconcileFile(name, canonSrc, src) {
         keep.with[j] = j === jn ? ks.filter((k) => !drop.includes(k)) : ks;
       }
     });
-    const parts = [];
-    if (add.length) parts.push(`added ${add.join(", ")}`);
-    if (drop.length) parts.push(`removed ${drop.join(", ")}`);
-    report.push(`job ${jn} with: ${parts.join("; ")}`);
+    report.push(`job ${jn} with: ${describe([["added", add], ["removed", drop]])}`);
     text = next;
   }
 
@@ -640,13 +586,24 @@ function reconcileFile(name, canonSrc, src) {
     }, (keep, before) => {
       keep.inputs = inputKeys(before).filter((k) => !inputs.drop.includes(k));
     });
-    const parts = [];
-    if (inputs.add.length) parts.push(`added ${inputs.add.join(", ")}`);
-    if (inputs.drop.length) parts.push(`removed ${inputs.drop.join(", ")}`);
-    report.push(`workflow_dispatch inputs: ${parts.join("; ")}`);
+    report.push(`workflow_dispatch inputs: ${describe([["added", inputs.add], ["removed", inputs.drop]])}`);
     text = inputs.text;
   }
   return { text, report };
+}
+
+// A whole-block splice must re-parse, make `got()` equal `want`, and leave
+// everything `rest` keeps exactly as it was.
+function verifyBlock(before, next, label, what, want, rest, got) {
+  let verified;
+  try {
+    parse(next);
+    verified = got();
+  } catch {
+    throw new Manual(`${label}: the spliced file no longer parses`);
+  }
+  if (stable(verified) !== stable(want)) throw new Manual(`${label}: the splice did not verify`);
+  if (rest(next) !== rest(before)) throw new Manual(`${label}: the splice changed more than ${what}`);
 }
 
 // A key splice must re-parse, satisfy `ok(after)`, and leave everything else
