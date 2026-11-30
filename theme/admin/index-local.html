@@ -18,38 +18,12 @@
       document.title = window.CMS_SITE_TITLE + ' — Content Manager (Local Dev)';
     }
   </script>
-  <style>
-    /* Same minimum as admin/index.html — just the floating Live Preview
-     * link's affordances. The cobalt-thermal theme was retired; live
-     * preview at /preview/?collection=<n> is the WYSIWYG. */
-    .floating-link {
-      position: fixed;
-      right: 1.5rem;
-      bottom: 1.5rem;
-      z-index: 10000;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.6rem 1rem;
-      background: #ffffff;
-      border: 1px solid #d0d7de;
-      border-radius: 6px;
-      color: #24292f;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      font-size: 0.85rem;
-      text-decoration: none;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-    }
-    .floating-link:hover {
-      border-color: #0969da;
-      color: #0969da;
-    }
-    .floating-link svg {
-      width: 16px;
-      height: 16px;
-      fill: currentColor;
-    }
-  </style>
+  <!-- Same floating-link chrome as admin/index.html; this shell's single
+       Live Preview link keeps admin-chrome.css's default corner position.
+       The cobalt-thermal theme was retired; live preview at
+       /preview/?collection=<n> is the WYSIWYG. -->
+  <link rel="stylesheet" href="admin-tokens.css" />
+  <link rel="stylesheet" href="admin-chrome.css" />
 
   <!-- Responsive layer for the Decap shell — see admin/index.html and
        docs/decisions/0003-extend-decap-for-mobile-instead-of-forking.md.

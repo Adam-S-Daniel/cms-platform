@@ -436,6 +436,24 @@ Tests: `e2e/route-focus.test.js` (vm sandbox, stubbed frames, in `PLATFORM_META_
 `e2e/cms-route-focus.spec.js` (real Decap: Enter on an entry then Tab stays in the editor, Back
 returns to the heading, the skip link, a keyboard Save), load order in `e2e/admin-shim-load-order.test.js`.
 
+## Admin chrome stylesheets: one palette, one copy of each rule
+
+Decap stays unthemed (`e2e/admin-theme-removed.test.js`); what the platform paints
+over it, and its three standalone pages, share these files in `theme/admin/`
+(shipped by the same whole-directory copy as the scripts, and byte-compared by
+`e2e/admin-bundle-parity.js`):
+
+| File | Linked from | Holds |
+|---|---|---|
+| `admin-tokens.css` | every shell and standalone page, first | the `--cms-ui-*` colors, type scale, spacing, radii and tap size, with a role table at the top. Dark values apply only under `html.cms-ui-page`, so the light-only Decap shells never darken. Scripts that still paint inline hex should move to these tokens. |
+| `admin-chrome.css` | `index.html`, `index-local.html` | the floating Live Preview / Reviews links. Link it before `admin-mobile.css`, whose phone rules win on source order. |
+| `admin-pages.css` | `media-search.html`, `reviews/*.html` | base type, buttons, cards, status pills, the dashboard frame, spinner and toast. The dashboards build cards from template strings, so their class names are a contract with the scripts and specs. |
+| `admin-mobile.css`, `admin-notice-band.css` | the shells | the phone layer and the notice band, as below. |
+
+A page keeps inline only its own layout. `e2e/admin-css-banned-patterns.test.js`
+scans every `.css` here and every admin page's `<style>`, the dashboards included
+(their old `body::before` glow was the banned fixed pseudo-element).
+
 ## Admin keyboard focus ring (UX round 3: ad-kbd K14, jd-kbd F11b)
 
 Decap leaves buttons and links on the browser's default focus ring (computed
@@ -450,9 +468,10 @@ inside the link (outline offset -2px, inset shadow), since anything outside it i
 clipped. Decap's dropdown menus (Publish now, Status, Account, Quick add) are
 `overflow: hidden` with flush items, so `#nc-root [role="menuitem"]` gets the same
 inside ring (UX round 4 triage package 2); it must stay after the general rule.
-`:focus-visible` only, so a mouse click is unchanged. Not covered: inputs
-(Decap styles its own), the standalone `reviews/` pages, and Decap's modal portals
-outside `#nc-root`. Test: `e2e/cms-admin-focus-ring.spec.js` (computed styles after
+`:focus-visible` only, so a mouse click is unchanged. The floating links sit
+outside `#nc-root` and get the same two tones from `admin-chrome.css`; the
+standalone pages get a single 3px ring from `admin-pages.css`. Not covered: inputs
+(Decap styles its own) and Decap's modal portals outside `#nc-root`. Test: `e2e/cms-admin-focus-ring.spec.js` (computed styles after
 real Tab presses on a dark button, a sidebar link and the keyboard-opened Publish
 menu's first item; a mouse click stays plain). It runs in CI on `chromium-desktop-3k`
 (an `@admin-write` spec, selected by `self-fixture-e2e.yml`); no admin project uses
