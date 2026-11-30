@@ -621,18 +621,23 @@ jobs:
               for (let attempt = 1; ; attempt++) {
                 try {
                   await github.graphql(`
-                mutation($pullRequestId: ID!) {
+                mutation($pullRequestId: ID!, $commitHeadline: String!) {
                   enablePullRequestAutoMerge(input: {
                     pullRequestId: $pullRequestId,
                     mergeMethod: SQUASH,
-                    commitHeadline: "publish: ${context.payload.pull_request.title}"
+                    commitHeadline: $commitHeadline
                   }) {
                     pullRequest {
                       autoMergeRequest { enabledAt }
                     }
                   }
                 }
-              `, { pullRequestId: context.payload.pull_request.node_id });
+              `, {
+                    pullRequestId: context.payload.pull_request.node_id,
+                    // A variable, never spliced into the query text: a title
+                    // with a double quote would break the mutation or add to it.
+                    commitHeadline: `publish: ${context.payload.pull_request.title}`,
+                  });
                   break;
                 } catch (retryErr) {
                   const retryMsg = String((retryErr && retryErr.message) || retryErr);

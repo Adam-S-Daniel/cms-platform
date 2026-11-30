@@ -233,7 +233,7 @@ collections:
         # No default: a shared default makes every new page claim the same
         # URL (#639). Decap cannot derive one from the title here.
         pattern:
-          - "^/(?!pages/$).+/$"
+          - "^/(?!pages/$)(?!admin(/|$)).+/$"
           - "Must start and end with a slash and name the page, e.g. /pages/about/ (not just /pages/)"
       - name: published
         label: Show on site

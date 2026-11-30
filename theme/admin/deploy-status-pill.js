@@ -281,7 +281,13 @@
       pill.style.display = "none";
       return;
     }
-    pill.href = logUrl || "https://github.com/" + REPO + "/actions";
+    // Only an https address may become the link: `log_url` is whatever the
+    // deployment status was created with, and a `javascript:` one would run
+    // on this origin when clicked.
+    pill.href =
+      typeof logUrl === "string" && /^https:\/\//i.test(logUrl)
+        ? logUrl
+        : "https://github.com/" + REPO + "/actions";
     var dest = destination || "the published destination";
 
     if (state === "in_progress" || state === "queued" || state === "pending") {

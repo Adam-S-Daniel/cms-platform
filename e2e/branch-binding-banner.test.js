@@ -449,6 +449,23 @@ test.describe("branch-binding-banner.js — the reader mirrors the writer", () =
     expect(banner().textContent).toContain("You are editing preview-pr9999.example.test");
   });
 
+  // A branch name is chosen by whoever opens the pull request, and git allows
+  // `|`, `&` and `;` in one. Spliced raw into the sed program, `|` ends the
+  // replacement and what follows is read as sed flags and commands (GNU sed's
+  // `e` runs a shell command). The name must land in the file as text.
+  test("a branch name with sed metacharacters is written as text and runs nothing", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "branch-binding-"));
+    const cfg = path.join(tmp, "config.yml");
+    const marker = path.join(tmp, "ran");
+    for (const branch of [`x|;1etouch\${IFS}${marker};#`, "a&b\\1|c", "plain/branch-1"]) {
+      fs.copyFileSync(BASE_CONFIG, cfg);
+      execFileSync(PATCH, [cfg, "9999", branch, "preview-pr9999.example.test"], { stdio: "pipe" });
+      const lines = fs.readFileSync(cfg, "utf8").split("\n");
+      expect(lines, branch).toContain(`  branch: ${branch}`);
+      expect(fs.existsSync(marker), `${branch} ran a command`).toBe(false);
+    }
+  });
+
   test("reads the unpatched template as its production branch — so a production admin stays quiet", async () => {
     const { api } = await loadShim({ production: "main", config: productionConfig });
     const base = fs.readFileSync(BASE_CONFIG, "utf8");

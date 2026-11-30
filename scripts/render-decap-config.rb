@@ -36,6 +36,7 @@ require 'fileutils'
 # render paths expand $refs byte-identically (parity-locked by
 # e2e/decap-config-render-parity.test.js).
 require_relative '../theme/lib/cms-platform-theme/field_library'
+require_relative '../theme/lib/cms-platform-theme/script_safe'
 
 # Ruby takes Encoding.default_external from the ambient locale, so a shell with
 # no LANG resolves it to US-ASCII and File.read tags these files as ASCII —
@@ -150,16 +151,16 @@ render.call(lb, File.join(admin_out, 'config-local.yml')) if File.exist?(lb)
 
 # `cms.site_gate` (OPTIONAL) — see decap_config_hook.rb's matching block: the
 # site-level publish gate a site may declare, read by admin/site-gate-banner.js.
-# to_json, NOT inspect — Ruby's Hash#inspect is not valid JavaScript.
+# JSON (ScriptSafe), NOT inspect — Hash#inspect is not valid JavaScript.
 gate = cms['site_gate']
-gate_js = gate.nil? ? 'null' : JSON.generate(gate)
+gate_js = CmsPlatformTheme::ScriptSafe.js(gate)
 
 # `cross_post.profiles` (OPTIONAL, top level) — see decap_config_hook.rb's
 # matching block: the networks a site cross-posts to, named by
 # admin/branch-binding-banner.js. Keys only; [] when unset.
 cross_post = cfg['cross_post']
 profiles = cross_post.is_a?(Hash) ? cross_post['profiles'] : nil
-cross_post_js = JSON.generate(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
+cross_post_js = CmsPlatformTheme::ScriptSafe.js(profiles.is_a?(Hash) ? profiles.keys.map(&:to_s) : [])
 
 # Whether the site uses the weekly search for new mentions (it has
 # `.github/media-discovery.yml`) — see decap_config_hook.rb's matching block.
@@ -191,7 +192,7 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    instead of hardcoding it, so the platform stays site-agnostic.
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
-js = %{<script>window.CMS_REPO=#{repo.inspect};window.CMS_SITE_ORIGIN=#{url.inspect};window.CMS_ADMIN_ORIGIN=#{admin_origin.inspect};window.CMS_APEX=#{apex.inspect};window.CMS_OAUTH_BASE_URL=#{oauth.inspect};window.CMS_SITE_TITLE=#{title.inspect};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{prod_branch.inspect};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{media_search};</script>}
+js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};</script>}
 # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
 shells = Dir.glob(File.join(admin_out, 'index*.html')) +
          Dir.glob(File.join(admin_out, 'reviews', '*.html')) +
@@ -203,7 +204,9 @@ shells.each do |h|
   # commit-pill + reviews dashboards read it; matching a use would wrongly
   # skip injecting the definition they depend on).
   next if s =~ /window\.CMS_REPO\s*=\s*["']/
-  File.write(h, s.sub(/<head>/i, "<head>\n#{js}"))
+  # Block form: a replacement STRING would read the backslashes in `js`
+  # (two become one), undoing the escape in front of a quote.
+  File.write(h, s.sub(/<head>/i) { "<head>\n#{js}" })
 end
 
 # 3. don't publish the templates themselves.

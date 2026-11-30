@@ -25,10 +25,10 @@ for (const file of SOURCES) {
     expect(field.required).toBe(true);
     expect(field.default, "a shared default collides every new page (#639)").toBeUndefined();
     const re = new RegExp(field.pattern[0]);
-    for (const bad of ["/pages/", "/", "//", "/pages", "about/", ""]) {
+    for (const bad of ["/pages/", "/", "//", "/pages", "about/", "", "/admin/", "/admin/help/"]) {
       expect(re.test(bad), `rejects ${JSON.stringify(bad)}`).toBe(false);
     }
-    for (const good of ["/pages/about/", "/about/", "/pages/a/b/"]) {
+    for (const good of ["/pages/about/", "/about/", "/pages/a/b/", "/administration/"]) {
       expect(re.test(good), `accepts ${JSON.stringify(good)}`).toBe(true);
     }
   });
