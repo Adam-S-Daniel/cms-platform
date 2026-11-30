@@ -43,9 +43,6 @@
 (function () {
   "use strict";
 
-  var REGISTER_TIMEOUT_MS = 30_000;
-  var POLL_INTERVAL_MS = 100;
-
   var MONTHS = [
     "January",
     "February",
@@ -774,21 +771,9 @@
     document.addEventListener("click", fromEvent, true);
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    var tick = function () {
-      if (register(window.CMS)) return;
-      if (Date.now() - start > REGISTER_TIMEOUT_MS) return;
-      setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(function () {
+    return register(window.CMS);
+  });
 
   window.adamdaniel_cms_preview_pane = {
     formatDate: formatDate,

@@ -105,6 +105,27 @@ test.describe("admin shells: #161 confirm-wrap + autosave load order", () => {
     });
   }
 
+  // admin-kit.js defines window.CMSAdminKit, which pre-Decap shims and deferred
+  // enhancers both call: non-deferred, and ahead of every script that names it.
+  const kitUsers = fs
+    .readdirSync(ADMIN_DIR)
+    .filter((f) => f.endsWith(".js") && f !== "admin-kit.js")
+    .filter((f) => fs.readFileSync(path.join(ADMIN_DIR, f), "utf8").includes("CMSAdminKit"));
+  for (const file of adminHtmlFiles()) {
+    const label = path.relative(REPO_ROOT, file);
+    test(`${label}: admin-kit.js non-deferred BEFORE every script that uses it`, () => {
+      expect(kitUsers.length, "some admin script uses window.CMSAdminKit").toBeGreaterThan(0);
+      const html = fs.readFileSync(file, "utf8");
+      const kit = scriptTag(html, "admin-kit.js");
+      expect(kit, `${label} must load admin-kit.js`).not.toBeNull();
+      expect(kit.defer, `${label}: admin-kit.js must NOT be deferred`).toBe(false);
+      for (const user of kitUsers) {
+        const tag = scriptTag(html, user);
+        if (tag) expect(kit.index, `${label}: admin-kit.js must load before ${user}`).toBeLessThan(tag.index);
+      }
+    });
+  }
+
   test("confirm-wrap-local-backup.js captures + reassigns window.confirm for the exact backup string", () => {
     const src = fs.readFileSync(path.join(ADMIN_DIR, CONFIRM_WRAP), "utf8");
     // Captures the ORIGINAL native confirm (so non-backup messages delegate).

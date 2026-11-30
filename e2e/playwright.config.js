@@ -100,6 +100,8 @@ const PLATFORM_META_SPECS = [
   // platform-internal and testIgnored on a CONSUMER lane.
   "admin-shim-load-order.test.js",
   "confirm-wrap-local-backup.test.js",
+  // vm-sandbox unit test of theme/admin/admin-kit.js (absent on a consumer).
+  "admin-kit.test.js",
   // #652 — vm-sandbox test of theme/admin/hide-fixture-media.js + probe invariants
   // (reads the platform theme/admin tree, absent on a consumer).
   "hide-fixture-media.test.js",

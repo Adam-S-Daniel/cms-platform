@@ -27,6 +27,8 @@ const { test, expect } = require("./base");
 const ROOT = path.resolve(__dirname, "..");
 const ADMIN = path.join(ROOT, "theme", "admin");
 const PANE_SRC = fs.readFileSync(path.join(ADMIN, "preview-pane.js"), "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 const BRIDGE_SRC = fs.readFileSync(path.join(ADMIN, "preview-bridge.js"), "utf8");
 const LAYOUT = fs.readFileSync(path.join(ROOT, "theme", "_layouts", "preview.html"), "utf8");
 
@@ -114,6 +116,7 @@ function bootEditor(bus, { hash, origin = ORIGIN } = {}) {
     setTimeout,
   };
   vm.createContext(sandbox);
+  vm.runInContext(KIT, sandbox);
   vm.runInContext(PANE_SRC, sandbox);
   vm.runInContext(BRIDGE_SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");

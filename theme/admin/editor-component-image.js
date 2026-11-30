@@ -16,9 +16,6 @@
 (function () {
   "use strict";
 
-  var REGISTER_TIMEOUT_MS = 30_000;
-  var POLL_INTERVAL_MS = 100;
-
   var component = {
     id: "image",
     label: "Image",
@@ -60,19 +57,5 @@
     return false;
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    var tick = function () {
-      if (tryRegister()) return;
-      if (Date.now() - start > REGISTER_TIMEOUT_MS) return;
-      setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(tryRegister);
 })();

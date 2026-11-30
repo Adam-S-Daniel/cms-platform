@@ -53,8 +53,6 @@
   // The collection names a /preview/ request may carry; anything else is
   // dropped unanswered (buildPreviewURL strips to the same characters).
   var COLLECTION_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-  var CMS_READY_TIMEOUT_MS = 30_000;
-  var CMS_POLL_INTERVAL_MS = 100;
 
   var channel = null;
   try {
@@ -221,22 +219,7 @@
     return true;
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    var tick = function () {
-      if (registerWithCMS(window.CMS)) return;
-      if (Date.now() - start > CMS_READY_TIMEOUT_MS) {
-        // Give up silently. The admin still works; only live preview is lost.
-        return;
-      }
-      setTimeout(tick, CMS_POLL_INTERVAL_MS);
-    };
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(function () {
+    return registerWithCMS(window.CMS);
+  });
 })();

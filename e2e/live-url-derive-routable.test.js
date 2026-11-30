@@ -15,6 +15,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
 
@@ -231,6 +233,7 @@ for (const [access, destinationOrigin] of [
       BroadcastChannel: class {},
     };
     vm.createContext(sandbox);
+    vm.runInContext(KIT, sandbox);
     vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, "theme/admin/preview-bridge.js"), "utf8"), sandbox);
     expect(sandbox.window.adamdaniel_cms_preview_url("posts")).toBe(access + "/preview/?collection=posts");
   });
