@@ -9,7 +9,7 @@
 #
 #   cd .cms-platform/e2e && npm ci, then the install-playwright-browsers
 #   composite for this project's <engine> (bounded + retried — see its header)
-#   npx playwright test --project=<project> [--shard=<i>/<n> for an admin project]
+#   npx playwright test --project=<project> [<its bin's spec files> for an admin shard]
 #
 # PARALLELISM — one job per Playwright PROJECT (an admin project: one per shard),
 # one required check:
@@ -18,12 +18,11 @@
 #     than the sum of all of them. The matrix list, each job's browser engine,
 #     and each job's worker count all come from `e2e/ci-matrix.js`, which
 #     derives them from the config — nothing is hand-tuned here.
-#   * `--shard` is used ONLY within the two ADMIN projects (3 jobs each), which
-#     are the whole critical path once the apt tail is cached. Sharding the
-#     whole suite stays rejected — it balances by test COUNT while per-test
-#     durations span 5 ms → 90 s (a measured 4-way shard put 71% of the work in
-#     one shard) — but inside one admin project the tests are of similar
-#     weight: measured 40-72 s per shard vs ~150 s unsharded.
+#   * Only the two ADMIN projects are split (3 jobs each), being the whole
+#     critical path once the apt tail is cached. Each job runs one bin of whole
+#     spec files packed by measured duration (e2e/shard-weights.json), not
+#     `--shard`, which balances by test COUNT while per-test durations span
+#     5 ms → 90 s (docs/E2E-PARALLELISM.md, 2026-11-30).
 #   * Workers are raised to 150% of the runner's vCPUs (6 on a 4-vCPU box)
 #     because Playwright's 50% default is too few once a job runs a single
 #     project — much of a project's time is spent WAITING (Decap boot, editor
@@ -176,7 +175,7 @@ jobs:
       # can't re-download the engines this job deliberately skipped)
       # e2e/install-browsers-on-miss.js.
       PW_PROJECT: ${{ matrix.project }}
-      # The `--shard` value for an admin-project job ("1/3"…), "" otherwise.
+      # The bin of an admin-project job ("1/3"…: ci-matrix.js --shard-specs), "" otherwise.
       # Read back through env, never spliced into `run:` (workflow-injection-lint).
       PW_SHARD: ${{ matrix.shard }}
       # Site identity → the parameterized central helpers (e2e/base.js,
@@ -297,6 +296,36 @@ jobs:
           ruby-version: "3.2"
           bundler-cache: true   # bundle install + cache, keyed on the SITE Gemfile
 
+      # An admin shard job runs ONE bin of whole spec files, packed by measured
+      # duration (ci-matrix.js --shard-specs), not `--shard`, which cut by test
+      # COUNT (docs/E2E-PARALLELISM.md, 2026-11-30). One `--list` of the
+      # project (no browser, no webServer) with the env the run sees; an
+      # unsharded job picks nothing here and runs every spec.
+      - name: Pick this shard's spec files
+        if: ${{ steps.route.outputs.route != 'content' }}
+        id: bin
+        working-directory: ${{ inputs.target == 'local' && 'e2e' || '.cms-platform/e2e' }}
+        env:
+          SITE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PW_SHARD:-}" ]; then exit 0; fi
+          dir=/tmp/playwright-output.log.shards
+          mkdir -p "$dir"
+          if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$dir/list.json" npx playwright test --list \
+            --project="$PW_PROJECT" --reporter=json > "$dir/list.log" 2>&1; then
+            echo "::error::playwright --list failed for $PW_PROJECT (log in the artifact)"
+            exit 1
+          fi
+          node ci-matrix.js --spec-files "$PW_PROJECT" "$dir/list.json" > "$dir/files.txt"
+          node ci-matrix.js --shard-specs "$PW_PROJECT" "$PW_SHARD" < "$dir/files.txt" > "$dir/bin.txt"
+          echo "shard=$PW_SHARD files=$(wc -l < "$dir/bin.txt") of $(wc -l < "$dir/files.txt")"
+          {
+            echo "specs<<SPECS_EOF"
+            cat "$dir/bin.txt"
+            echo "SPECS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Run Playwright suite
         if: ${{ steps.route.outputs.route != 'content' }}
         id: pw
@@ -331,6 +360,8 @@ jobs:
           # `video: "retain-on-failure"` still produce the artifacts a red run is
           # diagnosed from. Unset it locally to get the frames back.
           DISABLE_PER_TEST_VIDEOS: "1"
+          # An admin shard's spec files, one per line; empty = every spec.
+          PW_SPECS: ${{ steps.bin.outputs.specs }}
         run: |
           # -e so an unknown project fails HERE with ci-matrix.js's message
           # rather than as an opaque "project not found" later.
@@ -338,12 +369,18 @@ jobs:
           PW_WORKERS="${WORKERS_INPUT:-$(node ci-matrix.js --workers)}"
           export PW_WORKERS
           echo "project=$PW_PROJECT workers=${PW_WORKERS:-<playwright default>}"
-          shard_args=()
-          if [ -n "${PW_SHARD:-}" ]; then shard_args=(--shard="$PW_SHARD"); fi
-          echo "shard=${PW_SHARD:-<none>}"
+          specs=()
+          if [ -n "${PW_SPECS:-}" ]; then mapfile -t specs <<< "$PW_SPECS"; fi
+          # An EMPTY admin bin runs nothing: no file arguments would make
+          # Playwright run EVERY spec. Green, as an empty count shard was.
+          if [ -n "${PW_SHARD:-}" ] && [ "${#specs[@]}" -eq 0 ]; then
+            echo "::notice::shard $PW_SHARD of $PW_PROJECT has no spec files; nothing to run"
+            exit 0
+          fi
+          echo "shard=${PW_SHARD:-<none>} specs=${#specs[@]}"
           export PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/playwright-output.log.json
           status=0
-          npx playwright test --project="$PW_PROJECT" "${shard_args[@]}" --reporter=list,html,json > /tmp/playwright-output.log 2>&1 || status=$?
+          npx playwright test --project="$PW_PROJECT" --reporter=list,html,json "${specs[@]}" > /tmp/playwright-output.log 2>&1 || status=$?
           node summarize-playwright.js "${PLAYWRIGHT_JSON_OUTPUT_FILE}"
           exit "$status"
 
@@ -367,6 +404,7 @@ jobs:
             .cms-platform/e2e/test-results
             /tmp/playwright-output.log
             /tmp/playwright-output.log.json
+            /tmp/playwright-output.log.shards
           if-no-files-found: ignore
           retention-days: 7
 

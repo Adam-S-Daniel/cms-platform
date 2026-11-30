@@ -43,10 +43,16 @@ const JSON_REPORT = JSON.stringify({
   suites: [{ title: HOSTILE }],
 });
 
+// A step that starts a browser run. `npx playwright test --list` (how an admin
+// shard picks its bin) only lists tests: no browser, no page output.
+function runsBrowser(step) {
+  return /npx playwright test(?! --list)/.test(String(step.run || ""));
+}
+
 function browserAndUpload(workflow, stem) {
   const steps = Object.values(parseYaml(readWorkflow(workflow)).jobs)
     .flatMap((job) => job.steps || []);
-  const runs = steps.filter((step) => String(step.run || "").includes("npx playwright test"));
+  const runs = steps.filter(runsBrowser);
   const uploads = steps.filter((step) =>
     String(step.uses || "").startsWith("actions/upload-artifact@"));
   expect(runs, workflow).toHaveLength([].concat(RUNS.get(workflow)).length);
@@ -277,7 +283,7 @@ test("workflow inventory covers every browser Playwright invocation", () => {
     const steps = Object.values(parseYaml(fs.readFileSync(file, "utf8")).jobs || {})
       .flatMap((job) => job.steps || []);
     for (const step of steps) {
-      if (String(step.run || "").includes("npx playwright test")) {
+      if (runsBrowser(step)) {
         if (workflow === "self-ci.yml") {
           expect(step.name).toBe("Run pure-fs harness lints");
         } else actual.push(workflow);

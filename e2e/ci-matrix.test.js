@@ -34,7 +34,12 @@ const {
   engineFor,
   workers,
   isAdminProject,
+  shardSpecs,
+  specFilesFor,
+  weightsFrom,
 } = require("./ci-matrix");
+const { runStep, writeStubs } = require("./workflow-step-harness");
+const os = require("node:os");
 const config = require("./playwright.config.js");
 
 const WORKFLOW = "e2e-tests.yml";
@@ -165,9 +170,113 @@ test("each job derives its engine, workers, and --project from ci-matrix.js", ()
   expect(run.env.WORKERS_INPUT).toBe("${{ inputs.workers }}");
   expect(run.run).toContain("node ci-matrix.js --workers");
   expect(run.run).toContain('--project="$PW_PROJECT"');
-  // An empty PW_SHARD must pass NO --shard at all (an unsharded public project).
-  expect(run.run).toContain('if [ -n "${PW_SHARD:-}" ]; then shard_args=(--shard="$PW_SHARD"); fi');
-  expect(run.run).toContain('"${shard_args[@]}"');
+  // An admin shard runs its duration bin (the "Pick" step), never `--shard`.
+  expect(run.env.PW_SPECS).toBe("${{ steps.bin.outputs.specs }}");
+  expect(run.run).not.toContain("--shard");
+  const bin = job.steps.find((s) => s.id === "bin");
+  expect(bin, "the job must pick its bin in a step with id 'bin'").toBeTruthy();
+  expect(job.steps.indexOf(bin)).toBe(job.steps.indexOf(run) - 1);
+  expect(bin.run).toContain('node ci-matrix.js --shard-specs "$PW_PROJECT" "$PW_SHARD"');
+});
+
+// What the "Pick" + "Run" steps hand Playwright, with a stub `npx` that
+// records each call and answers `--list` with `listed` (file -> projects).
+function runShardJob(shard, listed) {
+  const job = workflow().jobs.project;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-matrix-shard-"));
+  try {
+    const tmp = (s) => ({ ...s, run: s.run.replaceAll("/tmp/", `${root}/`) });
+    const report = {
+      suites: Object.entries(listed).map(([file, projects]) => ({
+        title: file, file, specs: [{ title: "t", file, tests: projects.map((projectName) => ({ projectName })) }],
+      })),
+    };
+    fs.writeFileSync(path.join(root, "report.json"), JSON.stringify(report));
+    const calls = path.join(root, "calls");
+    const bin = writeStubs(path.join(root, "bin"), {
+      npx: `echo "$*" >> "${calls}"; case "$*" in *--list*) cp "${root}/report.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;; esac`,
+    });
+    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PW_PROJECT: "webkit-iphone16", PW_SHARD: shard };
+    const pick = runStep(tmp(job.steps.find((s) => s.id === "bin")), {
+      cwd: __dirname, scratch: path.join(root, "pick"), env, stepEnv: { SITE_ROOT: root },
+    });
+    expect(pick.status, pick.stderr).toBe(0);
+    const m = /^specs<<(\w+)\n([\s\S]*?)^\1$/m.exec(pick.output);
+    const specs = m ? m[2].replace(/\n$/, "") : "";
+    const run = runStep(tmp(job.steps.find((s) => s.name === "Run Playwright suite")), {
+      cwd: __dirname, scratch: path.join(root, "run"), env,
+      stepEnv: { CMS_E2E_PAT: "", GITHUB_TOKEN: "", SITE_ROOT: root, WORKERS_INPUT: "2", DISABLE_PER_TEST_VIDEOS: "1", PW_SPECS: specs },
+    });
+    return {
+      status: run.status,
+      stdout: run.stdout,
+      calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : [],
+    };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("an admin shard job runs exactly its duration bin; an unsharded job runs everything", () => {
+  const listed = { "a.spec.js": ["webkit-iphone16"], "b.spec.js": ["webkit-iphone16", "x"], "public.spec.js": ["x"] };
+  const runs = [1, 2, 3].map((i) => runShardJob(`${i}/3`, listed));
+  const ran = runs.map((r) => r.calls.find((c) => !c.includes("--list")));
+  // Two files over three bins: each file in exactly one bin, the third empty.
+  const files = ran.filter(Boolean).flatMap((c) => c.split(" ").filter((a) => a.endsWith(".spec.js")));
+  expect(files.sort()).toEqual(["a.spec.js", "b.spec.js"]);
+  for (const r of runs) expect(r.status).toBe(0);
+  const empty = runs.filter((r, i) => !ran[i]);
+  expect(empty, "one bin is empty").toHaveLength(1);
+  // An EMPTY bin must not run Playwright at all: no files would mean every spec.
+  expect(empty[0].calls.every((c) => c.includes("--list"))).toBe(true);
+  expect(empty[0].stdout).toContain("::notice::");
+
+  const whole = runShardJob("", listed);
+  expect(whole.calls).toEqual(["playwright test --project=webkit-iphone16 --reporter=list,html,json"]);
+});
+
+test("shardSpecs: a deterministic partition, balanced on the measured weights", () => {
+  const weights = require("./shard-weights.json");
+  const admin = config.projects.filter(isAdminProject).map((p) => p.name);
+  expect(Object.keys(weights).sort(), "weights cover exactly the admin projects").toEqual([...admin].sort());
+  const bins = (project, specs, n, w) => Array.from({ length: n }, (_, i) => shardSpecs(project, specs, i + 1, n, w));
+  for (const project of admin) {
+    for (const v of Object.values(weights[project])) expect(Number.isInteger(v) && v >= 0).toBe(true);
+    const specs = Object.keys(weights[project]);
+    const got = bins(project, specs, ADMIN_SHARDS);
+    expect(got.flat().sort(), `${project}: every spec in exactly one bin`).toEqual([...specs].sort());
+    const loads = got.map((b) => b.reduce((a, f) => a + weights[project][f], 0));
+    expect(Math.min(...loads) / Math.max(...loads), `${project} bins ${loads.join("/")}`).toBeGreaterThan(0.85);
+    // Order of the input does not matter; neither does a duplicate.
+    expect(bins(project, [...specs].reverse().concat(specs[0]), ADMIN_SHARDS)).toEqual(got);
+    // An unmeasured spec still lands in exactly one bin.
+    const more = bins(project, [...specs, "brand-new.spec.js"], ADMIN_SHARDS).flat();
+    expect(more.filter((f) => f === "brand-new.spec.js")).toHaveLength(1);
+  }
+  expect(bins("chromium-desktop-3k", ["b.spec.js", "a.spec.js"], 1)).toEqual([["a.spec.js", "b.spec.js"]]);
+  expect(bins("chromium-desktop-3k", [], 3)).toEqual([[], [], []]);
+  // Unknown project: every file weighs the same, ties go by name to the lowest bin.
+  expect(bins("nope", ["c", "a", "b", "d"], 3, {})).toEqual([["a", "d"], ["b"], ["c"]]);
+  // The median (5) stands in for unmeasured "x"; measured at 0 it packs differently.
+  expect(bins("p", ["big", "m1", "m2", "x"], 2, { p: { big: 10, m1: 5, m2: 4 } })).toEqual([["big", "m2"], ["m1", "x"]]);
+  expect(bins("p", ["big", "m1", "m2", "x"], 2, { p: { big: 10, m1: 5, m2: 4, x: 0 } })).toEqual([["big"], ["m1", "m2", "x"]]);
+  for (const [i, n] of [[0, 3], [4, 3], [1, 0], [1.5, 3]]) expect(() => shardSpecs("p", [], i, n)).toThrow();
+});
+
+test("spec files and weights come from real Playwright report shapes", () => {
+  const report = {
+    suites: [
+      { title: "a.spec.js", file: "a.spec.js", specs: [], suites: [{ title: "d", file: "a.spec.js",
+        specs: [{ title: "t", tests: [{ projectName: "p", results: [{ duration: 1400 }, { duration: 1200 }] }] }] }] },
+      { title: "b.spec.js", file: "b.spec.js",
+        specs: [{ title: "t", tests: [{ projectName: "q", results: [{ duration: 400 }] }] }] },
+    ],
+  };
+  expect(specFilesFor(report, "p")).toEqual(["a.spec.js"]);
+  expect(specFilesFor(report, "q")).toEqual(["b.spec.js"]);
+  expect(specFilesFor(report, "none")).toEqual([]);
+  // Seconds of every attempt, rounded only at the write.
+  expect(weightsFrom([report, report])).toEqual({ p: { "a.spec.js": 5 }, q: { "b.spec.js": 1 } });
 });
 
 test("per-job artifacts and failure-comment markers are slot-scoped", () => {
@@ -214,7 +323,18 @@ test("ci-matrix.js CLI: --list/--engine/--workers/--matrix, and a loud failure o
     const engineCli = index === 0 ? cli : matrixCli;
     expect(engineCli("--engine", name).trim()).toBe(engineFor(name));
   }
-  for (const args of [["--engine", "no-such-project"], ["--engine"], ["--bogus"]]) {
+  // --shard-specs reads args or stdin, prints one file per line, nothing for an empty bin.
+  const admin = projectNames()[0];
+  const specs = Object.keys(require("./shard-weights.json")[admin]);
+  const viaArgs = [1, 2, 3].map((i) => cli("--shard-specs", admin, `${i}/3`, ...specs));
+  const viaStdin = [1, 2, 3].map((i) =>
+    execFileSync("node", [CI_MATRIX_JS, "--shard-specs", admin, `${i}/3`], { encoding: "utf8", input: specs.join("\n") }));
+  expect(viaStdin).toEqual(viaArgs);
+  expect(viaArgs.map((o) => o.trim().split("\n")).flat().sort()).toEqual([...specs].sort());
+  expect(execFileSync("node", [CI_MATRIX_JS, "--shard-specs", admin, "3/3", "only.spec.js"], { encoding: "utf8" })).toBe("");
+  for (const args of [["--engine", "no-such-project"], ["--engine"], ["--bogus"],
+    ["--shard-specs", admin, "4/3", "a.spec.js"], ["--shard-specs", admin, "1-3", "a.spec.js"],
+    ["--shard-specs", "no-such-project", "1/3", "a.spec.js"]]) {
     expect(() => execFileSync("node", [CI_MATRIX_JS, ...args], { stdio: "pipe" })).toThrow();
   }
 });

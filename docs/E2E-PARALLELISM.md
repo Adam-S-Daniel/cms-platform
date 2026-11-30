@@ -2,7 +2,7 @@
 
 `.github/workflows/e2e-tests.yml` runs the Playwright suite as **one CI job per
 Playwright project** — except the two admin projects, which run as three
-`--shard` jobs each — every job installing only its own browser engine (from an
+jobs each, one bin of spec files packed by measured duration — every job installing only its own browser engine (from an
 apt `.deb` cache seeded on the default branch) and running at 150% of the
 runner's vCPUs. This page records what was measured, why the obvious
 alternatives lose, and how to re-measure. The two newest sections, [The apt
@@ -391,6 +391,8 @@ a fraction of the change.
 
 ## Revisited: a 3-way shard of the admin projects only (2026-09-30)
 
+> Superseded in part: the three jobs no longer use `--shard`; see [Admin shards are split by measured duration](#admin-shards-are-split-by-measured-duration-2026-11-30).
+
 "Where the remaining time actually goes" below priced sharding and stopped.
 Two things changed, and one part of that argument was wrong.
 
@@ -459,7 +461,8 @@ matter.
 
 Two more changes ride along:
 
-* **The admin legs are `--shard=i/3` jobs**, exactly the consumer shape
+* *(Superseded by [the duration split](#admin-shards-are-split-by-measured-duration-2026-11-30).)*
+  **The admin legs are `--shard=i/3` jobs**, exactly the consumer shape
   (`ADMIN_SHARDS` in `e2e/ci-matrix.js`; above). The proof test is asserted by
   the one shard whose `npx playwright test --list --shard` holds it; every
   shard lists all three, so a proof test in NO shard fails every shard.
@@ -500,7 +503,8 @@ run plus four full reruns). All five were green. Job seconds:
   `route.fetch: socket hang up (ECONNRESET)` against `localhost:4000` and
   passed on retry. That describe was never `serial`, so this is not the
   un-pinning. None of the four un-pinned groups failed or flaked.
-* **The new pole is `webkit-iphone16` shard 2/3**, at 124-213 s of tests
+* *(Addressed by [the duration split](#admin-shards-are-split-by-measured-duration-2026-11-30).)*
+  **The new pole is `webkit-iphone16` shard 2/3**, at 124-213 s of tests
   against 49-85 s for its siblings: `--shard` balances by count. Next is
   `chromium-desktop-3k` 2/3 at 102-151 s. "Re-check before changing it" above
   applies: a shard over ~100 s of tests is the cue to look at that shard's
@@ -509,6 +513,42 @@ run plus four full reruns). All five were green. Job seconds:
   attempt uploaded 3k 48 + 36 + 67 = 151 MB (it was 299 MB), webkit 8 + 6 + 7 =
   21 MB (was 61 MB), and 225 MB a run in all (was 485 MB, main run
   39829458882).
+
+## Admin shards are split by measured duration (2026-11-30)
+
+`--shard=i/N` cuts by test COUNT in file order, so the admin shards stayed
+uneven. Summed test seconds per shard, self-fixture-e2e run 46384868463
+(6 workers):
+
+| project | `--shard=i/3` (wall) | duration bins (simulated wall) |
+|---|---|---|
+| chromium-desktop-3k | 363 / 786 / 672 s (72 / 140 / 127 s) | 606 / 608 / 606 s (~113 s) |
+| webkit-iphone16 | 406 / 742 / 284 s (87 / 135 / 59 s) | 500 / 467 / 464 s (~93 s) |
+
+Four or five count shards only reach ~125 / ~119 s for the slower project, so
+the jobs stay at `ADMIN_SHARDS = 3` (same slots, names and contexts). Each
+admin job now runs one `npx playwright test --list` of its project, keeps the
+spec files holding a test of it (`ci-matrix.js --spec-files`), and runs its bin
+of those files (`ci-matrix.js --shard-specs <project> <i>/<n>`): whole files,
+heaviest first, each into the lightest bin, ties by name, weights from
+`e2e/shard-weights.json`. A file not in it weighs the project's median. An
+empty bin skips the run with a notice and stays green, as an empty `--shard`
+did, because no file arguments would run every spec. In `fixture-e2e` the
+select step writes every bin (`/tmp/fixture-e2e.log.shards/<i>.txt`), and the
+proof test belongs to the bin holding its spec: one `--list` a leg, not three.
+Both lanes split this way. A consumer's weights come from the fixture, so a
+spec only the consumer has weighs the median.
+
+**Regenerate the weights** when a slow spec is added, moved or sped up, or
+when one admin job runs ~20 s longer than its siblings. Download the admin
+legs' `fixture-e2e-report-*` artifacts from a green `main` run, then:
+
+```bash
+cd e2e && TARGET=prod node ci-matrix.js --weights-from <dir>/*/tmp/fixture-e2e.log.json > shard-weights.json
+```
+
+`e2e/ci-matrix.test.js` fails if the bins on the checked-in weights drift more
+than 15% apart, or if any spec lands in no bin or in two.
 
 ## Mirror-independent apt (2026-10-22)
 
