@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const acorn = require("acorn");
 const { test, expect } = require("./base");
 const { readWorkflow, listWorkflows, parseYaml } = require("./workflow-yaml-utils");
-const { summarize, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
+const { summarize, summarizeFile, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
 
 const RUNS = new Map([
   ["e2e-tests.yml", "playwright-output"],
@@ -164,6 +164,44 @@ test("Playwright summary validates every count and hides root error values", () 
   ]) expect(summarize({ stats: bad, errors: [] })).toBe(UNAVAILABLE);
   expect(summarize({ stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 0 },
     errors: HOSTILE })).toBe(UNAVAILABLE);
+});
+
+// A retry that passes hides the unstable test behind "1 flaky"; name where it
+// lives (file, line, project), never its title or error, which can hold page data.
+test("summary names each flaky test by location and neutralizes hostile values", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flaky-summary-"));
+  try {
+    const file = path.join(dir, "r.json");
+    const out = (report, annotate) => {
+      fs.writeFileSync(file, JSON.stringify(report));
+      return summarizeFile(file, annotate);
+    };
+    const stats = { expected: 3, unexpected: 0, flaky: 1, skipped: 0 };
+    const passed = { title: HOSTILE, file: "a.spec.js", line: 3, specs: [{ title: HOSTILE,
+      file: "a.spec.js", line: 3, tests: [{ projectName: "webkit", status: "expected",
+        results: [{ status: "passed" }] }] }] };
+    expect(out({ stats: { ...stats, flaky: 0 }, errors: [], suites: [passed] }, true))
+      .toBe("Playwright: 3 passed, 0 failed, 0 flaky, 0 skipped, 0 fatal errors.");
+    const flaky = (specFile) => ({ title: "a.spec.js", file: specFile, suites: [{ title: HOSTILE,
+      specs: [{ title: HOSTILE, file: specFile, line: 42, tests: [{ projectName: "webkit-iphone16",
+        status: "flaky", results: [
+          { status: "failed", error: { message: HOSTILE } },
+          { status: "passed" }] }] }] }] });
+    const summary = "Playwright: 3 passed, 0 failed, 1 flaky, 0 skipped, 0 fatal errors.";
+    expect(out({ stats, errors: [], suites: [flaky("a.spec.js")] }, true)).toBe(`${summary}\n` +
+      "::warning title=Flaky test (passed on retry)::a.spec.js:42 [webkit-iphone16] failed 1 " +
+      "attempt(s), then passed on retry; fix it, do not ignore it");
+    expect(out({ stats, errors: [], suites: [flaky("a.spec.js")] }, false).split("\n")[1])
+      .toMatch(/^Flaky test \(passed on retry\): a\.spec\.js:42 \[webkit-iphone16\]/);
+    const hostile = out({ stats, errors: [], suites: [flaky("x%\r\n::error::y.spec.js")] }, true);
+    expect(hostile).not.toContain(HOSTILE);
+    expect(hostile).not.toContain("\r");
+    expect(hostile.split("\n")).toHaveLength(2);
+    expect(hostile.split("\n").filter((l) => l.startsWith("::error"))).toEqual([]);
+    expect(hostile).toContain("x%25%0D%0A::error::y.spec.js:42");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // #1068: jodidaniel.com's loops self-skipped every spec and went green.

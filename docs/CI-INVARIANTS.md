@@ -1982,6 +1982,12 @@ Playwright exit code remains the step result even when the summary is unavailabl
 Do not add failing titles or error excerpts to that console summary: titles can
 include rendered page content.
 
+CI retries a failed test once (`retries: 1`), so a test that passes on retry
+leaves the leg green with only "N flaky" in the counts. The summary therefore
+adds one `::warning title=Flaky test (passed on retry)::` per flaky test, naming
+its spec file, line and project (never its title or error); the JSON report in
+the artifact has the rest. A flaky warning is a bug to fix, not noise to ignore.
+
 Each completed run, successful or failed, uploads its raw log, JSON report, HTML
 report, and test results to its existing diagnostics artifact (the preview-media
 probe now has one). Those files can contain page data; public-repository Actions
