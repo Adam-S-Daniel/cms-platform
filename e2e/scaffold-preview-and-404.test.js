@@ -68,7 +68,55 @@ function assertPreviewContract(label, text) {
   expect(fmField(fm, "robots"), `${label}: must NOT carry a front-matter robots (gem layout hardcodes it)`).toBeNull();
 }
 
+// Every element of a parse5 tree, depth first.
+function* walkElements(node) {
+  for (const child of node.childNodes || []) {
+    if (child.tagName) yield child;
+    yield* walkElements(child.content || child);
+  }
+}
+
+const attr = (el, name) => (el.attrs.find((a) => a.name === name) || {}).value;
+
+// The page's DOM as a browser builds it (parse5 is the WHATWG parser): the
+// Liquid output tags sit inside attribute values and text, so the source
+// parses as the rendered page will.
+function parseHtml(text) {
+  const parse5 = require("parse5");
+  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, "");
+  return [...walkElements(parse5.parse(body))];
+}
+
+// Accessibility/SEO floor measured by Lighthouse on the built fixture 404
+// (docs/ADMIN-DELIVERY.md § "Seeded 404 page"): landmark-one-main,
+// meta-description and errors-in-console (the /favicon.ico probe a page with
+// no declared icon makes).
+function assert404Landmarks(label, text) {
+  const els = parseHtml(text);
+  const mains = els.filter((el) => el.tagName === "main");
+  expect(mains.length, `${label}: exactly one <main> landmark`).toBe(1);
+  const inMain = [...walkElements(mains[0])];
+  expect(
+    inMain.some((el) => el.tagName === "h1"),
+    `${label}: the page heading sits inside <main>`,
+  ).toBe(true);
+  expect(
+    inMain.some((el) => el.tagName === "a" && /relative_url/.test(attr(el, "href") || "")),
+    `${label}: the link home sits inside <main>`,
+  ).toBe(true);
+  const desc = els.filter((el) => el.tagName === "meta" && attr(el, "name") === "description");
+  expect(desc.length, `${label}: one <meta name="description">`).toBe(1);
+  expect(attr(desc[0], "content"), `${label}: description reads front matter`).toMatch(
+    /^\{\{\s*page\.description\s*\|\s*escape\s*\}\}$/,
+  );
+  // A lexical token, not code shape: the Liquid tag that emits the icon links.
+  expect(text, `${label}: declares the site icon (favicon.html)`).toMatch(
+    /\{%-?\s*include\s+favicon\.html\s*-?%\}/,
+  );
+}
+
 function assert404Contract(label, text) {
+  assert404Landmarks(label, text);
   const fm = frontMatter(text);
   expect(fm, `${label}: must open with a YAML front-matter block`).not.toBeNull();
   // Self-contained (#326): NO layout — riding the gem `default` layout is
@@ -182,5 +230,11 @@ test.describe("scaffolder + fixture expose /preview/ and a 404 page (#23)", () =
     // The gem preview layout's hosting shell — the marker the admin
     // preview-bridge streams content into.
     expect(fs.readFileSync(previewHtml, "utf8")).toMatch(/data-preview-root/);
+    // The rendered 404 declares an icon, so the browser does not probe
+    // /favicon.ico (a console 404 on a site that ships none).
+    const icons = parseHtml(fs.readFileSync(notFoundHtml, "utf8")).filter(
+      (el) => el.tagName === "link" && (attr(el, "rel") || "").split(/\s+/).includes("icon"),
+    );
+    expect(icons.length, "built 404.html links a site icon").toBeGreaterThanOrEqual(1);
   });
 });

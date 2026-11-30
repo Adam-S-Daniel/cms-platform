@@ -560,7 +560,9 @@ description: "Internal CMS preview surface — not a real post."
 // Sensible defaults below sit acceptably next to either the gem's default
 // look or a fully custom one. LOCKED bits a restyle must not lose: the
 // \`permalink: /404.html\` contract (correct HTTP 404 behavior),
-// \`robots: noindex,nofollow\` + \`sitemap: false\`, and a working link home.
+// \`robots: noindex,nofollow\` + \`sitemap: false\`, a working link home, a
+// <main> landmark, a description meta and the gem's favicon.html include (the
+// page has no layout to declare an icon, so browsers probed /favicon.ico).
 // \`page.robots\` is still read from front matter (this page has no layout to
 // render it FOR it, so it emits its own <meta> tag directly).
 const SEED_404 = `---
@@ -576,7 +578,9 @@ description: The page you were looking for does not exist.
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="{{ page.robots | escape }}">
+  <meta name="description" content="{{ page.description | escape }}">
   <title>{{ page.title | escape }}</title>
+  {% include favicon.html %}
   <style>
     /* A site can restyle this page by overriding these few custom
        properties (in its own copy of this file — it is site-owned, not
@@ -625,7 +629,7 @@ description: The page you were looking for does not exist.
   </style>
 </head>
 <body>
-  <div>
+  <main>
     <p class="not-found__code" aria-hidden="true">404</p>
     <h1 class="not-found__heading">Page not found</h1>
     <p class="not-found__message">
@@ -634,7 +638,7 @@ description: The page you were looking for does not exist.
     <p>
       <a class="not-found__home" href="{{ '/' | relative_url }}">Return to the homepage</a>
     </p>
-  </div>
+  </main>
 </body>
 </html>
 `;
