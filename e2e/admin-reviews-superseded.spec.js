@@ -141,14 +141,16 @@ test.describe("/admin/reviews/ superseded runs", { tag: ["@admin-read"] }, () =>
     }
   });
 
-  test("print drops the decorative background glow", async ({ page }) => {
+  test("no decorative background glow, on screen or in print", async ({ page }) => {
     await installMocks(page, { runs: [], prHead: CURRENT_SHA });
     await page.goto("/admin/reviews/");
     await expect(page.locator("#dashboard")).toBeVisible();
-    const glow = () => page.evaluate(() => getComputedStyle(document.body, "::before").display);
-    expect(await glow()).not.toBe("none");
-    // A print render painted the glow as a solid bright-blue oval over the
-    // header and first card (2026-10-06).
+    // A print render painted the old `body::before` glow as a solid
+    // bright-blue oval over the header and first card (2026-10-06); the glow
+    // was then removed outright (admin-pages.css), so neither medium may
+    // paint a body pseudo-element.
+    const glow = () => page.evaluate(() => getComputedStyle(document.body, "::before").content);
+    expect(await glow()).toBe("none");
     await page.emulateMedia({ media: "print" });
     expect(await glow()).toBe("none");
   });

@@ -1,0 +1,199 @@
+/*
+ * admin-pages.css — what the three standalone admin pages share:
+ * media-search.html ("New mentions"), reviews/index.html and
+ * reviews/health.html. Each page links admin-tokens.css first, puts
+ * `cms-ui-page` on <html> (which turns on the dark tokens) and keeps only
+ * its own layout inline.
+ *
+ * The two dashboards build their cards from template strings, so their
+ * class names (.btn, .review-card, .health-card, …) are a contract with
+ * the scripts and e2e specs: restyle them here, never rename them.
+ *
+ * No decorative background: the dashboards' old `body::before` glow (a
+ * fixed radial gradient) printed as a solid blue oval (2026-10-06), and
+ * the same pattern blanks the Decap form on iOS WebKit
+ * (e2e/admin-css-banned-patterns.test.js).
+ */
+html.cms-ui-page {
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  /* The visual-review card's Preview link is painted by the dashboard
+   * script with `color: var(--primary)`. */
+  --primary: var(--cms-ui-accent);
+}
+@media (prefers-color-scheme: dark) {
+  html.cms-ui-page { color-scheme: dark; }
+}
+
+:where(.cms-ui-page) *, :where(.cms-ui-page) *::before, :where(.cms-ui-page) *::after { box-sizing: border-box; }
+
+:where(.cms-ui-page) body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--cms-ui-bg);
+  color: var(--cms-ui-text);
+  font: var(--cms-ui-text-md)/1.5 var(--cms-ui-font);
+}
+:where(.cms-ui-page) h1 { font-size: var(--cms-ui-text-xl); line-height: 1.25; font-weight: 600; margin: 0; }
+:where(.cms-ui-page) h2 { font-size: var(--cms-ui-text-lg); line-height: 1.3; font-weight: 600; margin: 0; }
+:where(.cms-ui-page) a { color: var(--cms-ui-accent); text-underline-offset: 0.2em; }
+:where(.cms-ui-page) code { font-family: var(--cms-ui-font-mono); font-size: 0.9em; }
+:where(.cms-ui-page) :focus-visible {
+  outline: 3px solid var(--cms-ui-focus);
+  outline-offset: 2px;
+  border-radius: var(--cms-ui-radius);
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────
+ * One treatment: quiet (surface + line) by default, accent fill for the
+ * primary action. 44px tall on touch screens. */
+.btn,
+.ms-btn,
+#login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cms-ui-space-2);
+  min-height: 2.25rem;
+  padding: var(--cms-ui-space-2) var(--cms-ui-space-4);
+  border: 1px solid var(--cms-ui-line);
+  border-radius: var(--cms-ui-radius);
+  background: var(--cms-ui-surface);
+  color: var(--cms-ui-text);
+  font: inherit;
+  font-size: var(--cms-ui-text-sm);
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.btn:hover,
+.ms-btn:hover { border-color: var(--cms-ui-accent); }
+.btn:disabled,
+.ms-btn:disabled { opacity: 0.55; cursor: default; }
+#login-btn,
+.ms-primary {
+  background: var(--cms-ui-accent);
+  border-color: var(--cms-ui-accent);
+  color: var(--cms-ui-on-accent);
+  font-weight: 600;
+}
+#login-btn:hover,
+.ms-primary:hover { filter: brightness(1.1); }
+@media (pointer: coarse) {
+  .btn, .ms-btn, #login-btn { min-height: var(--cms-ui-tap); }
+}
+
+/* ── Cards ─────────────────────────────────────────────────────────── */
+.review-card,
+.health-card,
+.ms-card {
+  background: var(--cms-ui-surface);
+  border: 1px solid var(--cms-ui-line);
+  border-radius: var(--cms-ui-radius-lg);
+  box-shadow: var(--cms-ui-shadow);
+  min-width: 0;
+}
+
+/* ── Status pills: one shape, tones from the notice tokens ─────────── */
+.status-badge,
+.health-indicator,
+.ms-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: var(--cms-ui-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.health-success, .status-decided, .ms-ok {
+  background: var(--cms-ui-ok-bg); color: var(--cms-ui-ok-text); border-color: var(--cms-ui-ok-line);
+}
+.health-failure {
+  background: var(--cms-ui-error-bg); color: var(--cms-ui-error-text); border-color: var(--cms-ui-error-line);
+}
+.health-progress, .ms-look {
+  background: var(--cms-ui-warn-bg); color: var(--cms-ui-warn-text); border-color: var(--cms-ui-warn-line);
+}
+.status-waiting {
+  background: var(--cms-ui-info-bg); color: var(--cms-ui-info-text); border-color: var(--cms-ui-info-line);
+}
+.health-unknown {
+  background: var(--cms-ui-bg); color: var(--cms-ui-muted); border-color: var(--cms-ui-line);
+}
+
+/* ── Dashboard frame (reviews/index.html, reviews/health.html) ─────── */
+.container {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: var(--cms-ui-space-6) var(--cms-ui-space-5);
+}
+.container > #dashboard > header {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: var(--cms-ui-space-3);
+  margin-bottom: var(--cms-ui-space-5); padding-bottom: var(--cms-ui-space-4);
+  border-bottom: 1px solid var(--cms-ui-line);
+}
+.header-actions { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); align-items: center; }
+.user-info,
+.last-refresh {
+  display: block;
+  margin-top: var(--cms-ui-space-1);
+  font-size: var(--cms-ui-text-xs);
+  color: var(--cms-ui-muted);
+}
+.last-refresh { font-family: var(--cms-ui-font-mono); }
+/* Phone width: the buttons get their own row under the title instead of
+ * squeezing it ("Back to CMS" broke onto three lines at 393px). */
+@media (max-width: 600px) {
+  .container { padding: var(--cms-ui-space-5) var(--cms-ui-space-4); }
+  .header-actions { width: 100%; }
+}
+
+#auth-screen {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; min-height: 60vh; gap: var(--cms-ui-space-4);
+  text-align: center;
+}
+#auth-screen p { color: var(--cms-ui-muted); margin: 0; }
+
+.page-loading { text-align: center; padding: 4rem var(--cms-ui-space-4); color: var(--cms-ui-muted); }
+.page-loading .spinner { width: 24px; height: 24px; border-width: 3px; color: var(--cms-ui-accent); margin: 0 auto var(--cms-ui-space-4); }
+.page-loading p { margin: 0; font-size: var(--cms-ui-text-sm); }
+
+.empty-state {
+  text-align: center; padding: 4rem var(--cms-ui-space-4);
+  color: var(--cms-ui-muted);
+}
+
+.spinner {
+  display: inline-block; width: 14px; height: 14px;
+  border: 2px solid transparent; border-top-color: currentColor;
+  border-radius: 50%; animation: cms-ui-spin 0.6s linear infinite;
+}
+@keyframes cms-ui-spin { to { transform: rotate(360deg); } }
+
+.toast {
+  position: fixed; bottom: var(--cms-ui-space-6); left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 2rem);
+  padding: var(--cms-ui-space-3) var(--cms-ui-space-5);
+  background: var(--cms-ui-toast-bg); color: #fff;
+  border-radius: var(--cms-ui-radius);
+  box-shadow: 0 4px 12px var(--cms-ui-scrim);
+  font-size: var(--cms-ui-text-sm); z-index: 9999;
+  opacity: 0; pointer-events: none; transition: opacity 0.3s;
+}
+.toast.visible { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.cms-ui-page) *, :where(.cms-ui-page) *::before, :where(.cms-ui-page) *::after {
+    transition: none !important; animation: none !important; scroll-behavior: auto !important;
+  }
+}

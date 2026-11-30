@@ -674,6 +674,9 @@ test.describe("served-file exclusion mirrors the deploy copy hook", () => {
       "field_library.yml",
       "posts-list-enhance.js",
       "admin-mobile.css",
+      "admin-tokens.css",
+      "admin-chrome.css",
+      "admin-pages.css",
       "oauth-app-restriction-detector.js",
       "reviews/health.html",
     ]) {

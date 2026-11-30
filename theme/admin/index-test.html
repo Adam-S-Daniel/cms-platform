@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
-  <title>Decap CMS Diagnostic — Adam Daniel</title>
+  <title>Decap CMS Diagnostic</title>
   <!--
     Self-verifying admin entrypoint.
 
@@ -31,32 +31,33 @@
     read-only bug but this URL says EDITABLE, the issue is in the
     GitHub-backend code path — not the form renderer.
   -->
+  <link rel="stylesheet" href="admin-tokens.css" />
   <style>
     #cms-diagnostic {
       position: fixed;
       bottom: 0; left: 0; right: 0;
       z-index: 100000;
-      padding: 0.6rem 1rem;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.78rem;
+      padding: 0.6rem var(--cms-ui-space-4);
+      font-family: var(--cms-ui-font-mono);
+      font-size: var(--cms-ui-text-xs);
       letter-spacing: 0.04em;
-      color: #24292f;
-      background: #f6f8fa;
-      border-top: 1px solid #d0d7de;
-      display: flex; align-items: center; gap: 1rem;
+      color: var(--cms-ui-text);
+      background: var(--cms-ui-bg);
+      border-top: 1px solid var(--cms-ui-line);
+      display: flex; align-items: center; gap: var(--cms-ui-space-4);
     }
     #cms-diagnostic .badge {
       padding: 0.2rem 0.55rem;
-      border-radius: 3px;
+      border-radius: var(--cms-ui-radius-sm);
       font-weight: 600;
       letter-spacing: 0.1em;
       text-transform: uppercase;
     }
-    #cms-diagnostic .badge.pending { background: #d0d7de; color: #24292f; }
-    #cms-diagnostic .badge.green   { background: #1a7f37; color: #ffffff; }
-    #cms-diagnostic .badge.red     { background: #cf222e; color: #ffffff; }
-    #cms-diagnostic .detail        { color: #57606a; flex: 1; }
-    #cms-diagnostic a { color: #0969da; text-decoration: underline; }
+    #cms-diagnostic .badge.pending { background: var(--cms-ui-line); color: var(--cms-ui-text); }
+    #cms-diagnostic .badge.green   { background: var(--cms-ui-success); color: var(--cms-ui-on-accent); }
+    #cms-diagnostic .badge.red     { background: var(--cms-ui-danger); color: var(--cms-ui-on-accent); }
+    #cms-diagnostic .detail        { color: var(--cms-ui-muted); flex: 1; }
+    #cms-diagnostic a { color: var(--cms-ui-accent); text-decoration: underline; }
     /* Pad the bottom of Decap's app shell so the banner doesn't
      * occlude in-page content. The banner is bottom-pinned (NOT
      * top-pinned) because Decap's editor toolbar is itself
