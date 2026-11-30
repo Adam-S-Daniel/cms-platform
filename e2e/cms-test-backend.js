@@ -45,9 +45,13 @@ function defaultSeed() {
   };
 }
 
-// Load admin/index-test.html with a deterministic repo state. Returns
-// after Decap has rendered its sidebar, ready to drive the editor.
-async function loadTestAdmin(page, { seed = defaultSeed() } = {}) {
+// Load admin/index-test.html with a deterministic repo state. Without a
+// `route`, returns after Decap has rendered its sidebar. With one (a hash
+// such as `#/collections/posts/new`), the page opens on that route before
+// signing in, so Decap boots once and lands there; a later page.goto to a
+// hash route is a full reload that boots it again. The caller waits for the
+// screen it opened.
+async function loadTestAdmin(page, { seed = defaultSeed(), route = "" } = {}) {
   await page.addInitScript((seedJson) => {
     const s = JSON.parse(seedJson);
     window.repoFiles = s.repoFiles;
@@ -56,11 +60,23 @@ async function loadTestAdmin(page, { seed = defaultSeed() } = {}) {
 
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
 
-  await page.goto("/admin/index-test.html");
+  await page.goto(`/admin/index-test.html${route}`);
   await page.getByRole("button", { name: /login/i }).click();
+  if (route) return;
   await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({
     timeout: 30_000,
   });
+}
+
+// Open admin/index-test.html on `route` (a hash such as
+// `#/collections/posts/new`) and sign in, so Decap boots once and lands
+// there; a page.goto to a hash route after signing in is a full reload that
+// boots it again. The caller seeds the backend first and waits for its screen.
+async function signInAt(page, route) {
+  await page.goto(`/admin/index-test.html${route}`);
+  const loginBtn = page.getByRole("button", { name: /login/i });
+  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
+  await loginBtn.click();
 }
 
 // Read the current draft contents for a `${collection}/${slug}` key.
@@ -86,4 +102,5 @@ module.exports = {
   defaultSeed,
   loadTestAdmin,
   readDraftContent,
+  signInAt,
 };
