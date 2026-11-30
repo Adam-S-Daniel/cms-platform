@@ -74,9 +74,9 @@ steps. A template repo can't prompt; cookiecutter would add Python to a JS/Ruby 
 ## Remaining work
 
 Never ported, deliberately: `code-quality` CI and `ci-runner-image`. Consequence:
-`e2e/playwright-image-drift.test.js`'s "real repo is drift-free" subtest cannot
-self-check here (there is no `.github/ci-runner/Dockerfile`, and the root
-`package-lock.json` resolves no `@playwright/test`), so it runs only against synthetic
-`scaffold()` fixtures and sits on `self-ci.yml`'s node-unit-lints DENY list.
+`e2e/playwright-image-drift.test.js`'s two "real repo" subtests cannot self-check here
+(there is no `.github/ci-runner/Dockerfile`, and the root `package-lock.json` resolves no
+`@playwright/test`), so they skip and the guard runs only against synthetic `scaffold()`
+fixtures.
 
 Still deferred: base-collection deep-merge from the seam (above).

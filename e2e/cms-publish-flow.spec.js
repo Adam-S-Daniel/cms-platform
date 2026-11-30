@@ -222,7 +222,7 @@ test.describe(
       // tag therefore mints NO public `/tags/<slug>/` archive; otherwise the
       // canary would leak into a public listing (the feed-leak fix). The
       // `auto_tag_pages` minting path for REAL posts is covered by
-      // e2e-posts-public-exclusion.test.js (real post → `/tags/<tag>/` 200).
+      // theme/spec/exclude_e2e_posts_build_test.rb (a real post keeps its tag page).
       const tagURL = `/tags/${SMOKE_TAG_SLUG}/`;
       const tagResp = await page.goto(tagURL);
       expect(
