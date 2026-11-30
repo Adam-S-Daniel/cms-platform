@@ -450,11 +450,11 @@ proxy deploys should run from CI with the site's deploy role instead of from a
 workstation. **Decision: no, for now.** Deploys stay a manual step, and the
 build probe makes a missed one visible within a day.
 
-- **The role could, on paper.** The bootstrap stack's `<prefix>-github-actions`
-  role already grants CloudFormation on `stack/<prefix>-*`, Lambda on
-  `function:<prefix>-*`, IAM role management and `iam:PassRole` on
-  `role/<prefix>-*`, API Gateway on `/apis/*`, and log groups under
-  `/aws/lambda/<prefix>-*`: every service `deploy.sh` uses.
+- **The role cannot.** The bootstrap stack's deploy roles hold only S3 and a
+  production cache invalidation (`docs/CONSUMER-PROVISIONING.md`, "Deploy
+  roles"); the CloudFormation, Lambda, IAM, API Gateway and Logs grants a proxy
+  deploy needs were removed in the 2026-11-30 security pass. A CI deploy needs
+  its own role.
 - **But not as the proxy is deployed today.** The proxy's `STACK_NAME` is set
   per site in `site-params.env`, independently of the bootstrap
   `ResourcePrefix`, and nothing makes the first start with the second; outside
@@ -465,12 +465,11 @@ build probe makes a missed one visible within a day.
   current `GitHubClientSecret` (both live stacks were updated that way on
   2026-10-02), and `deploy.sh` does that when both credentials are unset
   (see "Deploying without touching the credentials").
-- **It widens what a branch can do to sign-in.** The role trusts
-  `repo:<owner>/<repo>:*`, so any workflow on any branch of the site repo can
-  assume it. Adding the proxy deploy to that role puts the code that issues
-  every editor's token one pushed workflow away. Deploying from CI should wait
-  for a trust condition narrowed to an approved `environment:`, which is a
-  bootstrap change and a per-site redeploy.
+- **It widens what a branch can do to sign-in.** The production deploy role
+  trusts every run on `main`, not just deploys, so a proxy-deploy grant there
+  puts the code that issues every editor's token one merged workflow away. A CI
+  deploy should use a role trusted only from an approved `environment:`, which
+  is a bootstrap change and a per-site redeploy.
 - **The cost of staying manual is now bounded.** The harm in #518 was that a
   stale proxy was invisible. With the probe red until someone redeploys, a
   release that changes `oauth-proxy/` is a known, tracked step.
