@@ -98,10 +98,10 @@
   //
   // How: Decap renders <label for=ID> per field and appends " (optional)" to
   // the label of every `required: false` field, so a label without that suffix
-  // is a required field and #ID is its control. Only plain <input>/<textarea>/
-  // <select> controls are judged. Widgets whose input value does not mirror the
-  // field value (react-select / relation comboboxes, the rich-text editor, an
-  // unlocatable id) are treated as "unknown", never "empty" — otherwise a
+  // is a required field and #ID is its control. Plain <input>/<textarea>/
+  // <select> controls and an empty rich-text editor (emptyRichText) are judged.
+  // Widgets whose input value does not mirror the field value (react-select /
+  // relation comboboxes, an unlocatable id) are "unknown", never "empty" — otherwise a
   // filled Category would block autosave forever. A bad format (e.g. a URL
   // pattern) is not detected here; Decap still reports that if it is saved.
   function hasEmptyRequiredField() {
@@ -109,6 +109,7 @@
     for (var i = 0; i < labels.length; i++) {
       var label = labels[i];
       if (/\(optional\)\s*$/i.test((label.textContent || "").trim())) continue;
+      if (emptyRichText(label)) return true;
       var el = document.getElementById(label.getAttribute("for"));
       if (!el) continue;
       var tag = (el.tagName || "").toUpperCase();
@@ -121,6 +122,22 @@
       if (String(el.value == null ? "" : el.value).trim() === "") return true;
     }
     return false;
+  }
+
+  // A required rich-text Body sits beside its label as a Slate
+  // contenteditable, not under the label's id. Judged only when the label's
+  // own box holds one label, so a parent object's box (whose children may be
+  // optional) never counts. Slate pads an empty line with a zero-width
+  // character and may show a placeholder; neither is text.
+  function emptyRichText(label) {
+    var box = label.parentElement;
+    if (!box || !box.querySelector || box.querySelectorAll("label[for]").length !== 1) return false;
+    var ce = box.querySelector('[contenteditable="true"]');
+    if (!ce) return false;
+    var text = String(ce.textContent || "");
+    var ph = ce.querySelectorAll ? ce.querySelectorAll("[data-slate-placeholder]") : [];
+    for (var p = 0; p < ph.length; p++) text = text.replace(String(ph[p].textContent || ""), "");
+    return text.replace(/[​﻿]/g, "").trim() === "";
   }
 
   // The save-click fire function. Route-gated; clicks Save iff we're on an
@@ -166,6 +183,31 @@
   ["keydown", "mousedown", "input"].forEach(function (evt) {
     document.addEventListener(evt, resetIdle, true);
   });
+
+  // Ctrl+S / Cmd+S in the editor saves the entry instead of opening the
+  // browser's "save page" dialog. An explicit save skips the empty-field
+  // guard: the editor asked, so Decap should show what is missing.
+  // validation-feedback.js reads __cmsSaveByKey during the click and treats
+  // it as the editor's own attempt (focus moves to the failing field). With
+  // no Save button (the local shell's Publish-only toolbar) nothing is clicked.
+  document.addEventListener(
+    "keydown",
+    function (e) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || String(e.key).toLowerCase() !== "s") return;
+      if (!onEntryEditorRoute()) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (e.repeat) return;
+      var btn = findSaveButton();
+      if (!btn) return;
+      window.__cmsSaveByKey = e.isTrusted === true;
+      try {
+        btn.click();
+      } finally {
+        window.__cmsSaveByKey = false;
+      }
+    },
+    true,
+  );
 
   // Small test surface — lets a spec assert the shim is installed and drive
   // the save-click directly if needed.
