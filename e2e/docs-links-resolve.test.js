@@ -8,7 +8,8 @@
 //
 // Markdown is parsed with markdown-it (a link inside a code fence is not a
 // link), and anchors follow GitHub's heading-slug rule, duplicates included.
-// External links are not fetched: no network in a lint.
+// External links are not fetched (no network in a lint), and a raw HTML
+// `<a href>` is not checked: only Markdown links are.
 //
 // PLATFORM-INTERNAL: reads the platform's docs/ and skills/, which a consumer
 // does not have. Registered in PLATFORM_META_SPECS for that reason.
@@ -62,7 +63,7 @@ function parse(rel) {
   const anchors = new Set();
   const links = [];
   const collectHtml = (html) => {
-    for (const m of html.matchAll(/\s(?:id|name)="([^"]+)"/g)) anchors.add(m[1]);
+    for (const m of html.matchAll(/\s(?:id|name)="([^"]+)"/g)) anchors.add(m[1].toLowerCase());
   };
   tokens.forEach((t, i) => {
     if (t.type === "heading_open") anchors.add(slug(inlineText(tokens[i + 1])));
@@ -81,17 +82,21 @@ function problems(rel) {
   const out = [];
   for (const { href, line } of parse(rel).links) {
     if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//")) continue;
-    const [rawPath, rawAnchor] = href.split("#");
-    const target = rawPath
-      ? path.posix.normalize(path.posix.join(path.posix.dirname(rel), decodeURIComponent(rawPath)))
-      : rel;
     const where = `${rel}:${line}: [${href}]`;
+    let rawPath, rawAnchor;
+    try {
+      [rawPath, rawAnchor] = href.split("#").map(decodeURIComponent);
+    } catch {
+      out.push(`${where} — malformed percent-escape`);
+      continue;
+    }
+    const target = rawPath ? path.posix.normalize(path.posix.join(path.posix.dirname(rel), rawPath)) : rel;
     if (target.startsWith("..") || !fs.existsSync(path.join(REPO_ROOT, target))) {
       out.push(`${where} — no such file: ${target}`);
       continue;
     }
     if (!rawAnchor || !target.endsWith(".md")) continue;
-    const anchor = decodeURIComponent(rawAnchor).toLowerCase();
+    const anchor = rawAnchor.toLowerCase();
     if (!parse(target).anchors.has(anchor)) out.push(`${where} — no heading for #${anchor} in ${target}`);
   }
   return out;

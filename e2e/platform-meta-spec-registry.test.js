@@ -317,7 +317,7 @@ function platformSignals(code, rawSrc = code) {
     /["'`][^"'`]*\bscaffold\/[\w.-]+/.test(code) ||
     /\bscaffold["'`]\s*[,)]/.test(code) ||
     /scaffold\/create-site/.test(code) ||
-    /\bscaffoldSite\s*\(/.test(code) // test-support.js runs scaffold/create-site.js
+    /\bscaffoldSite\b/.test(code) // any mention: test-support.js runs scaffold/create-site.js
   ) {
     s.push("scaffold");
   }
@@ -346,7 +346,7 @@ function platformSignals(code, rawSrc = code) {
     /["'`][^"'`]*\btheme\/[\w.-]+/.test(code) ||
     /\btheme["'`]\s*,\s*["'`][\w.-]+["'`]/.test(code) ||
     /\btheme["'`]\s*,\s*["'`]admin/.test(code) ||
-    /\b(?:readAdmin|loadEntryStatusModel|mainCss)\s*\(/.test(code) // test-support.js reads theme/
+    /\b(?:readAdmin|loadEntryStatusModel|mainCss)\b/.test(code) // any mention: test-support.js reads theme/
   ) {
     s.push("theme-src");
   }
