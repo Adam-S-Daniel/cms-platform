@@ -191,7 +191,13 @@ With both candidate PR inputs empty and `prerelease` off, `release.yml`:
    stops at the first refusal waiting cannot change (a failed, cancelled, skipped or
    neutral result, or a pin/revision problem), naming each context with its PR and job
    link; it keeps waiting only on missing or running results, for up to 90 minutes, then
-   runs the gate once more. Report: the `release-candidate-wait-results` artifact;
+   runs the gate once more. While the gate's verdict is pending on a context not yet
+   posted, it re-runs the gate only when a poll sees the heads' check runs or statuses
+   change, or once a minute. Worst case (a required context that never posts) is about
+   7,600 reads/hour on each consumer's `BUMP_DISPATCH_*` token: ~540 from polls plus
+   ~60 gate runs of ~117 reads. That is over a fine-grained token's 5,000/hour, so such
+   a wait can end after ~40 minutes on a rate-limited "GitHub read failed" (the same as
+   before the 20-second poll) rather than at 90 minutes naming the context. Report: the `release-candidate-wait-results` artifact;
 4. only then runs the `release` job with the two draft numbers: the gate, the
    `release-candidate-results` artifact, the tag, the GitHub Release and the
    `platform-bump` fanout. Every job before `release` has `contents: read`.

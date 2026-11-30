@@ -5,8 +5,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml } = require("./workflow-yaml-utils");
-const { gate, evaluate, pages, gemPin, bounded, READ_CONCURRENCY } = require("../scripts/release-candidate-gate");
-const { classify, wait, describe } = require("../scripts/release-candidate-wait");
+const { gate, evaluate, pages, gemPin, bounded, READ_CONCURRENCY, api, READ_TIMEOUT_MS } = require("../scripts/release-candidate-gate");
+const { classify, wait, describe, GATE_REFRESH_MS } = require("../scripts/release-candidate-wait");
 const ROOT = path.resolve(__dirname, "..");
 const ACTIONS_APP = 15368;
 const platform = "Adam-S-Daniel/cms-platform";
@@ -307,7 +307,7 @@ function clocked(steps = []) {
   const slept = [];
   return { slept, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; (steps.shift() || (() => {}))(); } };
 }
-function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000 } = {}) {
+function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000, refreshMs } = {}) {
   const { data, args } = fixture(change);
   let gateRuns = 0;
   const read = args.read;
@@ -316,7 +316,7 @@ function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000 } = {})
     return read(repo, endpoint);
   } };
   const clock = clocked((steps || []).map((step) => () => step(data)));
-  return wait({ args: counted, timeoutMs, intervalMs, ...clock }).then((result) => ({ ...result, slept: clock.slept, gateRuns: () => gateRuns }));
+  return wait({ args: counted, timeoutMs, intervalMs, refreshMs, ...clock }).then((result) => ({ ...result, slept: clock.slept, gateRuns: () => gateRuns }));
 }
 const runsOf = (data, repo = repos[0]) => data[checksKey(repo)].check_runs;
 
@@ -345,6 +345,42 @@ test("wait: a context with no result yet is waited for, even once every visible 
   });
   expect(result.verdict.state).toBe("pass");
   expect(result.slept).toEqual([1_000]);
+});
+// Each full gate run is ~120 reads per consumer token (5,000/hour). Run on
+// every 20 s poll while a required context is missing, it would exhaust the
+// token in ~17 minutes and fail as "GitHub read failed" instead of naming it.
+test("wait: a required context missing for the whole 90 minutes re-runs the gate once a minute, not every poll", async () => {
+  const result = await waitRun({ timeoutMs: 5_400_000, intervalMs: 20_000,
+    change: (data) => { for (const repo of repos) data[checksKey(repo)].check_runs = runsOf(data, repo).filter((c) => c.name !== "live-extra"); } });
+  expect(result.verdict.state).toBe("timeout");
+  expect(result.verdict.waiting).toContainEqual(expect.objectContaining({ repo: repos[0], context: "live-extra", conclusions: ["missing"] }));
+  expect(result.slept).toHaveLength(270);
+  // Every consumer reads its rules once per gate run.
+  const gateRuns = result.gateRuns() / repos.length;
+  expect(GATE_REFRESH_MS).toBe(60_000);
+  expect(gateRuns).toBe(91);
+});
+test("wait: a newly posted check re-runs the gate on the next poll, not after the minute fallback", async () => {
+  let missing;
+  const result = await waitRun({ intervalMs: 20_000, timeoutMs: 600_000,
+    change: (data) => { missing = runsOf(data).find((c) => c.name === "live-extra"); data[checksKey()].check_runs = runsOf(data).filter((c) => c !== missing); },
+    steps: [() => {}, (data) => { runsOf(data).push(missing); }] });
+  expect(result.verdict.state).toBe("pass");
+  // t=0 pending gate, t=20 s unchanged (no gate), t=40 s the check appeared: gate passes.
+  expect(result.slept).toEqual([20_000, 20_000]);
+  expect(result.gateRuns() / repos.length).toBe(2);
+});
+test("api: a hung gh is cut off after the timeout and refuses like any failed read", async () => {
+  const calls = [];
+  const hung = async (cmd, args, options) => {
+    calls.push(options);
+    const error = new Error("Command failed: gh api (secret body)"); error.killed = true; error.signal = "SIGTERM";
+    throw error;
+  };
+  await expect(api(repos[0], "repos/x/y/pulls/1", hung)).rejects.toThrow(/^GitHub read failed or returned invalid data$/);
+  expect(calls[0].timeout).toBe(READ_TIMEOUT_MS);
+  expect(READ_TIMEOUT_MS).toBe(60_000);
+  expect(await api(repos[0], "repos/x/y/pulls/1", async () => ({ stdout: "{\"ok\":1}" }))).toEqual({ ok: 1 });
 });
 test("wait: a failure on one consumer stops at once while the other is still running, naming the context", async () => {
   const result = await waitRun({ change: (data) => {

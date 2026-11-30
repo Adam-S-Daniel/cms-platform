@@ -234,8 +234,8 @@ async function gate({ candidate, platform, version, manifest, prs, read: unbound
     } catch (error) { entry.error = safeError(error); }
   }));
   demand(report.consumers.every((entry) => !entry.error), report.consumers.filter((entry) => entry.error).map((entry) => entry.error).join("; "));
-  // Re-read both after collecting both matrices: consumer 1 must still be the
-  // revision validated before consumer 2's API reads began.
+  // The final re-read of both heads and both mains starts only after both
+  // consumers are validated, so each is still the revision its results were read for.
   for (const item of report.consumers) {
     const pull = await read(item.repo, `repos/${item.repo}/pulls/${item.pr}`);
     const main = await read(item.repo, `repos/${item.repo}/commits/main`);
@@ -270,12 +270,15 @@ async function pages(read, repo, endpoint, key) {
   demand(false, "Result pagination limit exceeded");
 }
 const run = promisify(execFile);
-async function api(repo, endpoint) {
+// A hung `gh` would otherwise hold the gate until the job wall; a timed-out read
+// is the same terminal refusal as any other failed read.
+const READ_TIMEOUT_MS = 60_000;
+async function api(repo, endpoint, exec = run) {
   const token = repo === "Adam-S-Daniel/adamdaniel.ai" ? process.env.TOKEN_ADAMDANIEL_AI :
     repo === "jodidaniel/jodidaniel.com" ? process.env.TOKEN_JODIDANIEL_COM : process.env.GH_TOKEN;
   try {
-    const { stdout } = await run("gh", ["api", "--method", "GET", endpoint], {
-      encoding: "utf8", maxBuffer: 20 * 1024 * 1024,
+    const { stdout } = await exec("gh", ["api", "--method", "GET", endpoint], {
+      encoding: "utf8", maxBuffer: 20 * 1024 * 1024, timeout: READ_TIMEOUT_MS,
       env: { ...process.env, GH_TOKEN: token || process.env.GH_TOKEN },
     });
     return JSON.parse(stdout);
@@ -301,5 +304,5 @@ async function main() {
     catch { console.error("::error::Could not write candidate validation report"); process.exitCode = 1; }
   }
 }
-module.exports = { gate, bounded, READ_CONCURRENCY, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
+module.exports = { gate, bounded, READ_CONCURRENCY, READ_TIMEOUT_MS, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
 if (require.main === module) main();

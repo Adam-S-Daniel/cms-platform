@@ -136,7 +136,10 @@ jobs:
           CANDIDATE_REPORT: ${{ runner.temp }}/release-candidate-wait-results.json
           POLL_SECONDS: "5400"
           # Each poll is six reads; at 60 s the wait noticed the last consumer
-          # check 30-63 s late. The full gate still runs only once all settle.
+          # check 30-63 s late. The full gate (~117 reads per consumer) runs
+          # once every check has completed or one failed; while its verdict
+          # stays pending (a required context not posted yet) it runs again
+          # only when a poll sees the heads' results change, or once a minute.
           POLL_INTERVAL: "20"
         run: node scripts/release-candidate-wait.js
 
