@@ -33,11 +33,11 @@ Jekyll build and:
 2. Splices `admin/collections.site.yml` (if present) into the collections list
    at the `# __SITE_COLLECTIONS__` marker — the **opt-in structure** seam.
    Before splicing, any `$ref: "#/field_library/<name>"` entries in the seam
-   are expanded against the platform-owned `field_library.yml` (see AGENTS.md
+   are expanded against the platform-owned `field_library.yml` (see `docs/ADMIN-DELIVERY.md`
    "field_library + `$ref` reuse").
 3. Applies the `cms.base_collections` keep-list (from the site's `_config.yml`),
    deleting unwanted top-level base collection blocks (`posts`/`tags`/`projects`/
-   `pages`/`e2e`) before the config is written out (see AGENTS.md
+   `pages`/`e2e`) before the config is written out (see `docs/ADMIN-DELIVERY.md`
    "base_collections opt-out").
 4. Injects
    `<script>window.CMS_REPO=…;window.CMS_SITE_ORIGIN=…;window.CMS_ADMIN_ORIGIN=…;window.CMS_APEX=…;window.CMS_OAUTH_BASE_URL=…;window.CMS_SITE_TITLE=…;window.CMS_SITE_GATE=…;window.CMS_PRODUCTION_BRANCH=…</script>`

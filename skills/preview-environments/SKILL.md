@@ -68,7 +68,7 @@ PRs (`cms/*` head refs) deploy under a `cms-{slug}/` prefix instead of
 
 **Triggers:** the file is `on: workflow_call` only. The `pull_request` trigger (types `[opened, synchronize, reopened, closed]`, targeting `main`), the `paths-ignore` list and the `run-name` live in the site's thin caller (`examples/site/.github/workflows/deploy-preview.yml`); `closed` drives the teardown job.
 
-**Permissions:** `contents: read`, `pull-requests: write`, `id-token: write`
+**Permissions:** `contents: read`, `pull-requests: write`, `id-token: write`, `deployments: write`, `statuses: write`
 
 **Required secrets:**
 - `AWS_ROLE_ARN` — OIDC role for AWS auth (no long-lived keys)
