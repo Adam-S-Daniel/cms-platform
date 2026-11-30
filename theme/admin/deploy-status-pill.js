@@ -438,12 +438,47 @@
   // 4. on no-deployment: hide pill, console.info diagnostic
   // 5. on fetch failure: leave existing render, but if the pill is
   //    visible AND lastSuccessfulPollAt is stale, flip to amber.
+  // The preview pill reports the newest `preview-pr-<N>` deployment of ANY
+  // pull request, so it only means something on a preview admin: one bound to
+  // a branch other than the production one (the posts list's deployTarget
+  // reads the same verdict). On production it would report someone else's
+  // preview as an update, so it is never created there.
+  var previewAdmin = false;
+  var previewAdminRead = null;
+  function readPreviewAdmin() {
+    if (previewAdminRead) return previewAdminRead;
+    var names = window.CMSHostname;
+    var productionBranch = window.CMS_PRODUCTION_BRANCH;
+    if (!names || typeof names.binding !== "function" || !productionBranch) return Promise.resolve(false);
+    // Only a read that named a branch is kept; an unknown one is asked again
+    // on the next tick rather than hiding the preview pill for good.
+    previewAdminRead = Promise.resolve(names.binding()).then(
+      function (bound) {
+        if (!bound || !bound.branch) {
+          previewAdminRead = null;
+          return false;
+        }
+        previewAdmin = bound.branch !== productionBranch;
+        return previewAdmin;
+      },
+      function (err) {
+        console.warn("[deploy-status-pill] branch binding unreadable: " + (err && err.message ? err.message : err));
+        previewAdminRead = null;
+        return false;
+      },
+    );
+    return previewAdminRead;
+  }
+
   async function tick() {
+    // A background tab spends no rate limit; the tab coming back re-polls
+    // at once (start()), as publish-progress.js does.
+    if (document.hidden) return;
     var token = getToken();
     if (!token) return;
 
     var prodPill = ensurePillInToolbar(PROD_PILL_ID);
-    var previewPill = ensurePillInToolbar(PREVIEW_PILL_ID);
+    var previewPill = (await readPreviewAdmin()) ? ensurePillInToolbar(PREVIEW_PILL_ID) : null;
     if (!prodPill && !previewPill) return; // no toolbar yet (collection list view)
 
     var now = Date.now();
@@ -573,7 +608,7 @@
     if (observer) return;
     observer = new MutationObserver(function () {
       ensurePillInToolbar(PROD_PILL_ID);
-      ensurePillInToolbar(PREVIEW_PILL_ID);
+      if (previewAdmin) ensurePillInToolbar(PREVIEW_PILL_ID);
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
@@ -582,6 +617,9 @@
     watchToolbar();
     tick();
     setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) tick();
+    });
   }
 
   if (document.readyState === "loading") {

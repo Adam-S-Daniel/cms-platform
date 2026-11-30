@@ -655,6 +655,22 @@ permanent while it applies, and permanent chrome that overlays is
 occlusion. (`oauth-app-restriction-detector.js` is fixed and correct to be:
 it is a transient, dismissible alert.)
 
+### The bar and the button belong to the entry on screen (2026-11-30)
+
+The poller's snapshot carries the entry it was read for. The bar, the button
+and the arm call ignore a snapshot for another entry; a route change resets the
+state, and a read that lands after the route moved is dropped. A pull request
+matches an entry by its exact `cms/<col>/<slug>` branch first and by tail only
+on a `/` boundary; a tail-only match (`prExact: false`) is never shown as the
+entry's status, and Publish neither offers nor arms it.
+After "Yes, publish" the button stays busy until the snapshot shows the publish
+armed. "Try publishing again" appears only on a stall; a failed check or the
+review gate disables Publish, since re-adding the label re-runs neither. When
+this tab watched an entry go from Going live through a merge to Live, the bar says "Live on
+<site> now" until the route changes instead of collapsing in silence. Tests:
+`e2e/publish-progress-branch-tip.test.js`, `e2e/publish-button-refresh.test.js`,
+`e2e/publish-status-links.test.js`.
+
 ### The branch binding — a tenth status, stated once (#412, v0.1.107)
 
 `deploy-preview.yml` runs `scripts/patch-preview-config.sh`, binding a

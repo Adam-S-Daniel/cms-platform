@@ -36,10 +36,14 @@ test("notice clearance follows wrapped banners and removes stale offsets", () =>
       removeProperty: (key) => values.delete(key),
     } },
     getElementById: (id) => notices.get(id) || null,
+    addEventListener() {},
   };
+  const frames = [];
+  const flush = () => frames.splice(0).forEach((fn) => fn());
   const sandbox = {
     document,
     window: { addEventListener: (kind, fn) => { if (kind === "resize") resize = fn; } },
+    requestAnimationFrame: (fn) => frames.push(fn),
     MutationObserver: class {
       constructor(fn) { mutated = fn; }
       observe() {}
@@ -51,12 +55,18 @@ test("notice clearance follows wrapped banners and removes stale offsets", () =>
   notices.set("cms-branch-binding-banner", { getBoundingClientRect: () => ({ bottom: 90 }) });
   notices.set("cms-site-gate-banner", { getBoundingClientRect: () => ({ bottom: 236.2 }) });
   mutated();
+  mutated();
+  expect(frames.length, "mutations in one frame coalesce to one pass").toBe(1);
+  expect(values.size, "and nothing is measured until that frame").toBe(0);
+  flush();
   expect(values.get("--cms-admin-notice-bottom")).toBe("237px");
   notices.set("cms-site-gate-banner", { getBoundingClientRect: () => ({ bottom: 310 }) });
   resize();
+  flush();
   expect(values.get("--cms-admin-notice-bottom")).toBe("310px");
   notices.clear();
   mutated();
+  flush();
   expect(values.size).toBe(0);
 });
 

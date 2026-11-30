@@ -86,12 +86,14 @@ collections:
         label: Title
         widget: string
         required: true
-      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
-      - name: slug
-        label: URL Slug
-        widget: string
-        required: false
-        hint: "The post's address on {{CMS_CURRENT_HOST}}. Set from the title when you first save, so a later title change does not move the post. Changing it moves the post and breaks links people have saved."
+      - name: body
+        label: Body
+        widget: markdown
+        required: true
+        hint: "Full post content."
+        modes:
+          - rich_text
+          - raw
       - name: date
         label: Date
         widget: datetime
@@ -131,19 +133,17 @@ collections:
         time_format: "HH:mm"
         format: "YYYY-MM-DD HH:mm:ss ZZ"
         hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
+      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
+      - name: slug
+        label: URL Slug
+        widget: string
+        required: false
+        hint: "The post's address on {{CMS_CURRENT_HOST}}. Set from the title when you first save, so a later title change does not move the post. Changing it moves the post and breaks links people have saved."
       # Hidden marker for E2E/automated-test fixtures — see admin/config.yml.
       - name: test_fixture
         label: Automated test fixture
         widget: hidden
         default: false
-      - name: body
-        label: Body
-        widget: markdown
-        required: true
-        hint: "Full post content."
-        modes:
-          - rich_text
-          - raw
 
   - name: tags
     label: Tags

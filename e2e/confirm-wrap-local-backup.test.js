@@ -306,6 +306,27 @@ test.describe("media-library delete confirm (#652)", () => {
     m.confirm(MEDIA_DELETE_STRING);
     expect(m.nativeCalls[0]).toContain("the selected file");
   });
+
+  test("the production shell's relabeled prompt (media-library-labels.js) gets the same wording", () => {
+    // Read the phrase the production shell actually registers, so the two
+    // files cannot drift apart again.
+    let registered = null;
+    const labels = { window: {} };
+    labels.window.CMS = {
+      getLocale: () => ({ mediaLibrary: { mediaLibrary: { onDelete: MEDIA_DELETE_STRING } } }),
+      registerLocale: (_code, table) => {
+        registered = table;
+      },
+    };
+    runInSandbox(readAdmin("media-library-labels.js"), labels);
+    const relabeled = registered.mediaLibrary.mediaLibrary.onDelete;
+    expect(relabeled).not.toBe(MEDIA_DELETE_STRING);
+    const m = bootMediaShim(true, { destination: () => "example.com" }, ["a.png"]);
+    m.click(0);
+    expect(m.confirm(relabeled)).toBe(true);
+    expect(m.nativeCalls[0]).toContain("“a.png”");
+    expect(m.nativeCalls[0]).toMatch(/cannot be undone/);
+  });
 });
 
 // #733: cancelling Decap's leave prompt on a browser Back must leave the URL on

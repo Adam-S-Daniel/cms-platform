@@ -34,7 +34,12 @@ function load({
   previewState = "in_progress",
   access = "preview-pr42.example.com",
   destination = "preview-pr42.example.com",
+  branch = "claude/feature", // a preview admin; "main" is production
+  hidden = false,
+  bindings = null, // a sequence of binding() results, one per call; then `branch`
 } = {}) {
+  const calls = [];
+  const visibility = [];
   const pills = {};
   const toolbar = {
     firstChild: null,
@@ -63,19 +68,24 @@ function load({
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
+      CMS_PRODUCTION_BRANCH: "main",
       CMSHostname: {
         canonical: () => "example.com",
         current: () => access,
         destination: () => destination,
+        binding: () => Promise.resolve(bindings && bindings.length ? bindings.shift() : { branch }),
       },
     },
     document: {
+      hidden,
       readyState: "complete",
       body: {},
       querySelector: () => toolbar,
       getElementById: (id) => pills[id] || null,
       createElement: () => ({ style: {}, setAttribute() {} }),
-      addEventListener() {},
+      addEventListener: (type, fn) => {
+        if (type === "visibilitychange") visibility.push(fn);
+      },
     },
     // Signed out at load, so the tick start() fires synchronously does
     // nothing; each test then drives the captured interval tick itself.
@@ -84,6 +94,7 @@ function load({
       observe() {}
     },
     fetch: async (url) => {
+      calls.push(String(url));
       if (!state.online) throw new Error("network down (fixture)");
       const body = responses[String(url)];
       if (body === undefined) throw new Error(`unscripted fetch: ${url}`);
@@ -109,6 +120,9 @@ function load({
 
   return {
     pills,
+    calls,
+    sandbox,
+    visibility,
     async pollAt(minutesAfterT0, { online }) {
       state.now = T0 + minutesAfterT0 * MIN;
       state.online = online;
@@ -202,3 +216,35 @@ for (const [access, destination] of [
     expect(pills["cms-prod-status-pill"].innerHTML).toContain("Update to example.com (details may be out of date");
   });
 }
+
+// The preview pill reports the newest preview of ANY pull request, so on the
+// production admin it reported someone else's preview as an update.
+test("on the production admin there is no preview pill and no preview read", async () => {
+  const { pills, calls, pollAt } = load({ branch: "main", access: "example.com", destination: "example.com" });
+  await pollAt(0, { online: true });
+  expect(pills["cms-prod-status-pill"].innerHTML).toContain("Updating example.com…");
+  expect(pills["cms-preview-build-pill"]).toBeUndefined();
+  expect(calls.some((u) => u.endsWith("/deployments?per_page=20"))).toBe(false);
+});
+
+// site-hostname.js settles unknown on a timeout or failed read; that is not
+// a verdict, so the next tick asks again instead of hiding the pill for good.
+test("an unknown branch binding is asked again on the next tick", async () => {
+  const { pills, pollAt } = load({ bindings: [{ branch: null }] });
+  await pollAt(0, { online: true });
+  expect(pills["cms-preview-build-pill"]).toBeUndefined();
+  await pollAt(1, { online: true });
+  expect(pills["cms-preview-build-pill"]).toBeDefined();
+});
+
+// Each tick is four GitHub reads; a background tab must not spend them.
+test("a hidden tab does not poll, and coming back re-polls at once", async () => {
+  const { calls, pollAt, sandbox, visibility } = load({ hidden: true });
+  await pollAt(0, { online: true });
+  expect(calls).toEqual([]);
+  expect(visibility.length, "the pill must listen for the tab coming back").toBeGreaterThan(0);
+  sandbox.document.hidden = false;
+  visibility.forEach((fn) => fn());
+  await new Promise(setImmediate);
+  expect(calls.length).toBeGreaterThan(0);
+});

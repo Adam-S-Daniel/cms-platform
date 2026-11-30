@@ -338,6 +338,12 @@ test.describe("Decap publishing fields", () => {
     });
   }
 
+  test("every config lists the post fields in config.base.yml's order", () => {
+    const names = (configName) =>
+      collection(YAML.parse(readAdmin(configName)), "posts").fields.map((f) => f.name);
+    for (const configName of CONFIGS) expect(names(configName), configName).toEqual(names("config.base.yml"));
+  });
+
   test("field_library.yml uses the same plain-language contract for reusable content", () => {
     const library = YAML.parse(readAdmin("field_library.yml"));
     const pair = library.field_library.published_pair;

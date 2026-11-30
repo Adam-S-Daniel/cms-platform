@@ -458,8 +458,11 @@ test.describe("admin shells: sign-in-renewal load order", () => {
           removeProperty: (k) => values.delete(k),
         } },
         getElementById: (id) => notices.get(id) || null,
+        addEventListener() {},
       },
       window: { addEventListener() {} },
+      // The shim measures once per frame; run the frame inline.
+      requestAnimationFrame: (fn) => fn(),
       MutationObserver: class { constructor(fn) { mutated = fn; } observe() {} },
     });
     notices.set("cms-sign-in-expired-banner", { getBoundingClientRect: () => ({ bottom: 64 }) });

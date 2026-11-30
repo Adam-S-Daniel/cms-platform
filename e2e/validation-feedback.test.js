@@ -148,9 +148,17 @@ function load({
       return sel.includes("ControlErrorsList") ? errorEls : [];
     },
   };
+  const cmsEvents = {};
   const sandbox = {
     window: {
-      CMS: hasGetLocale ? { getLocale: (l) => ({ en, de })[l] } : {},
+      CMS: hasGetLocale
+        ? {
+            getLocale: (l) => ({ en, de })[l],
+            registerEventListener: ({ name, handler }) => {
+              cmsEvents[name] = handler;
+            },
+          }
+        : {},
       requestAnimationFrame: (fn) => frames.push(fn),
       matchMedia: (q) => ({ matches: coarsePointer && /pointer:\s*coarse/.test(q) }),
       innerHeight,
@@ -214,6 +222,7 @@ function load({
     widget, listeners, toasts, styles, errorEls, click, press, setErrors, decapToasts,
     stale, staleClose: stale && stale.found[CLOSE],
     raiseDecapToast, addDecapToast, addMessageToast, flushToastMutations: () => toastObserver(),
+    cmsEvents, win: sandbox.window,
   };
 }
 
@@ -578,12 +587,12 @@ test.describe("validation-feedback.js (#730)", () => {
     expect(order).toEqual(["expand", "scroll", "focus"]);
   });
 
-  test("a scripted click (autosave on tab hide or idle) toasts and scrolls but never moves focus", () => {
+  test("a scripted click (autosave on tab hide or idle) toasts but never scrolls or moves focus", () => {
     const t = loadBad();
     const input = withControl(t);
     t.click(button("Save"), undefined, false);
     expect(t.toasts, "the report itself is unchanged").toHaveLength(1);
-    expect(t.errorEls[0].scrolled).not.toBeNull();
+    expect(t.errorEls[0].scrolled, "the page does not jump while she reads").toBeNull();
     expect(input.focused, "focus stays where the editor was typing").toBeNull();
     // ... and an event with no isTrusted at all is not taken as the editor's.
     const u = loadBad();
@@ -591,6 +600,29 @@ test.describe("validation-feedback.js (#730)", () => {
     u.click(button("Save"), undefined, "absent");
     expect(u.toasts).toHaveLength(1);
     expect(field.focused).toBeNull();
+  });
+
+  test("Ctrl+S's scripted Save click (flagged __cmsSaveByKey) is the editor's attempt: scroll and focus", () => {
+    const t = load({ errors: ["Permalink: bad"] });
+    const input = withControl(t);
+    t.win.__cmsSaveByKey = true;
+    t.click(button("Save"), undefined, false);
+    expect(t.errorEls[0].scrolled).not.toBeNull();
+    expect(input.focused, "focus goes to the failing field").not.toBeNull();
+  });
+
+  test("a successful save (postSave) closes a stale 'missed a required field' toast and our own", () => {
+    const t = load({ errors: ["Permalink: bad"], staleDecapToast: true });
+    const other = t.addDecapToast("You have been logged out. Please log in again.");
+    t.click(button("Save"));
+    const ours = t.toasts[0];
+    const missingClose = t.stale.found['[class*="Toastify__close-button"]'];
+    missingClose.clicked = 0;
+    expect(typeof t.cmsEvents.postSave).toBe("function");
+    expect(() => t.cmsEvents.postSave({})).not.toThrow();
+    expect(missingClose.clicked, "the stale missing-field toast is closed").toBe(1);
+    expect(other.found['[class*="Toastify__close-button"]'].clicked, "an unrelated one stays").toBe(0);
+    expect(ours.removed, "our own 'Not saved yet' is gone too").toBe(true);
   });
 
   test("a held Enter or Space (repeat) is not another attempt", () => {

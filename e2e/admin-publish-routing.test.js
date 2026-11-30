@@ -23,8 +23,8 @@
  *       means "no open PR", which the status model reads as LIVE — telling an
  *       editor a draft is already on the website. A false positive attaches
  *       the wrong PR's progress to an entry. The first is much worse, which
- *       is why the matcher has a lenient tail fallback and why these tests
- *       pin both directions.
+ *       is why the matcher has a lenient tail fallback (on a `/` boundary
+ *       only) and why these tests pin both directions.
  *
  * Loaded in a vm sandbox, the pattern oauth-app-restriction-detector.test.js
  * established.
@@ -157,10 +157,14 @@ test.describe("publish-progress — entry route and branch matching", () => {
   // The asymmetry from this file's header, made concrete. Decap sanitizes
   // some slugs on the way into a branch name, and an exact-compare-only
   // matcher would answer "no open PR" for an entry that has one — which the
-  // status model reads as LIVE. Erring toward matching is the safe direction.
-  test("a sanitized branch still matches, because the wrong answer here says Live", () => {
+  // status model reads as LIVE. Erring toward matching is the safe direction,
+  // but only on a `/` boundary: `big-a-post` is ANOTHER entry, whose PR a
+  // tail match used to attach to `a-post`.
+  test("a tail match needs a `/` boundary, so another slug ending the same way does not match", () => {
     const { api } = loadProgress();
     const entry = { collection: "posts", slug: "a-post" };
-    expect(api.matchesEntry("cms/posts/prefix-a-post", entry)).toBe(true);
+    expect(api.matchesEntry("cms/posts/nested/a-post", entry)).toBe(true);
+    expect(api.matchesEntry("cms/posts/prefix-a-post", entry)).toBe(false);
+    expect(api.matchesEntry("cms/posts/big-a-post", entry)).toBe(false);
   });
 });

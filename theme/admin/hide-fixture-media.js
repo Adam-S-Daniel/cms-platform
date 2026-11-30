@@ -57,8 +57,32 @@
     }
   }
 
+  // Coalesce to one pass per frame: the observer sees every keystroke in the
+  // editor, and a pass per mutation re-scanned the page each time. In the
+  // editor shells media-library-tidy.js already drops these files from the
+  // listing, so this pass mostly finds nothing; it stays for any other shell.
+  var pending = false;
+  function run() {
+    if (!pending) return;
+    pending = false;
+    sync();
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    // A background tab fires no animation frame (#644), so there the next
+    // task runs the pass, and a tab hidden with a frame still pending runs it
+    // at once (below). The guard in run() keeps it to one pass.
+    if (document.hidden) setTimeout(run, 0);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) run();
+  });
+
   try {
-    new MutationObserver(sync).observe(document.documentElement, {
+    new MutationObserver(schedule).observe(document.documentElement, {
       childList: true,
       subtree: true,
     });

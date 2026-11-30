@@ -77,8 +77,10 @@
  *      on the Publish button with the field's message off screen. Only for
  *      an event the editor made (`isTrusted`): autosave-on-hide.js clicks Save
  *      from a script on tab hide, page hide and idle, and that must never
- *      move focus out from under her typing (the toast and scroll stay as
- *      before). A held key (`repeat`) is not a second attempt. The toast's
+ *      move focus out from under her typing, nor scroll the page (the toast
+ *      stays). Ctrl+S is the editor's own attempt (autosave-on-hide.js
+ *      flags its click with `window.__cmsSaveByKey`). A successful save
+ *      (Decap's postSave) closes a leftover "missed a required field" toast. A held key (`repeat`) is not a second attempt. The toast's
  *      close button is a real <button>, so it is already reachable by Tab.
  *
  * ── Save failure copy (cms-platform#658) ───────────────────────────────
@@ -434,7 +436,8 @@
     expandRowsAround(first);
     try {
       // Instant, so the toast can be placed against where the field ends up.
-      first.scrollIntoView({ block: "center", behavior: "auto" });
+      // Not for a scripted Save (autosave): the page must not jump while she reads.
+      if (moveFocus) first.scrollIntoView({ block: "center", behavior: "auto" });
     } catch {
       /* old browser: the toast still says what is wrong */
     }
@@ -454,7 +457,9 @@
     var before = decapToasts();
     // A scripted click (autosave) is not an editor's attempt: isTrusted is
     // false for it, and for a keydown only a real key press is true.
-    var moveFocus = e.isTrusted === true;
+    // Ctrl+S (autosave-on-hide.js) clicks Save from a script for a real key
+    // press, and flags it for the length of that click.
+    var moveFocus = e.isTrusted === true || window.__cmsSaveByKey === true;
     var frames = SETTLE_FRAMES;
     function tick() {
       if (--frames > 0) window.requestAnimationFrame(tick);
@@ -483,6 +488,25 @@
     rewriteFetchFailure();
   } catch {
     /* Decap keeps its own message if the toast surface is unavailable. */
+  }
+  // A save that went through answers any earlier "you missed a required
+  // field": close it (and our own "Not saved yet") instead of leaving it
+  // stacked over the form beside Decap's "Entry saved".
+  try {
+    window.CMS.registerEventListener({
+      name: "postSave",
+      // Must never throw: Decap awaits it inside the save.
+      handler: function () {
+        try {
+          removeToast();
+          closeStaleDecapToasts(decapToasts());
+        } catch (err) {
+          console.warn("[validation-feedback] could not close the old toast", err);
+        }
+      },
+    });
+  } catch {
+    /* no CMS event API: the stale toast times out on its own, as before */
   }
   document.addEventListener("click", afterClick, true);
   document.addEventListener("keydown", afterKeydown, true);

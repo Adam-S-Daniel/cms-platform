@@ -183,9 +183,15 @@ function load(body) {
       this.opts = opts;
     }
   }
-  const sandbox = { document, MutationObserver: FakeObserver };
+  const frames = [];
+  const sandbox = { document, MutationObserver: FakeObserver, requestAnimationFrame: (fn) => frames.push(fn) };
   vm.runInNewContext(SHIM, sandbox, { filename: "list-row-affordance.js" });
-  return { pass: () => observers.forEach((o) => o.cb([])), observers, documentElement };
+  // A mutation queues one pass per frame; run the frame it asked for.
+  const pass = () => {
+    observers.forEach((o) => o.cb([]));
+    frames.splice(0).forEach((fn) => fn());
+  };
+  return { pass, observers, documentElement, frames };
 }
 
 test.describe("list-row-affordance.js names the unnamed admin controls", () => {

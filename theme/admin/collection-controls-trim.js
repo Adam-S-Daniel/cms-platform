@@ -84,6 +84,16 @@
   var CONTROL_BUTTON = '[class*="ControlButton"]';
   var HIDDEN_ATTR = "data-controls-trimmed";
 
+  // With the Sort control hidden, a sort this browser once picked could never
+  // be undone: Decap restores it from this key ahead of the config's
+  // `default_sort` (newest first). Decap reads the key once, while its own
+  // script loads, so clearing it here takes effect from the next page load.
+  try {
+    if (window.localStorage) window.localStorage.removeItem("decap-cms.entries.sort");
+  } catch (e) {
+    console.warn("[collection-controls-trim] could not clear the saved sort", e);
+  }
+
   // ── Pure label matcher (unit-tested) ──────────────────────────────────
   // Decap 3.15.1's en `collection.collectionTop.sortBy` is "Sort by"; its two
   // siblings are "Filter by" and "Group by". Anchored, so a menu item that
