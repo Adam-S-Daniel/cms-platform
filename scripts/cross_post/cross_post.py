@@ -499,8 +499,9 @@ def urllib_transport(method: str, url: str, headers: dict, data: bytes | None):
     return status, body
 
 
-def _skip_leg(leg: str, secret: str, posts) -> list[dict]:
-    print(f"::warning::{leg} leg skipped: {secret} is not set")
+def _skip_leg(leg: str, env_name: str, posts) -> list[dict]:
+    """`env_name` is the NAME of the unset variable, never a value."""
+    print(f"::warning::{leg} leg skipped: {env_name} is not set")
     return [{"slug": post["slug"], "skipped": "no-token"} for post in posts]
 
 
