@@ -169,7 +169,7 @@ class PublicA11yPolishBuildTest < Minitest::Test
   def test_blank_featured_image_alt_keeps_the_decorative_empty_alt
     assert_equal '', hero('blank-alt').attributes['alt']
     html = File.read(File.join(@destination, 'blog', 'blank-alt', 'index.html'))
-    assert_includes html, 'decoding="async" alt="">'
+    assert_includes html, 'fetchpriority="high" alt="">'
   end
 
   def test_footer_links_to_feed_and_each_configured_profile

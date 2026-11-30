@@ -10,6 +10,11 @@ const {
 } = require("../scripts/check-playwright-image-drift");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
+const DOCKERFILE = path.join(REPO_ROOT, ".github", "ci-runner", "Dockerfile");
+// cms-platform ships no ci-runner image (docs/ARCHITECTURE.md, "Remaining work"),
+// so only a repo that has one can check its own pins.
+const NO_IMAGE = !fs.existsSync(DOCKERFILE);
+const NO_IMAGE_WHY = "this repo has no .github/ci-runner/Dockerfile to check";
 
 // Build a throwaway repo skeleton with a given lockfile version, a
 // Dockerfile ARG pin, and one workflow image ref, so the guard's drift
@@ -39,6 +44,7 @@ function scaffold({ lockVersion, dockerfileArg, workflowTag }) {
 
 test.describe("playwright image-drift guard (#1723 Cat 4)", () => {
   test("the real repo is drift-free (Dockerfile ARG matches the lockfile)", () => {
+    test.skip(NO_IMAGE, NO_IMAGE_WHY);
     const { expected, mismatches } = findDriftMismatches(REPO_ROOT);
     expect(expected, "lockfile version resolves").toMatch(/^\d+\.\d+\.\d+$/);
     expect(
@@ -51,9 +57,10 @@ test.describe("playwright image-drift guard (#1723 Cat 4)", () => {
   });
 
   test("the guard reads the ci-runner Dockerfile ARG (the pin the old guard missed)", () => {
+    test.skip(NO_IMAGE, NO_IMAGE_WHY);
     // The whole point of #1723 Cat 4: the ARG pin must be SCANNED. Prove
     // the scanner sees the real Dockerfile's PLAYWRIGHT_IMAGE_TAG.
-    const tags = scanFileForTags(path.join(REPO_ROOT, ".github", "ci-runner", "Dockerfile"));
+    const tags = scanFileForTags(DOCKERFILE);
     expect(tags.length, "Dockerfile must contribute at least one scanned tag").toBeGreaterThan(0);
     expect(tags.every((t) => /^\d+\.\d+\.\d+$/.test(t.version))).toBe(true);
   });

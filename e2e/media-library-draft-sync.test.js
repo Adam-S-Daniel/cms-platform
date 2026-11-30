@@ -21,16 +21,13 @@
  *
  * No network, no clock: the hold timeout runs on an injected scheduler.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { createStore, applyMiddleware } = require("redux");
 const thunk = require("redux-thunk").default;
 const { Map } = require("immutable");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox, scriptTag } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const SRC = fs.readFileSync(path.join(ADMIN, "media-library-draft-sync.js"), "utf8");
+const SRC = readAdmin("media-library-draft-sync.js");
 
 const ALPHA = { id: "a", name: "alpha.png", path: "assets/images/uploads/alpha.png" };
 const BETA = { id: "b", name: "beta.png", path: "assets/images/uploads/beta.png" };
@@ -47,8 +44,7 @@ function load({ prior } = {}) {
   };
   if (prior) win.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ = prior;
   const sandbox = { window: win };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   expect(win.CMSMediaDraftSync, "must expose window.CMSMediaDraftSync").toBeTruthy();
   expect(typeof win.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__).toBe("function");
   const fire = () =>
@@ -268,16 +264,10 @@ test.describe("media-library-draft-sync.js drafts", () => {
 
 // ── Where it loads ─────────────────────────────────────────────────────
 
-function scriptTag(html, src) {
-  const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`<script\\s+src="${escaped}"([^>]*)>\\s*</script>`).exec(html);
-  return m ? { index: m.index, defer: /\bdefer\b/.test(m[1]) } : null;
-}
-
 test.describe("media-library-draft-sync.js load order", () => {
   for (const shell of ["index.html", "index-local.html", "index-test.html"]) {
     test(`theme/admin/${shell} loads it non-deferred, before decap-cms.js`, () => {
-      const html = fs.readFileSync(path.join(ADMIN, shell), "utf8");
+      const html = readAdmin(shell);
       const decap = /<script\s+src="https:\/\/unpkg\.com\/decap-cms@[^"']+"[^>]*>/.exec(html);
       expect(decap, `${shell} loads the decap-cms bundle`).not.toBeNull();
       const tag = scriptTag(html, "media-library-draft-sync.js");

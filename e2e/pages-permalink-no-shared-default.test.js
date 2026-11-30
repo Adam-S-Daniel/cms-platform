@@ -4,16 +4,14 @@
 // on the same URL and the second one silently collided with the first. Decap
 // cannot derive a value from the title in a field default, so the contract is:
 // no shared default, and a pattern that rejects the bare "/pages/".
-const fs = require("node:fs");
-const path = require("node:path");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin } = require("./test-support");
 
-const ADMIN_DIR = path.resolve(__dirname, "../theme/admin");
 const SOURCES = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 
 function pagesPermalink(file) {
-  const doc = YAML.parse(fs.readFileSync(path.join(ADMIN_DIR, file), "utf8"));
+  const doc = YAML.parse(readAdmin(file));
   const pages = doc.collections.find((c) => c.name === "pages");
   expect(pages, `${file} has a pages collection`).toBeTruthy();
   const field = pages.fields.find((f) => f.name === "permalink");

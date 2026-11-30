@@ -232,10 +232,32 @@
     }
   }
 
+  // Coalesce to one pass per frame: every keystroke in the editor is a
+  // mutation, and a pass per mutation re-measured or re-queried the page.
+  var pending = false;
+  function run() {
+    if (!pending) return;
+    pending = false;
+    sync();
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    // A background tab fires no animation frame (#644), so there the next
+    // task runs the pass, and a tab hidden with a frame still pending runs it
+    // at once (below). The guard in run() keeps it to one pass.
+    if (document.hidden) setTimeout(run, 0);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) run();
+  });
+
   try {
     // characterData too: React updates a row's summary by rewriting its text
     // node in place, which is not a childList mutation, and the names carry it.
-    new MutationObserver(sync).observe(document.documentElement, {
+    new MutationObserver(schedule).observe(document.documentElement, {
       childList: true,
       characterData: true,
       subtree: true,

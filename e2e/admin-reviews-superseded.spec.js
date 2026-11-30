@@ -128,27 +128,34 @@ test.describe("/admin/reviews/ superseded runs", { tag: ["@admin-read"] }, () =>
 
     // On a 393px phone "Back to CMS" used to break onto three lines and
     // "QA health" onto two (2026-10-06 screenshot). Each label must be one line.
+    // Count the label's own line boxes (a Range over the button's text), not
+    // the button's height: a touch screen's 44px tap minimum makes the box
+    // taller than one line of text without the label wrapping.
     for (const btn of await page.locator("header .header-actions .btn").all()) {
-      const { height, lineHeight } = await btn.evaluate((el) => {
-        const cs = getComputedStyle(el);
-        return {
-          height: el.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
-            - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
-          lineHeight: parseFloat(cs.fontSize) * 1.6,
-        };
+      const lines = await btn.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const tops = [];
+        for (const r of range.getClientRects()) {
+          if (r.width === 0 || r.height === 0) continue;
+          if (!tops.some((t) => Math.abs(t - r.top) < 2)) tops.push(r.top);
+        }
+        return tops.length;
       });
-      expect(height, await btn.textContent()).toBeLessThan(lineHeight);
+      expect(lines, await btn.textContent()).toBe(1);
     }
   });
 
-  test("print drops the decorative background glow", async ({ page }) => {
+  test("no decorative background glow, on screen or in print", async ({ page }) => {
     await installMocks(page, { runs: [], prHead: CURRENT_SHA });
     await page.goto("/admin/reviews/");
     await expect(page.locator("#dashboard")).toBeVisible();
-    const glow = () => page.evaluate(() => getComputedStyle(document.body, "::before").display);
-    expect(await glow()).not.toBe("none");
-    // A print render painted the glow as a solid bright-blue oval over the
-    // header and first card (2026-10-06).
+    // A print render painted the old `body::before` glow as a solid
+    // bright-blue oval over the header and first card (2026-10-06); the glow
+    // was then removed outright (admin-pages.css), so neither medium may
+    // paint a body pseudo-element.
+    const glow = () => page.evaluate(() => getComputedStyle(document.body, "::before").content);
+    expect(await glow()).toBe("none");
     await page.emulateMedia({ media: "print" });
     expect(await glow()).toBe("none");
   });

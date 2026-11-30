@@ -65,9 +65,7 @@ function findStamps(body) {
     }
     const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
     if (fence) {
-      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
-        fence = null;
-      }
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) fence = null;
       return;
     }
     if (fenceMatch) {
@@ -98,26 +96,13 @@ function checkStamp(body, headSha) {
     return { ok: true, reason: `Independent review: CLEAN at ${head} found` };
   }
   if (stamps.length === 0) {
-    return {
-      ok: false,
-      reason:
-        `no "Independent review: CLEAN at <sha>" line in the PR body; an independent ` +
-        `reviewer adds "Independent review: CLEAN at ${head}" after reviewing this head`,
-    };
+    return { ok: false, reason: `no "Independent review: CLEAN at <sha>" line in the PR body; an independent ` +
+      `reviewer adds "Independent review: CLEAN at ${head}" after reviewing this head` };
   }
-  const described = stamps
-    .map((s) =>
-      FULL_SHA_RE.test(s.sha)
-        ? `${s.sha} (line ${s.line}, a stale head)`
-        : `${s.sha} (line ${s.line}, not a full 40-character SHA)`,
-    )
-    .join(", ");
-  return {
-    ok: false,
-    reason:
-      `the body's review stamp names ${described}, not the current head ${head}; the ` +
-      `review must be repeated on the current head and the stamp updated`,
-  };
+  const described = stamps.map((s) =>
+    `${s.sha} (line ${s.line}, ${FULL_SHA_RE.test(s.sha) ? "a stale head" : "not a full 40-character SHA"})`).join(", ");
+  return { ok: false, reason: `the body's review stamp names ${described}, not the current head ${head}; the ` +
+    `review must be repeated on the current head and the stamp updated` };
 }
 
 function versionOf(dir, rel) {
@@ -132,13 +117,9 @@ function versionOf(dir, rel) {
 // { releaseBearing, reasons } from the head branch and the two manifests'
 // versions at the merge base and the head: [{ file, base, head }].
 function classify({ headRef, versions }) {
-  const reasons = [];
-  if (typeof headRef === "string" && headRef.startsWith("release/")) {
-    reasons.push(`head branch ${headRef} is a release branch`);
-  }
-  for (const v of versions) {
-    if (v.base !== v.head) reasons.push(`${v.file} version ${v.base} -> ${v.head}`);
-  }
+  const reasons = typeof headRef === "string" && headRef.startsWith("release/")
+    ? [`head branch ${headRef} is a release branch`] : [];
+  for (const v of versions) if (v.base !== v.head) reasons.push(`${v.file} version ${v.base} -> ${v.head}`);
   return { releaseBearing: reasons.length > 0, reasons };
 }
 
@@ -146,9 +127,7 @@ function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i];
-    if (!["--event", "--base-dir", "--head-dir"].includes(key) || argv[i + 1] == null) {
-      return null;
-    }
+    if (!["--event", "--base-dir", "--head-dir"].includes(key) || argv[i + 1] == null) return null;
     args[key.slice(2)] = argv[i + 1];
   }
   return args.event && args["base-dir"] && args["head-dir"] ? args : null;
@@ -164,11 +143,8 @@ function main(argv) {
   let versions;
   try {
     event = JSON.parse(fs.readFileSync(args.event, "utf8"));
-    versions = MANIFESTS.map((file) => ({
-      file,
-      base: versionOf(args["base-dir"], file),
-      head: versionOf(args["head-dir"], file),
-    }));
+    versions = MANIFESTS.map((file) =>
+      ({ file, base: versionOf(args["base-dir"], file), head: versionOf(args["head-dir"], file) }));
   } catch (err) {
     console.log(`::error::release-review-gate: cannot read its inputs (${err.message})`);
     return 1;
@@ -180,20 +156,14 @@ function main(argv) {
   }
   const { releaseBearing, reasons } = classify({ headRef: pr.head.ref, versions });
   if (!releaseBearing) {
-    console.log(
-      `::notice::release-review-gate: not release-bearing (no manifest version change, ` +
-        `not a release/* branch); nothing to enforce`,
-    );
+    console.log(`::notice::release-review-gate: not release-bearing (no manifest version change, ` +
+      `not a release/* branch); nothing to enforce`);
     return 0;
   }
   console.log(`release-bearing: ${reasons.join("; ")}`);
   const verdict = checkStamp(pr.body, pr.head.sha);
-  if (verdict.ok) {
-    console.log(`::notice::release-review-gate: ${verdict.reason}`);
-    return 0;
-  }
-  console.log(`::error::release-review-gate: ${verdict.reason}`);
-  return 1;
+  console.log(`::${verdict.ok ? "notice" : "error"}::release-review-gate: ${verdict.reason}`);
+  return verdict.ok ? 0 : 1;
 }
 
 module.exports = { findStamps, checkStamp, classify, versionOf, parseArgs, main, MANIFESTS };

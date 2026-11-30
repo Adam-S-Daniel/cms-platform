@@ -34,6 +34,33 @@ function run(sb, dir, opts = {}) {
   return ensureMergeBase({ base: "main", cwd: dir, git: (args) => sb.git(dir, args), ...opts });
 }
 
+// Appends `count` commits to the checked-out branch of `dir` in ONE
+// `git fast-import`, then syncs the work tree: sb.commit costs three git
+// spawns a commit, and these histories run to 200 commits. `files(i)` is the
+// i-th commit's { path: content } (1-based; none for an empty commit). They
+// all take their parent's committer date, so no commit is older than its
+// parent and the sb.commit dates that follow stay later still.
+function history(sb, dir, count, files = () => ({}), label = "c") {
+  const ref = sb.git(dir, ["symbolic-ref", "HEAD"]).trim();
+  let tip = "";
+  let date = "1700000000";
+  try {
+    [tip, date] = sb.git(dir, ["log", "-1", "--format=%H %ct"]).trim().split(" ");
+  } catch {
+    // An unborn branch: the first commit is a root.
+  }
+  const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  let stream = "";
+  for (let i = 1; i <= count; i += 1) {
+    stream += `commit ${ref}\ncommitter Fixture <fixture@example.com> ${date} +0000\n${data(`${label}${i}`)}`;
+    if (i === 1 && tip) stream += `from ${tip}\n`;
+    for (const [rel, content] of Object.entries(files(i))) stream += `M 100644 inline ${rel}\n${data(content)}`;
+  }
+  sb.git(dir, ["fast-import", "--quiet"], { input: stream, stdio: ["pipe", "pipe", "pipe"] });
+  sb.git(dir, ["reset", "-q", "--hard"]);
+  return sb.rev(dir, "HEAD");
+}
+
 test.describe("ensureMergeBase (cms-platform#541)", () => {
   let sb;
   test.afterEach(() => sb && sb.cleanup());
@@ -46,8 +73,8 @@ test.describe("ensureMergeBase (cms-platform#541)", () => {
   function mergeRefRepo({ moved = 40 } = {}) {
     sb = createSandbox("emb-merge-ref-");
     const src = sb.initRepo("src");
-    sb.emptyCommits(src, 150);
-    for (let i = 1; i <= 20; i += 1) sb.commit(src, { "f.txt": `c${i}\n` }, `c${i}`);
+    history(sb, src, 150, undefined, "old");
+    history(sb, src, 20, (i) => ({ "f.txt": `c${i}\n` }));
     sb.git(src, ["checkout", "-q", "-b", "side", "HEAD~5"]);
     sb.commit(src, { "side.txt": "s1\n" }, "side1");
     sb.commit(src, { "side.txt": "s2\n" }, "side2");
@@ -61,9 +88,9 @@ test.describe("ensureMergeBase (cms-platform#541)", () => {
     sb.git(src, ["update-ref", "refs/pull/1/merge", mergeRef]);
     sb.git(src, ["reset", "-q", "--hard", p1]);
     if (moved > 0) {
-      for (let i = 1; i <= 10; i += 1) sb.commit(src, { "f.txt": `m${i}\n` }, `m${i}`);
+      history(sb, src, 10, (i) => ({ "f.txt": `m${i}\n` }), "m");
       sb.git(src, ["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
-      for (let i = 11; i < moved; i += 1) sb.commit(src, { "f.txt": `m${i}\n` }, `m${i}`);
+      history(sb, src, moved - 11, (i) => ({ "f.txt": `m${i + 10}\n` }), "m");
     }
     const url = sb.publish(src);
     return { src, url, p1, mergeRef };
@@ -104,13 +131,11 @@ test.describe("ensureMergeBase (cms-platform#541)", () => {
   test("merge base far behind a depth-1 PR-head checkout is found (head side deepened)", () => {
     sb = createSandbox("emb-head-");
     const src = sb.initRepo("src");
-    for (let i = 1; i <= 10; i += 1) sb.commit(src, { "f.txt": `c${i}\n` }, `c${i}`);
-    const fork = sb.rev(src, "main");
+    const fork = history(sb, src, 10, (i) => ({ "f.txt": `c${i}\n` }));
     sb.git(src, ["checkout", "-q", "-b", "pr"]);
-    for (let i = 1; i <= 25; i += 1) sb.commit(src, { [`_data/d${i}.yml`]: `${i}\n` }, `pr${i}`);
-    const head = sb.rev(src, "pr");
+    const head = history(sb, src, 25, (i) => ({ [`_data/d${i}.yml`]: `${i}\n` }), "pr");
     sb.git(src, ["checkout", "-q", "main"]);
-    for (let i = 11; i <= 15; i += 1) sb.commit(src, { "f.txt": `c${i}\n` }, `c${i}`);
+    history(sb, src, 5, (i) => ({ "f.txt": `c${i + 10}\n` }));
     const url = sb.publish(src);
     const full = sb.fullClone(url);
     sb.git(full, ["checkout", "-q", "--detach", head]);
@@ -313,7 +338,7 @@ test.describe("detect-changed-pages on a shallow merge-ref checkout (cms-platfor
   test("classifies exactly as on a full clone, without fetching full history", () => {
     sb = createSandbox("emb-detect-");
     const src = sb.initRepo("src");
-    sb.emptyCommits(src, 150);
+    history(sb, src, 150, undefined, "old");
     sb.commit(
       src,
       { "_includes/en-tête.html": "<header></header>\n", "_posts/2026-01-01-old.md": "old\n" },
@@ -328,7 +353,7 @@ test.describe("detect-changed-pages on a shallow merge-ref checkout (cms-platfor
     const mergeRef = sb.rev(src, "HEAD");
     sb.git(src, ["update-ref", "refs/pull/1/merge", mergeRef]);
     sb.git(src, ["reset", "-q", "--hard", p1]);
-    for (let i = 1; i <= 45; i += 1) sb.commit(src, { "f.txt": `m${i}\n` }, `m${i}`);
+    history(sb, src, 45, (i) => ({ "f.txt": `m${i}\n` }), "m");
     const url = sb.publish(src);
 
     const pages = () => new Set(["/", "/blog/", "/blog/old/", "/blog/café/"]);

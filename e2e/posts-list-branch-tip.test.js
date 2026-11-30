@@ -10,12 +10,11 @@
  * One `git/matching-refs/heads/cms/posts/` read covers every draft in the
  * list, so this costs one request per refresh, not one per row.
  */
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/posts-list-enhance.js"), "utf8");
+const SRC = readAdmin("posts-list-enhance.js");
 const API = "https://api.github.com/repos/owner/repo";
 const PULLS = `${API}/pulls?state=open&per_page=100`;
 const REFS = `${API}/git/matching-refs/heads/cms/posts/`;
@@ -51,8 +50,7 @@ function load(routes, extra = {}, windowExtra = {}) {
     console: { info() {}, warn() {} },
     ...extra,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   const hook = sandbox.window.__postsListEnhance;
   expect(hook && typeof hook.fetchOpenPrBySlug, "posts-list-enhance.js must expose fetchOpenPrBySlug for tests").toBe(
     "function",
@@ -120,7 +118,7 @@ function loadEntryStatus() {
   const sandbox = { window: {} };
   vm.createContext(sandbox);
   vm.runInContext(
-    fs.readFileSync(path.resolve(__dirname, "../theme/admin/entry-status-model.js"), "utf8"),
+    readAdmin("entry-status-model.js"),
     sandbox,
   );
   return sandbox.window.CMSEntryStatus;
@@ -287,16 +285,7 @@ test.describe("posts-list-enhance.js publishing summary: every deployment state 
   });
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   test(`Posts badge model receives publication host: ${access} -> ${destinationOrigin}`, () => {
     const calls = [];
     const destination = new URL(destinationOrigin).hostname;

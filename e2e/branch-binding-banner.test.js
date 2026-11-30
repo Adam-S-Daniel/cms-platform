@@ -27,9 +27,9 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("./base");
+const { runInSandbox, flush } = require("./test-support");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const ADMIN = path.join(REPO_ROOT, "theme", "admin");
@@ -150,14 +150,30 @@ function findAnchor(node) {
   return null;
 }
 
-const flush = () => new Promise((r) => setImmediate(r));
+// site-hostname.js's parseServedConfig branch rule (pinned against the real
+// reader in site-gate-banner.test.js and below).
+function servedRef(text) {
+  const m = /^ {2}branch:[ \t]*([^\s#]+)[ \t]*(?:#.*)?$/m.exec(String(text || ""));
+  return m && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(m[1]) ? m[1] : null;
+}
 
 /**
  * A sandbox carrying the injected identity the render paths write, a fake
  * document, and a fetch that answers the served config.yml (and, for the
  * ordering tests, the gate flag's GitHub read).
  */
-function sandboxFor({ production, config, status = 200, gate = null, siteLive = "false", crossPost, pulls = [], commit = null }) {
+function sandboxFor({
+  production,
+  config,
+  status = 200,
+  gate = null,
+  siteLive = "false",
+  crossPost,
+  pulls = [],
+  commit = null,
+  noHostname = false,
+  bindingUnknown = false,
+}) {
   const document = fakeDocument();
   const fetchCalls = [];
   const sandbox = {
@@ -174,9 +190,11 @@ function sandboxFor({ production, config, status = 200, gate = null, siteLive = 
         // real reader is site-hostname.js, pinned in site-gate-banner.test.js.
         destination: () =>
           (/^ {2}branch:[ \t]*main$/m.test(String(config)) ? "example.test" : "preview-pr9999.example.test"),
+        // The banner reuses this read (#412 follow-up); like the real one it
+        // is null for an unreadable config or a value that is not a ref name.
         binding: () =>
           Promise.resolve({
-            branch: (/^ {2}branch:[ \t]*(\S+)/m.exec(String(config)) || [])[1] || null,
+            branch: status >= 200 && status < 300 ? servedRef(config) : null,
             destination: /^ {2}branch:[ \t]*main$/m.test(String(config)) ? "example.test" : "preview-pr9999.example.test",
           }),
       },
@@ -212,12 +230,14 @@ function sandboxFor({ production, config, status = 200, gate = null, siteLive = 
     },
   };
   if (production !== undefined) sandbox.window.CMS_PRODUCTION_BRANCH = production;
-  vm.createContext(sandbox);
+  if (noHostname) delete sandbox.window.CMSHostname;
+  // site-hostname.js keeps an unknown read (a timeout or failed fetch) for the page's life.
+  if (bindingUnknown) sandbox.window.CMSHostname.binding = () => Promise.resolve({ branch: null, destination: null });
   return { sandbox, document, fetchCalls };
 }
 
 function run(sandbox, file) {
-  vm.runInContext(fs.readFileSync(file, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(file, "utf8"), sandbox);
 }
 
 async function loadShim(opts) {
@@ -238,9 +258,21 @@ test.describe("branch-binding-banner.js — the two verdicts (#412)", () => {
     expect(api, "no API is exported when the shim is inert").toBeUndefined();
   });
 
+  test("reuses site-hostname.js's read of the served config instead of fetching it again", async () => {
+    const { fetchCalls, banner } = await loadShim({ production: "main", config: previewConfig });
+    expect(fetchCalls.filter((c) => c.url.endsWith("/config.yml"))).toEqual([]);
+    expect(banner()).not.toBeNull();
+  });
+
+  test("falls back to its own read when site-hostname.js's read settled unknown", async () => {
+    const { fetchCalls, banner } = await loadShim({ production: "main", config: previewConfig, bindingUnknown: true });
+    expect(fetchCalls.filter((c) => c.url.endsWith("/config.yml"))).toHaveLength(1);
+    expect(banner()).not.toBeNull();
+  });
+
   test("says nothing when the served branch IS the production branch", async () => {
-    const { fetchCalls, banner, document } = await loadShim({ production: "main", config: productionConfig });
-    expect(fetchCalls.length, "one read of the served config").toBe(1);
+    const { fetchCalls, banner, document } = await loadShim({ production: "main", config: productionConfig, noHostname: true });
+    expect(fetchCalls.length, "without site-hostname.js, one read of the served config").toBe(1);
     expect(fetchCalls[0].url).toBe(`${ADMIN_URL}config.yml`);
     expect(fetchCalls[0].init.cache, "read past the HTTP cache, like every other admin GET").toBe("no-cache");
     expect(banner()).toBeNull();
@@ -265,9 +297,9 @@ test.describe("branch-binding-banner.js — the two verdicts (#412)", () => {
     expect(text, "the copy names where the change ends up — the production apex").toContain("example.test");
     expect(text).toMatch(/pull request/i);
     // Each kind of change has its own fate on merge, and the copy names each:
-    // published entries, Media library uploads and deletes ship; drafts do not.
+    // published entries, Images & files uploads and deletes ship; drafts do not.
     expect(text, "names published new or changed entries").toMatch(/New or changed entries you publish/);
-    expect(text, "names Media library uploads").toMatch(/Media library uploads/);
+    expect(text, "names Images & files uploads").toMatch(/uploads to Images & files/);
     expect(text, "names deleted published entries").toMatch(/deleted published entries/);
     expect(text, "says drafts stay drafts on the production site").toMatch(/Drafts, and images added to them, become drafts on example\.test/);
     expect(text, "a saved draft does not update the preview, so the copy must not claim it does").not.toMatch(/you save/i);

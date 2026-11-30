@@ -7,6 +7,19 @@ const { test, expect } = require("./base");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { makeDeployQueueExtender } = require("./github-actions-poll");
 
+// Every timeout here would otherwise spawn scripts/diagnose-stuck-pr.js, which
+// reads GitHub when any token is in the environment: network, and most of
+// this file's time. Its documented off switch, for this file's tests only.
+let diagnostic;
+test.beforeAll(() => {
+  diagnostic = process.env.NO_STUCK_PR_DIAGNOSTIC;
+  process.env.NO_STUCK_PR_DIAGNOSTIC = "1";
+});
+test.afterAll(() => {
+  if (diagnostic === undefined) delete process.env.NO_STUCK_PR_DIAGNOSTIC;
+  else process.env.NO_STUCK_PR_DIAGNOSTIC = diagnostic;
+});
+
 // Fake Playwright page: pill never in failure state, waits are near-
 // instant (capped so the wall-clock deadline still advances), terminal
 // pill check passes immediately.

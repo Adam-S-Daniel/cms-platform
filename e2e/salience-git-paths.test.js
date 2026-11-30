@@ -26,6 +26,41 @@ const { findRunSteps, writeStubs, runStep } = require("./workflow-step-harness")
 
 const SALIENT_CLI = path.join(__dirname, "visual-regression-salient.js");
 
+// Feeds `stream` to `git fast-import` in `dir`: one spawn for what took a
+// work repo, three spawns a commit and a mirror clone.
+function fastImport(sb, dir, stream) {
+  sb.git(dir, ["fast-import", "--quiet"], { input: stream, stdio: ["pipe", "pipe", "pipe"] });
+}
+const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+// fast-import's C-style quoting, required for a quote, backslash, CR or LF.
+const ESCAPES = { '"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r" };
+const quoted = (p) => (/["\\\n\r]/.test(p) ? `"${p.replace(/["\\\n\r]/g, (c) => ESCAPES[c])}"` : p);
+// A commit's file commands: write each string, delete each null.
+const changes = (files) =>
+  Object.entries(files)
+    .map(([p, content]) => (content === null ? `D ${quoted(p)}\n` : `M 100644 inline ${quoted(p)}\n${data(content)}`))
+    .join("");
+const commitTo = (ref, message, files, { mark, from } = {}) =>
+  `commit ${ref}\n${mark ? `mark ${mark}\n` : ""}` +
+  `committer Fixture <fixture@example.com> 1700000000 +0000\n${data(message)}` +
+  `${from ? `from ${from}\n` : ""}${changes(files)}`;
+
+// The bare `origin.git` a clone reads: `main` (mark :1) commits `mainFiles`,
+// `pr` then applies `prFiles` (null deletes), and each of `branches` points
+// at main. Returns its file:// URL.
+function publishPr(sb, mainFiles, prFiles, branches = []) {
+  const origin = path.join(sb.root, "origin.git");
+  sb.git(sb.root, ["init", "-q", "--bare", "-b", "main", origin]);
+  fastImport(
+    sb,
+    origin,
+    commitTo("refs/heads/main", "main", mainFiles, { mark: ":1" }) +
+      branches.map((b) => `reset refs/heads/${b}\nfrom :1\n`).join("") +
+      commitTo("refs/heads/pr", "pr", prFiles, { from: ":1" }),
+  );
+  return `file://${origin}`;
+}
+
 // Pipe `input` into the salience CLI exactly as the workflow does.
 function salientCli(input, args) {
   const r = spawnSync(process.execPath, [SALIENT_CLI, ...args], { input });
@@ -113,19 +148,16 @@ test.describe("detect-changed-pages over real git (cms-platform#539)", () => {
   // origin/main holds two posts and an include; `pr` is the PR branch.
   function setup(prFiles) {
     sb = createSandbox("detect-z-");
-    const src = sb.initRepo("src");
-    sb.commit(
-      src,
+    const url = publishPr(
+      sb,
       {
         "_includes/en-tête.html": "<header></header>\n",
         "_posts/2026-01-01-old.md": "old\n",
         "_posts/2026-01-02-crème brûlée.md": "dessert\n",
       },
-      "main",
+      prFiles,
     );
-    sb.git(src, ["checkout", "-q", "-b", "pr"]);
-    sb.commit(src, prFiles, "pr");
-    const work = sb.fullClone(sb.publish(src));
+    const work = sb.fullClone(url);
     sb.git(work, ["checkout", "-q", "--detach", "origin/pr"]);
     return runDetect({ root: work, runDiscover: () => new Set(PAGES) });
   }
@@ -166,22 +198,19 @@ test.describe("salience workflow steps over real git (cms-platform#539, renames)
   // tree checked out at `pr`, which applies `prFiles` (null deletes).
   function checkoutAfter(prFiles, base = "main", mainFiles = {}) {
     sb = createSandbox("salience-step-");
-    const src = sb.initRepo("src");
-    sb.commit(
-      src,
+    const url = publishPr(
+      sb,
       {
         "_layouts/post.html": POST,
         "_posts/2026-01-01-old.md": "old post body\n",
         "assets/images/uploads/a.png": "png bytes of a\n",
         ...mainFiles,
       },
-      "main",
+      prFiles,
+      // The base the PR targets: `main`, or a branch named like shell syntax.
+      base === "main" ? [] : [base],
     );
-    // The base the PR targets: `main`, or a branch named like shell syntax.
-    if (base !== "main") sb.git(src, ["branch", base, "main"]);
-    sb.git(src, ["checkout", "-q", "-b", "pr"]);
-    sb.commit(src, prFiles, "pr");
-    const work = sb.fullClone(sb.publish(src));
+    const work = sb.fullClone(url);
     sb.git(work, ["checkout", "-q", "--detach", "origin/pr"]);
     fs.symlinkSync(path.resolve(__dirname, ".."), path.join(work, ".cms-platform"));
     return work;
@@ -190,8 +219,12 @@ test.describe("salience workflow steps over real git (cms-platform#539, renames)
   // Runs the step and returns the raw result. `stubs` (name -> sh body) are
   // put first on PATH; mktemp files land in a private TMPDIR returned as
   // `tmp` so a leak is observable.
+  // Parsing every workflow once per file, not once per test, was a third of
+  // this file's time. The steps are only read.
+  let runSteps;
   function execute(workflowFile, stepName, work, stubs = {}, base = "main", fromCms = "false") {
-    const [found] = findRunSteps(() => true).filter(
+    runSteps ??= findRunSteps(() => true);
+    const [found] = runSteps.filter(
       (f) => f.workflow === workflowFile && f.step.name === stepName,
     );
     expect(found, `${workflowFile} has a step named ${stepName}`).toBeTruthy();
@@ -257,10 +290,9 @@ test.describe("salience workflow steps over real git (cms-platform#539, renames)
       const work = checkoutAfter({ "notes.md": "content\n" });
       // Advance the actual local fixture remote, because the media history
       // helper fetches main and would overwrite a worktree-only tracking ref.
-      const src = path.join(sb.root, "src");
-      sb.git(src, ["checkout", "-q", "main"]);
-      const baseHead = sb.commit(src, { "_layouts/post.html": "base branch edit\n" }, "base only");
-      sb.git(path.join(sb.root, "origin.git"), ["fetch", "-q", src, `${baseHead}:refs/heads/main`]);
+      fastImport(sb, path.join(sb.root, "origin.git"), commitTo(
+        "refs/heads/main", "base only", { "_layouts/post.html": "base branch edit\n" }, { from: "refs/heads/main^0" },
+      ));
       sb.git(work, ["fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
       const r = execute(...target, work);
       expect(r.status, r.stderr).toBe(0);
@@ -532,11 +564,11 @@ mkdir -p "$prefix/node_modules" && ln -sfn "${YAML_PACKAGE}" "$prefix/node_modul
   test("detect-changed-pages: moving an include out of _includes/ still fans out", () => {
     // `_includes/` edits reach every page; the move's SOURCE is what says so.
     sb = createSandbox("salience-rename-detect-");
-    const src = sb.initRepo("src");
-    sb.commit(src, { "_includes/header.html": "<header>\n  nav\n</header>\n", "_posts/2026-01-01-old.md": "x\n" }, "main");
-    sb.git(src, ["checkout", "-q", "-b", "pr"]);
-    sb.commit(src, MOVE("_includes/header.html", "uploads/header.html", "<header>\n  nav\n</header>\n"), "pr");
-    const work = sb.fullClone(sb.publish(src));
+    const work = sb.fullClone(publishPr(
+      sb,
+      { "_includes/header.html": "<header>\n  nav\n</header>\n", "_posts/2026-01-01-old.md": "x\n" },
+      MOVE("_includes/header.html", "uploads/header.html", "<header>\n  nav\n</header>\n"),
+    ));
     sb.git(work, ["checkout", "-q", "--detach", "origin/pr"]);
     const r = runDetect({ root: work, runDiscover: () => new Set(["/", "/blog/old/"]) });
     expect(r.changed.sort()).toEqual(["/", "/blog/old/"]);
@@ -550,11 +582,11 @@ test.describe("select-specs getChangedFiles (cms-platform#539, renames)", () => 
 
   function clone(prFiles) {
     sb = createSandbox("select-specs-paths-");
-    const src = sb.initRepo("src");
-    sb.commit(src, { "_layouts/post.html": "<article>\n  {{ content }}\n</article>\n", "README.md": "r\n" }, "main");
-    sb.git(src, ["checkout", "-q", "-b", "pr"]);
-    sb.commit(src, prFiles, "pr");
-    const work = sb.fullClone(sb.publish(src));
+    const work = sb.fullClone(publishPr(
+      sb,
+      { "_layouts/post.html": "<article>\n  {{ content }}\n</article>\n", "README.md": "r\n" },
+      prFiles,
+    ));
     sb.git(work, ["checkout", "-q", "--detach", "origin/pr"]);
     return work;
   }

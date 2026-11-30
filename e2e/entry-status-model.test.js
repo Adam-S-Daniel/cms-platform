@@ -22,19 +22,11 @@
  * oauth-app-restriction-detector.test.js uses. The module's only side effect
  * at load is the `window.CMSEntryStatus = api` assignment.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
-
-const SRC_PATH = path.resolve(__dirname, "../theme/admin/entry-status-model.js");
+const { loadEntryStatusModel } = require("./test-support");
 
 function loadModel() {
-  const src = fs.readFileSync(SRC_PATH, "utf8");
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
-  const api = sandbox.window.CMSEntryStatus;
+  const api = loadEntryStatusModel();
   expect(
     api && typeof api,
     "theme/admin/entry-status-model.js must expose window.CMSEntryStatus",

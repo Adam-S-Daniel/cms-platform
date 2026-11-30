@@ -11,7 +11,9 @@ description: The page you were looking for does not exist.
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="{{ page.robots | escape }}">
+  <meta name="description" content="{{ page.description | escape }}">
   <title>{{ page.title | escape }}</title>
+  {% include favicon.html %}
   <style>
     /* A site can restyle this page by overriding these few custom
        properties (in its own copy of this file — it is site-owned, not
@@ -60,7 +62,7 @@ description: The page you were looking for does not exist.
   </style>
 </head>
 <body>
-  <div>
+  <main>
     <p class="not-found__code" aria-hidden="true">404</p>
     <h1 class="not-found__heading">Page not found</h1>
     <p class="not-found__message">
@@ -69,6 +71,6 @@ description: The page you were looking for does not exist.
     <p>
       <a class="not-found__home" href="{{ '/' | relative_url }}">Return to the homepage</a>
     </p>
-  </div>
+  </main>
 </body>
 </html>

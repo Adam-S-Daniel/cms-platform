@@ -41,7 +41,8 @@ test("caret discovery selects only eight root cases after fixture placement", ()
       require.resolve("@playwright/test/cli"), "test",
       `--config=${path.join(scratch, "playwright.caret.config.js")}`,
       "--list", "--reporter=json",
-    ], { cwd: scratch, encoding: "utf8" }));
+      // An inherited PLAYWRIGHT_JSON_OUTPUT_NAME sends the report to that file, not stdout.
+    ], { cwd: scratch, encoding: "utf8", env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: "" } }));
     function collectSpecs(suites) {
       return suites.flatMap((suite) => [...(suite.specs || []), ...collectSpecs(suite.suites || [])]);
     }

@@ -73,17 +73,11 @@ function cannotRun(msg) {
 // resolves it. The cwd-relative candidates below stay for a run made from a
 // consumer root that already carries `yaml`. If one list changes, change both.
 function loadYaml() {
-  const candidates = [
-    undefined, // standard node resolution (script's own node_modules chain)
-    path.resolve(__dirname, "..", "e2e", "node_modules"),
-    path.resolve(__dirname, "..", "node_modules"),
-    path.resolve(process.cwd(), "e2e", "node_modules"),
-    path.resolve(process.cwd(), "node_modules"),
-  ];
-  for (const base of candidates) {
+  for (const base of [undefined, __dirname + "/../e2e", __dirname + "/..", process.cwd() + "/e2e",
+    process.cwd()]) {
     try {
-      const resolved = base ? require.resolve("yaml", { paths: [base] }) : require.resolve("yaml");
-      return require(resolved);
+      const paths = base && [path.resolve(base, "node_modules")];
+      return require(paths ? require.resolve("yaml", { paths }) : require.resolve("yaml"));
     } catch {
       /* try next */
     }
@@ -107,14 +101,10 @@ try {
   cannotRun(`${LOCK_REL} is not parseable YAML: ${e.message}`);
 }
 
-if (!doc || typeof doc !== "object") {
-  cannotRun(`${LOCK_REL} is empty or not a mapping; expected a 'platform_ref:' key.`);
-}
+if (!doc || typeof doc !== "object") cannotRun(`${LOCK_REL} is empty or not a mapping; expected a 'platform_ref:' key.`);
 
 const ref = typeof doc.platform_ref === "string" ? doc.platform_ref.trim() : "";
-if (!ref) {
-  cannotRun(`${LOCK_REL} has no 'platform_ref:' value.`);
-}
+if (!ref) cannotRun(`${LOCK_REL} has no 'platform_ref:' value.`);
 
 if (PRERELEASE_PIN.test(ref)) {
   process.stdout.write(

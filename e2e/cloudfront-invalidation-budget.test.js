@@ -104,7 +104,7 @@ test.describe("CloudFront invalidation budget", () => {
     ).toBe("${{ secrets.PRODUCTION_CLOUDFRONT_ID }}");
   });
 
-  test("preview and admin distributions are CachingDisabled, so they need no invalidation", () => {
+  test("preview and admin distributions cache nothing past a second, so they need no invalidation", () => {
     const template = parse(path.relative(ROOT, TEMPLATE_PATH));
     const behaviors = [];
     for (const name of ["PreviewDistribution", "AdminDistribution"]) {
@@ -122,13 +122,22 @@ test.describe("CloudFront invalidation budget", () => {
     }
     // PreviewDistribution has a default plus /admin/* and /regression.json.
     expect(behaviors.length, "expected the preview and admin behaviors to be found").toBeGreaterThanOrEqual(4);
+    // The admin host's own policy (a `!Ref`, read here as the resource name)
+    // exists only so CloudFront compresses; it holds a response at most 1s.
+    const ownPolicyMaxTtl = (id) => {
+      const res = template.Resources[id];
+      return res && res.Type === "AWS::CloudFront::CachePolicy" ? res.Properties.CachePolicyConfig.MaxTTL : null;
+    };
     for (const { where, id } of behaviors) {
+      const maxTtl = where.startsWith("AdminDistribution") ? ownPolicyMaxTtl(id) : null;
+      const ok = id === CACHING_DISABLED || (Number.isFinite(maxTtl) && maxTtl <= 1);
       expect(
-        id,
-        `${where} must use CachingDisabled (${CACHING_DISABLED}). That is the precondition ` +
-          "that makes skipping preview/admin invalidation correct: if you make it cacheable, " +
-          "you must add an invalidation and re-budget the monthly 1,000 free paths first.",
-      ).toBe(CACHING_DISABLED);
+        ok,
+        `${where} must use CachingDisabled (${CACHING_DISABLED}), or on the admin host a policy ` +
+          "with MaxTTL <= 1. That is the precondition that makes skipping preview/admin " +
+          "invalidation correct: if you make it cacheable, you must add an invalidation and " +
+          `re-budget the monthly 1,000 free paths first (got ${id}).`,
+      ).toBe(true);
     }
   });
 });

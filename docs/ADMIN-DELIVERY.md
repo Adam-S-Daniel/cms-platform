@@ -355,6 +355,24 @@ Tests: `e2e/route-focus.test.js` (vm sandbox, in `PLATFORM_META_SPECS`),
 `e2e/cms-route-focus.spec.js` (real Decap), load order in
 `e2e/admin-shim-load-order.test.js`.
 
+## Admin chrome stylesheets: one palette, one copy of each rule
+
+Decap stays unthemed (`e2e/admin-theme-removed.test.js`); what the platform paints
+over it, and its three standalone pages, share these files in `theme/admin/`
+(shipped by the same whole-directory copy as the scripts, and byte-compared by
+`e2e/admin-bundle-parity.js`):
+
+| File | Linked from | Holds |
+|---|---|---|
+| `admin-tokens.css` | every shell and standalone page, first | the `--cms-ui-*` colors, type scale, spacing, radii and tap size, with a role table at the top. Dark values apply only under `html.cms-ui-page`, so the light-only Decap shells never darken. Scripts that still paint inline hex should move to these tokens. |
+| `admin-chrome.css` | `index.html`, `index-local.html` | the floating Live Preview / Reviews links. Link it before `admin-mobile.css`, whose phone rules win on source order. |
+| `admin-pages.css` | `media-search.html`, `reviews/*.html` | base type, buttons, cards, status pills, the dashboard frame, spinner and toast. The dashboards build cards from template strings, so their class names are a contract with the scripts and specs. |
+| `admin-mobile.css`, `admin-notice-band.css` | the shells | the phone layer and the notice band, as below. |
+
+A page keeps inline only its own layout. `e2e/admin-css-banned-patterns.test.js`
+scans every `.css` here and every admin page's `<style>`, the dashboards included
+(their old `body::before` glow was the banned fixed pseudo-element).
+
 ## Admin keyboard focus ring (UX round 3: ad-kbd K14, jd-kbd F11b)
 
 The browser's default ring vanished on dark fills ("＋ Post") and was clipped
@@ -365,8 +383,9 @@ outline plus a `#1d4ed8` shadow outside it; for `SidebarNavList a`, the same
 tones inside the link (offset -2px, inset shadow). Decap's `overflow: hidden`
 dropdowns get the inside ring via `#nc-root [role="menuitem"]` (UX round 4
 package 2), **which must stay after the general rule**. Mouse clicks are
-unchanged. Not covered: inputs, the standalone `reviews/` pages, modal
-portals outside `#nc-root`.
+unchanged. The floating links sit outside `#nc-root` and get the same two
+tones from `admin-chrome.css`; the standalone pages get a single 3px ring from
+`admin-pages.css`. Not covered: inputs, modal portals outside `#nc-root`.
 
 Test: `e2e/cms-admin-focus-ring.spec.js` (`@admin-write`, run in CI on
 `chromium-desktop-3k` by `self-fixture-e2e.yml`; Firefox is checked locally
@@ -474,7 +493,8 @@ shell.
 `theme/admin/not-found.html` is not the site's 404. It is what a site that
 serves its editor from its own origin (`AdminDomainName`, see
 `docs/ADMIN-AUTH-SECURITY.md`) answers every miss on that host with, so it
-shares an origin with the editor's tokens: plain HTML, no script, no style, no
+shares an origin with the editor's tokens: plain HTML, no script, no style
+attribute, one inline `<style>` that loads nothing (no `url()`, no `@import`), no
 external resource, no layout or include, and no `window.CMS_*` injection (the
 render paths only touch `index*.html`, `reviews/*.html` and `media-search.html`).
 `theme/spec/admin_not_found_page_test.rb` parses it against an allowlist.
@@ -500,7 +520,14 @@ dead-ended on single-page sites.
 - generic copy with no site identity;
 - the shape: no `layout:`, a full `<!DOCTYPE html>…</html>`, no `main.css` or
   gem header/footer, at least a few `--*` custom properties;
-- `e2e/fixture-site/404.html` byte-identical to the scaffold output.
+- `e2e/fixture-site/404.html` byte-identical to the scaffold output;
+- a `<main>` landmark holding the heading and the link home, a
+  `<meta name="description" content="{{ page.description | escape }}">`, and
+  `{% include favicon.html %}` in `<head>` (parsed with parse5; the built page
+  must carry a `rel="icon"` link). Lighthouse on the built fixture 404 failed
+  `landmark-one-main`, `meta-description` and `errors-in-console` (the browser's
+  `/favicon.ico` probe, which 404s on a site that ships none) without them. Its
+  `is-crawlable` failure is the intended `noindex`.
 
 Existing consumers keep their committed `404.html`; a `platform_ref` bump does
 not change it. To adopt the new shape, copy the `SEED_404` template into the

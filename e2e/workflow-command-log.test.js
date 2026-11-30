@@ -21,8 +21,11 @@ function write(rel, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 }
+// Every workflow is parsed once per worker, not once per test; steps are only read.
+let runSteps;
 function step(file, name) {
-  const found = findRunSteps(() => true).find((s) => s.workflow === file && s.step.name === name);
+  runSteps ??= findRunSteps(() => true);
+  const found = runSteps.find((s) => s.workflow === file && s.step.name === name);
   expect(found, `${file}: ${name}`).toBeTruthy();
   return found.step;
 }
@@ -37,6 +40,14 @@ function execute(file, name, stubs = {}, stepEnv = {}, fixtureEnv = {}) {
     stepEnv,
   });
 }
+// A /bin/sh `gh` stub body (a node stub cost one node start a call): logs
+// argv to GH_CALL_LOG, each field ended by \x1f and the call by \x1e, then
+// runs `body`. `has X "$@"` is argv's includes(X).
+const ghStub = (body) => `{ for arg in "$@"; do printf '%s\\037' "$arg"; done; printf '\\036'; } >> "$GH_CALL_LOG"
+has() { want=$1; shift; for arg in "$@"; do [ "$arg" = "$want" ] && return 0; done; return 1; }
+${body}`;
+const ghCalls = (log) =>
+  fs.readFileSync(log, "utf8").split("\x1e").filter(Boolean).map((call) => call.split("\x1f").slice(0, -1));
 function safe(output) {
   expect(output).not.toContain("\r");
   expect(output.split("\n").filter((line) => line.trimStart().startsWith("::error::injected"))).toEqual([]);
@@ -134,30 +145,24 @@ for (const disposition of ["UPDATED", "MANUAL"]) {
     write(".github/workflows/cms-automerge-nudge.yml", "fixture\n");
     write("oauth-proxy/deploy.sh", "fixture\n");
     write("infrastructure/bootstrap/deploy.sh", "fixture\n");
-    const ghLog = path.join(sb.root, "gh-calls.jsonl");
-    const gh = path.join(sb.root, "gh");
-    fs.writeFileSync(gh, `#!${process.execPath}\nconst fs = require('node:fs');
-const a = process.argv.slice(2);
-fs.appendFileSync(process.env.GH_CALL_LOG, JSON.stringify(a) + '\\n');
-if (a[0] === 'api') {
-  const endpoint = a[1];
-  if (endpoint.endsWith('/releases/latest')) process.stdout.write('v1.2.3\\n');
-  else if (endpoint.includes('/git/refs/tags/')) process.stdout.write(a.includes('.object.type') ? 'commit\\n' : 'a'.repeat(40) + '\\n');
-  else if (endpoint.includes('/contents/examples/site/.github/workflows?')) process.stdout.write('cms-automerge-nudge.yml\\n');
-  else process.stdout.write(a.includes('.content') ? Buffer.from('fixture\\n').toString('base64') : 'fixture\\n');
-} else if (a[0] === 'pr' && a[1] === 'view') process.stdout.write('100\\n');
-`);
-    fs.chmodSync(gh, 0o755);
+    const ghLog = path.join(sb.root, "gh-calls.log");
     const secrets = `UPDATED ${HOSTILE}`;
     const context = `${disposition} ${HOSTILE}`;
     const r = execute("platform-bump.yml", "Bump every cms-platform reference to the latest release (atomic)", {
-      gh: `exec "$FIXTURE_GH" "$@"`,
+      gh: ghStub(`if [ "$1" = api ]; then
+  case "$2" in
+    */releases/latest) echo v1.2.3 ;;
+    */git/refs/tags/*) if has .object.type "$@"; then echo commit; else echo ${"a".repeat(40)}; fi ;;
+    *"/contents/examples/site/.github/workflows?"*) echo cms-automerge-nudge.yml ;;
+    *) if has .content "$@"; then printf 'fixture\\n' | base64 -w0; else echo fixture; fi ;;
+  esac
+elif [ "$1" = pr ] && [ "$2" = view ]; then echo 100; fi`),
       npm: "exit 0",
       python3: `printf '%s' "$FIXTURE_CONTEXT"\nexit ${disposition === "MANUAL" ? 1 : 0}`,
       node: "printf '%s' \"$FIXTURE_CALLERS\"",
       git: 'if [ "$1" = diff ]; then exit 1; fi\nexit 0',
     }, { GH_TOKEN: "fixture", PLATFORM: "fixture/platform", CANDIDATE_SHA: "" }, {
-      FIXTURE_GH: gh, GH_CALL_LOG: ghLog, FIXTURE_CONTEXT: context, FIXTURE_CALLERS: secrets,
+      GH_CALL_LOG: ghLog, FIXTURE_CONTEXT: context, FIXTURE_CALLERS: secrets,
       GITHUB_REPOSITORY: "fixture/site", GITHUB_REF_NAME: "main",
     });
     expect(r.status, r.stderr).toBe(0);
@@ -165,7 +170,7 @@ if (a[0] === 'api') {
     expect(r.stdout).toContain(`Caller reconciliation diagnostic: UPDATED ${ESCAPED.slice(0, -3)}\n`);
     if (disposition === "MANUAL") expect(r.stdout).toContain(`::warning::could not reconcile required_contexts automatically — MANUAL ${ESCAPED.slice(0, -3)}\n`);
     safe(r.stdout + r.stderr);
-    const calls = fs.readFileSync(ghLog, "utf8").trim().split("\n").map((s) => JSON.parse(s));
+    const calls = ghCalls(ghLog);
     const create = calls.find((a) => a[0] === "pr" && a[1] === "create");
     expect(create).toBeTruthy();
     const body = create[create.indexOf("--body") + 1];
@@ -201,31 +206,25 @@ for (const [name, prefix] of [
       fixture();
       const filename = `${prefix}bad%\r::error::injected.md`;
       const escaped = `${prefix}bad%25%0D::error::injected.md`;
-      const callsLog = path.join(sb.root, "gh-calls.jsonl");
-      const gh = path.join(sb.root, "gh");
-      fs.writeFileSync(gh, `#!${process.execPath}\nconst fs = require('node:fs');
-const a = process.argv.slice(2);
-fs.appendFileSync(process.env.GH_CALL_LOG, JSON.stringify(a) + '\\n');
-if (a[0] === 'pr' && a[1] === 'create') process.stdout.write('https://example.com/fixture/site/pull/100\\n');
-else if (a[0] === 'api') {
-  const endpoint = a[1];
-  if (endpoint.endsWith('/contents/assets/images/uploads?ref=main')) process.stdout.write('');
-  else if (endpoint.endsWith('/contents/_e2e?ref=main') || endpoint.endsWith('/contents/_posts?ref=main')) process.stdout.write(process.env.FIXTURE_PATH + '\\n');
-  else if (endpoint.includes('/commits?path=')) process.stdout.write('fixture-last\\n');
-  else if (!a.includes('DELETE')) process.stdout.write('abc\\n');
-}
-`);
-      fs.chmodSync(gh, 0o755);
+      const callsLog = path.join(sb.root, "gh-calls.log");
       const r = execute("sweep-stale-cms-prs.yml", name, {
-        gh: 'exec "$FIXTURE_GH" "$@"',
+        gh: ghStub(`if [ "$1" = pr ] && [ "$2" = create ]; then echo https://example.com/fixture/site/pull/100
+elif [ "$1" = api ]; then
+  case "$2" in
+    *"/contents/assets/images/uploads?ref=main") ;;
+    *"/contents/_e2e?ref=main" | *"/contents/_posts?ref=main") printf '%s\\n' "$FIXTURE_PATH" ;;
+    *"/commits?path="*) echo fixture-last ;;
+    *) has DELETE "$@" || echo abc ;;
+  esac
+fi`),
         date: 'if [ "$2" = -d ]; then\n if [ "$3" = "6 hours ago" ]; then printf "100\\n"; else printf "%s\\n" "$FIXTURE_LAST_TS"; fi\nelse printf "7200\\n"; fi',
       }, { GH_TOKEN: "fixture", GH_REPO: "fixture/site", THRESHOLD_HOURS: "6" }, {
-        FIXTURE_GH: gh, FIXTURE_PATH: filename, FIXTURE_LAST_TS: recent ? "200" : "0", GH_CALL_LOG: callsLog,
+        FIXTURE_PATH: filename, FIXTURE_LAST_TS: recent ? "200" : "0", GH_CALL_LOG: callsLog,
       });
       expect(r.status, r.stderr).toBe(0);
       safe(r.stdout + r.stderr);
       expect(r.stdout.split("\n")[0]).toBe(recent ? `skip ${escaped} — 116 min old` : `delete ${escaped} — 2h old`);
-      const calls = fs.readFileSync(callsLog, "utf8").trim().split("\n").map((s) => JSON.parse(s));
+      const calls = ghCalls(callsLog);
       expect(calls.some((a) => a.includes(`/repos/fixture/site/commits?path=${filename}&per_page=1`))).toBe(true);
       const deletions = calls.filter((a) => a.includes("DELETE"));
       expect(deletions).toHaveLength(recent ? 0 : 1);

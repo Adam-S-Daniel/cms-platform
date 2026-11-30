@@ -21,7 +21,10 @@ async function loadBridgeHarness(page) {
       `/admin/preview-bridge.js not served (HTTP ${resp.status()}) — the local-lane build should emit _site/admin/preview-bridge.js`,
     );
   }
-  const bridgeSrc = await resp.text();
+  // The bridge waits for Decap through the shared kit, which every shell loads
+  // first; this harness page has no shell, so it loads the kit the same way.
+  const kitSrc = await (await page.request.get("/admin/admin-kit.js")).text();
+  const bridgeSrc = kitSrc + "\n" + (await resp.text());
   // Serve a minimal HTML page over the Jekyll webserver's origin so
   // BroadcastChannel scoping lines up with what preview.html expects.
   await page.goto("/preview/"); // same-origin landing page

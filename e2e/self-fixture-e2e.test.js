@@ -38,8 +38,11 @@ const GATE = "fixture-e2e";
 const HARNESS = __dirname;
 const REPO_ROOT = path.resolve(__dirname, "..");
 
+// Parsed once per worker; tests read it and copy any step they edit.
+let parsed;
 function workflow() {
-  return parseYaml(readWorkflow(FILE));
+  parsed ??= parseYaml(readWorkflow(FILE));
+  return parsed;
 }
 
 function job(id) {

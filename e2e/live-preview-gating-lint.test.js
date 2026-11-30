@@ -2,8 +2,8 @@
 // previewable-collection gating
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
 // Locks the floating "Live Preview" button (#live-preview-link) to the
 // ENTRY EDITOR routes. /preview/ only fills from the editor's Save
@@ -41,7 +41,6 @@ const { test, expect } = require("./base");
 //     her content having vanished. The reassurance sentence is the fix, so it
 //     is the thing worth locking: it is one "tighten the copy" edit away from
 //     being deleted as redundant, and its absence is silent.
-const ADMIN_SRC = path.join(__dirname, "..", "theme", "admin");
 const PREVIEW_LAYOUT = path.join(__dirname, "..", "theme", "_layouts", "preview.html");
 
 // The button's tooltip, byte-identical on both live shells.
@@ -63,7 +62,7 @@ const DISPLAY_TOGGLE_SRC =
 test.describe("Live Preview button — editor-only + previewable-collection gating", () => {
   for (const shell of SHELLS) {
     test(`${shell}: gates #live-preview-link on the entry-editor routes`, () => {
-      const src = fs.readFileSync(path.join(ADMIN_SRC, shell), "utf8");
+      const src = readAdmin(shell);
       expect(
         src,
         `${shell} must match the editor routes (#/collections/<c>/entries/<slug> ` +
@@ -84,7 +83,7 @@ test.describe("Live Preview button — editor-only + previewable-collection gati
   }
 
   test("index.html leaves #reviews-link ungated (always visible)", () => {
-    const src = fs.readFileSync(path.join(ADMIN_SRC, "index.html"), "utf8");
+    const src = readAdmin("index.html");
     expect(
       src,
       "the Reviews button must stay always-visible — only the Live Preview " +
@@ -105,7 +104,7 @@ test.describe("Live Preview button — editor-only + previewable-collection gati
 test.describe("Live Preview button — the tooltip explains what it does and when (#328.5)", () => {
   for (const shell of SHELLS) {
     test(`${shell}: #live-preview-link carries the explanatory title`, () => {
-      const src = fs.readFileSync(path.join(ADMIN_SRC, shell), "utf8");
+      const src = readAdmin(shell);
       expect(
         src,
         `${shell}'s Live Preview button must carry the title that says what it does AND when ` +
@@ -130,7 +129,7 @@ test.describe("Live Preview button — the tooltip explains what it does and whe
     // the long title, which is worse for a screen reader, not better — so its
     // absence here is a decision, recorded so nobody "fixes" it.
     for (const shell of SHELLS) {
-      const src = fs.readFileSync(path.join(ADMIN_SRC, shell), "utf8");
+      const src = readAdmin(shell);
       const anchorIdx = src.indexOf('id="live-preview-link"');
       expect(anchorIdx, `${shell} carries the anchor`).toBeGreaterThan(-1);
       const anchor = src.slice(anchorIdx, src.indexOf("</a>", anchorIdx));
@@ -222,14 +221,13 @@ function runSyncScript(src, hash, { origin = "https://example.com", adminOrigin 
     },
     location: { hash, origin },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   return link;
 }
 
 test.describe("Live Preview button — behavioral proof", () => {
   for (const shell of SHELLS) {
-    const html = fs.readFileSync(path.join(ADMIN_SRC, shell), "utf8");
+    const html = readAdmin(shell);
     const script = extractSyncScript(html);
 
     test(`${shell}: hides the button on a non-previewable collection's editor route`, () => {

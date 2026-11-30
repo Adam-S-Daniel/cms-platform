@@ -80,17 +80,11 @@ const path = require("node:path");
 let YAML = null;
 function loadYaml() {
   if (YAML) return YAML;
-  const candidates = [
-    undefined, // standard node resolution (this script's own module chain)
-    path.resolve(__dirname, "..", "node_modules"),
-    path.resolve(__dirname, "..", "e2e", "node_modules"),
-    path.resolve(process.cwd(), "node_modules"),
-    path.resolve(process.cwd(), "e2e", "node_modules"),
-  ];
-  for (const base of candidates) {
+  // undefined = standard node resolution (this script's own module chain)
+  for (const base of [undefined, __dirname + "/..", __dirname + "/../e2e", process.cwd(), process.cwd() + "/e2e"]) {
     try {
-      YAML = require(base ? require.resolve("yaml", { paths: [base] }) : require.resolve("yaml"));
-      return YAML;
+      const paths = base && [path.resolve(base, "node_modules")];
+      return (YAML = require(paths ? require.resolve("yaml", { paths }) : require.resolve("yaml")));
     } catch {
       /* try the next candidate */
     }
@@ -112,23 +106,16 @@ function loadYaml() {
 function usesRef(uses) {
   if (typeof uses !== "string") return null;
   const value = uses.trim();
-  if (value.startsWith("./") || value.startsWith(".\\") || value.startsWith("docker://")) {
-    return null;
-  }
+  if (["./", ".\\", "docker://"].some((p) => value.startsWith(p))) return null;
   const at = value.lastIndexOf("@");
   if (at <= 0 || at === value.length - 1) return null;
   return value.slice(at + 1);
 }
 
-/**
- * Every `uses:@<ref>` + `with.platform_ref` pair in one PARSED workflow.
- * Walks mappings recursively, so job-level and step-level pairs are found
- * alike. Values are already alias- and merge-key-resolved by the caller's
- * parse, which is the point.
- *
- * @param {unknown} doc a parsed workflow document
- * @returns {{path: string, uses: string, usesRef: string, platformRef: string}[]}
- */
+// Every `uses:@<ref>` + `with.platform_ref` pair in one PARSED workflow, as
+// { path, uses, usesRef, platformRef }. Walks mappings recursively, so job-level
+// and step-level pairs are found alike. Values are already alias- and
+// merge-key-resolved by the caller's parse, which is the point.
 function pinPairs(doc) {
   const out = [];
   (function walk(node, keyPath) {
@@ -138,37 +125,20 @@ function pinPairs(doc) {
     }
     if (!node || typeof node !== "object") return;
 
-    const withBlock = node.with;
-    const declared =
-      withBlock && typeof withBlock === "object" && !Array.isArray(withBlock)
-        ? withBlock.platform_ref
-        : undefined;
+    const w = node.with;
+    const declared = w && typeof w === "object" && !Array.isArray(w) ? w.platform_ref : undefined;
     const ref = usesRef(node.uses);
     if (declared !== undefined && declared !== null && ref !== null) {
-      out.push({
-        path: keyPath || "<root>",
-        uses: String(node.uses).trim(),
-        usesRef: ref,
-        platformRef: String(declared).trim(),
-      });
+      out.push({ path: keyPath || "<root>", uses: String(node.uses).trim(), usesRef: ref, platformRef: String(declared).trim() });
     }
-
-    for (const key of Object.keys(node)) {
-      walk(node[key], keyPath ? `${keyPath}.${key}` : key);
-    }
+    for (const key of Object.keys(node)) walk(node[key], keyPath ? `${keyPath}.${key}` : key);
   })(doc, "");
   return out;
 }
 
-/**
- * Disagreeing pairs only — the findings.
- * @param {unknown} doc a parsed workflow document
- * @param {string} file label used in the finding
- */
+// Disagreeing pairs only — the findings, each labeled with `file`.
 function scanPinAgreement(doc, file) {
-  return pinPairs(doc)
-    .filter((p) => p.usesRef !== p.platformRef)
-    .map((p) => ({ file, ...p }));
+  return pinPairs(doc).filter((p) => p.usesRef !== p.platformRef).map((p) => ({ file, ...p }));
 }
 
 // Every workflow file named by `targets` (files taken as-is, directories
@@ -193,32 +163,25 @@ function main(argv) {
   const args = argv.filter((a) => a !== "--");
   const targets = args.length ? args : [path.join(process.cwd(), ".github", "workflows")];
 
+  const fail = (msg) => (process.stderr.write(`check-pin-agreement: ${msg}\n`), 2);
   let files;
+  let yaml;
   try {
     files = resolveTargets(targets);
   } catch (err) {
-    process.stderr.write(`check-pin-agreement: ${err.message}\n`);
-    return 2;
+    return fail(err.message);
   }
 
   if (files.length === 0) {
-    process.stderr.write(
-      `check-pin-agreement: examined ZERO workflow files (looked in: ${targets.join(", ")}). ` +
-        `Refusing to report success on an empty scan — a check that silently examines nothing ` +
-        `is indistinguishable from one that found nothing wrong.\n`,
-    );
-    return 2;
+    return fail(`examined ZERO workflow files (looked in: ${targets.join(", ")}). ` +
+      `Refusing to report success on an empty scan — a check that silently examines nothing ` +
+      `is indistinguishable from one that found nothing wrong.`);
   }
-
-  const yaml = (() => {
-    try {
-      return loadYaml();
-    } catch (err) {
-      process.stderr.write(`check-pin-agreement: ${err.message}\n`);
-      return null;
-    }
-  })();
-  if (!yaml) return 2;
+  try {
+    yaml = loadYaml();
+  } catch (err) {
+    return fail(err.message);
+  }
 
   const findings = [];
   let pairs = 0;
@@ -227,22 +190,16 @@ function main(argv) {
     try {
       doc = yaml.parse(fs.readFileSync(file, "utf8"), { merge: true });
     } catch (err) {
-      process.stderr.write(`check-pin-agreement: cannot parse ${file}: ${err.message}\n`);
-      return 2;
+      return fail(`cannot parse ${file}: ${err.message}`);
     }
     pairs += pinPairs(doc).length;
     findings.push(...scanPinAgreement(doc, file));
   }
 
   if (findings.length) {
-    process.stdout.write(
-      `check-pin-agreement: ${findings.length} disagreeing ref pair(s) across ` +
-        `${files.length} workflow file(s):\n`,
-    );
+    process.stdout.write(`check-pin-agreement: ${findings.length} disagreeing ref pair(s) across ${files.length} workflow file(s):\n`);
     for (const f of findings) {
-      process.stdout.write(
-        `  ${f.file} :: ${f.path}: uses@${f.usesRef} != platform_ref ${f.platformRef}\n`,
-      );
+      process.stdout.write(`  ${f.file} :: ${f.path}: uses@${f.usesRef} != platform_ref ${f.platformRef}\n`);
     }
     process.stdout.write(
       "\nThese two refs name the same thing and must move together. Dependabot can move the " +
@@ -253,15 +210,10 @@ function main(argv) {
     return 1;
   }
 
-  process.stdout.write(
-    `check-pin-agreement: OK — ${pairs} ref pair(s) agree across ${files.length} workflow ` +
-      `file(s).\n`,
-  );
+  process.stdout.write(`check-pin-agreement: OK — ${pairs} ref pair(s) agree across ${files.length} workflow file(s).\n`);
   return 0;
 }
 
 module.exports = { usesRef, pinPairs, scanPinAgreement, resolveTargets, main };
 
-if (require.main === module) {
-  process.exitCode = main(process.argv.slice(2));
-}
+if (require.main === module) process.exitCode = main(process.argv.slice(2));

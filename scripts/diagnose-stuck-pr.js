@@ -71,10 +71,6 @@ class RateLimitedError extends Error {
   }
 }
 
-function nowDeadline(ms = TIMEBOX_MS) {
-  return Date.now() + ms;
-}
-
 async function gh(endpoint, { headers = {}, deadline } = {}) {
   if (deadline && Date.now() > deadline) {
     const e = new Error("timebox exceeded");
@@ -126,19 +122,12 @@ async function tryCanonicalCollapse(repo, pr, deadline) {
     for (const f of files.slice(0, 5)) {
       if (f.status !== "modified") return "real-conflict";
       if (typeof f.patch !== "string" && f.changes > 0) return "real-conflict"; // binary
-      const baseRes = await gh(
-        `/repos/${repo}/contents/${encodeURI(f.filename)}?ref=${encodeURIComponent(pr.base.ref)}`,
-        { deadline },
-      );
-      const headRes = await gh(
-        `/repos/${repo}/contents/${encodeURI(f.filename)}?ref=${encodeURIComponent(pr.head.ref)}`,
-        { deadline },
-      );
-      if (!baseRes || !headRes || baseRes.type !== "file" || headRes.type !== "file") {
-        return "indeterminate";
+      const sides = [];
+      for (const ref of [pr.base.ref, pr.head.ref]) {
+        sides.push(await gh(`/repos/${repo}/contents/${encodeURI(f.filename)}?ref=${encodeURIComponent(ref)}`, { deadline }));
       }
-      const base = Buffer.from(baseRes.content, "base64").toString("utf8");
-      const head = Buffer.from(headRes.content, "base64").toString("utf8");
+      if (sides.some((r) => !r || r.type !== "file")) return "indeterminate";
+      const [base, head] = sides.map((r) => Buffer.from(r.content, "base64").toString("utf8"));
       if (canonical(base) !== canonical(head)) return "real-conflict";
     }
     return "newline-only";
@@ -148,60 +137,40 @@ async function tryCanonicalCollapse(repo, pr, deadline) {
 }
 
 async function classifyPr(repo, pr, deadline) {
-  const out = [];
-  const summary = `**PR #${pr.number}** \`${pr.head.ref}\` → \`${pr.base.ref}\` — state=${pr.mergeable_state || "?"} — ${(pr.title || "").slice(0, 70)}`;
-  out.push(`- ${summary}`);
-  out.push(`  - <${pr.html_url}>`);
-  if (pr.mergeable_state === "dirty") {
-    const verdict = await tryCanonicalCollapse(repo, pr, deadline);
-    if (verdict === "newline-only") {
-      out.push(
-        "  - merge conflict — **newline-only**; `auto-resolve-newline-conflict.yml` would close this on its next run " +
-          "(trigger via `workflow_dispatch` with `pr_number=" +
-          pr.number +
-          "` to resolve now)",
-      );
-    } else if (verdict === "real-conflict") {
-      out.push(
-        `  - merge conflict — **not auto-resolvable** (non-newline diff); needs manual rebase`,
-      );
-    } else {
-      out.push(
-        `  - merge conflict — auto-resolver shape unverifiable (timebox or binary diff); inspect manually`,
-      );
-    }
-  } else if (pr.mergeable_state === "blocked") {
+  const state = pr.mergeable_state;
+  const out = [
+    `- **PR #${pr.number}** \`${pr.head.ref}\` → \`${pr.base.ref}\` — state=${state || "?"} — ${(pr.title || "").slice(0, 70)}`,
+    `  - <${pr.html_url}>`,
+  ];
+  if (state === "dirty") {
+    out.push({
+      "newline-only": "  - merge conflict — **newline-only**; `auto-resolve-newline-conflict.yml` would close this " +
+        `on its next run (trigger via \`workflow_dispatch\` with \`pr_number=${pr.number}\` to resolve now)`,
+      "real-conflict": "  - merge conflict — **not auto-resolvable** (non-newline diff); needs manual rebase",
+      indeterminate: "  - merge conflict — auto-resolver shape unverifiable (timebox or binary diff); inspect manually",
+    }[await tryCanonicalCollapse(repo, pr, deadline)]);
+  } else if (state === "blocked") {
     try {
-      const checks = await gh(`/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=50`, {
-        deadline,
-      });
+      const checks = await gh(`/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=50`, { deadline });
       const runs = (checks && checks.check_runs) || [];
-      const failing = runs.filter(
-        (c) =>
-          c.conclusion === "failure" ||
-          c.conclusion === "cancelled" ||
-          c.conclusion === "timed_out",
-      );
+      const failing = runs.filter((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion));
       const pending = runs.filter((c) => c.status === "in_progress" || c.status === "queued");
       out.push(`  - blocked: ${failing.length} failing, ${pending.length} pending check(s)`);
-      for (const c of failing.slice(0, MAX_CHECKS_SHOWN)) {
-        out.push(`    - ⛔ ${c.name} (${c.conclusion}) → <${c.html_url || c.details_url || ""}>`);
-      }
-      for (const c of pending.slice(0, MAX_CHECKS_SHOWN)) {
-        out.push(`    - ⏳ ${c.name} (${c.status}) → <${c.html_url || c.details_url || ""}>`);
+      for (const [icon, list, field] of [["⛔", failing, "conclusion"], ["⏳", pending, "status"]]) {
+        for (const c of list.slice(0, MAX_CHECKS_SHOWN)) {
+          out.push(`    - ${icon} ${c.name} (${c[field]}) → <${c.html_url || c.details_url || ""}>`);
+        }
       }
     } catch (e) {
       out.push(`  - blocked: couldn't fetch check details (${e.message.slice(0, 100)})`);
     }
-  } else if (pr.mergeable_state === "unstable") {
+  } else if (state === "unstable") {
     out.push(`  - unstable: a non-required check failed; auto-merge holding`);
-  } else if (pr.mergeable_state === "behind") {
+  } else if (state === "behind") {
     out.push(`  - behind: PR head is behind its base; needs a base-update or rebase to merge`);
   } else if (pr.auto_merge && pr.auto_merge.enabled_by) {
-    out.push(
-      `  - auto-merge enabled by @${pr.auto_merge.enabled_by.login}; merging when checks pass`,
-    );
-  } else if (pr.mergeable_state === "clean") {
+    out.push(`  - auto-merge enabled by @${pr.auto_merge.enabled_by.login}; merging when checks pass`);
+  } else if (state === "clean") {
     // Run 28761772021 / PR #2469: this branch used to assert "no
     // cms/ready-class label" WITHOUT ever looking at pr.labels — a false
     // claim ("label-race candidate") that sent an entire investigation
@@ -234,42 +203,28 @@ async function classifyPr(repo, pr, deadline) {
           `intent — add one of those labels to arm auto-merge-when-ready.`,
       );
     }
-  } else if (pr.mergeable_state === "unknown") {
-    out.push(
-      `  - unknown: GitHub still computing mergeability; this run started too soon after a push`,
-    );
+  } else if (state === "unknown") {
+    out.push(`  - unknown: GitHub still computing mergeability; this run started too soon after a push`);
   }
   return out;
 }
 
 async function diagnoseSpecificPr(repo, prNumber, deadline) {
-  const lines = [];
+  let body;
   try {
-    const pr = await gh(`/repos/${repo}/pulls/${prNumber}`, { deadline });
-    lines.push(`#### Target PR #${prNumber}`);
-    lines.push(``);
-    lines.push(...(await classifyPr(repo, pr, deadline)));
-    lines.push(``);
+    body = await classifyPr(repo, await gh(`/repos/${repo}/pulls/${prNumber}`, { deadline }), deadline);
   } catch (e) {
-    lines.push(`#### Target PR #${prNumber}`);
-    lines.push(``);
-    lines.push(`_couldn't fetch: ${e.message.slice(0, 200)}_`);
-    lines.push(``);
+    body = [`_couldn't fetch: ${e.message.slice(0, 200)}_`];
   }
-  return lines;
+  return [`#### Target PR #${prNumber}`, ``, ...body, ``];
 }
 
 async function diagnoseOpenCmsPrs(repo, deadline) {
   const lines = [];
   try {
-    const prs = await gh(`/repos/${repo}/pulls?state=open&per_page=100`, {
-      deadline,
-    });
-    const candidates = (prs || []).filter((p) =>
-      HEAD_REF_ALLOWLIST.some((r) => r.test(p.head.ref)),
-    );
-    lines.push(`#### Open CMS PRs (${candidates.length})`);
-    lines.push(``);
+    const prs = await gh(`/repos/${repo}/pulls?state=open&per_page=100`, { deadline });
+    const candidates = (prs || []).filter((p) => HEAD_REF_ALLOWLIST.some((r) => r.test(p.head.ref)));
+    lines.push(`#### Open CMS PRs (${candidates.length})`, ``);
     if (candidates.length === 0) {
       lines.push(`_None. Whatever blocked the wait is not a CMS PR._`);
       return lines;
@@ -294,31 +249,18 @@ async function diagnoseOpenCmsPrs(repo, deadline) {
 async function diagnoseDeployQueue(repo, deadline) {
   const lines = [];
   try {
-    const data = await gh(
-      `/repos/${repo}/actions/workflows/deploy-production.yml/runs?per_page=15`,
-      { deadline },
-    );
+    const data = await gh(`/repos/${repo}/actions/workflows/deploy-production.yml/runs?per_page=15`, { deadline });
     const runs = (data && data.workflow_runs) || [];
     const inflight = runs.filter((r) => r.status === "in_progress");
     const queued = runs.filter((r) => r.status === "queued");
-    const recentFailed = runs
-      .filter((r) => r.status === "completed" && r.conclusion !== "success")
-      .slice(0, 3);
-    lines.push(`#### \`deploy-production.yml\` queue`);
-    lines.push(``);
-    lines.push(
-      `- in-flight: ${inflight.length}, queued: ${queued.length}, recent-failed: ${recentFailed.length}`,
-    );
+    const recentFailed = runs.filter((r) => r.status === "completed" && r.conclusion !== "success").slice(0, 3);
+    lines.push(`#### \`deploy-production.yml\` queue`, ``,
+      `- in-flight: ${inflight.length}, queued: ${queued.length}, recent-failed: ${recentFailed.length}`);
+    const at = (r) => `${r.head_branch}@${r.head_sha.slice(0, 7)} → <${r.html_url}>`;
     for (const r of [...inflight, ...queued].slice(0, MAX_DEPLOY_RUNS_SHOWN)) {
-      lines.push(
-        `  - ${r.status === "in_progress" ? "🏃" : "🧊"} run #${r.id} — ${r.head_branch}@${r.head_sha.slice(0, 7)} → <${r.html_url}>`,
-      );
+      lines.push(`  - ${r.status === "in_progress" ? "🏃" : "🧊"} run #${r.id} — ${at(r)}`);
     }
-    for (const r of recentFailed) {
-      lines.push(
-        `  - 💥 run #${r.id} (${r.conclusion}) — ${r.head_branch}@${r.head_sha.slice(0, 7)} → <${r.html_url}>`,
-      );
-    }
+    for (const r of recentFailed) lines.push(`  - 💥 run #${r.id} (${r.conclusion}) — ${at(r)}`);
   } catch (e) {
     lines.push(`_couldn't fetch deploy-production runs: ${e.message.slice(0, 200)}_`);
   }
@@ -338,51 +280,31 @@ function shouldCheckDeployQueue(waitingFor, kind) {
 }
 
 async function buildReport({ repo, waitingFor, waitPrNumber, kind }) {
-  const deadline = nowDeadline();
-  const lines = [];
-  lines.push(`### Stuck-PR diagnostic`);
-  lines.push(``);
-  lines.push(`**Was waiting for:** ${waitingFor || "(unspecified)"}`);
+  const deadline = Date.now() + TIMEBOX_MS;
+  const lines = [`### Stuck-PR diagnostic`, ``, `**Was waiting for:** ${waitingFor || "(unspecified)"}`];
   if (kind) lines.push(`**Wait kind:** ${kind}`);
-  lines.push(``);
-  lines.push(
+  lines.push(``,
     `_This is a HEURISTIC summary. Each "verdict" cites the underlying \`mergeable_state\` and check list — audit those, not the verdict._`,
-  );
-  lines.push(``);
-  if (waitPrNumber) {
-    lines.push(...(await diagnoseSpecificPr(repo, waitPrNumber, deadline)));
-  }
+    ``);
+  if (waitPrNumber) lines.push(...(await diagnoseSpecificPr(repo, waitPrNumber, deadline)));
   lines.push(...(await diagnoseOpenCmsPrs(repo, deadline)));
-  if (shouldCheckDeployQueue(waitingFor, kind)) {
-    lines.push(``);
-    lines.push(...(await diagnoseDeployQueue(repo, deadline)));
-  }
+  if (shouldCheckDeployQueue(waitingFor, kind)) lines.push(``, ...(await diagnoseDeployQueue(repo, deadline)));
   return lines.join("\n");
 }
 
 async function main() {
   const repo = process.env.GH_REPO;
-  if (!repo) {
-    process.stdout.write(`### Stuck-PR diagnostic\n\n_GH_REPO unavailable; diagnostic skipped._\n`);
-    process.exit(0);
-  }
-  if (!process.env.GH_TOKEN) {
-    process.stdout.write(
-      `### Stuck-PR diagnostic\n\n_GH_TOKEN unavailable; diagnostic skipped (read-only mode)._\n`,
-    );
+  const skipped = !repo ? "_GH_REPO unavailable; diagnostic skipped._"
+    : !process.env.GH_TOKEN ? "_GH_TOKEN unavailable; diagnostic skipped (read-only mode)._" : null;
+  if (skipped) {
+    process.stdout.write(`### Stuck-PR diagnostic\n\n${skipped}\n`);
     process.exit(0);
   }
   const waitingFor = process.env.WAITING_FOR || "";
   const waitPrNumber = process.env.WAIT_PR_NUMBER || null;
   const kind = process.env.WAITING_FOR_KIND || "";
   try {
-    const md = await buildReport({
-      repo,
-      waitingFor,
-      waitPrNumber,
-      kind,
-    });
-    process.stdout.write(md + "\n");
+    process.stdout.write((await buildReport({ repo, waitingFor, waitPrNumber, kind })) + "\n");
   } catch (e) {
     process.stdout.write(
       [
@@ -401,19 +323,9 @@ async function main() {
   process.exit(0);
 }
 
-if (require.main === module) {
-  main();
-}
+if (require.main === module) main();
 
 module.exports = {
-  TIMEBOX_MS,
-  RATE_LIMIT_FLOOR,
-  MAX_PRS,
-  buildReport,
-  classifyPr,
-  tryCanonicalCollapse,
-  diagnoseSpecificPr,
-  diagnoseOpenCmsPrs,
-  diagnoseDeployQueue,
-  shouldCheckDeployQueue,
+  TIMEBOX_MS, RATE_LIMIT_FLOOR, MAX_PRS, buildReport, classifyPr, tryCanonicalCollapse,
+  diagnoseSpecificPr, diagnoseOpenCmsPrs, diagnoseDeployQueue, shouldCheckDeployQueue,
 };

@@ -12,13 +12,13 @@
  *   - e2e/publish-via-auto-merge-mocked.spec.js     (non-prod, Decap test-repo backend with route mocks)
  *   - e2e/cms-publish-loop.spec.js                  (prod, real GitHub, RUN_HOST_REPO_PUBLISH_LOOP gate)
  */
-const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-via-auto-merge.js");
-const SHIM_SOURCE = fs.readFileSync(SHIM_PATH, "utf8");
+const SHIM_SOURCE = readAdmin("publish-via-auto-merge.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 // The shim builds its recovery API base from `window.CMS_REPO` — the
 // platform is parameterized, so a site injects `window.CMS_REPO` (mirrors
@@ -28,8 +28,9 @@ const TEST_REPO = "TestOwner/test-repo";
 const API_BASE = `https://api.github.com/repos/${TEST_REPO}`;
 
 /** Build a fresh sandbox + load the shim into it; returns helpers. */
-function bootShim(hostname) {
+function bootShim(hostname, opts = {}) {
   const appended = [];
+  const warns = [];
   const calls = [];
   let nextResponses = [];
 
@@ -76,7 +77,7 @@ function bootShim(hostname) {
   const sandbox = {
     console: {
       info: () => {},
-      warn: () => {},
+      warn: (...args) => warns.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -114,13 +115,14 @@ function bootShim(hostname) {
   // The shim references Object.assign(...) and JSON — both already on
   // sandbox via vm's default global proxy. No more setup needed.
 
-  vm.createContext(sandbox);
-  vm.runInContext(SHIM_SOURCE, sandbox);
+  if (!opts.withoutKit) runInSandbox(KIT, sandbox);
+  runInSandbox(SHIM_SOURCE, sandbox);
 
   return {
     sandbox,
     calls,
     appended,
+    warns,
     queueResponse: (body, init) => nextResponses.push(makeResponse(body, init)),
     fetch: (url, init) => sandbox.window.fetch(url, init),
   };
@@ -336,7 +338,7 @@ test.describe("publish-via-auto-merge.js (unit)", () => {
     const ctx = bootShim();
     const fetchAfterFirst = ctx.sandbox.window.fetch;
     // Re-run the shim source against the same sandbox.
-    vm.runInContext(SHIM_SOURCE, ctx.sandbox);
+    runInSandbox(SHIM_SOURCE, ctx.sandbox);
     expect(ctx.sandbox.window.fetch).toBe(fetchAfterFirst);
   });
 
@@ -548,6 +550,18 @@ for (const [access, destination] of [
     });
     expect(response.status).toBe(422);
     expect(appended).toHaveLength(1);
-    expect(appended[0].textContent).toContain(`the entry appears on ${destination} automatically.`);
+    expect(appended[0].textContent).toContain(`It appears on ${destination} in about 5 minutes`);
   });
 }
+
+// A cached shell can serve this script without admin-kit.js: the recovery must
+// still run, and the toast degrades to its console line.
+test("without admin-kit.js the 422 recovery still runs and the toast only logs", async () => {
+  const { fetch, queueResponse, calls, appended, warns } = bootShim(undefined, { withoutKit: true });
+  queueResponse({ message: "Repository rule violations found" }, { status: 422 });
+  queueResponse({ id: 1 }, { status: 200 });
+  await fetch(`${API_BASE}/pulls/42/merge`, { method: "PUT", headers: { Authorization: "Bearer fixture" } });
+  expect(calls).toHaveLength(2);
+  expect(appended).toHaveLength(0);
+  expect(warns.some((w) => w.startsWith("[publish-via-auto-merge]"))).toBe(true);
+});

@@ -18,8 +18,9 @@
 //   3. `backdrop-filter: blur(...)` — blurred toolbar over the form is
 //      what actually occludes the inputs visually.
 //
-// Scope: every `admin/*.css` file plus the inline `<style>` blocks in
-// `admin/index*.html`. We strip CSS comments before scanning so the
+// Scope: every `.css` file under `admin/` (the tokens, chrome and pages
+// sheets included) plus the inline `<style>` blocks of every admin page
+// (`index*.html`, `media-search.html`, `reviews/*.html`). We strip CSS comments before scanning so the
 // regression notes in the source files (which deliberately reference these
 // patterns to explain why they were removed) don't trip the lint.
 
@@ -46,22 +47,19 @@ function extractInlineStyles(html) {
   return blocks.join("\n");
 }
 
-function collectSources() {
+function collectSources(dir = ADMIN_DIR, rel = "admin") {
   const sources = [];
 
-  for (const name of fs.readdirSync(ADMIN_DIR)) {
-    const full = path.join(ADMIN_DIR, name);
-    if (!fs.statSync(full).isFile()) continue;
-    if (name.endsWith(".css")) {
-      sources.push({
-        label: `admin/${name}`,
-        css: fs.readFileSync(full, "utf8"),
-      });
-    } else if (/^index.*\.html$/.test(name)) {
-      const html = fs.readFileSync(full, "utf8");
-      const inline = extractInlineStyles(html);
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) {
+      sources.push(...collectSources(full, `${rel}/${name}`));
+    } else if (name.endsWith(".css")) {
+      sources.push({ label: `${rel}/${name}`, css: fs.readFileSync(full, "utf8") });
+    } else if (name.endsWith(".html")) {
+      const inline = extractInlineStyles(fs.readFileSync(full, "utf8"));
       if (inline.trim()) {
-        sources.push({ label: `admin/${name} <style>`, css: inline });
+        sources.push({ label: `${rel}/${name} <style>`, css: inline });
       }
     }
   }
@@ -72,7 +70,10 @@ function collectSources() {
 const SOURCES = collectSources();
 
 test("admin CSS sources are present (sanity)", () => {
-  expect(SOURCES.length).toBeGreaterThan(0);
+  const labels = SOURCES.map((s) => s.label);
+  for (const want of ["admin/admin-mobile.css", "admin/admin-pages.css", "admin/reviews/index.html <style>"]) {
+    expect(labels, `the scan must cover ${want}`).toContain(want);
+  }
 });
 
 test("no body::before rule with position: fixed", () => {

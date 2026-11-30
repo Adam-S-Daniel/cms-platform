@@ -35,6 +35,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { readAdmin, scriptTag } = require("./test-support");
 const {
   fixedPositionEvidence,
   hasCssDisplayNoneHide,
@@ -66,17 +67,7 @@ const ALL_SHELLS_FILES = [MODEL];
 const NEW_FILES = [MODEL, POLLER, BUTTON, ONE_DOOR, GATE_BANNER, BRANCH_BANNER];
 
 function admin(name) {
-  return fs.readFileSync(path.join(ADMIN_DIR, name), "utf8");
-}
-
-// Mirrors admin-329-shims.test.js / admin-shim-load-order.test.js.
-function scriptTag(html, basename) {
-  const re = new RegExp(
-    `<script\\s+src="${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"([^>]*)>\\s*</script>`,
-  );
-  const m = re.exec(html);
-  if (!m) return null;
-  return { index: m.index, defer: /\bdefer\b/.test(m[1]) };
+  return readAdmin(name);
 }
 
 test.describe("publishing UX phases 2-5 — files and wiring", () => {

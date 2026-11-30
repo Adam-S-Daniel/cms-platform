@@ -258,7 +258,7 @@ Every entry, in the list and in the editor, carries exactly one badge:
 |---|---|---|
 | **Live** | On the public site right now | No open `cms/*` PR for it, and the last deploy carrying it succeeded |
 | **Draft — not on the site yet** | Saved, not on the site | Open `cms/*` PR, auto-merge not armed |
-| **Going live… (about 10 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
+| **Going live… (about 5 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
 | **Needs attention** | Something stopped it | A required check failed, a merge conflict, or a park on the review gate |
 
 Two **modifiers** sit alongside the badge and are never merged into it,
@@ -346,7 +346,7 @@ Which origin each surface uses:
 
 | Surface | Origin |
 |---|---|
-| Publication links (Posts list "published ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
+| Publication links (Posts list "View ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
 | Other callers | `publicOrigin()`: the configured public site on a separate admin origin, else this tab's origin. |
 | New-post slug-collision `HEAD` probe | the tab's own origin, since a cross-origin answer blocked by CORS would read an occupied address as free; best-effort with its timeout. |
 | Live Preview; branch-binding banner | the tab (`current()`): BroadcastChannel is same-origin, and the banner names the preview the editor opened. |
@@ -654,6 +654,22 @@ and the shim is inert. The banner is in NORMAL FLOW, not fixed: it is
 permanent while it applies, and permanent chrome that overlays is
 occlusion. (`oauth-app-restriction-detector.js` is fixed and correct to be:
 it is a transient, dismissible alert.)
+
+### The bar and the button belong to the entry on screen (2026-11-30)
+
+The poller's snapshot carries the entry it was read for. The bar, the button
+and the arm call ignore a snapshot for another entry; a route change resets the
+state, and a read that lands after the route moved is dropped. A pull request
+matches an entry by its exact `cms/<col>/<slug>` branch first and by tail only
+on a `/` boundary; a tail-only match (`prExact: false`) is never shown as the
+entry's status, and Publish neither offers nor arms it.
+After "Yes, publish" the button stays busy until the snapshot shows the publish
+armed. "Try publishing again" appears only on a stall; a failed check or the
+review gate disables Publish, since re-adding the label re-runs neither. When
+this tab watched an entry go from Going live through a merge to Live, the bar says "Live on
+<site> now" until the route changes instead of collapsing in silence. Tests:
+`e2e/publish-progress-branch-tip.test.js`, `e2e/publish-button-refresh.test.js`,
+`e2e/publish-status-links.test.js`.
 
 ### The branch binding — a tenth status, stated once (#412, v0.1.107)
 

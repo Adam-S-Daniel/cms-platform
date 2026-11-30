@@ -95,7 +95,11 @@ test.describe("ephemeral prod-loop post builders (#1771 step 4)", () => {
     // "BUILDABLE when published" guard (the persistent canaries it iterated
     // are gone, #1771 step 4) — it keeps `future: true` lint-locked while
     // EPHEMERAL_DATE is a future date.
-    const config = fs.readFileSync(path.join(REPO_ROOT, "_config.yml"), "utf8");
+    // The site's own config; in cms-platform, the fixture site the harness builds.
+    const configPath = [REPO_ROOT, path.join(__dirname, "fixture-site")]
+      .map((dir) => path.join(dir, "_config.yml"))
+      .find((file) => fs.existsSync(file));
+    const config = fs.readFileSync(configPath, "utf8");
     const futureBuildsEnabled = /^future:\s*true\s*$/m.test(config);
     const todayUtcIso = new Date().toISOString().slice(0, 10);
     const isFutureDated = EPHEMERAL_DATE > todayUtcIso;

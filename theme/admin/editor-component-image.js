@@ -16,16 +16,21 @@
 (function () {
   "use strict";
 
-  var REGISTER_TIMEOUT_MS = 30_000;
-  var POLL_INTERVAL_MS = 100;
-
   var component = {
     id: "image",
     label: "Image",
     fields: [
       { label: "Image", name: "image", widget: "image", media_library: { allow_multiple: false } },
-      { label: "Alt Text", name: "alt" },
-      { label: "Title", name: "title" },
+      {
+        label: "Alt Text",
+        name: "alt",
+        hint: "Describe the image for people who can't see it. Leave blank if it's purely decorative.",
+      },
+      {
+        label: "Title",
+        name: "title",
+        hint: "Text shown when the pointer rests on the image. Most images don't need one.",
+      },
     ],
     // Same pattern and parser as Decap's stock Image component.
     pattern: /^!\[([^\]]*)\]\((.*?)(\s"([^"]*)")?\)/,
@@ -60,19 +65,5 @@
     return false;
   }
 
-  function waitForCMS() {
-    var start = Date.now();
-    var tick = function () {
-      if (tryRegister()) return;
-      if (Date.now() - start > REGISTER_TIMEOUT_MS) return;
-      setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", waitForCMS);
-  } else {
-    waitForCMS();
-  }
+  window.CMSAdminKit.whenCMS(tryRegister);
 })();

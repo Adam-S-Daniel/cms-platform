@@ -16,14 +16,11 @@
  * Three parts: the pure helpers, the runtime (fake document, real File,
  * Response and Request), and where the shells load it. No network, no clock.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const SRC = fs.readFileSync(path.join(ADMIN, "media-library-tidy.js"), "utf8");
-const FALLBACK_SRC = fs.readFileSync(path.join(ADMIN, "draft-media-fallback.js"), "utf8");
+const SRC = readAdmin("media-library-tidy.js");
+const FALLBACK_SRC = readAdmin("draft-media-fallback.js");
 
 // A sandbox with the browser pieces the shim touches. `fetchImpl` is the
 // "network" the wrapped window.fetch falls through to.
@@ -44,15 +41,13 @@ function load({ fetchImpl } = {}) {
     Array,
   };
   if (fetchImpl) sandbox.window.fetch = fetchImpl;
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   return { win: sandbox.window, api: sandbox.window.CMSMediaTidy, listeners };
 }
 
 function decapName(name) {
   const sandbox = { window: {}, URL };
-  vm.createContext(sandbox);
-  vm.runInContext(FALLBACK_SRC, sandbox);
+  runInSandbox(FALLBACK_SRC, sandbox);
   return sandbox.window.CMSDraftMedia.normalizeUploadName(name, {});
 }
 
@@ -114,12 +109,19 @@ test.describe("tidyUploadName", () => {
 test.describe("listing filters", () => {
   const { api } = load();
 
-  test("isHiddenMediaName hides dotfiles only", () => {
+  test("isHiddenMediaName hides dotfiles", () => {
     expect(api.isHiddenMediaName(".gitkeep")).toBe(true);
     expect(api.isHiddenMediaName(".DS_Store")).toBe(true);
     expect(api.isHiddenMediaName("photo.jpg")).toBe(false);
     expect(api.isHiddenMediaName("a.b.jpg")).toBe(false);
     expect(api.isHiddenMediaName(undefined)).toBe(false);
+  });
+
+  test("isHiddenMediaName also drops the e2e-preview- sentinel, so the grid keeps no blank cell (#652)", () => {
+    expect(api.isHiddenMediaName("e2e-preview-media-probe.png")).toBe(true);
+    expect(api.isHiddenMediaName("E2E-PREVIEW-other.png")).toBe(true);
+    expect(api.isHiddenMediaName("e2e-media-roundtrip-123.png")).toBe(false);
+    expect(api.isHiddenMediaName("hero-e2e-preview-.png")).toBe(false);
   });
 
   test("filterTree drops dotfile blobs and keeps everything else", () => {
@@ -240,10 +242,9 @@ test.describe("upload listeners", () => {
       Headers,
       Response,
     };
-    vm.createContext(sandbox);
-    vm.runInContext(SRC, sandbox);
+    runInSandbox(SRC, sandbox);
     const first = sandbox.count;
-    vm.runInContext(SRC, sandbox);
+    runInSandbox(SRC, sandbox);
     expect(first).toBe(2);
     expect(sandbox.count).toBe(first);
   });
@@ -351,7 +352,7 @@ test.describe("media-library-tidy.js load order", () => {
 
   for (const shell of ["index.html", "index-local.html"]) {
     test(`theme/admin/${shell} loads it non-deferred, before decap-cms.js`, () => {
-      const html = fs.readFileSync(path.join(ADMIN, shell), "utf8");
+      const html = readAdmin(shell);
       const decap = /<script\s+src="https:\/\/unpkg\.com\/decap-cms@[^"']+"[^>]*>/.exec(html);
       expect(decap, `${shell} loads the decap-cms bundle`).not.toBeNull();
       const tag = scriptTag(html, "media-library-tidy.js");
@@ -362,7 +363,7 @@ test.describe("media-library-tidy.js load order", () => {
   }
 
   test("theme/admin/index-test.html (the stock-Decap rehearsal shell) does not load it", () => {
-    const html = fs.readFileSync(path.join(ADMIN, "index-test.html"), "utf8");
+    const html = readAdmin("index-test.html");
     expect(scriptTag(html, "media-library-tidy.js")).toBeNull();
   });
 });

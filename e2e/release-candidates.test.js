@@ -68,20 +68,19 @@ function put(root, rel, text) {
   fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
   fs.writeFileSync(path.join(root, rel), text);
 }
+// The gh log: each call's argv, every field ended by \x1f, the call by \x1e.
 function calls(file) {
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").split("\x1e").filter(Boolean).map((call) => call.split("\x1f").slice(0, -1))
+    : [];
 }
-// A `gh` stub in Node: logs argv as one JSON line and answers from FIXTURE_*.
-function ghStub(root, body) {
-  const file = path.join(scratch, "gh.js");
-  fs.writeFileSync(file, `const fs = require("node:fs");
-const a = process.argv.slice(2);
-fs.appendFileSync(process.env.GH_CALL_LOG, JSON.stringify(a) + "\\n");
-const out = (s) => process.stdout.write(s);
-const b64 = (s) => Buffer.from(s).toString("base64") + "\\n";
-${body}
-`);
-  return `exec "${process.execPath}" "${file}" "$@"`;
+// A `gh` stub body for writeStubs (/bin/sh; a node stub cost one node start a
+// call): logs argv to GH_CALL_LOG, then answers from FIXTURE_*. `has X "$@"`
+// is argv's includes(X).
+function ghStub(body) {
+  return `{ for arg in "$@"; do printf '%s\\037' "$arg"; done; printf '\\036'; } >> "$GH_CALL_LOG"
+has() { want=$1; shift; for arg in "$@"; do [ "$arg" = "$want" ] && return 0; done; return 1; }
+${body}`;
 }
 
 test.describe("release-candidates.yml — shape", () => {
@@ -147,37 +146,41 @@ test.describe("release-candidates.yml — dispatch and wait", () => {
   function run({ tokens = ["tok-a", "tok-b"], pins = { [CONSUMERS[0]]: SHA, [CONSUMERS[1]]: SHA }, draft = true, poll = "600", chained = "false" } = {}) {
     const root = sandbox();
     put(root, "plugin.json", JSON.stringify({ name: "cms-platform", version: "0.1.165" }));
-    const log = path.join(scratch, "gh.jsonl");
+    const log = path.join(scratch, "gh.log");
     const summary = path.join(scratch, "summary.md");
+    // Each consumer's candidate draft: [number, head SHA].
+    const prs = [[4401, "a".repeat(40)], [412, "b".repeat(40)]];
     // The step's own --jq filters run through the real jq, the way gh applies them.
-    const gh = ghStub(root, `
-const { execFileSync } = require("node:child_process");
-const respond = (json) => {
-  const q = a.indexOf("--jq");
-  out(q === -1 ? JSON.stringify(json) : execFileSync("jq", ["-r", a[q + 1]], { input: JSON.stringify(json), encoding: "utf8" }));
-};
-const pins = JSON.parse(process.env.FIXTURE_PINS);
-const prs = { "${CONSUMERS[0]}": [4401, "a".repeat(40)], "${CONSUMERS[1]}": [412, "b".repeat(40)] };
-const repo = a[a.indexOf("-R") + 1];
-if (a[0] === "workflow" && a[1] === "run") process.exit(0);
-if (a[0] === "pr" && a[1] === "list") {
-  const [number, headRefOid] = prs[repo];
-  respond([{ number, isDraft: process.env.FIXTURE_DRAFT === "true", headRefOid }]);
-  process.exit(0);
-}
-const m = a[0] === "api" && /^repos\\/([^/]+\\/[^/]+)\\/contents\\/platform\\.lock\\?ref=([0-9a-f]{40})$/.exec(a[1]);
-if (m && prs[m[1]] && prs[m[1]][1] === m[2]) {
-  respond({ content: Buffer.from("platform_repo: Adam-S-Daniel/cms-platform\\nplatform_ref: " + pins[m[1]] + "\\n").toString("base64") });
-  process.exit(0);
-}
-process.exit(1);
-`);
+    const gh = ghStub(`repo=; jqf=; prev=
+for arg in "$@"; do
+  [ "$prev" = -R ] && repo=$arg
+  [ "$prev" = --jq ] && jqf=$arg
+  prev=$arg
+done
+respond() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s' "$1"; fi; }
+[ "$1" = workflow ] && [ "$2" = run ] && exit 0
+if [ "$1" = pr ] && [ "$2" = list ]; then
+  case "$repo" in
+${CONSUMERS.map((repo, i) => `    "${repo}") respond '[{"number":${prs[i][0]},"isDraft":'"$FIXTURE_DRAFT"',"headRefOid":"${prs[i][1]}"}]'; exit 0 ;;`).join("\n")}
+  esac
+  exit 1
+fi
+if [ "$1" = api ]; then
+  case "$2" in
+${CONSUMERS.map((repo, i) => `    "repos/${repo}/contents/platform.lock?ref=${prs[i][1]}") pin=$FIXTURE_PIN_${i} ;;`).join("\n")}
+    *) exit 1 ;;
+  esac
+  respond "{\\"content\\":\\"$(printf 'platform_repo: Adam-S-Daniel/cms-platform\\nplatform_ref: %s\\n' "$pin" | base64 -w0)\\"}"
+  exit 0
+fi
+exit 1`);
     const r = runStep(step, {
       cwd: root,
       scratch: path.join(scratch, "run"),
       env: {
         PATH: `${writeStubs(path.join(scratch, "bin"), { gh, sleep: "exit 0" })}:${process.env.PATH}`,
-        GH_CALL_LOG: log, FIXTURE_PINS: JSON.stringify(pins), FIXTURE_DRAFT: String(draft),
+        GH_CALL_LOG: log, FIXTURE_PIN_0: pins[CONSUMERS[0]], FIXTURE_PIN_1: pins[CONSUMERS[1]],
+        FIXTURE_DRAFT: draft === true ? "true" : "false",
         GITHUB_REPOSITORY: "Adam-S-Daniel/cms-platform", GITHUB_STEP_SUMMARY: summary,
       },
       stepEnv: {
@@ -279,21 +282,24 @@ test.describe("platform-bump.yml — candidate mode, executed", () => {
     put(root, ".github/workflows/cms-automerge-nudge.yml", "fixture\n");
     put(root, "oauth-proxy/deploy.sh", "fixture\n");
     put(root, "infrastructure/bootstrap/deploy.sh", "fixture\n");
-    const log = path.join(scratch, "gh.jsonl");
+    const log = path.join(scratch, "gh.log");
     const gitLog = path.join(scratch, "git.log");
     const summary = path.join(scratch, "summary.md");
-    const gh = ghStub(root, `
-if (a[0] === "api") {
-  const e = a[1];
-  if (e.endsWith("/releases/latest")) out("v1.2.3\\n");
-  else if (e.includes("/git/refs/tags/")) out(a.includes(".object.type") ? "commit\\n" : "${OLD_SHA}\\n");
-  else if (e === "repos/fixture/platform/commits/${SHA}") out("${SHA}\\n");
-  else if (e.startsWith("repos/fixture/platform/contents/plugin.json?ref=")) out(b64(JSON.stringify({ version: "1.2.3" })));
-  else if (e.includes("/contents/examples/site/.github/workflows?")) out("cms-automerge-nudge.yml\\n");
-  else out(a.includes(".content") ? b64("fixture\\n") : "fixture\\n");
-} else if (a[0] === "pr" && a[1] === "list") out(process.env.FIXTURE_EXISTING ? process.env.FIXTURE_EXISTING + "\\n" : "");
-else if (a[0] === "pr" && a[1] === "view") out(a.includes("isDraft") ? process.env.FIXTURE_IS_DRAFT + "\\n" : "101\\n");
-`);
+    const gh = ghStub(`if [ "$1" = api ]; then
+  case "$2" in
+    */releases/latest) echo v1.2.3 ;;
+    */git/refs/tags/*) if has .object.type "$@"; then echo commit; else echo ${OLD_SHA}; fi ;;
+    "repos/fixture/platform/commits/${SHA}") echo ${SHA} ;;
+    "repos/fixture/platform/contents/plugin.json?ref="*) printf '%s' '{"version":"1.2.3"}' | base64 -w0; echo ;;
+    *"/contents/examples/site/.github/workflows?"*) echo cms-automerge-nudge.yml ;;
+    *) if has .content "$@"; then printf 'fixture\\n' | base64 -w0; echo; else echo fixture; fi ;;
+  esac
+elif [ "$1" = pr ] && [ "$2" = list ]; then
+  if [ -n "$FIXTURE_EXISTING" ]; then echo "$FIXTURE_EXISTING"; fi
+elif [ "$1" = pr ] && [ "$2" = view ]; then
+  if has isDraft "$@"; then echo "$FIXTURE_IS_DRAFT"; else echo 101; fi
+fi
+exit 0`);
     const r = runStep(step, {
       cwd: root,
       scratch: path.join(scratch, "run"),
@@ -469,8 +475,9 @@ test.describe("release.yml — one-dispatch mode (#898)", () => {
       const root = sandbox();
       put(root, "plugin.json", JSON.stringify({ version: manifests[0] }));
       put(root, ".claude-plugin/plugin.json", JSON.stringify({ version: manifests[1] }));
-      const log = path.join(scratch, "gh.jsonl");
-      const gh = ghStub(root, `process.exit(a[0] === "release" && a[1] === "view" && process.env.FIXTURE_RELEASED === "true" ? 0 : 1);`);
+      const log = path.join(scratch, "gh.log");
+      const gh = ghStub(`[ "$1" = release ] && [ "$2" = view ] && [ "$FIXTURE_RELEASED" = true ] && exit 0
+exit 1`);
       const r = runStep(guard, {
         cwd: root,
         scratch: path.join(scratch, "run"),

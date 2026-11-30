@@ -18,38 +18,12 @@
       document.title = window.CMS_SITE_TITLE + ' — Content Manager (Local Dev)';
     }
   </script>
-  <style>
-    /* Same minimum as admin/index.html — just the floating Live Preview
-     * link's affordances. The cobalt-thermal theme was retired; live
-     * preview at /preview/?collection=<n> is the WYSIWYG. */
-    .floating-link {
-      position: fixed;
-      right: 1.5rem;
-      bottom: 1.5rem;
-      z-index: 10000;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.6rem 1rem;
-      background: #ffffff;
-      border: 1px solid #d0d7de;
-      border-radius: 6px;
-      color: #24292f;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      font-size: 0.85rem;
-      text-decoration: none;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-    }
-    .floating-link:hover {
-      border-color: #0969da;
-      color: #0969da;
-    }
-    .floating-link svg {
-      width: 16px;
-      height: 16px;
-      fill: currentColor;
-    }
-  </style>
+  <!-- Same floating-link chrome as admin/index.html; this shell's single
+       Live Preview link keeps admin-chrome.css's default corner position.
+       The cobalt-thermal theme was retired; live preview at
+       /preview/?collection=<n> is the WYSIWYG. -->
+  <link rel="stylesheet" href="admin-tokens.css" />
+  <link rel="stylesheet" href="admin-chrome.css" />
 
   <!-- Responsive layer for the Decap shell — see admin/index.html and
        docs/decisions/0003-extend-decap-for-mobile-instead-of-forking.md.
@@ -100,6 +74,9 @@
   <!-- Tell Decap CMS to use the local config file -->
   <link rel="cms-config-url" type="text/yaml" href="config-local.yml">
 
+  <!-- admin-kit: shared helpers (window.CMSAdminKit). Non-deferred and first,
+       before every script that uses it. -->
+  <script src="admin-kit.js"></script>
   <!--
     confirm-wrap-local-backup shim (#161) — see admin/index.html. Non-deferred
     + BEFORE decap-cms.js so window.confirm is wrapped before Decap loads,
@@ -268,7 +245,7 @@
             : '') +
             '<span>' + escapeHTML(String(c.sha).slice(0, 7)) +
             (dateLabel ? '  ' + escapeHTML(dateLabel) : '') + '</span>';
-          a.style.cssText = 'position:fixed;top:60px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid ' + (isPreview ? '#bf8700' : '#d0d7de') + ';border-radius:4px;color:#57606a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
+          a.style.cssText = 'position:fixed;top:60px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid ' + (isPreview ? 'var(--cms-ui-warn-line)' : 'var(--cms-ui-line)') + ';border-radius:var(--cms-ui-radius-sm);color:var(--cms-ui-muted);font-family:var(--cms-ui-font-mono);font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
           document.body.appendChild(a);
 
           // Platform-version pill — see admin/index.html for the full
@@ -285,7 +262,7 @@
             p.rel = 'noopener';
             p.title = 'cms-platform release — opens on GitHub';
             p.innerHTML = '<span>platform ' + escapeHTML(c.platform_ref) + '</span>';
-            p.style.cssText = 'position:fixed;top:91px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid #d0d7de;border-radius:4px;color:#57606a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
+            p.style.cssText = 'position:fixed;top:91px;right:12px;z-index:10000;padding:0.25rem 0.55rem;background:rgba(255,255,255,0.95);border:1px solid var(--cms-ui-line);border-radius:var(--cms-ui-radius-sm);color:var(--cms-ui-muted);font-family:var(--cms-ui-font-mono);font-size:0.7rem;letter-spacing:0.04em;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,0.08);';
             document.body.appendChild(p);
           }
         })

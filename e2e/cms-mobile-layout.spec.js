@@ -626,8 +626,18 @@ test.describe(
           const doc = new DOMParser().parseFromString(html, "text/html");
           const link = doc.getElementById("live-preview-link");
           if (!link) return false;
+          // The floating links' rules live in admin-chrome.css (colors from
+          // admin-tokens.css); a shell keeps inline only each link's `bottom`.
+          for (const sheet of doc.querySelectorAll('link[rel="stylesheet"]')) {
+            const href = sheet.getAttribute("href") || "";
+            if (!/^admin-(tokens|chrome)\.css$/.test(href)) continue;
+            if (document.querySelector(`link[rel="stylesheet"][href$="${href}"]`)) continue;
+            const css = document.createElement("style");
+            css.textContent = await (await fetch(`/admin/${href}`)).text();
+            document.head.appendChild(css);
+          }
           for (const style of doc.querySelectorAll("style")) {
-            if (style.textContent.includes(".floating-link")) {
+            if (/\.floating-link|#live-preview-link/.test(style.textContent)) {
               document.head.appendChild(document.importNode(style, true));
             }
           }

@@ -15,8 +15,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox } = require("./test-support");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const LIVE_URL_DERIVE_PATH = path.join(REPO_ROOT, "theme", "admin", "live-url-derive.js");
@@ -50,9 +52,8 @@ function loadLiveURL(fields, { access = "https://example.com", siteURL } = {}) {
       },
     },
   };
-  vm.createContext(sandbox);
-  if (siteURL) vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, "theme/admin/site-hostname.js"), "utf8"), sandbox);
-  vm.runInContext(src, sandbox);
+  if (siteURL) runInSandbox(readAdmin("site-hostname.js"), sandbox);
+  runInSandbox(src, sandbox);
   expect(
     sandbox.window.LiveURL && typeof sandbox.window.LiveURL.compute,
     "admin/live-url-derive.js must expose window.LiveURL.compute",
@@ -185,16 +186,7 @@ test.describe("live-url-derive.js compute() — a typed slug is slugified the wa
   });
 });
 
-for (const [access, siteURL] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, siteURL] of HOST_PAIRS) {
   test(`LiveURL publication origin: ${access} -> ${siteURL}`, async () => {
     const { LiveURL, window } = loadLiveURL({ title: "Hello", permalink: "/about/" }, { access, siteURL });
     window.location.hash = "#/collections/posts/entries/hello";
@@ -214,24 +206,15 @@ test("LiveURL preserves publicOrigin when a cached hostname helper lacks destina
   expect(LiveURL.compute().url).toBe("https://example.com/blog/hello/");
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   test(`Live Preview stays same-origin for BroadcastChannel: ${access} -> ${destinationOrigin}`, () => {
     const sandbox = {
       window: { location: new URL(access + "/admin/"), CMSHostname: { destinationOrigin: () => destinationOrigin } },
       document: { readyState: "loading", addEventListener() {} },
       BroadcastChannel: class {},
     };
-    vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, "theme/admin/preview-bridge.js"), "utf8"), sandbox);
+    runInSandbox(KIT, sandbox);
+    runInSandbox(readAdmin("preview-bridge.js"), sandbox);
     expect(sandbox.window.adamdaniel_cms_preview_url("posts")).toBe(access + "/preview/?collection=posts");
   });
 }

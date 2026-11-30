@@ -4,7 +4,7 @@
  * own branch) the Posts list pointed editors at hosts and data that are not
  * the preview:
  *
- *   - "published ↗" linked to production, not to the preview the list edits;
+ *   - "View ↗" linked to production, not to the preview the list edits;
  *   - "preview draft ↗" linked a `cms/preview-only` draft to
  *     `preview-pr<draft PR>.<apex>`, which deploy-preview never builds (it
  *     builds only PRs into the default branch);
@@ -13,14 +13,11 @@
  *     whenever the bar had no deployment to show — e.g. landing back on the
  *     list after a delete, before the refresh had answered.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/posts-list-enhance.js"), "utf8");
-const LIVE_URL_SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/live-url-derive.js"), "utf8");
-const CONFIG_BASE = path.resolve(__dirname, "../theme/admin/config.base.yml");
+const SRC = readAdmin("posts-list-enhance.js");
+const LIVE_URL_SRC = readAdmin("live-url-derive.js");
 const API = "https://api.github.com/repos/owner/repo";
 const PULLS = `${API}/pulls?state=open&per_page=100`;
 const PREVIEW_ORIGIN = "https://preview-pr7.example.com";
@@ -35,8 +32,13 @@ function load({
   destinationOrigin = PREVIEW_ORIGIN,
   anchors = [],
   withLiveUrl = false,
+  hash = "#/", // not the list route — nothing runs at load
+  fetchImpl = null,
+  raf = () => 0,
+  showFixtures = false,
 } = {}) {
   const calls = [];
+  const cacheWrites = [];
   const window = {
     CMS_REPO: "owner/repo",
     CMS_SITE_ORIGIN: "https://example.com",
@@ -48,27 +50,37 @@ function load({
       destinationOrigin: () => destinationOrigin,
       binding: () => Promise.resolve({ branch, destination: null, destinationOrigin: null }),
     },
-    location: { hash: "#/" }, // not the list route — nothing runs at load
+    location: { hash },
     addEventListener() {},
   };
   const sandbox = {
     window,
     document: {
       readyState: "complete",
-      body: {},
+      body: { classList: { toggle() {} } },
+      head: { appendChild() {} },
+      getElementById: () => null,
       querySelectorAll: () => anchors,
       addEventListener() {},
       createElement: () => ({ className: "", innerHTML: "" }),
     },
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: raf,
     MutationObserver: class {
       observe() {}
     },
-    localStorage: { getItem: (k) => (k === "decap-cms-user" && token ? JSON.stringify({ token }) : null) },
-    sessionStorage: { getItem: () => null, setItem() {} },
+    localStorage: {
+      getItem: (k) =>
+        k === "decap-cms-user" && token
+          ? JSON.stringify({ token })
+          : k === "cms-ple-show-fixtures" && showFixtures
+            ? "1"
+            : null,
+    },
+    sessionStorage: { getItem: () => null, setItem: (k, v) => cacheWrites.push(v) },
     fetch: (url) => {
       const u = String(url);
       calls.push(u);
+      if (fetchImpl) return fetchImpl(u, routes);
       const hit = routes[u];
       if (hit === undefined || hit === null) {
         return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
@@ -77,12 +89,11 @@ function load({
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
   // live-url-derive.js owns the slugify the list reuses; the real admin loads
   // it first (index*.html), so a test that checks slugification does too.
-  if (withLiveUrl) vm.runInContext(LIVE_URL_SRC, sandbox);
-  vm.runInContext(SRC, sandbox);
-  return { hook: window.__postsListEnhance, calls };
+  if (withLiveUrl) runInSandbox(LIVE_URL_SRC, sandbox);
+  runInSandbox(SRC, sandbox);
+  return { hook: window.__postsListEnhance, calls, cacheWrites };
 }
 
 function card(extra = {}) {
@@ -122,7 +133,7 @@ const openPr = (base, labels = []) => ({
 });
 
 test.describe("posts-list-enhance.js links on a preview admin (#642)", () => {
-  test('"published ↗" opens the post on the preview this admin publishes to, not production', () => {
+  test('"View ↗" opens the post on the preview this admin publishes to, not production', () => {
     const { hook } = load();
     const html = render(hook, null);
     expect(html).toContain(`href="${PREVIEW_ORIGIN}/blog/hello/"`);
@@ -244,7 +255,7 @@ const FM_SLUG = "quoting-simon-willison-on-unlocking-coding-agents-potential";
 function publishedHref(fm = {}, { origin = PROD_ORIGIN } = {}) {
   const { hook } = load({ destinationOrigin: origin, branch: "main", withLiveUrl: true });
   const html = render(hook, null, { slug: FILE_SLUG, ...fm });
-  const m = /<a href="([^"]*)"[^>]*>published ↗<\/a>/.exec(html);
+  const m = /<a href="([^"]*)"[^>]*>View ↗<\/a>/.exec(html);
   return m ? m[1] : null;
 }
 
@@ -396,7 +407,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
 
   test("the posts summary in config.base.yml writes the tail in the layout the list reads", () => {
     const YAML = require("yaml");
-    const cfg = YAML.parse(fs.readFileSync(CONFIG_BASE, "utf8"));
+    const cfg = YAML.parse(readAdmin("config.base.yml"));
     const summary = cfg.collections.find((c) => c.name === "posts").summary;
     // Stand in for Decap's stringTemplate: the two field tokens get values,
     // every other token renders empty (a published, unscheduled post).
@@ -429,4 +440,119 @@ test.describe("posts-list-enhance.js urlPath is drift-locked to e2e/public-conte
       expect(hook.urlPath(card)).toBe(postPublicPath(fileSlug, fm));
     });
   }
+});
+
+// A refresh used to await its ~15 reads one after another, the check-run
+// reads included; the status badges waited for all of them.
+test.describe("posts-list-enhance.js refresh runs its reads in parallel", () => {
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const pr = (n) => ({
+    number: n,
+    html_url: `https://github.com/owner/repo/pull/${n}`,
+    head: { ref: `cms/posts/2026-09-2${n}-p${n}`, sha: String(n).repeat(40) },
+    base: { ref: "main", repo: { default_branch: "main" } },
+    labels: [],
+    auto_merge: null,
+  });
+  const checks = (n) => `${API}/commits/${String(n).repeat(40)}/check-runs?per_page=100`;
+
+  test("independent reads, and every check-run read, go out together; the result is unchanged", async () => {
+    const held = [];
+    let frames = 0;
+    const routes = {
+      [PULLS]: [pr(1), pr(2), pr(3)],
+      [`${API}/deployments?environment=production&per_page=1`]: [{ id: 5 }],
+      [`${API}/deployments/5/statuses?per_page=1`]: [{ state: "success", created_at: null }],
+      [checks(2)]: { check_runs: [{ status: "completed", conclusion: "failure" }] },
+    };
+    const { hook, calls, cacheWrites } = load({
+      branch: "main",
+      destinationOrigin: "https://example.com",
+      routes,
+      raf: () => {
+        frames++;
+        return 0;
+      },
+      fetchImpl: (u, r) =>
+        new Promise((resolve) => {
+          held.push(() => {
+            const hit = r[u];
+            resolve(
+              hit == null
+                ? { ok: false, status: 404, json: () => Promise.resolve({}) }
+                : { ok: true, status: 200, json: () => Promise.resolve(hit) },
+            );
+          });
+        }),
+    });
+    const releaseAll = async () => {
+      while (held.length) held.shift()();
+      await flush();
+    };
+    let done = null;
+    hook.refreshRemote([{ filePath: "_posts/x.md" }]).then((d) => (done = d));
+    await flush();
+    // First wave: the PR list, branch tips, history and the deployment, at once.
+    expect(calls).toEqual(
+      expect.arrayContaining([PULLS, `${API}/git/matching-refs/heads/cms/posts/`, "https://api.github.com/graphql"]),
+    );
+    expect(calls.some((u) => u.includes("deployments?environment=production"))).toBe(true);
+    await releaseAll();
+    // The PR map has landed: the list is asked to repaint before the checks finish.
+    expect(frames).toBeGreaterThan(0);
+    expect(done).toBe(null);
+    expect(calls.filter((u) => u.includes("/check-runs"))).toEqual([checks(1), checks(2), checks(3)]);
+    while (!done) await releaseAll();
+    expect(Object.keys(done).sort()).toEqual(["checksFailedBySha", "lastEdited", "onPreview", "prBySlug", "siteDeploy"]);
+    expect(done.checksFailedBySha).toEqual({
+      [String(1).repeat(40)]: false,
+      [String(2).repeat(40)]: true,
+      [String(3).repeat(40)]: false,
+    });
+    expect(done.siteDeploy.state).toBe("success");
+    expect(done.onPreview).toBe(false);
+    expect(cacheWrites).toHaveLength(1);
+  });
+
+  test("a cold load on the list with no cards yet reads nothing and caches nothing", async () => {
+    const { calls, cacheWrites } = load({ hash: "#/collections/posts", anchors: [] });
+    await flush();
+    expect(calls).toEqual([]);
+    expect(cacheWrites).toEqual([]);
+  });
+});
+
+// Global search lists the automated-test posts the posts list hides.
+test.describe("posts-list-enhance.js hides automated-test entries on global search", () => {
+  function row(href, title) {
+    const attrs = {};
+    const li = {
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => (attrs[k] = String(v)),
+      removeAttribute: (k) => delete attrs[k],
+    };
+    const text = { nodeType: 3, nodeValue: title };
+    const h2 = { childNodes: [text] };
+    return {
+      getAttribute: () => href,
+      closest: () => li,
+      querySelectorAll: (sel) => (sel === "h2" ? [h2] : []),
+      textContent: title,
+      li,
+    };
+  }
+
+  test("a fixture post, an E2E collection entry and a real post", () => {
+    const fixture = row("#/collections/posts/entries/2026-01-01-e2e-canary", "Canary");
+    const titled = row("#/collections/posts/entries/2026-01-02-x", "E2E smoke");
+    const e2e = row("#/collections/e2e/entries/anything", "Whatever");
+    const real = row("#/collections/posts/entries/2026-01-03-hello", "Hello");
+    load({ hash: "#/search/e2e", anchors: [fixture, titled, e2e, real], raf: (fn) => fn() });
+    expect(fixture.li.getAttribute("data-cms-ple-fixture")).toBe("1");
+    expect(titled.li.getAttribute("data-cms-ple-fixture")).toBe("1");
+    expect(e2e.li.getAttribute("data-cms-ple-fixture")).toBe("1");
+    expect(real.li.getAttribute("data-cms-ple-fixture")).toBe(null);
+  });
 });

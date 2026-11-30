@@ -31,17 +31,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { stripComments } = require("./spec-ast");
 
 const SPEC_DIR = path.resolve(__dirname);
 const ROOT = path.resolve(__dirname, "..");
-
-function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split("\n")
-    .map((l) => l.replace(/\/\/.*$/, ""))
-    .join("\n");
-}
 
 // Yield only depth-0 (module-scope) lines. Tracks brace/paren/bracket
 // depth across the source, which is good enough for this lint —

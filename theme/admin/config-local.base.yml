@@ -86,12 +86,14 @@ collections:
         label: Title
         widget: string
         required: true
-      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
-      - name: slug
-        label: URL Slug
-        widget: string
-        required: false
-        hint: "URL path on {{CMS_CURRENT_HOST}}. Filled in for you the first time you save, so changing the title later does not move the page. Changing this moves the page to a new address and breaks links people have saved."
+      - name: body
+        label: Body
+        widget: markdown
+        required: true
+        hint: "Full post content."
+        modes:
+          - rich_text
+          - raw
       - name: date
         label: Date
         widget: datetime
@@ -108,7 +110,7 @@ collections:
         label: Tags
         widget: list
         required: false
-        hint: "Type a tag and press Enter, or separate tags with commas (news, release). Every tag gets its own archive page automatically; add a matching entry in the Tags collection only to give a tag a description."
+        hint: "Type a tag and press Enter, or separate tags with commas (news, release). Each tag gets its own page; add it under Tags only to give it a description."
       - name: featured_image
         label: Featured Image
         widget: image
@@ -131,19 +133,17 @@ collections:
         time_format: "HH:mm"
         format: "YYYY-MM-DD HH:mm:ss ZZ"
         hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
+      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
+      - name: slug
+        label: URL Slug
+        widget: string
+        required: false
+        hint: "The post's address on {{CMS_CURRENT_HOST}}. Set from the title when you first save, so a later title change does not move the post. Changing it moves the post and breaks links people have saved."
       # Hidden marker for E2E/automated-test fixtures — see admin/config.yml.
       - name: test_fixture
         label: Automated test fixture
         widget: hidden
         default: false
-      - name: body
-        label: Body
-        widget: markdown
-        required: true
-        hint: "Full post content."
-        modes:
-          - rich_text
-          - raw
 
   - name: tags
     label: Tags

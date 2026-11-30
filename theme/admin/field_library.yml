@@ -40,7 +40,7 @@ field_library:
     label: Body
     widget: markdown
     required: true
-    hint: "Full content. Supports Markdown, images, code blocks, and HTML embeds. Switches between rich-text and raw modes."
+    hint: "The main content. Add images, code and formatting; to embed a video or form, use the HTML Embed button in the toolbar."
     modes:
       - rich_text
       - raw
@@ -60,13 +60,14 @@ field_library:
 
   # An image widget honouring the flat public_folder contract (Decap appends
   # only the basename to public_folder; see the media_folder/public_folder
-  # invariant in config.base.yml). Single field.
+  # invariant in config.base.yml), so the stored file and the URL written into
+  # content resolve to the same place. Single field.
   image_widget:
     name: image
     label: Image
     widget: image
     required: false
-    hint: "Upload or pick an image. Stored under the flat media path so the on-disk file and the URL written into content resolve to the same place."
+    hint: "Upload an image, or pick one you already uploaded."
     media_library:
       config:
         multiple: false

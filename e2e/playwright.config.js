@@ -35,6 +35,9 @@ const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 // basenames; the regex below matches them anywhere under the testDir.
 const CONSUMER = !!process.env.SITE_ROOT;
 const PLATFORM_META_SPECS = [
+  // Reads the platform's own docs/, skills/ and README.md: every relative link
+  // and #anchor resolves. A consumer has none of those files.
+  "docs-links-resolve.test.js",
   // Page-frame alert (#1070): unit tests of scripts/page-frame-alert.js, which
   // lives only in the platform; runs in self-ci node-unit-lints.
   "page-frame-alert.test.js",
@@ -66,7 +69,6 @@ const PLATFORM_META_SPECS = [
   "cms-posts-list-enhance.spec.js",
   // Parses theme/admin/config*.yml in the platform tree (#639 Pages permalink lock).
   "pages-permalink-no-shared-default.test.js",
-  "e2e-posts-public-exclusion.test.js",
   // KEEP LISTED. It walks `theme/admin/` in the platform tree, which
   // admin-spec-source-read-lint.test.js forbids a consumer-lane spec from doing
   // and platform-meta-spec-registry.test.js's #16 recurrence guard independently
@@ -100,6 +102,8 @@ const PLATFORM_META_SPECS = [
   // platform-internal and testIgnored on a CONSUMER lane.
   "admin-shim-load-order.test.js",
   "confirm-wrap-local-backup.test.js",
+  // vm-sandbox unit test of theme/admin/admin-kit.js (absent on a consumer).
+  "admin-kit.test.js",
   // #652 — vm-sandbox test of theme/admin/hide-fixture-media.js + probe invariants
   // (reads the platform theme/admin tree, absent on a consumer).
   "hide-fixture-media.test.js",

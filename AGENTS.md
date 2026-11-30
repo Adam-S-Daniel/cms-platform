@@ -458,8 +458,8 @@ before blaming the deploy chain. → `docs/CI-INVARIANTS.md` (and the
 
 ## Pre-run the required lint lane locally
 
-From `e2e/`, the WHOLE set (these lints cross-reference each other); expected
-local reds are `self-ci.yml`'s DENY list and anything needing Jekyll:
+From `e2e/`, the WHOLE set (these lints cross-reference each other); it passes
+on a fresh checkout, so a red is real:
 
 ```bash
 TARGET=prod PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \

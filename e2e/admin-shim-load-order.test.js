@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { readAdmin, scriptTag } = require("./test-support");
 
 // Static guard on the #161 local-backup-dialog + autosave shims' load order
 // across ALL THREE admin shells (index.html / index-local.html /
@@ -40,17 +41,6 @@ function adminHtmlFiles() {
     .readdirSync(ADMIN_DIR)
     .filter((f) => /^index.*\.html$/.test(f))
     .map((f) => path.join(ADMIN_DIR, f));
-}
-
-// The <script src="..."> tag (self-closing) for a given basename, returning
-// { index, defer } or null when absent. `index` is the byte offset of the tag.
-function scriptTag(html, basename) {
-  const re = new RegExp(
-    `<script\\s+src="${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"([^>]*)>\\s*</script>`,
-  );
-  const m = re.exec(html);
-  if (!m) return null;
-  return { index: m.index, defer: /\bdefer\b/.test(m[1]) };
 }
 
 function decapIndex(html) {
@@ -105,8 +95,29 @@ test.describe("admin shells: #161 confirm-wrap + autosave load order", () => {
     });
   }
 
+  // admin-kit.js defines window.CMSAdminKit, which pre-Decap shims and deferred
+  // enhancers both call: non-deferred, and ahead of every script that names it.
+  const kitUsers = fs
+    .readdirSync(ADMIN_DIR)
+    .filter((f) => f.endsWith(".js") && f !== "admin-kit.js")
+    .filter((f) => fs.readFileSync(path.join(ADMIN_DIR, f), "utf8").includes("CMSAdminKit"));
+  for (const file of adminHtmlFiles()) {
+    const label = path.relative(REPO_ROOT, file);
+    test(`${label}: admin-kit.js non-deferred BEFORE every script that uses it`, () => {
+      expect(kitUsers.length, "some admin script uses window.CMSAdminKit").toBeGreaterThan(0);
+      const html = fs.readFileSync(file, "utf8");
+      const kit = scriptTag(html, "admin-kit.js");
+      expect(kit, `${label} must load admin-kit.js`).not.toBeNull();
+      expect(kit.defer, `${label}: admin-kit.js must NOT be deferred`).toBe(false);
+      for (const user of kitUsers) {
+        const tag = scriptTag(html, user);
+        if (tag) expect(kit.index, `${label}: admin-kit.js must load before ${user}`).toBeLessThan(tag.index);
+      }
+    });
+  }
+
   test("confirm-wrap-local-backup.js captures + reassigns window.confirm for the exact backup string", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, CONFIRM_WRAP), "utf8");
+    const src = readAdmin(CONFIRM_WRAP);
     // Captures the ORIGINAL native confirm (so non-backup messages delegate).
     expect(
       /var\s+origConfirm\s*=\s*window\.confirm\.bind\(window\)/.test(src),

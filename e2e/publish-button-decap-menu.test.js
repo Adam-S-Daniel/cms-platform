@@ -24,12 +24,9 @@
  * No browser, no network, no timers: the sandbox's setTimeout runs its
  * callback synchronously.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-button.js");
 const READY_LABEL_PATH = "/repos/owner/repo/issues/42/labels";
 const DECAP_NOT_READY = 'Please update status to "Ready" before publishing.';
 
@@ -171,7 +168,7 @@ const PR_42 = {
  */
 function load(snapshots, { withSlot = false, holdReads = false } = {}) {
   const held = [];
-  const src = fs.readFileSync(SHIM_PATH, "utf8");
+  const src = readAdmin("publish-button.js");
   const dom = buildToolbar();
   const slot = withSlot ? dom.root.append(new El("span", { id: "cms-publish-state-actions" })) : null;
   if (slot) {
@@ -245,8 +242,7 @@ function load(snapshots, { withSlot = false, holdReads = false } = {}) {
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
 
   // Decap's own handler for its Publish dropdown, as the bundle has it:
   // `currentStatus === status.last() ? … : window.alert(onPublishingNotReady)`.

@@ -8,24 +8,16 @@
 // thin delegating deploy.sh that clones the platform at platform_ref and execs
 // the platform's deploy.sh — never the vendored sources. This locks that.
 const { test, expect } = require("./base");
+const { scaffoldSite } = require("./test-support");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const SCAFFOLDER = path.join(REPO_ROOT, "scaffold", "create-site.js");
 
 test.describe("scaffolder delivers OAuth-proxy + bootstrap as delegating wrappers, not vendored sources (#69)", () => {
   let target;
   test.beforeAll(() => {
-    target = fs.mkdtempSync(path.join(os.tmpdir(), "cms69-scaffold-"));
-    // --platform-ref pins the version so this test never hits the network.
-    execFileSync(
-      "node",
-      [SCAFFOLDER, target, "--yes", "--domain", "test.local", "--repo", "test", "--owner", "test-owner", "--platform-ref", "v0.1.52"],
-      { stdio: "pipe" },
-    );
+    target = scaffoldSite("cms69-scaffold-");
   });
   test.afterAll(() => {
     if (target) fs.rmSync(target, { recursive: true, force: true });

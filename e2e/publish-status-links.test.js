@@ -16,25 +16,11 @@
  * (publish-progress.js) finds WHICH run; the bar (publish-step-hint.js) renders
  * it. No network, no clock: fetch is a stub and `now` is fixed.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, loadEntryStatusModel, readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
 const NOW = Date.parse("2026-09-28T12:00:00Z");
 const JOB = "https://github.com/owner/repo/actions/runs/123/job/456";
-
-function read(name) {
-  return fs.readFileSync(path.join(ADMIN, name), "utf8");
-}
-
-function loadModel() {
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(read("entry-status-model.js"), sandbox);
-  return sandbox.window.CMSEntryStatus;
-}
 
 function facts(overrides) {
   return Object.assign(
@@ -57,7 +43,7 @@ function facts(overrides) {
 // ── 1a. The model ──────────────────────────────────────────────────────
 test.describe("entry-status-model — which phrase links to the run", () => {
   test("a failed check links “did not pass” to its run", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(facts({ hasOpenPr: true, armed: true, checksFailed: true, checksUrl: JOB }), {
       now: NOW,
     });
@@ -67,7 +53,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("checks still running link the phrase naming what it is waiting for", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(
       facts({ hasOpenPr: true, armed: true, waitingOn: "one last check (e2e)", checksUrl: JOB }),
       { now: NOW },
@@ -78,7 +64,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("no run URL means no link — the sentence stands alone", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(facts({ hasOpenPr: true, armed: true, checksFailed: true }), { now: NOW }).detailLink).toBeNull();
     expect(
       m.derive(facts({ hasOpenPr: true, armed: true, waitingOn: "2 checks" }), { now: NOW }).detailLink,
@@ -89,7 +75,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   // is whatever the app that created it chose. Only a github.com https URL is
   // ever put in an href.
   test("a non-GitHub URL is never linked", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     for (const bad of [
       "javascript:alert(1)",
       "https://example.com/x",
@@ -102,7 +88,7 @@ test.describe("entry-status-model — which phrase links to the run", () => {
   });
 
   test("the deploy phase and the other states carry no check link", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const cases = [
       facts({ merged: true, deployState: "in_progress", checksUrl: JOB }),
       facts({ hasOpenPr: true, checksUrl: JOB }),
@@ -155,8 +141,7 @@ async function progressFacts(checkRuns, prs) {
     console: { info() {}, warn() {} },
     Date,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(read("publish-progress.js"), sandbox);
+  runInSandbox(readAdmin("publish-progress.js"), sandbox);
   const api = sandbox.window.CMSPublishProgress;
   await api.refresh();
   return api.get().facts;
@@ -310,6 +295,7 @@ function findAll(node, pred, out = []) {
 function loadBar(barFacts, windowExtra = {}, options = {}) {
   const intervals = [];
   const observers = [];
+  const frames = [];
   const listeners = {};
   const root = new FakeNode("div");
   let toolbar = new FakeNode("div");
@@ -339,7 +325,8 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
     getElementById: (id) => findAll(root, (n) => n.id === id)[0] || null,
     querySelector: (selector) => {
       if (options.liveDerive && selector.includes('id^="title-field"')) return { value: "Hello" };
-      if (selector === 'button[class*="SaveButton"]') return save;
+      if (selector === 'button[class*="SaveButton"]') return options.noSave ? null : save;
+      if (options.unsavedStatus && selector === '[class*="BackStatusChanged"]') return new FakeNode("div");
       if (selector === '[class*="oolbar"]') return toolbar;
       if (options.nativePublish && selector.includes("PublishButton")) return new FakeNode("button");
       if (options.deploy && selector === 'script[src*="deploy-status-pill"]') return {};
@@ -365,6 +352,10 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
       constructor(fn) { observers.push(fn); }
       observe() {}
     },
+    requestAnimationFrame(fn) {
+      frames.push(fn);
+      return frames.length;
+    },
     setInterval(fn) {
       intervals.push(fn);
       return intervals.length;
@@ -379,20 +370,24 @@ function loadBar(barFacts, windowExtra = {}, options = {}) {
     Math,
     JSON,
   };
-  vm.createContext(sandbox);
   const scripts = [];
   if (options.siteHostname) scripts.push("site-hostname.js");
   if (options.liveDerive) scripts.push("live-url-derive.js");
   if (options.model !== false) scripts.push("entry-status-model.js");
   scripts.push("publish-step-hint.js");
   if (options.publish !== false) scripts.push("publish-button.js");
-  for (const f of scripts) vm.runInContext(read(f), sandbox);
+  for (const f of scripts) runInSandbox(readAdmin(f), sandbox);
   const tick = () => intervals.forEach((fn) => fn());
   tick();
   return {
     doc, tick, win: sandbox.window,
     resize: () => (listeners.resize || []).forEach((fn) => fn()),
-    mutate: () => observers.forEach((fn) => fn()),
+    fire: (type) => (listeners[type] || []).forEach((fn) => fn()),
+    // The bar coalesces observer passes to one per animation frame.
+    mutate: () => {
+      observers.forEach((fn) => fn());
+      frames.splice(0).forEach((fn) => fn());
+    },
     setToolbarHeight: (height) => { toolbarHeight = height; },
     replaceToolbar: (height) => {
       toolbar.remove();
@@ -652,8 +647,8 @@ test.describe("publication destination host (#533)", () => {
       expect(doc.getElementById("cms-publish-state-actions").textContent).toContain(`Sending it to ${modelNoun}…`);
       await publishing;
       expect(doc.getElementById("cms-publish-state-actions").children[0].textContent).toBe(
-        `${destination} did not accept the publish just now (GitHub returned 503). ` +
-          "Nothing you typed has been lost — press Publish again in a moment.",
+        `${destination} did not accept the publish just now. Nothing you typed has been lost. ` +
+          "Wait a minute, then press Publish again.",
       );
     });
   }
@@ -692,16 +687,7 @@ test("publish-step-hint fallback updates after the served config settles (#533)"
   expect(doc.getElementById("cms-publish-state-text").textContent).toContain("not on preview-pr42.example.com yet");
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   for (const liveDerive of [false, true]) {
     test(`publish-button publication URL ${liveDerive ? "entry" : "site fallback"}: ${access} -> ${destinationOrigin}`, () => {
       const { doc } = loadBar(facts({ hasOpenPr: true }), {
@@ -857,4 +843,111 @@ test.describe("gate-aware publishing copy (#625 item 1)", () => {
       expect(openNote).toMatch(/^Put this on .*\? It .*5 minutes/);
     });
   }
+});
+
+// ── The bar describes the entry on screen, and says when it went live ──
+test.describe("publish-step-hint — the entry on screen, and its going live", () => {
+  const HOST = { destination: () => "example.com", canonical: () => "example.com" };
+  const ENTRY = { collection: "posts", slug: "hello" };
+
+  function poller(state) {
+    return {
+      get: () => ({ ready: true, prNumber: 7, entry: ENTRY, ...state }),
+      currentEntry: () => state.current || ENTRY,
+      subscribe() {},
+    };
+  }
+
+  test("ignores the previous entry's facts after a switch", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }), current: { collection: "posts", slug: "other" } };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("idle");
+    expect(doc.getElementById("cms-publish-state-badge").textContent).toBe("");
+  });
+
+  test("says “Live on … now” after this tab saw it going live, until the route changes", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }) };
+    const { doc, tick, fire } = loadBar(state.facts, {
+      CMSPublishProgress: poller(state),
+      CMSHostname: HOST,
+      LiveURL: { compute: () => ({ url: "https://example.com/hello/" }), readPublishedSwitch: () => null },
+    }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("going-live");
+
+    state.facts = facts({ merged: true, deployState: "in_progress" });
+    tick();
+    state.facts = facts({ deployState: "success" });
+    tick();
+    const text = doc.getElementById("cms-publish-state-text");
+    expect(bar.getAttribute("data-state")).toBe("live");
+    expect(text.textContent).toBe("Live on example.com now.");
+    const links = findAll(text, (n) => n.tagName === "A");
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("https://example.com/hello/");
+
+    fire("hashchange");
+    tick();
+    expect(bar.getAttribute("data-state"), "a later visit collapses as before").toBe("idle");
+  });
+
+  test("a publish closed without merging is not confirmed as live", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }) };
+    const { doc, tick } = loadBar(state.facts, {
+      CMSPublishProgress: poller(state),
+      CMSHostname: HOST,
+      LiveURL: { compute: () => ({ url: "https://example.com/hello/" }), readPublishedSwitch: () => null },
+    }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).toBe("going-live");
+
+    state.facts = facts({ deployState: "success" });
+    tick();
+    expect(bar.getAttribute("data-state")).toBe("idle");
+  });
+
+  test("a tail-matched pull request is not shown as this entry's status", () => {
+    const state = { facts: facts({ hasOpenPr: true, armed: true }), prExact: false };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    const bar = doc.getElementById("cms-publish-state");
+    expect(bar.getAttribute("data-state")).not.toBe("going-live");
+    expect(doc.getElementById("cms-publish-state-badge").textContent).toBe("");
+  });
+
+  test("an entry that was already live when opened still collapses", () => {
+    const state = { facts: facts({ deployState: "success" }) };
+    const { doc } = loadBar(state.facts, { CMSPublishProgress: poller(state), CMSHostname: HOST }, { publish: false });
+    expect(doc.getElementById("cms-publish-state").getAttribute("data-state")).toBe("idle");
+  });
+});
+
+// A failed check or the review gate is not re-run by publishing again, and an
+// unarmed draft whose check failed cannot be published: the button stays on
+// screen, disabled, while the bar says why.
+test.describe("publish-button — no retry offered where it cannot help", () => {
+  for (const [name, f] of [
+    ["an unarmed draft whose check failed", { hasOpenPr: true, checksFailed: true }],
+    ["an armed publish whose check failed", { hasOpenPr: true, armed: true, checksFailed: true }],
+    ["a publish parked at the review gate", { hasOpenPr: true, armed: true, awaitingReviewGate: true }],
+  ]) {
+    test(`${name}: Publish is disabled`, () => {
+      const { doc } = loadBar(facts(f));
+      const btn = doc.getElementById("cms-publish-button");
+      expect(btn).toBeTruthy();
+      expect(btn.disabled).toBe(true);
+      expect(btn.textContent).toBe("Publish");
+    });
+  }
+});
+
+// Simple mode (the local shell) has no Save button and keeps its Publish menu
+// up while a new entry is unsaved; the bar once told that entry "This is saved".
+test("publish-step-hint makes no saved claim for unsaved edits in simple mode", () => {
+  const options = { model: true, publish: false, nativePublish: true, noSave: true };
+  const saved = loadBar(null, {}, options);
+  expect(saved.doc.getElementById("cms-publish-state-text").textContent).toContain("saved");
+  const unsaved = loadBar(null, {}, { ...options, unsavedStatus: true });
+  const text = unsaved.doc.getElementById("cms-publish-state-text");
+  expect(text ? text.textContent : "").not.toContain("saved");
 });

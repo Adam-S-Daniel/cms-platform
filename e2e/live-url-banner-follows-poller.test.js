@@ -11,12 +11,10 @@
  * it has an answer for the entry on screen, and keeps its own lookup only for
  * shells that do not load the poller.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox, flush } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/live-url-banner.js"), "utf8");
+const SRC = readAdmin("live-url-banner.js");
 const SLUG = "2026-09-28-hello";
 const PROD = "https://example.com/blog/hello/";
 
@@ -89,8 +87,7 @@ function load({
     URL,
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   const hook = window.__liveUrlBanner;
   expect(hook && typeof hook.previewAwareURL, "live-url-banner.js must expose previewAwareURL for tests").toBe(
     "function",
@@ -132,16 +129,7 @@ test.describe("live-url-banner.js follows the live poller's PR, not a load-time 
   });
 });
 
-for (const [access, destinationOrigin] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, destinationOrigin] of HOST_PAIRS) {
   for (const withURL of [false, true]) {
     test(`live banner publication ${withURL ? "URL label" : "label fallback"}: ${access} -> ${destinationOrigin}`, () => {
       const banner = { style: {}, innerHTML: "" };
@@ -168,11 +156,11 @@ test("a fresh banner element gets the markup even when it is identical to the la
   let current = { style: {}, innerHTML: "" };
   const { render, hashchange } = load({ banner: () => current, data: { published: false, url: null } });
   render();
-  expect(current.innerHTML).toContain("Not yet published.");
+  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
   current = { style: {}, innerHTML: "" };
   hashchange();
   render();
-  expect(current.innerHTML).toContain("Not yet published.");
+  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
 });
 
 // #642: a draft saved on a preview admin opens a PR whose base is the
@@ -180,7 +168,6 @@ test("a fresh banner element gets the markup even when it is identical to the la
 // only PRs into the default branch, so `preview-pr<N>` for that PR never
 // exists — the banner keeps the configured publication URL (the preview).
 const PREVIEW_URL = "https://preview-pr7.example.com/blog/hello/";
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 const openPr = (base) => ({
   number: 9,
   head: { ref: `cms/posts/${SLUG}` },

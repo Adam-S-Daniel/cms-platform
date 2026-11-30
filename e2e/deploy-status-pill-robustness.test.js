@@ -1,9 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 
 // Locks in the robustness behaviours of admin/deploy-status-pill.js:
 //
@@ -58,10 +58,13 @@ async function renderDestinationPills() {
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
+      CMS_PRODUCTION_BRANCH: "main",
       CMSHostname: {
         canonical: () => "example.com",
         current: () => "preview-pr42.example.com",
         destination: () => "preview-pr42.example.com",
+        // A preview admin: the preview pill exists only there.
+        binding: () => Promise.resolve({ branch: "claude/feature" }),
       },
     },
     document: {
@@ -89,8 +92,7 @@ async function renderDestinationPills() {
     JSON,
     Promise,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(readScript(), sandbox);
+  runInSandbox(readScript(), sandbox);
   await new Promise(setImmediate);
   return pills;
 }
