@@ -613,8 +613,8 @@
       nodes.unshift(h(
         "p",
         { className: "cms-preview-limitation" },
-        "This browser pane previews Markdown. Liquid requires a site build. " +
-          "Save, then open the PR's deployed preview when available to check the final page and site layout.",
+        "This pane cannot show the site's template code ({{ … }} or {% … %}). " +
+          "Save, then open your draft's preview when it is ready to check the final page and site layout.",
       ));
     }
     return nodes;

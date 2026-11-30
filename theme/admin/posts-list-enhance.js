@@ -1159,8 +1159,8 @@
       // (#642), so it points at Live Preview, which renders it on Save.
       if (pr.previewOnly) {
         bits.push(
-          '<span style="color:#8c959f" title="Drafts saved here get no preview address of their own. ' +
-            "Open the post and use Live Preview to see it; publishing puts it on " +
+          '<span style="color:#8c959f" title="Drafts saved here have no preview link. ' +
+            "Open the post and use Live Preview; publishing puts it on " +
             esc(destinationName()) +
             '">draft — open to preview</span>',
         );
@@ -1180,10 +1180,10 @@
         }
       } else {
         bits.push(
-          '<span style="color:#8c959f" title="Turn Show on site on to preview this draft. ' +
+          '<span style="color:#8c959f" title="Turn on “Show on site” to preview this draft. ' +
             "A preview follows the same rules as " +
-            esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") + ", so an entry " +
-            'with Show on site off is not shown anywhere">draft — Show on site off</span>',
+            esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") + ", so " +
+            'with it off the entry shows nowhere">draft — Show on site off</span>',
         );
       }
       advancedLinks.push(

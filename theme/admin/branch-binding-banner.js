@@ -288,8 +288,8 @@
     }
     text.appendChild(
       document.createTextNode(
-        ". New or changed entries you publish, Media library uploads and deleted " +
-          "published entries update this preview initially, and reach " + productionSite() + " when ",
+        ". New or changed entries you publish, uploads to Images & files and deleted " +
+          "published entries update this preview first, and reach " + productionSite() + " when ",
       ),
     );
     // The pull request by its own title, so the editor can tell what it is

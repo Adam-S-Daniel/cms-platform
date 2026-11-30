@@ -291,8 +291,8 @@ test.describe("preview-pane.js", () => {
         expect(find(tree, (n) => n.props.className === "post-content").map(textOf)).toEqual([body]);
         const [note] = find(tree, (n) => n.props.className === "cms-preview-limitation");
         expect(note.type).toBe("p");
-        expect(textOf(note)).toContain("This browser pane previews Markdown. Liquid requires a site build.");
-        expect(textOf(note)).toContain("Save, then open the PR's deployed preview when available");
+        expect(textOf(note)).toContain("This pane cannot show the site's template code ({{ … }} or {% … %}).");
+        expect(textOf(note)).toContain("Save, then open your draft's preview when it is ready");
         expect(textOf(note)).toContain("final page and site layout");
         expect(find(note, (n) => n.type === "a")).toHaveLength(0);
       });

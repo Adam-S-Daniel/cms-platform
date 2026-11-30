@@ -505,7 +505,7 @@ test.describe(
       const slugControl = slugField.locator(
         'xpath=ancestor::div[contains(@class,"ControlContainer")][1]',
       );
-      await expect(slugControl).toContainText(`URL path on ${currentHost}`);
+      await expect(slugControl).toContainText(`The post's address on ${currentHost}`);
 
       const published = publishedSwitch(page);
       const publishedControl = published.locator(

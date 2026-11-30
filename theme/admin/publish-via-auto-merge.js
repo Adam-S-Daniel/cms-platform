@@ -25,9 +25,9 @@
  * (#80 layer 9; PR #2295). The 422 makes Decap's mergePR re-throw (it
  * routes ONLY 405 to forceMergePR, never 422), so deleteBranch is never
  * reached and the PR survives, armed with cms/ready, to merge+deploy for
- * real when the checks pass. A toast warns the operator the change goes
- * live in 5–15 min; Decap also flashes its own publish error, which the
- * toast pre-empts.
+ * real when the checks pass. A toast tells the editor the change goes
+ * live in about 5 minutes; Decap also flashes its own publish error, which
+ * the toast pre-empts.
  *
  * Loaded via a non-deferred <script> tag in admin/index.html *before*
  * decap-cms.js, so the wrap is in place before Decap captures any
@@ -102,12 +102,10 @@
           return originalRes;
         }
         toast(
-          "Publishing in the background — auto-merge will land this when " +
-            "the automatic safety checks finish (about 5 minutes). You can close this " +
-            "tab; the entry appears on " +
+          "Publishing. It appears on " +
             (window.CMSHostname ? window.CMSHostname.destination() : "the publishing destination") +
-            " automatically. Decap may flash a " +
-            "publish error here — it is safe to ignore.",
+            " in about 5 minutes, once the automatic safety checks pass. " +
+            "You can close this tab. If an error flashes up here, you can ignore it.",
         );
         // Return a synthetic NON-2xx (422), NOT a success. A 2xx makes
         // Decap's publishUnpublishedEntry fall through to its UNCONDITIONAL
@@ -255,9 +253,8 @@
         if (!labelRes.ok && labelRes.status !== 422) return originalRes;
 
         toast(
-          "Removing in the background — auto-merge will land this delete when " +
-            "the automatic safety checks finish (about 5 minutes). You can close this " +
-            "tab; the entry comes down automatically.",
+          "Removing. It comes off the site in about 5 minutes, once the " +
+            "automatic safety checks pass. You can close this tab.",
         );
         // Synthetic success so Decap's UI proceeds as if the ref moved.
         // The labelled delete PR lands the removal for real once checks pass.
