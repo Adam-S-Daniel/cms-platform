@@ -400,15 +400,22 @@ jobs:
   # No infrastructure change: it is the same prefix shape a Decap entry's alias
   # uses, so pick a slug no entry can produce (the input's description).
   #
-  # `needs: deploy` so a failed production deploy publishes nothing here, and a
-  # failure here never marks production failed (the Deployment row is the
-  # deploy job's). This job runs only on a push to main, so it is no pull
-  # request's required check, and it deliberately has no `timeout-minutes`.
-  # No CloudFront invalidation: the preview distribution uses CachingDisabled
-  # and every object goes up `no-cache`, as deploy-preview.yml's do.
+  # `needs: deploy` so a failed production deploy publishes nothing here.
+  # `continue-on-error: true` so a failure HERE leaves the run's conclusion
+  # `success`: the publish loops (`waitForWorkflowRun` on deploy-production),
+  # the publish-watchdog signal and diagnose-stuck-pr all read that conclusion
+  # as "production deployed", which it did. A failure still shows as a red job
+  # in the run. This job runs only on a push to main or a dispatch, so it is
+  # no pull request's required check; `timeout-minutes` bounds how long a hung
+  # build can hold the workflow's `production` concurrency group, which every
+  # later production deploy waits on. No CloudFront invalidation: the preview
+  # distribution uses CachingDisabled and every object goes up `no-cache`, as
+  # deploy-preview.yml's do.
   ungated-preview:
     needs: deploy
     if: inputs.ungated_preview_slug != ''
+    continue-on-error: true
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -416,6 +423,7 @@ jobs:
     env:
       AWS_REGION: ${{ inputs.aws_region }}
       PREVIEW_BUCKET: ${{ inputs.preview_bucket }}
+      PRODUCTION_BUCKET_NAME: ${{ inputs.prod_bucket }}
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       PREVIEW_SLUG: ${{ inputs.ungated_preview_slug }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
@@ -425,14 +433,21 @@ jobs:
         # The slug becomes an S3 prefix and a host name. The same charset the
         # preview CloudFront Function routes on, and the 51-character budget
         # scripts/cms-preview-slug.sh enforces (`preview-cms-` + slug is one
-        # DNS label, at most 63 octets).
+        # DNS label, at most 63 octets, which may not start or end with `-`).
+        # The bucket must not be the production one: the deploy role can write
+        # both, and the ungated build there would publish the gated copy at
+        # https://<apex>/cms-<slug>/ with no noindex header.
         run: |
-          if [[ ! "$PREVIEW_SLUG" =~ ^[a-z0-9-]+$ ]] || (( ${#PREVIEW_SLUG} > 51 )); then
-            echo "::error::ungated_preview_slug must match ^[a-z0-9-]+\$ and be at most 51 characters."
+          if [[ ! "$PREVIEW_SLUG" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || (( ${#PREVIEW_SLUG} > 51 )); then
+            echo "::error::ungated_preview_slug must be lowercase letters, digits and inner hyphens, at most 51 characters."
             exit 1
           fi
           if [[ -z "$PREVIEW_BUCKET" ]]; then
             echo "::error::ungated_preview_slug is set but preview_bucket is empty."
+            exit 1
+          fi
+          if [[ "$PREVIEW_BUCKET" == "$PRODUCTION_BUCKET_NAME" ]]; then
+            echo "::error::preview_bucket is the production bucket; the ungated build must go to the preview bucket."
             exit 1
           fi
 

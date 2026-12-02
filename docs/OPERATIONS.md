@@ -223,8 +223,15 @@ invalidation is needed (CachingDisabled, above).
   `signoff`.
 - A site with no `cms.site_gate` gets a notice and no upload: its production is already
   ungated.
-- The job runs only on a push to main, is no required check, and has no
-  `timeout-minutes`. Its failure does not mark the production Deployment failed.
+- The job has `continue-on-error: true`: a failure shows as a red job but leaves the run
+  `success`, because the publish loops, the publish-watchdog signal and
+  `diagnose-stuck-pr` read that conclusion as "production deployed". It is no required
+  check (push and dispatch only), and `timeout-minutes: 15` bounds how long it can hold
+  the `production` concurrency group. It refuses a `preview_bucket` equal to
+  `prod_bucket`.
+- A repo writer pushing a `cms/signoff` branch would get the same alias from
+  deploy-preview (and its teardown would remove the prefix until the next production
+  deploy). Decap never makes a one-segment branch, so only a hand-pushed branch can.
 - It also needs `platform_ref` (pinned like the `uses:@` ref): the job checks the
   platform out there for `scripts/preview-robots.txt`. Pin consistency fails a caller
   that sets `ungated_preview_slug` without it.

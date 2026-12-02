@@ -991,7 +991,7 @@ test.describe("check-platform-pin-consistency.js — media_archive_bucket / plat
   });
 
   test("deploy-production.yml: an UNRELATED extra key still fails the key-set compare (negative control)", () => {
-    // Proves the exemption is scoped to exactly the two named keys, not a
+    // Proves the exemption is scoped to exactly the named opt-in keys, not a
     // blanket disable of the key-set compare for this basename.
     expectFail(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, bogus_key: "1" }), /with: keys/);
   });

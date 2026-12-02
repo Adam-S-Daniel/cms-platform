@@ -123,8 +123,26 @@ function audit(text) {
         if (!/^_site/.test(norm(src)) || !dest.startsWith(PREVIEW_DEST)) continue;
         destinations.push(dest);
         const label = `${jobName} / ${step.name || `step ${index}`}`;
-        if (!steps.slice(0, index).some((s) => copiesPreviewRobots(s, src))) {
-          problems.push(`${label}: no earlier step copies ${ROBOTS_SRC} to ${norm(src)}/robots.txt`);
+        const target = `${norm(src)}/robots.txt`;
+        // The LAST earlier copy counts, and it must run whenever the sync
+        // does: no `if:` of its own, or the very same `if:` as the sync.
+        let writer = -1;
+        steps.slice(0, index).forEach((s, i) => {
+          if (copiesPreviewRobots(s, src)) writer = i;
+        });
+        if (writer === -1) {
+          problems.push(`${label}: no earlier step copies ${ROBOTS_SRC} to ${target}`);
+        } else {
+          const cond = steps[writer].if;
+          if (cond !== undefined && cond !== step.if) {
+            problems.push(`${label}: the robots.txt copy runs under its own if: (${cond})`);
+          }
+          // Nothing between the copy and the sync may write robots.txt again.
+          steps.slice(writer + 1, index + 1).forEach((s) => {
+            if (shellLines(s.run).some((w) => w.slice(1).some((x) => norm(x) === target))) {
+              problems.push(`${label}: step "${s.name}" touches ${target} after the copy`);
+            }
+          });
         }
         if (!flagValues(words, "--cache-control").some(isUncacheable)) {
           problems.push(`${label}: the preview sync is not uploaded no-cache`);
@@ -214,6 +232,13 @@ test.describe("every preview upload serves it; production keeps its own", () => 
     expect(audit(workflow([...SYNC, ...COPY()])).problems).toHaveLength(1);
     expect(audit(workflow([...COPY("./robots.txt"), ...SYNC])).problems).toHaveLength(1);
     expect(audit(workflow([...COPY(undefined, "./_site/robots.txt"), ...SYNC])).problems).toHaveLength(1);
+  });
+
+  test("the detector rejects a conditional copy and a later overwrite", () => {
+    const conditional = ["      - name: Robots", "        if: env.X == '1'", `        run: cp ./${ROBOTS_SRC} ./_site_preview/robots.txt`];
+    expect(audit(workflow([...conditional, ...SYNC])).problems).toHaveLength(1);
+    const overwrite = ["      - name: Clobber", "        run: cp robots.txt ./_site_preview/robots.txt"];
+    expect(audit(workflow([...COPY(), ...overwrite, ...SYNC])).problems).toHaveLength(1);
   });
 
   test("the detector ignores a comment that only mentions the copy", () => {
