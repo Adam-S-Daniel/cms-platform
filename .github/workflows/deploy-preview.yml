@@ -346,6 +346,20 @@ jobs:
           MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site_preview
 
+      - name: Block crawlers with a disallow-all robots.txt
+        # Every preview host serves its own build's robots.txt, and the site's
+        # file is written for production (it allows crawling and names the
+        # production sitemap). Replace it before BOTH syncs below, so the
+        # pr-<N> host and the cms-<slug> alias each serve a file that disallows
+        # everything. It goes up `no-cache` with the rest of the build. This
+        # sits beside, not instead of, the `X-Robots-Tag: noindex, nofollow`
+        # header the PreviewDistribution Function adds: robots.txt stops the
+        # crawl, the header keeps a URL found elsewhere out of the index.
+        # e2e/preview-robots-disallow.test.js holds every preview upload path.
+        env:
+          PREVIEW_ROBOTS_TXT: "User-agent: *\nDisallow: /\n"
+        run: printf '%s' "$PREVIEW_ROBOTS_TXT" > ./_site_preview/robots.txt
+
       - name: Sync to S3
         # The regression.* excludes spare what visual-regression.yml uploads
         # under this same prefix: without them --delete removes the review

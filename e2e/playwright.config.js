@@ -826,6 +826,12 @@ const PLATFORM_META_SPECS = [
   "deploy-production-document-cache.test.js",
   // The production admin prefix is uploaded no-cache (#663): same reason.
   "deploy-production-admin-cache.test.js",
+  // Every preview upload serves a disallow-all robots.txt, and production's
+  // is left alone: parses the platform's deploy-preview.yml and
+  // deploy-production.yml DEFINITIONS.
+  "preview-robots-disallow.test.js",
+  // The ungated sign-off preview job's shape: same reason.
+  "deploy-production-ungated-preview.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.

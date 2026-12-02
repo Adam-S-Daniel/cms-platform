@@ -189,6 +189,40 @@ someone removes it. Locked by `e2e/deploy-production-404-cache.test.js`; the liv
 is checked by `e2e/cms-media-roundtrip.spec.js`. `deploy-preview.yml` uploads everything
 no-cache.
 
+## Previews serve a disallow-all robots.txt
+
+Every preview host serves its own build, and the site's robots.txt is written for
+production (it allows crawling and names the production sitemap). Each upload into the
+preview bucket therefore overwrites the build's `robots.txt` with exactly
+`User-agent: *` / `Disallow: /` first: `deploy-preview.yml` before both the `pr-<N>/`
+and `cms-<slug>/` syncs, and the `ungated-preview` job below. It goes up `no-cache` with
+the rest. This adds to, and does not replace, the `X-Robots-Tag: noindex, nofollow`
+header the PreviewDistribution Function sets. Production keeps the site's own file.
+Locked by `e2e/preview-robots-disallow.test.js`. A preview that has not redeployed since
+the release still serves the old file until its next push.
+
+## A fixed, ungated sign-off preview (`ungated_preview_slug`)
+
+A site behind a coming-soon gate (`cms.site_gate`) has no URL showing the finished site as
+main has it. Setting `ungated_preview_slug` (plus `preview_bucket`) on the
+`deploy-production.yml` caller adds the `ungated-preview` job: after each production
+deploy it rebuilds the same commit with the gate field forced `true`, removes `/admin`,
+writes the disallow-all robots.txt and syncs to `cms-<slug>/` in the preview bucket,
+served at `https://preview-cms-<slug>.<apex>/`. No infrastructure change: the preview
+CloudFront Function already routes that host shape and adds the noindex header, and no
+invalidation is needed (CachingDisabled, above).
+
+- **Pick a slug no Decap entry can produce.** A CMS alias is `<collection>-<entry>`, so a
+  word with no hyphen that names no collection cannot collide; jodidaniel.com uses
+  `signoff`.
+- A site with no `cms.site_gate` gets a notice and no upload: its production is already
+  ungated.
+- The job runs only on a push to main, is no required check, and has no
+  `timeout-minutes`. Its failure does not mark the production Deployment failed.
+- Both keys are per-site opt-ins in `OPTIONAL_WITH_KEYS`
+  (`scripts/check-platform-pin-consistency.js`), so uncommenting them in the caller is not
+  `workflow-content: DRIFT`. Locked by `e2e/deploy-production-ungated-preview.test.js`.
+
 ## CloudFront invalidation budget
 
 The AWS free tier covers 1,000 invalidation paths per month per account, shared by every
