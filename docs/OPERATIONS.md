@@ -226,8 +226,10 @@ invalidation is needed (CachingDisabled, above).
 - The job has `continue-on-error: true`: a failure shows as a red job but leaves the run
   `success`, because the publish loops, the publish-watchdog signal and
   `diagnose-stuck-pr` read that conclusion as "production deployed". It is no required
-  check (push and dispatch only), and `timeout-minutes: 15` bounds how long it can hold
-  the `production` concurrency group. It refuses a `preview_bucket` equal to
+  check (push and dispatch only). Its hang-prone steps have their own `timeout-minutes`,
+  because a step timeout is a failure continue-on-error absorbs, while a job timeout ends
+  the job (and the run) `cancelled`; the job's 30-minute wall is only a backstop on how
+  long it can hold the `production` concurrency group. It refuses a `preview_bucket` equal to
   `prod_bucket`.
 - A repo writer pushing a `cms/signoff` branch would get the same alias from
   deploy-preview (and its teardown would remove the prefix until the next production

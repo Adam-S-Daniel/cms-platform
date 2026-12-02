@@ -10,8 +10,9 @@
  *   - the job runs only when the opt-in input is set, and only after `deploy`;
  *   - `continue-on-error: true`, so its failure leaves the run `success` (the
  *     publish loops and the watchdog read that conclusion as "production
- *     deployed"), and a `timeout-minutes` bounding how long it can hold the
- *     workflow's `production` concurrency group; no job-level `concurrency`;
+ *     deployed"), step-level timeouts on the steps that can hang (a step
+ *     timeout fails the step; a job timeout would end the run `cancelled`)
+ *     under a job-level backstop; no job-level `concurrency`;
  *   - the slug is validated before any checkout or AWS step, and reaches the
  *     shell only through `env:`;
  *   - it never writes to the production bucket or invalidates production;
@@ -42,6 +43,13 @@ test.describe("deploy-production.yml: the ungated-preview job", () => {
     expect(job["timeout-minutes"]).toBeGreaterThan(0);
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
     expect(job.concurrency).toBeUndefined();
+    // A STEP timeout is a failure continue-on-error absorbs; a JOB timeout
+    // ends the run cancelled. So the hang-prone steps carry their own.
+    for (const name of ["Setup Ruby", "Build Jekyll site (gate open)", "Sync to S3 — ungated preview"]) {
+      const step = job.steps.find((s) => s.name === name);
+      expect(step && step["timeout-minutes"], name).toBeGreaterThan(0);
+      expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
+    }
     expect(job.permissions).toEqual({ contents: "read", "id-token": "write" });
   });
 

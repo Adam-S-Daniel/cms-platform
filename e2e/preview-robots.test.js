@@ -44,7 +44,7 @@ const PREVIEW_DEST = "s3://${PREVIEW_BUCKET}/";
 // The crawlers the owner named; the file may add more, never drop one.
 const REQUIRED_BLOCKED = [
   "GPTBot", "ChatGPT-User", "OAI-SearchBot", "ClaudeBot", "anthropic-ai", "Claude-Web",
-  "CCBot", "Google-Extended", "Applebot-Extended", "PerplexityBot", "Bytespider",
+  "Claude-User", "Claude-SearchBot", "CCBot", "Google-Extended", "Applebot-Extended", "PerplexityBot", "Bytespider",
   "meta-externalagent", "Amazonbot", "cohere-ai",
 ];
 // Search crawlers that must be able to fetch a preview to see its noindex.
@@ -137,6 +137,16 @@ function audit(text) {
           if (cond !== undefined && cond !== step.if) {
             problems.push(`${label}: the robots.txt copy runs under its own if: (${cond})`);
           }
+          // The copy's source is the platform checkout, so that checkout must
+          // come first and run whenever the copy does.
+          const checkout = steps.slice(0, writer).some(
+            (s) => /^actions\/checkout@/.test(String(s.uses || "")) &&
+              s.with && norm(s.with.path || "") === ".cms-platform" &&
+              (s.if === undefined || s.if === cond),
+          );
+          if (!checkout) {
+            problems.push(`${label}: no unconditional .cms-platform checkout precedes the robots.txt copy`);
+          }
           // Nothing between the copy and the sync may write robots.txt again.
           steps.slice(writer + 1, index + 1).forEach((s) => {
             if (shellLines(s.run).some((w) => w.slice(1).some((x) => norm(x) === target))) {
@@ -218,7 +228,14 @@ test.describe("every preview upload serves it; production keeps its own", () => 
     '          aws s3 sync ./_site_preview "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/" \\',
     '            --delete --cache-control "no-cache, must-revalidate"',
   ];
+  const PLATFORM = [
+    "      - name: Platform",
+    "        uses: actions/checkout@0000000000000000000000000000000000000000",
+    "        with:",
+    "          path: .cms-platform",
+  ];
   const COPY = (src = `./${ROBOTS_SRC}`, target = "./_site_preview/robots.txt") => [
+    ...PLATFORM,
     "      - name: Robots",
     `        run: cp ${src} ${target}`,
   ];
@@ -235,14 +252,22 @@ test.describe("every preview upload serves it; production keeps its own", () => 
   });
 
   test("the detector rejects a conditional copy and a later overwrite", () => {
-    const conditional = ["      - name: Robots", "        if: env.X == '1'", `        run: cp ./${ROBOTS_SRC} ./_site_preview/robots.txt`];
+    const conditional = [...PLATFORM, "      - name: Robots", "        if: env.X == '1'", `        run: cp ./${ROBOTS_SRC} ./_site_preview/robots.txt`];
     expect(audit(workflow([...conditional, ...SYNC])).problems).toHaveLength(1);
     const overwrite = ["      - name: Clobber", "        run: cp robots.txt ./_site_preview/robots.txt"];
     expect(audit(workflow([...COPY(), ...overwrite, ...SYNC])).problems).toHaveLength(1);
   });
 
+  test("the detector rejects a copy with no platform checkout, or a conditional one", () => {
+    const bare = ["      - name: Robots", `        run: cp ./${ROBOTS_SRC} ./_site_preview/robots.txt`];
+    expect(audit(workflow([...bare, ...SYNC])).problems).toHaveLength(1);
+    const gated = [PLATFORM[0], "        if: inputs.media_archive_bucket != ''", ...PLATFORM.slice(1), ...bare];
+    expect(audit(workflow([...gated, ...SYNC])).problems).toHaveLength(1);
+  });
+
   test("the detector ignores a comment that only mentions the copy", () => {
     const commented = [
+      ...PLATFORM,
       "      - name: Robots",
       "        run: |",
       `          # cp ./${ROBOTS_SRC} ./_site_preview/robots.txt`,
