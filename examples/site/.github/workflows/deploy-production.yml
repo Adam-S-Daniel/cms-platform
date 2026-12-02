@@ -57,9 +57,10 @@ jobs:
       # platform_ref: v0.1.198
       # Fixed sign-off preview (opt-in; a site with a `cms.site_gate` only).
       # Rebuilds each production deploy with the gate OPEN and publishes it to
-      # https://preview-cms-<slug>.<apex>/ (noindex, disallow-all robots.txt,
-      # no /admin). Uncomment BOTH lines together; the slug must be one no
-      # Decap entry can produce (see the reusable's input description).
+      # https://preview-cms-<slug>.<apex>/ (noindex, AI crawlers turned away
+      # in robots.txt, no /admin). Uncomment BOTH lines together, plus
+      # platform_ref above (pin consistency requires it); the slug must be one
+      # no Decap entry can produce (see the reusable's input description).
       # ungated_preview_slug: signoff
       # preview_bucket: example-com-previews
     secrets:

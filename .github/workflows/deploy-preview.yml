@@ -346,19 +346,19 @@ jobs:
           MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site_preview
 
-      - name: Block crawlers with a disallow-all robots.txt
-        # Every preview host serves its own build's robots.txt, and the site's
-        # file is written for production (it allows crawling and names the
-        # production sitemap). Replace it before BOTH syncs below, so the
-        # pr-<N> host and the cms-<slug> alias each serve a file that disallows
-        # everything. It goes up `no-cache` with the rest of the build. This
-        # sits beside, not instead of, the `X-Robots-Tag: noindex, nofollow`
-        # header the PreviewDistribution Function adds: robots.txt stops the
-        # crawl, the header keeps a URL found elsewhere out of the index.
-        # e2e/preview-robots-disallow.test.js holds every preview upload path.
-        env:
-          PREVIEW_ROBOTS_TXT: "User-agent: *\nDisallow: /\n"
-        run: printf '%s' "$PREVIEW_ROBOTS_TXT" > ./_site_preview/robots.txt
+      - name: Serve the preview robots.txt
+        # Every preview host serves its own build, and the site's robots.txt is
+        # written for production (it names the production sitemap). Replace it
+        # before BOTH syncs below with the platform's scripts/preview-robots.txt,
+        # which turns away the named AI and training crawlers and lets every
+        # other crawler fetch. Search crawlers are deliberately NOT disallowed:
+        # one that cannot fetch a page never sees the `X-Robots-Tag: noindex,
+        # nofollow` header the PreviewDistribution Function adds, so a linked
+        # preview URL could still be listed. The header keeps previews out of
+        # search; this file keeps the copy out of training sets. No Sitemap
+        # line. It goes up `no-cache` with the rest of the build.
+        # e2e/preview-robots.test.js holds every preview upload path to it.
+        run: cp ./.cms-platform/scripts/preview-robots.txt ./_site_preview/robots.txt
 
       - name: Sync to S3
         # The regression.* excludes spare what visual-regression.yml uploads

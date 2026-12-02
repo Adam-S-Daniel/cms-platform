@@ -189,17 +189,23 @@ someone removes it. Locked by `e2e/deploy-production-404-cache.test.js`; the liv
 is checked by `e2e/cms-media-roundtrip.spec.js`. `deploy-preview.yml` uploads everything
 no-cache.
 
-## Previews serve a disallow-all robots.txt
+## Previews turn AI crawlers away in robots.txt, and keep noindex
 
 Every preview host serves its own build, and the site's robots.txt is written for
-production (it allows crawling and names the production sitemap). Each upload into the
-preview bucket therefore overwrites the build's `robots.txt` with exactly
-`User-agent: *` / `Disallow: /` first: `deploy-preview.yml` before both the `pr-<N>/`
-and `cms-<slug>/` syncs, and the `ungated-preview` job below. It goes up `no-cache` with
-the rest. This adds to, and does not replace, the `X-Robots-Tag: noindex, nofollow`
-header the PreviewDistribution Function sets. Production keeps the site's own file.
-Locked by `e2e/preview-robots-disallow.test.js`. A preview that has not redeployed since
-the release still serves the old file until its next push.
+production (it names the production sitemap). Each upload into the preview bucket
+therefore replaces the build's `robots.txt` with `scripts/preview-robots.txt` first:
+`deploy-preview.yml` before both the `pr-<N>/` and `cms-<slug>/` syncs, and the
+`ungated-preview` job below. That file gives each named AI or training crawler
+(GPTBot, ClaudeBot, CCBot, Google-Extended and others) `Disallow: /`, ends with
+`User-agent: *` / `Allow: /`, and has no Sitemap line.
+
+Search crawlers are allowed on purpose. Keeping previews out of search results is the job
+of the `X-Robots-Tag: noindex, nofollow` header the PreviewDistribution Function adds, and
+a crawler only sees that header if it may fetch the page: a blanket `Disallow: /` would
+let a linked preview URL be listed bare. AI crawlers follow robots.txt but treat noindex as
+a search directive, so they are named. Production keeps the site's own file. Locked by
+`e2e/preview-robots.test.js`, which reads the crawler list from the file itself. A preview
+that has not redeployed since the release serves the old file until its next push.
 
 ## A fixed, ungated sign-off preview (`ungated_preview_slug`)
 
@@ -207,7 +213,7 @@ A site behind a coming-soon gate (`cms.site_gate`) has no URL showing the finish
 main has it. Setting `ungated_preview_slug` (plus `preview_bucket`) on the
 `deploy-production.yml` caller adds the `ungated-preview` job: after each production
 deploy it rebuilds the same commit with the gate field forced `true`, removes `/admin`,
-writes the disallow-all robots.txt and syncs to `cms-<slug>/` in the preview bucket,
+serves the preview robots.txt and syncs to `cms-<slug>/` in the preview bucket,
 served at `https://preview-cms-<slug>.<apex>/`. No infrastructure change: the preview
 CloudFront Function already routes that host shape and adds the noindex header, and no
 invalidation is needed (CachingDisabled, above).
@@ -219,6 +225,9 @@ invalidation is needed (CachingDisabled, above).
   ungated.
 - The job runs only on a push to main, is no required check, and has no
   `timeout-minutes`. Its failure does not mark the production Deployment failed.
+- It also needs `platform_ref` (pinned like the `uses:@` ref): the job checks the
+  platform out there for `scripts/preview-robots.txt`. Pin consistency fails a caller
+  that sets `ungated_preview_slug` without it.
 - Both keys are per-site opt-ins in `OPTIONAL_WITH_KEYS`
   (`scripts/check-platform-pin-consistency.js`), so uncommenting them in the caller is not
   `workflow-content: DRIFT`. Locked by `e2e/deploy-production-ungated-preview.test.js`.

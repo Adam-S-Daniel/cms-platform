@@ -749,6 +749,20 @@ function checkOptionalInputPairing() {
   for (const [jobName, job] of Object.entries(doc.jobs)) {
     const w = job && typeof job === "object" ? job.with : null;
     if (!w || typeof w !== "object") continue;
+    // The ungated sign-off preview checks the platform out at platform_ref
+    // too (for scripts/preview-robots.txt), so it needs the same pairing.
+    if (set(w.ungated_preview_slug) && !set(w.platform_ref)) {
+      violations.push({
+        file: ".github/workflows/deploy-production.yml",
+        kind: "workflow-content: ungated_preview_slug without platform_ref",
+        found: `job \`${jobName}\` sets ungated_preview_slug: ${JSON.stringify(w.ungated_preview_slug)} with no platform_ref`,
+        expected: "platform_ref: <same ref as the uses:@ pin> alongside ungated_preview_slug",
+        detail:
+          `the reusable's platform_ref input DEFAULTS TO 'main', and the ungated-preview job checks the ` +
+          `platform out at platform_ref for scripts/preview-robots.txt -- so as configured it would serve ` +
+          `a robots.txt from an UNPINNED main checkout. Fix: add platform_ref: set to this job's uses:@ ref.`,
+      });
+    }
     const bucket = w.media_archive_bucket;
     // An unset bucket has not adopted the opt-in; a set platform_ref is paired.
     if (!set(bucket) || set(w.platform_ref)) continue;

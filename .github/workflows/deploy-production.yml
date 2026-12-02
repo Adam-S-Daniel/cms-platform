@@ -52,8 +52,9 @@ on:
           Optional. When set, the `ungated-preview` job also builds this same
           commit with the site gate (`_config.yml` `cms.site_gate`) forced
           OPEN and publishes it to the preview bucket's `cms-<slug>/` prefix,
-          served at https://preview-cms-<slug>.<apex>/ (noindex header, a
-          disallow-all robots.txt, no /admin). A fixed, always-current URL for
+          served at https://preview-cms-<slug>.<apex>/ (noindex header, the
+          platform's preview robots.txt, no /admin). Needs `preview_bucket`
+          and `platform_ref` (pin consistency enforces the latter). A fixed, always-current URL for
           signing off copy that production still hides. Must match
           ^[a-z0-9-]+$ and be at most 51 characters (a DNS label with the
           `preview-cms-` prefix). Pick one no Decap entry can produce: a CMS
@@ -503,18 +504,27 @@ jobs:
           JEKYLL_ENV: production
         run: bundle exec jekyll build
 
-      - name: Drop the admin and block crawlers
+      - name: Check out platform scripts
+        # For scripts/preview-robots.txt, and for the PDF script below when the
+        # site has a media archive. Pinned to `platform_ref`, which pin
+        # consistency requires alongside `ungated_preview_slug`.
+        if: steps.gate.outputs.open == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+
+      - name: Drop the admin and serve the preview robots.txt
         # No /admin on a read-only sign-off URL: it is production's editor,
         # and the preview host is not an origin its sign-in expects. robots.txt
-        # is replaced by a disallow-all file with no Sitemap line, the same
-        # file deploy-preview.yml writes for every PR and CMS alias
-        # (e2e/preview-robots-disallow.test.js holds all three).
+        # becomes the platform's preview file, the same one deploy-preview.yml
+        # serves on every PR and CMS alias (e2e/preview-robots.test.js holds
+        # all three uploads to it).
         if: steps.gate.outputs.open == 'true'
-        env:
-          PREVIEW_ROBOTS_TXT: "User-agent: *\nDisallow: /\n"
         run: |
           rm -rf ./_site/admin
-          printf '%s' "$PREVIEW_ROBOTS_TXT" > ./_site/robots.txt
+          cp ./.cms-platform/scripts/preview-robots.txt ./_site/robots.txt
 
       - name: Configure AWS credentials
         if: steps.gate.outputs.open == 'true'
@@ -522,14 +532,6 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - name: Check out platform scripts (media archive only)
-        if: steps.gate.outputs.open == 'true' && inputs.media_archive_bucket != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ inputs.platform_repo }}
-          ref: ${{ inputs.platform_ref }}
-          path: .cms-platform
 
       - name: Publish opted-in archived PDFs
         # As in the deploy job, so a Download PDF button works here too.
