@@ -111,12 +111,14 @@ A `MANUAL` result (flow-style job, anchored or aliased map) or a skipped pass
 puts a `:warning:` in the bump PR body; fix it by hand in that PR (this guard
 still fails it). Test: `e2e/platform-bump-secrets-reconcile.test.js`.
 
-### Two opt-in `with:` keys are exempt from the key-set compare (media archive)
+### Opt-in `with:` keys are exempt from the key-set compare (media archive, ungated preview)
 
 The `withKeys` compare is an exact set match, but the template ships two opt-in
 inputs COMMENTED OUT (the private media-PDF archive, `docs/MEDIA-ARCHIVE.md`):
 `deploy-preview.yml`'s `media_archive_bucket` and `deploy-production.yml`'s
-`media_archive_bucket` + `platform_ref`. A consumer that uncommented them used
+`media_archive_bucket` + `platform_ref`, plus the fixed sign-off preview's
+`ungated_preview_slug` + `preview_bucket` on `deploy-production.yml`
+(`docs/OPERATIONS.md`). A consumer that uncommented them used
 to report `DRIFT` (jodidaniel.com reverted, commit 07e5c4b).
 
 - `OPTIONAL_WITH_KEYS` in `scripts/check-platform-pin-consistency.js` maps each

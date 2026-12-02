@@ -21,6 +21,8 @@ bucket, invalidates CloudFront, and registers a `production` GitHub Deployment.
 | `prod_bucket` | ✓ | — | production S3 bucket name |
 | `aws_region` | | `us-east-1` | |
 | `ruby_version` | | `3.2` | |
+| `ungated_preview_slug` | | `""` | opt-in fixed sign-off preview at `preview-cms-<slug>.<apex>` (see `docs/OPERATIONS.md`) |
+| `preview_bucket` | | `""` | required with `ungated_preview_slug` |
 
 | Secret | Required | Notes |
 |---|---|---|

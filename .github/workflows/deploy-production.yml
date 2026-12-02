@@ -47,6 +47,26 @@ on:
         required: false
         type: string
         default: "3.2"
+      ungated_preview_slug:
+        description: >
+          Optional. When set, the `ungated-preview` job also builds this same
+          commit with the site gate (`_config.yml` `cms.site_gate`) forced
+          OPEN and publishes it to the preview bucket's `cms-<slug>/` prefix,
+          served at https://preview-cms-<slug>.<apex>/ (noindex header, a
+          disallow-all robots.txt, no /admin). A fixed, always-current URL for
+          signing off copy that production still hides. Must match
+          ^[a-z0-9-]+$ and be at most 51 characters (a DNS label with the
+          `preview-cms-` prefix). Pick one no Decap entry can produce: a CMS
+          alias is `<collection>-<entry>`, so a word with no hyphen that names
+          no collection is safe. Empty (the default) skips the job.
+        required: false
+        type: string
+        default: ""
+      preview_bucket:
+        description: "S3 bucket for previews; required when ungated_preview_slug is set."
+        required: false
+        type: string
+        default: ""
     secrets:
       AWS_ROLE_ARN:
         description: "OIDC role to assume for S3/CloudFront."
@@ -365,3 +385,161 @@ jobs:
                 : `deploy-production.yml ${job}`,
             });
             core.notice(`Production deployment ${id} → ${state}`);
+
+  # ────────────────────────────────────────────────────────────
+  # Ungated preview: production's commit with the site gate OPEN
+  # ────────────────────────────────────────────────────────────
+  # A site behind a coming-soon gate (`cms.site_gate`, jodidaniel.com's
+  # `site_live: false`) has no URL where its owner can read the finished site
+  # as it stands on main: production shows the gate, and a PR preview shows a
+  # branch. This job rebuilds the commit production just deployed with the gate
+  # forced open and publishes it to `cms-<slug>/` in the PREVIEW bucket, which
+  # the preview CloudFront Function already serves at
+  # https://preview-cms-<slug>.<apex>/ with `X-Robots-Tag: noindex, nofollow`.
+  # No infrastructure change: it is the same prefix shape a Decap entry's alias
+  # uses, so pick a slug no entry can produce (the input's description).
+  #
+  # `needs: deploy` so a failed production deploy publishes nothing here, and a
+  # failure here never marks production failed (the Deployment row is the
+  # deploy job's). This job runs only on a push to main, so it is no pull
+  # request's required check, and it deliberately has no `timeout-minutes`.
+  # No CloudFront invalidation: the preview distribution uses CachingDisabled
+  # and every object goes up `no-cache`, as deploy-preview.yml's do.
+  ungated-preview:
+    needs: deploy
+    if: inputs.ungated_preview_slug != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ inputs.aws_region }}
+      PREVIEW_BUCKET: ${{ inputs.preview_bucket }}
+      APEX_DOMAIN: ${{ inputs.apex_domain }}
+      PREVIEW_SLUG: ${{ inputs.ungated_preview_slug }}
+      MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+
+    steps:
+      - name: Validate the preview slug and bucket
+        # The slug becomes an S3 prefix and a host name. The same charset the
+        # preview CloudFront Function routes on, and the 51-character budget
+        # scripts/cms-preview-slug.sh enforces (`preview-cms-` + slug is one
+        # DNS label, at most 63 octets).
+        run: |
+          if [[ ! "$PREVIEW_SLUG" =~ ^[a-z0-9-]+$ ]] || (( ${#PREVIEW_SLUG} > 51 )); then
+            echo "::error::ungated_preview_slug must match ^[a-z0-9-]+\$ and be at most 51 characters."
+            exit 1
+          fi
+          if [[ -z "$PREVIEW_BUCKET" ]]; then
+            echo "::error::ungated_preview_slug is set but preview_bucket is empty."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}   # the commit the deploy job built
+          fetch-depth: 0   # needed for last-modified dates in Jekyll
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        with:
+          ruby-version: ${{ inputs.ruby_version }}
+          bundler-cache: true
+
+      - name: Open the site gate
+        id: gate
+        # Parsed and written with a YAML library: `cms.site_gate.path` names
+        # the data file and `.field` its top-level boolean. The rewrite drops
+        # the file's comments, which is harmless on a throwaway build tree. A
+        # site that declares no gate has nothing to open: its production site
+        # already IS the ungated site, so the rest of the job is skipped.
+        run: |
+          ruby - <<'RUBY'
+          require "yaml"
+          require "date"
+          out = ENV.fetch("GITHUB_OUTPUT")
+          classes = [Date, Time]
+          config = YAML.safe_load_file("_config.yml", permitted_classes: classes, aliases: true) || {}
+          gate = config.is_a?(Hash) && config["cms"].is_a?(Hash) ? config["cms"]["site_gate"] : nil
+          unless gate.is_a?(Hash) && gate["path"].is_a?(String) && gate["field"].is_a?(String)
+            puts "::notice::_config.yml declares no cms.site_gate; production is already ungated, so no preview is published."
+            File.write(out, "open=false\n", mode: "a")
+            exit 0
+          end
+          root = File.realpath(".")
+          target = File.expand_path(gate["path"], root)
+          unless File.file?(target) && File.realpath(target).start_with?(root + "/")
+            abort "::error::cms.site_gate.path does not name a file inside the repository."
+          end
+          data = YAML.safe_load_file(target, permitted_classes: classes, aliases: true)
+          unless data.is_a?(Hash) && data.key?(gate["field"])
+            abort "::error::cms.site_gate.field is not a top-level key of the file cms.site_gate.path names."
+          end
+          data[gate["field"]] = true
+          File.write(target, YAML.dump(data))
+          File.write(out, "open=true\n", mode: "a")
+          puts "Site gate opened for this build only."
+          RUBY
+
+      - name: Calculate reading times
+        # The deploy job's step, repeated so this build matches production.
+        if: steps.gate.outputs.open == 'true'
+        run: |
+          mkdir -p _data
+          echo "# Auto-generated — do not edit" > _data/reading_times.yml
+          shopt -s nullglob
+          for f in _posts/*.md; do
+            slug=$(basename "$f" .md)
+            # shellcheck disable=SC2002
+            words=$(cat "$f" | sed '/^---/,/^---/d' | wc -w)
+            mins=$(( (words / 200) + 1 ))
+            echo "${slug}: ${mins}" >> _data/reading_times.yml
+          done
+
+      - name: Build Jekyll site (gate open)
+        if: steps.gate.outputs.open == 'true'
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll build
+
+      - name: Drop the admin and block crawlers
+        # No /admin on a read-only sign-off URL: it is production's editor,
+        # and the preview host is not an origin its sign-in expects. robots.txt
+        # is replaced by a disallow-all file with no Sitemap line, the same
+        # file deploy-preview.yml writes for every PR and CMS alias
+        # (e2e/preview-robots-disallow.test.js holds all three).
+        if: steps.gate.outputs.open == 'true'
+        env:
+          PREVIEW_ROBOTS_TXT: "User-agent: *\nDisallow: /\n"
+        run: |
+          rm -rf ./_site/admin
+          printf '%s' "$PREVIEW_ROBOTS_TXT" > ./_site/robots.txt
+
+      - name: Configure AWS credentials
+        if: steps.gate.outputs.open == 'true'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Check out platform scripts (media archive only)
+        if: steps.gate.outputs.open == 'true' && inputs.media_archive_bucket != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+
+      - name: Publish opted-in archived PDFs
+        # As in the deploy job, so a Download PDF button works here too.
+        if: steps.gate.outputs.open == 'true' && inputs.media_archive_bucket != ''
+        run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
+
+      - name: Sync to S3 — ungated preview
+        if: steps.gate.outputs.open == 'true'
+        run: |
+          aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
+            --delete \
+            --cache-control "no-cache, must-revalidate"
+          echo "::notice::Ungated preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"
