@@ -74,7 +74,9 @@ record, the firm's publication page.
 - `supporting_urls` must include at least one page on a DIFFERENT website that \
 independently confirms the same fact (a speaker list, a news write-up, a \
 docket, a bio that lists it). Another page on the same site, or a copy of the \
-same press release, does not count.
+same press release, does not count. The one exception: when the user message \
+lists sites the person publishes on, an item whose primary_url is on one of \
+them may leave supporting_urls empty.
 - `evidence` holds short verbatim quotes from those pages that name the person \
 and the item; `reasoning` says briefly why this is the same person and not \
 someone who shares the name.
@@ -116,6 +118,11 @@ def build_user_message(cfg: Config, existing: list[ExistingItem], today: date) -
         parts.append(f"(The first {EXISTING_CAP} of {len(existing)} are listed.)")
     if cfg.sources.seed_urls:
         parts += ["", "Seed URLs to check first:", *[f"- {u}" for u in cfg.sources.seed_urls]]
+    if cfg.sources.authoritative_domains:
+        parts += ["", ("Sites the person publishes on in their own name. An item whose "
+                       "primary_url is a page on one of these needs no supporting_urls; "
+                       "the page itself must still name the person, the item and its year:"),
+                  *[f"- {d}" for d in cfg.sources.authoritative_domains]]
     if cfg.search_hints:
         parts += ["", "Search hints:", *[f"- {h}" for h in cfg.search_hints]]
     parts += ["", "Find new items and submit them with submit_candidates."]

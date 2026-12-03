@@ -122,6 +122,18 @@ domain (last two labels, or three under short multi-part suffixes such as
 release). **Confirmed** = the primary source qualifies and another qualifying
 source sits in a different cluster.
 
+**Authoritative sites.** A site can list hosts where the person publishes in
+their own name (`sources.authoritative_domains`, such as a firm blog that
+carries their author feed). A primary page there needs no second source, and
+its identity check accepts the name without a marker nearby, because the site
+publishes only this person among those who share the name. Everything else
+still applies: the name must appear, no exclusion marker may sit near it, and
+the page must name the item and its year. Trust matches the host and its
+subdomains, never the wider registrable domain, and holds only when both the
+cited URL and the post-redirect URL are on it. The model is told it may leave
+`supporting_urls` empty for such an item. A host on both this list and
+`blocked_domains` is a config error.
+
 **Rendering** (`render.py`). Upcoming talks go to the events folder (slug
 `<YYYY-MM-DD>-<title-slug>`; no full date → reported unconfirmed); everything
 else to the media folder (slug `<weight>-<title-slug>`, categories Talks &
@@ -151,8 +163,11 @@ person:
 sources:
   # Left out of search results and never counted as a source (registrable domains).
   blocked_domains: ["content-farm.example.net"]
-  # https pages the model checks first (a bio page, a speaking page).
+  # https pages the model checks first (a bio page, a speaking page, an RSS feed).
   seed_urls: ["https://www.example.com/people/pat-rivera"]
+  # Hosts where the person publishes in their own name; a page there confirms
+  # an item without a second site ("www." dropped, subdomains included).
+  authoritative_domains: ["insights.example.com"]
 # Extra search phrasing for the model.
 search_hints: ["Pat Rivera data policy panel", "Rivera Northwind Legal webinar"]
 # Optional; these are the defaults.
