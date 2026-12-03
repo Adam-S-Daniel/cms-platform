@@ -166,3 +166,59 @@ def test_a_cited_quote_on_a_supporting_page_supports_the_claim():
     bare = "Firm news 2026: Pat Rivera of Northwind Legal will speak on data rules soon."
     v = verify(c, {PRIMARY: page(PRIMARY, agenda), SECOND: page(SECOND, bare)}, CFG)
     assert not v.sources[1].supports_claim
+
+
+AUTH_CFG = load_config(
+    "person: {names: [Pat Rivera], identity_markers: [Northwind Legal],"
+    " exclusion_markers: [Bluebird Advisors], near_chars: 200}\n"
+    "sources: {authoritative_domains: [insights.example.com]}")
+BLOG = "https://www.insights.example.com/2026/03/open-data"
+BLOG_PAGE = "Open Data in Practice. March 12, 2026. By Pat Rivera. " + "charlie " * 30
+
+
+def blog_candidate(**kw):
+    return make_candidate(**{"kind": "authored_article", "primary_url": BLOG,
+                             "supporting_urls": [], **kw})
+
+
+def test_authoritative_primary_confirms_alone_on_its_name():
+    v = verify(blog_candidate(), {BLOG: page(BLOG, BLOG_PAGE)}, AUTH_CFG)
+    assert v.confirmed, v.reasons
+    assert v.problems == []
+
+
+def test_authoritative_primary_still_needs_name_title_year_and_no_exclusion():
+    for text in (BLOG_PAGE.replace("Pat Rivera", "Pat Riveras"),
+                 BLOG_PAGE.replace("Open Data in Practice", "Something Else"),
+                 BLOG_PAGE.replace("2026", "2019"),
+                 BLOG_PAGE + " Pat Rivera of Bluebird Advisors."):
+        if "Bluebird" in text:
+            text = text.replace("By Pat Rivera", "By Pat Rivera of Bluebird Advisors")
+        assert not verify(blog_candidate(), {BLOG: page(BLOG, text)}, AUTH_CFG).confirmed
+
+
+def test_authoritative_trust_does_not_survive_a_redirect_off_the_site():
+    moved = page(BLOG, BLOG_PAGE, final="https://elsewhere.example.org/open-data")
+    assert not verify(blog_candidate(), {BLOG: moved}, AUTH_CFG).confirmed
+
+
+def test_an_authoritative_supporting_page_cannot_rescue_a_primary_that_fails():
+    cand = make_candidate(kind="authored_article", supporting_urls=[BLOG])
+    v = verify(cand, {PRIMARY: page(PRIMARY, BLOG_PAGE), BLOG: page(BLOG, BLOG_PAGE)}, AUTH_CFG)
+    assert not v.confirmed and "primary source does not check out" in v.reasons
+
+
+def test_without_authoritative_domains_one_page_is_not_enough():
+    text = BLOG_PAGE.replace("Rivera.", "Rivera, Northwind Legal.")
+    v = verify(blog_candidate(), {BLOG: page(BLOG, text)}, CFG)
+    assert v.sources and v.sources[0].identity.ok
+    assert not v.confirmed and Problem("no-second-source") in v.problems
+
+
+def test_authoritative_covers_subdomains_but_not_sibling_hosts():
+    deeper = "https://news.insights.example.com/open-data"
+    assert verify(blog_candidate(primary_url=deeper), {deeper: page(deeper, BLOG_PAGE)},
+                  AUTH_CFG).confirmed
+    sibling = "https://events.example.com/open-data"
+    assert not verify(blog_candidate(primary_url=sibling), {sibling: page(sibling, BLOG_PAGE)},
+                      AUTH_CFG).confirmed

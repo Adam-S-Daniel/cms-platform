@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .domains import registrable_domain
+from .domains import registrable_domain, site_host
 
 
 class ConfigError(ValueError):
@@ -25,6 +25,10 @@ class PersonConfig:
 class SourcesConfig:
     blocked_domains: tuple[str, ...] = ()
     seed_urls: tuple[str, ...] = ()
+    # Sites (hosts, "www." dropped; subdomains included) where the person
+    # publishes in their own name, such as their firm's blog. A page there
+    # that names the person and the item confirms it without a second site.
+    authoritative_domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,18 +109,29 @@ def load_config(text: str) -> Config:
         near_chars=near,
     )
 
-    s = _mapping(root.get("sources") or {}, "sources", {"blocked_domains", "seed_urls"})
+    s = _mapping(root.get("sources") or {}, "sources",
+                 {"blocked_domains", "seed_urls", "authoritative_domains"})
     try:
         blocked = tuple(registrable_domain(d)
                         for d in _strings(s.get("blocked_domains"), "sources.blocked_domains"))
     except ValueError as exc:
         raise ConfigError(f"sources.blocked_domains: {exc}") from exc
+    try:
+        authoritative = tuple(site_host(d) for d in _strings(
+            s.get("authoritative_domains"), "sources.authoritative_domains"))
+    except ValueError as exc:
+        raise ConfigError(f"sources.authoritative_domains: {exc}") from exc
+    both = sorted(d for d in authoritative if registrable_domain(d) in blocked)
+    if both:
+        raise ConfigError("sources.authoritative_domains and sources.blocked_domains "
+                          f"both list: {', '.join(both)}")
     seeds = _strings(s.get("seed_urls"), "sources.seed_urls")
     for url in seeds:
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
             raise ConfigError(f"sources.seed_urls must be https URLs: {url!r}")
-    sources = SourcesConfig(blocked_domains=blocked, seed_urls=seeds)
+    sources = SourcesConfig(blocked_domains=blocked, seed_urls=seeds,
+                            authoritative_domains=authoritative)
 
     c = _mapping(root.get("collections") or {}, "collections", {"media", "events"})
     m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight"})
