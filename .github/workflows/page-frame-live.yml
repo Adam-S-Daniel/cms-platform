@@ -246,3 +246,68 @@ jobs:
             exit 1
           fi
           echo "::warning::A live page is broken; an issue is open for it."
+
+  # ────────────────────────────────────────────────────────────
+  # Is the launch preview still current? (daily and manual runs only)
+  # ────────────────────────────────────────────────────────────
+  # deploy-production.yml's `launch-preview` job cannot fail its run, so a
+  # failure that repeats on every deploy leaves the preview frozen behind green
+  # runs. scripts/launch-preview-freshness.js compares the preview's own build
+  # stamp with the newest successful production deploy and FAILS this job when
+  # they differ past a grace period. A failed scheduled run is what the
+  # scheduled-run health audit turns into an issue, so this job files none
+  # itself. A site with no launch preview passes with a note. Never on a push:
+  # cross-post.yml waits on a push run's conclusion, which is about the page
+  # frame alone.
+  launch-preview-freshness:
+    if: inputs.check_all
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the job context carries no usable workflow_repository/workflow_sha; refusing to guess which platform commit to run."
+            exit 1
+          fi
+          { echo "repository=$repo"; echo "sha=$sha"; } >>"$GITHUB_OUTPUT"
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout platform (the freshness script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "20"
+      - name: Install the YAML parser outside the workspace
+        # The script reads the site's own workflow and _config.yml, and loads
+        # its parser by absolute path (e2e/trusted-yaml.js), never by name
+        # from inside the checkout.
+        id: yaml
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/launch-preview-tools"
+          npm install --prefix "$tools" --no-save --no-package-lock --ignore-scripts yaml@2.9.1 >/dev/null
+          echo "package=$tools/node_modules/yaml" >>"$GITHUB_OUTPUT"
+      - name: Compare the launch preview with production
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CMS_PLATFORM_YAML_PACKAGE: ${{ steps.yaml.outputs.package }}
+        run: node ./.cms-platform/scripts/launch-preview-freshness.js
