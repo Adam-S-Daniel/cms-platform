@@ -239,6 +239,14 @@ invalidation is needed (CachingDisabled, above).
   (success with the URL, or failure), and each published build carries
   `/launch-preview.json` with its commit and publish time. Compare that `sha` with
   `main` before treating the page as what would launch.
+- **A daily check does that comparison.** `page-frame-live.yml`'s
+  `launch-preview-freshness` job (daily and manual runs, never a push) runs
+  `scripts/launch-preview-freshness.js`: it reads the stamp and the newest successful
+  `deploy-production.yml` run on the default branch, and fails when they differ more
+  than an hour after that deploy finished. A failed scheduled run is what the
+  scheduled-run health audit opens an issue for. A site with no `launch_preview_slug`
+  or no `cms.site_gate` passes with a note. Locked by
+  `e2e/launch-preview-freshness.test.js`.
 - A repo writer pushing a `cms/launch` branch would get the same alias from
   deploy-preview (and its teardown would remove the prefix until the next production
   deploy). Decap never makes a one-segment branch, so only a hand-pushed branch can.
