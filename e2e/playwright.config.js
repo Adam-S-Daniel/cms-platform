@@ -832,6 +832,9 @@ const PLATFORM_META_SPECS = [
   "preview-robots.test.js",
   // The launch preview job's shape: same reason.
   "deploy-production-launch-preview.test.js",
+  // The launch preview freshness check: parses the platform's
+  // page-frame-live.yml DEFINITION and runs a platform script.
+  "launch-preview-freshness.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.
