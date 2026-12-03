@@ -43,12 +43,16 @@ const PREVIEW_DEST = "s3://${PREVIEW_BUCKET}/";
 
 // The crawlers the owner named; the file may add more, never drop one.
 const REQUIRED_BLOCKED = [
-  "GPTBot", "ChatGPT-User", "OAI-SearchBot", "ClaudeBot", "anthropic-ai", "Claude-Web",
-  "Claude-User", "Claude-SearchBot", "CCBot", "Google-Extended", "Applebot-Extended", "PerplexityBot", "Bytespider",
+  "GPTBot", "OAI-SearchBot", "ClaudeBot", "anthropic-ai", "Claude-Web",
+  "Claude-SearchBot", "CCBot", "Google-Extended", "Applebot-Extended", "PerplexityBot", "Bytespider",
   "meta-externalagent", "Amazonbot", "cohere-ai",
 ];
 // Search crawlers that must be able to fetch a preview to see its noindex.
 const SEARCH_CRAWLERS = ["Googlebot", "Bingbot", "DuckDuckBot", "Applebot", "YandexBot"];
+// Fetchers a person triggers by asking an assistant to read a URL. They are
+// not training crawlers, and a preview exists to be read, so the file must not
+// turn them away ("read this preview" would be refused).
+const PERSON_TRIGGERED = ["ChatGPT-User", "Claude-User"];
 
 // robots.txt → [{ agents: [...], rules: [{ field, value }] }], per RFC 9309:
 // consecutive user-agent lines open one group, rules follow.
@@ -182,6 +186,12 @@ test.describe("scripts/preview-robots.txt: AI crawlers out, search crawlers in",
     const star = groups.find((g) => g.agents.includes("*"));
     expect(allowsAll(star)).toBe(true);
     for (const bot of SEARCH_CRAWLERS) {
+      expect(allowsAll(groupFor(groups, bot)), `${bot} must be allowed`).toBe(true);
+    }
+  });
+
+  test("a fetch a person asks an assistant to make is allowed", () => {
+    for (const bot of PERSON_TRIGGERED) {
       expect(allowsAll(groupFor(groups, bot)), `${bot} must be allowed`).toBe(true);
     }
   });
