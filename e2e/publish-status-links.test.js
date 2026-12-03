@@ -792,7 +792,7 @@ test("publish-button uses its canonical fallback before the served config settle
   expect(doc.getElementById("cms-publish-state-actions").textContent).toContain("It will appear at https://example.com");
 });
 
-// #625 item 1: on a coming-soon (gated) site the bar and the confirmation must
+// #625 item 1: on a site in coming-soon mode the bar and the confirmation must
 // not promise "it then takes about 5 minutes to appear" — visitors keep seeing
 // the coming-soon page. The gate state is the one site-gate-banner.js already
 // resolved: its banner is in the page exactly while the site is gated.
@@ -802,7 +802,7 @@ test.describe("gate-aware publishing copy (#625 item 1)", () => {
   for (const model of [true, false]) {
     const kind = model ? "model" : "fallback";
 
-    test(`${kind} draft bar says visitors keep seeing the coming-soon page when gated`, () => {
+    test(`${kind} draft bar says visitors keep seeing the coming-soon page in coming-soon mode`, () => {
       const { doc } = loadBar(facts({ hasOpenPr: true }), {}, {
         model,
         publish: false,

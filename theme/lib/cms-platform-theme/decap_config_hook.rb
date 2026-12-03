@@ -134,7 +134,7 @@ module CmsPlatformTheme
       lb = File.join(src, "config-local.base.yml")
       render.call(lb, File.join(out, "config-local.yml")) if File.exist?(lb)
 
-      # `cms.site_gate` (OPTIONAL) — the site-level publish gate, if the site
+      # `cms.site_gate` (OPTIONAL) — the site-level coming-soon mode, if the site
       # has one. jodidaniel.com ships coming-soon behind `site_live` in
       # `_data/settings.yml`, and while that is false an editor can save,
       # publish, watch the deploy succeed and see nothing on the site. The

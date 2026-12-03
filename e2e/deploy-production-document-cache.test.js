@@ -21,7 +21,11 @@ const { readWorkflow, parseYaml, awsCommands, flagValues, isLongCache, isUncache
 
 const WORKFLOW = "deploy-production.yml";
 
-const isSiteSync = (w) => w[1] === "s3" && w[2] === "sync" && /^(\.\/)?_site\/?$/.test(w[3] || "");
+// Production syncs only: the launch-preview job also syncs ./_site, but to
+// the no-cache preview bucket, which preview-robots.test.js covers.
+const isSiteSync = (w) =>
+  w[1] === "s3" && w[2] === "sync" && /^(\.\/)?_site\/?$/.test(w[3] || "") &&
+  String(w[4] || "").startsWith("s3://${PRODUCTION_BUCKET}/");
 
 // The ordered --exclude / --include filters of one aws command.
 function filters(words) {

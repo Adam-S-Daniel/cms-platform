@@ -189,6 +189,58 @@ someone removes it. Locked by `e2e/deploy-production-404-cache.test.js`; the liv
 is checked by `e2e/cms-media-roundtrip.spec.js`. `deploy-preview.yml` uploads everything
 no-cache.
 
+## Previews turn AI crawlers away in robots.txt, and keep noindex
+
+Every preview host serves its own build, and the site's robots.txt is written for
+production (it names the production sitemap). Each upload into the preview bucket
+therefore replaces the build's `robots.txt` with `scripts/preview-robots.txt` first:
+`deploy-preview.yml` before both the `pr-<N>/` and `cms-<slug>/` syncs, and the
+`launch-preview` job below. That file gives each named AI or training crawler
+(GPTBot, ClaudeBot, CCBot, Google-Extended and others) `Disallow: /`, ends with
+`User-agent: *` / `Allow: /`, and has no Sitemap line.
+
+Search crawlers are allowed on purpose. Keeping previews out of search results is the job
+of the `X-Robots-Tag: noindex, nofollow` header the PreviewDistribution Function adds, and
+a crawler only sees that header if it may fetch the page: a blanket `Disallow: /` would
+let a linked preview URL be listed bare. AI crawlers follow robots.txt but treat noindex as
+a search directive, so they are named. Production keeps the site's own file. Locked by
+`e2e/preview-robots.test.js`, which reads the crawler list from the file itself. A preview
+that has not redeployed since the release serves the old file until its next push.
+
+## A fixed launch preview (`launch_preview_slug`)
+
+A site in coming-soon mode (`cms.site_gate`) has no URL showing the finished site as
+main has it. Setting `launch_preview_slug` (plus `preview_bucket`) on the
+`deploy-production.yml` caller adds the `launch-preview` job: after each production
+deploy it rebuilds the same commit with coming-soon mode turned off (the `cms.site_gate` field forced `true`), removes `/admin`,
+serves the preview robots.txt and syncs to `cms-<slug>/` in the preview bucket,
+served at `https://preview-cms-<slug>.<apex>/`. No infrastructure change: the preview
+CloudFront Function already routes that host shape and adds the noindex header, and no
+invalidation is needed (CachingDisabled, above).
+
+- **Pick a slug no Decap entry can produce.** A CMS alias is `<collection>-<entry>`, so a
+  word with no hyphen that names no collection cannot collide; jodidaniel.com uses
+  `launch`.
+- A site with no `cms.site_gate` gets a notice and no upload: it has no coming-soon mode
+  to turn off.
+- The job has `continue-on-error: true`: a failure shows as a red job but leaves the run
+  `success`, because the publish loops, the publish-watchdog signal and
+  `diagnose-stuck-pr` read that conclusion as "production deployed". It is no required
+  check (push and dispatch only). Its hang-prone steps have their own `timeout-minutes`,
+  because a step timeout is a failure continue-on-error absorbs, while a job timeout ends
+  the job (and the run) `cancelled`; the job's 30-minute wall is only a backstop on how
+  long it can hold the `production` concurrency group. It refuses a `preview_bucket` equal to
+  `prod_bucket`.
+- A repo writer pushing a `cms/launch` branch would get the same alias from
+  deploy-preview (and its teardown would remove the prefix until the next production
+  deploy). Decap never makes a one-segment branch, so only a hand-pushed branch can.
+- It also needs `platform_ref` (pinned like the `uses:@` ref): the job checks the
+  platform out there for `scripts/preview-robots.txt`. Pin consistency fails a caller
+  that sets `launch_preview_slug` without it.
+- Both keys are per-site opt-ins in `OPTIONAL_WITH_KEYS`
+  (`scripts/check-platform-pin-consistency.js`), so uncommenting them in the caller is not
+  `workflow-content: DRIFT`. Locked by `e2e/deploy-production-launch-preview.test.js`.
+
 ## CloudFront invalidation budget
 
 The AWS free tier covers 1,000 invalidation paths per month per account, shared by every
