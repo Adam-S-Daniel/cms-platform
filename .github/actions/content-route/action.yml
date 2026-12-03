@@ -29,7 +29,7 @@ description: >-
 
   The caller must have set up Node. `yaml` is installed here only when the
   diff edits a `_data/` file (the one case the rule parses `_config.yml`,
-  for the site's publish gate), into RUNNER_TEMP, and handed to the rule by
+  for the site's coming-soon mode file), into RUNNER_TEMP, and handed to the rule by
   absolute path in CMS_PLATFORM_YAML_PACKAGE. The rule never resolves `yaml`
   by name: the workspace is the pull request's tree, and a `node_modules/yaml`
   committed there would otherwise be loaded first (e2e/trusted-yaml.js). If

@@ -22,7 +22,7 @@
 //     (visual-regression-salient.js: `_tools/`, layouts, config, ...);
 //   * a CMS file collection (`file: _data/x.yml`) is added or deleted rather
 //     than edited, is not a data file under `_data/` (a seam may point one at
-//     `_config.yml`), or is the site's publish gate (`cms.site_gate.path`,
+//     `_config.yml`), or is the site's coming-soon mode file (`cms.site_gate.path`,
 //     the switch that takes a site live), or the gate cannot be read.
 //
 // WHAT THIS DOES NOT CHECK. An entry's front matter: a page may set
@@ -83,7 +83,7 @@ function seamFolders(seamYamlText) {
   );
 }
 
-// The path of the site's publish gate, from `_config.yml`'s
+// The path of the site's coming-soon mode file, from `_config.yml`'s
 // `cms.site_gate.path`:
 //   { known: true, path: "<file>" }   the site declares a gate
 //   { known: true, path: null }       the site declares none
@@ -114,7 +114,7 @@ function siteGatePath(configYamlText, YAML) {
 }
 
 // The CMS file collections whose EDIT is ordinary content: every seam `file:`
-// that is a data file in normal form, except the publish gate. Empty when the
+// that is a data file in normal form, except the coming-soon mode file. Empty when the
 // gate cannot be told, so a caller that cannot read the config exempts
 // nothing.
 //
@@ -189,7 +189,7 @@ function routeChange(
     if (seamFiles.includes(p)) {
       if (status !== "M") return full(`a CMS file collection was added or removed: ${show(p)}`);
       if (!dataFiles.includes(p)) {
-        return full(`not an ordinary CMS data file (the publish gate, outside _data/, or cannot be told): ${show(p)}`);
+        return full(`not an ordinary CMS data file (the coming-soon mode file, outside _data/, or cannot be told): ${show(p)}`);
       }
       continue;
     }

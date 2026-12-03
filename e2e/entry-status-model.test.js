@@ -73,9 +73,9 @@ test.describe("entry-status-model — the four badges", () => {
     expect(got.label).not.toMatch(/only you/i);
   });
 
-  // #625 item 1: on a gated (coming-soon) site "It then takes about 5 minutes
+  // #625 item 1: on a site in coming-soon mode "It then takes about 5 minutes
   // to appear" is a promise the visitors' page will not keep.
-  test("a Draft on a gated site says visitors keep seeing the coming-soon page", () => {
+  test("a Draft on a site in coming-soon mode says visitors keep seeing the coming-soon page", () => {
     const m = loadModel();
     const live = m.derive(facts({ hasOpenPr: true }), { now: NOW, canonicalHostname: "example.com" });
     const gated = m.derive(facts({ hasOpenPr: true }), {

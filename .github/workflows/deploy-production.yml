@@ -47,11 +47,11 @@ on:
         required: false
         type: string
         default: "3.2"
-      ungated_preview_slug:
+      launch_preview_slug:
         description: >
-          Optional. When set, the `ungated-preview` job also builds this same
-          commit with the site gate (`_config.yml` `cms.site_gate`) forced
-          OPEN and publishes it to the preview bucket's `cms-<slug>/` prefix,
+          Optional. When set, the `launch-preview` job also builds this same
+          commit with coming-soon mode (`_config.yml` `cms.site_gate`) turned
+          OFF and publishes it to the preview bucket's `cms-<slug>/` prefix,
           served at https://preview-cms-<slug>.<apex>/ (noindex header, the
           platform's preview robots.txt, no /admin). Needs `preview_bucket`
           and `platform_ref` (pin consistency enforces the latter). A fixed,
@@ -64,7 +64,7 @@ on:
         type: string
         default: ""
       preview_bucket:
-        description: "S3 bucket for previews; required when ungated_preview_slug is set."
+        description: "S3 bucket for previews; required when launch_preview_slug is set."
         required: false
         type: string
         default: ""
@@ -388,13 +388,13 @@ jobs:
             core.notice(`Production deployment ${id} → ${state}`);
 
   # ────────────────────────────────────────────────────────────
-  # Ungated preview: production's commit with the site gate OPEN
+  # Launch preview: production's commit with coming-soon mode OFF
   # ────────────────────────────────────────────────────────────
-  # A site behind a coming-soon gate (`cms.site_gate`, jodidaniel.com's
+  # A site in coming-soon mode (`cms.site_gate`, jodidaniel.com's
   # `site_live: false`) has no URL where its owner can read the finished site
-  # as it stands on main: production shows the gate, and a PR preview shows a
-  # branch. This job rebuilds the commit production just deployed with the gate
-  # forced open and publishes it to `cms-<slug>/` in the PREVIEW bucket, which
+  # as it stands on main: production shows the coming-soon page, and a PR preview shows a
+  # branch. This job rebuilds the commit production just deployed with coming-soon
+  # mode turned off and publishes it to `cms-<slug>/` in the PREVIEW bucket, which
   # the preview CloudFront Function already serves at
   # https://preview-cms-<slug>.<apex>/ with `X-Robots-Tag: noindex, nofollow`.
   # No infrastructure change: it is the same prefix shape a Decap entry's alias
@@ -414,9 +414,9 @@ jobs:
   # on. No CloudFront invalidation: the preview distribution uses
   # CachingDisabled and every object goes up `no-cache`, as deploy-preview.yml's
   # do.
-  ungated-preview:
+  launch-preview:
     needs: deploy
-    if: inputs.ungated_preview_slug != ''
+    if: inputs.launch_preview_slug != ''
     continue-on-error: true
     timeout-minutes: 30
     runs-on: ubuntu-latest
@@ -428,7 +428,7 @@ jobs:
       PREVIEW_BUCKET: ${{ inputs.preview_bucket }}
       PRODUCTION_BUCKET_NAME: ${{ inputs.prod_bucket }}
       APEX_DOMAIN: ${{ inputs.apex_domain }}
-      PREVIEW_SLUG: ${{ inputs.ungated_preview_slug }}
+      PREVIEW_SLUG: ${{ inputs.launch_preview_slug }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
 
     steps:
@@ -438,19 +438,19 @@ jobs:
         # scripts/cms-preview-slug.sh enforces (`preview-cms-` + slug is one
         # DNS label, at most 63 octets, which may not start or end with `-`).
         # The bucket must not be the production one: the deploy role can write
-        # both, and the ungated build there would publish the gated copy at
+        # both, and this build there would publish the copy coming-soon mode hides at
         # https://<apex>/cms-<slug>/ with no noindex header.
         run: |
           if [[ ! "$PREVIEW_SLUG" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || (( ${#PREVIEW_SLUG} > 51 )); then
-            echo "::error::ungated_preview_slug must be lowercase letters, digits and inner hyphens, at most 51 characters."
+            echo "::error::launch_preview_slug must be lowercase letters, digits and inner hyphens, at most 51 characters."
             exit 1
           fi
           if [[ -z "$PREVIEW_BUCKET" ]]; then
-            echo "::error::ungated_preview_slug is set but preview_bucket is empty."
+            echo "::error::launch_preview_slug is set but preview_bucket is empty."
             exit 1
           fi
           if [[ "$PREVIEW_BUCKET" == "$PRODUCTION_BUCKET_NAME" ]]; then
-            echo "::error::preview_bucket is the production bucket; the ungated build must go to the preview bucket."
+            echo "::error::preview_bucket is the production bucket; the launch build must go to the preview bucket."
             exit 1
           fi
 
@@ -467,13 +467,13 @@ jobs:
           ruby-version: ${{ inputs.ruby_version }}
           bundler-cache: true
 
-      - name: Open the site gate
-        id: gate
+      - name: Turn coming-soon mode off
+        id: coming_soon
         # Parsed and written with a YAML library: `cms.site_gate.path` names
         # the data file and `.field` its top-level boolean. The rewrite drops
         # the file's comments, which is harmless on a throwaway build tree. A
-        # site that declares no gate has nothing to open: its production site
-        # already IS the ungated site, so the rest of the job is skipped.
+        # site that declares no `cms.site_gate` has no coming-soon mode: its
+        # production site already IS the full site, so the rest of the job is skipped.
         run: |
           ruby - <<'RUBY'
           require "yaml"
@@ -483,8 +483,8 @@ jobs:
           config = YAML.safe_load_file("_config.yml", permitted_classes: classes, aliases: true) || {}
           gate = config.is_a?(Hash) && config["cms"].is_a?(Hash) ? config["cms"]["site_gate"] : nil
           unless gate.is_a?(Hash) && gate["path"].is_a?(String) && gate["field"].is_a?(String)
-            puts "::notice::_config.yml declares no cms.site_gate; production is already ungated, so no preview is published."
-            File.write(out, "open=false\n", mode: "a")
+            puts "::notice::_config.yml declares no cms.site_gate; the site has no coming-soon mode, so no launch preview is published."
+            File.write(out, "off=false\n", mode: "a")
             exit 0
           end
           root = File.realpath(".")
@@ -498,13 +498,13 @@ jobs:
           end
           data[gate["field"]] = true
           File.write(target, YAML.dump(data))
-          File.write(out, "open=true\n", mode: "a")
-          puts "Site gate opened for this build only."
+          File.write(out, "off=true\n", mode: "a")
+          puts "Coming-soon mode turned off for this build only."
           RUBY
 
       - name: Calculate reading times
         # The deploy job's step, repeated so this build matches production.
-        if: steps.gate.outputs.open == 'true'
+        if: steps.coming_soon.outputs.off == 'true'
         run: |
           mkdir -p _data
           echo "# Auto-generated — do not edit" > _data/reading_times.yml
@@ -517,9 +517,9 @@ jobs:
             echo "${slug}: ${mins}" >> _data/reading_times.yml
           done
 
-      - name: Build Jekyll site (gate open)
+      - name: Build Jekyll site (coming-soon mode off)
         timeout-minutes: 8
-        if: steps.gate.outputs.open == 'true'
+        if: steps.coming_soon.outputs.off == 'true'
         env:
           JEKYLL_ENV: production
         run: bundle exec jekyll build
@@ -527,8 +527,8 @@ jobs:
       - name: Check out platform scripts
         # For scripts/preview-robots.txt, and for the PDF script below when the
         # site has a media archive. Pinned to `platform_ref`, which pin
-        # consistency requires alongside `ungated_preview_slug`.
-        if: steps.gate.outputs.open == 'true'
+        # consistency requires alongside `launch_preview_slug`.
+        if: steps.coming_soon.outputs.off == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ inputs.platform_repo }}
@@ -536,18 +536,18 @@ jobs:
           path: .cms-platform
 
       - name: Drop the admin and serve the preview robots.txt
-        # No /admin on a read-only sign-off URL: it is production's editor,
+        # No /admin on a read-only launch URL: it is production's editor,
         # and the preview host is not an origin its sign-in expects. robots.txt
         # becomes the platform's preview file, the same one deploy-preview.yml
         # serves on every PR and CMS alias (e2e/preview-robots.test.js holds
         # all three uploads to it).
-        if: steps.gate.outputs.open == 'true'
+        if: steps.coming_soon.outputs.off == 'true'
         run: |
           rm -rf ./_site/admin
           cp ./.cms-platform/scripts/preview-robots.txt ./_site/robots.txt
 
       - name: Configure AWS credentials
-        if: steps.gate.outputs.open == 'true'
+        if: steps.coming_soon.outputs.off == 'true'
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
@@ -555,14 +555,14 @@ jobs:
 
       - name: Publish opted-in archived PDFs
         # As in the deploy job, so a Download PDF button works here too.
-        if: steps.gate.outputs.open == 'true' && inputs.media_archive_bucket != ''
+        if: steps.coming_soon.outputs.off == 'true' && inputs.media_archive_bucket != ''
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
-      - name: Sync to S3 — ungated preview
+      - name: Sync to S3 — launch preview
         timeout-minutes: 8
-        if: steps.gate.outputs.open == 'true'
+        if: steps.coming_soon.outputs.off == 'true'
         run: |
           aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
             --delete \
             --cache-control "no-cache, must-revalidate"
-          echo "::notice::Ungated preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"
+          echo "::notice::Launch preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"

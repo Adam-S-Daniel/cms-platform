@@ -150,7 +150,7 @@ lb = File.join(admin_src, 'config-local.base.yml')
 render.call(lb, File.join(admin_out, 'config-local.yml')) if File.exist?(lb)
 
 # `cms.site_gate` (OPTIONAL) — see decap_config_hook.rb's matching block: the
-# site-level publish gate a site may declare, read by admin/site-gate-banner.js.
+# site-level coming-soon mode a site may declare, read by admin/site-gate-banner.js.
 # JSON (ScriptSafe), NOT inspect — Hash#inspect is not valid JavaScript.
 gate = cms['site_gate']
 gate_js = CmsPlatformTheme::ScriptSafe.js(gate)

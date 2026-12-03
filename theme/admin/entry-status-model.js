@@ -513,7 +513,7 @@
   // (claiming progress that is not happening) rather than the §2.4 defect of
   // claiming failure that is not real. Both are lies; this orders them so
   // neither is told.
-  // ── The site gate (#625 item 1) ───────────────────────────────────────
+  // ── Coming-soon mode (#625 item 1) ───────────────────────────────────────
   // A site can be GATED (coming-soon mode): everything published is kept, but
   // visitors see only the coming-soon page until the site is switched on, so
   // "it then takes about 5 minutes to appear" would promise what they never

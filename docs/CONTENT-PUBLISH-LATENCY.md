@@ -47,7 +47,7 @@ request's, and every changed path to be:
   `full`: its page embeds an app).
 
 A file collection is `content` only when it is a data file under `_data/`,
-edited (not added or deleted), and not the site's publish gate
+edited (not added or deleted), and not the site's coming-soon mode file
 (`cms.site_gate.path`): going live runs the whole suite and its visual review.
 A file collection pointed at `_config.yml`, or a gate path not in normal form,
 is `full`. The seam and `_config.yml` are read from the **base** commit, so a

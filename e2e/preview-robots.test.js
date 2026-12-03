@@ -207,7 +207,7 @@ test.describe("every preview upload serves it; production keeps its own", () => 
     ]);
   });
 
-  test("deploy-production.yml: the ungated sign-off upload carries it", () => {
+  test("deploy-production.yml: the launch preview upload carries it", () => {
     const { problems, destinations } = audit(readWorkflow("deploy-production.yml"));
     expect(problems).toEqual([]);
     expect(destinations).toEqual(["s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"]);
