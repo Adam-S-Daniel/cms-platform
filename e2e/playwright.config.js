@@ -830,8 +830,8 @@ const PLATFORM_META_SPECS = [
   // is left alone: parses the platform's deploy-preview.yml and
   // deploy-production.yml DEFINITIONS.
   "preview-robots.test.js",
-  // The ungated sign-off preview job's shape: same reason.
-  "deploy-production-ungated-preview.test.js",
+  // The sign-off preview job's shape: same reason.
+  "deploy-production-signoff-preview.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.

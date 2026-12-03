@@ -976,18 +976,18 @@ test.describe("check-platform-pin-consistency.js — media_archive_bucket / plat
     expectFail(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, ...ARCHIVE }), /media_archive_bucket without platform_ref/);
   });
 
-  test("deploy-production.yml: consumer opts into the ungated preview (canonical doesn't) -> exit 0", () => {
-    // jodidaniel.com's sign-off URL: ungated_preview_slug + preview_bucket are
+  test("deploy-production.yml: consumer opts into the sign-off preview (canonical doesn't) -> exit 0", () => {
+    // jodidaniel.com's sign-off URL: signoff_preview_slug + preview_bucket are
     // per-site opt-ins the template ships commented out, like the archive keys.
-    const UNGATED = { ungated_preview_slug: "signoff", preview_bucket: "example-com-previews", platform_ref: V };
-    expectPass(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, ...UNGATED }), /workflow-content/);
+    const SIGNOFF = { signoff_preview_slug: "signoff", preview_bucket: "example-com-previews", platform_ref: V };
+    expectPass(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, ...SIGNOFF }), /workflow-content/);
   });
 
-  test("deploy-production.yml: ungated_preview_slug WITHOUT platform_ref -> non-zero, names the pairing kind", () => {
+  test("deploy-production.yml: signoff_preview_slug WITHOUT platform_ref -> non-zero, names the pairing kind", () => {
     // The job checks the platform out at platform_ref for preview-robots.txt;
     // the reusable's default is unpinned `main`.
-    const UNGATED = { ungated_preview_slug: "signoff", preview_bucket: "example-com-previews" };
-    expectFail(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, ...UNGATED }), /ungated_preview_slug without platform_ref/);
+    const SIGNOFF = { signoff_preview_slug: "signoff", preview_bucket: "example-com-previews" };
+    expectFail(runDeploy("deploy-production", PROD_BASE, { ...PROD_BASE, ...SIGNOFF }), /signoff_preview_slug without platform_ref/);
   });
 
   test("deploy-production.yml: an UNRELATED extra key still fails the key-set compare (negative control)", () => {

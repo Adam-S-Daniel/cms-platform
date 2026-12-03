@@ -21,7 +21,7 @@ const { readWorkflow, parseYaml, awsCommands, flagValues, isLongCache, isUncache
 
 const WORKFLOW = "deploy-production.yml";
 
-// Production syncs only: the ungated-preview job also syncs ./_site, but to
+// Production syncs only: the signoff-preview job also syncs ./_site, but to
 // the no-cache preview bucket, which preview-robots.test.js covers.
 const isSiteSync = (w) =>
   w[1] === "s3" && w[2] === "sync" && /^(\.\/)?_site\/?$/.test(w[3] || "") &&
