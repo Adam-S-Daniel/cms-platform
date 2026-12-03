@@ -376,7 +376,7 @@ mkdir -p "$prefix/node_modules" && ln -sfn "${YAML_PACKAGE}" "$prefix/node_modul
   }
 
   // A CMS FILE collection (`file: _data/about.yml` in the seam) is content
-  // like a folder collection's entry; the site's publish gate is not. The step
+  // like a folder collection's entry; the site's coming-soon mode file is not. The step
   // itself is executed here: the `_data/` branch that fetches the merge base
   // and installs the parser, then the classifier reading the BASE's seam and
   // `_config.yml`.
@@ -399,10 +399,10 @@ mkdir -p "$prefix/node_modules" && ln -sfn "${YAML_PACKAGE}" "$prefix/node_modul
   test("visual-regression: a CMS edit to a file collection is not salient", () => {
     const { verdict, npmRan } = decideData({ "_data/about.yml": "bio: new\n" }, "true");
     expect(verdict).toBe("salient=false");
-    expect(npmRan, "the step installs yaml to read the publish gate").toBe(true);
+    expect(npmRan, "the step installs yaml to read the coming-soon mode file").toBe(true);
   });
 
-  test("visual-regression: the publish gate keeps its review, alone or beside another data file", () => {
+  test("visual-regression: the coming-soon mode file keeps its review, alone or beside another data file", () => {
     expect(decideData({ "_data/settings.yml": "site_live: true\n" }, "true").verdict).toBe("salient=true");
     expect(
       decideData({ "_data/about.yml": "bio: new\n", "_data/settings.yml": "site_live: true\n" }, "true").verdict,

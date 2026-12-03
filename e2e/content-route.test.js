@@ -43,7 +43,7 @@ const ROUTE_WITH = {
 };
 
 // jodidaniel.com's shape: folder collections, file collections under
-// `_data/`, and a publish gate that is one of those files.
+// `_data/`, and a coming-soon mode file that is one of those files.
 const SEAM = `collections:
   - name: expertise
     folder: "_expertise"
@@ -112,7 +112,7 @@ test.describe("content-route: the rule", () => {
     expect(route([D("_data/about.yml")])).toBe("full");
   });
 
-  test("the site's publish gate is full: taking a site live runs the whole suite", () => {
+  test("the site's coming-soon mode file is full: taking a site live runs the whole suite", () => {
     expect(route([M("_data/settings.yml")])).toBe("full");
     expect(route([M("_data/about.yml"), M("_data/settings.yml")])).toBe("full");
   });
@@ -280,7 +280,7 @@ test.describe("visual review and CMS file collections", () => {
   const cmsFiles = cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG, YAML });
   const salient = (records, opts) => isSalientChange(records, { YAML, ...opts });
 
-  test("a CMS edit to a file collection skips the review; the publish gate keeps it", () => {
+  test("a CMS edit to a file collection skips the review; the coming-soon mode file keeps it", () => {
     expect(salient([M("_data/about.yml")], { fromCms: true, cmsFiles })).toBe(false);
     expect(salient([M("_data/settings.yml")], { fromCms: true, cmsFiles })).toBe(true);
   });
@@ -439,7 +439,7 @@ test.describe("content-route: the composite over a real merge commit", () => {
     expect(failed.stdout).toContain("::warning::could not install yaml");
   });
 
-  test("the publish gate routes full even with yaml installed", () => {
+  test("the coming-soon mode file routes full even with yaml installed", () => {
     const repo = mergeRepo(sb, { "_data/settings.yml": "site_live: true\n" });
     expect(runAction(sb, repo, { npm: "ok" }).output).toBe("route=full\n");
   });
@@ -500,7 +500,7 @@ test.describe("content-route: the composite over a real merge commit", () => {
 
   test("a committed yaml module cannot answer for a data file either: the real parser decides", () => {
     // With a `_data/` edit the step installs yaml. The committed module would
-    // answer `content` for the publish gate; the installed one says full.
+    // answer `content` for the coming-soon mode file; the installed one says full.
     const repo = mergeRepo(sb, { ...HIJACK, "_data/settings.yml": "site_live: true\n" });
     const marker = path.join(sb.root, "hijack-gate");
     expectRoute(runAction(sb, repo, { npm: "ok", extraEnv: { HIJACK_MARKER: marker } }), "full");

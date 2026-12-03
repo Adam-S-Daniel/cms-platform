@@ -194,7 +194,7 @@
             "because “Show on site” is off. Turn on “Show on site” and Save to show it."
           );
         }
-        // Gated (coming-soon) site: the 5-minute promise would be false for
+        // Site in coming-soon mode: the 5-minute promise would be false for
         // visitors. Same sentence entry-status-model.js uses (#625 item 1).
         if (HAS_REAL_DEPLOY && siteGated()) {
           return (

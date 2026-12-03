@@ -925,10 +925,10 @@ cross-post. Revisit with a month of false-positive counts.
 - **The state bar as a chip in the toolbar row:** fits at 1280, squeezes the
   controls at 1024 (`flex-wrap: nowrap`). A full-width row below costs nothing
   at any width.
-- **Previewing an entry while the site is coming-soon**
+- **Previewing an entry while the site is in coming-soon mode**
   ([#658](https://github.com/Adam-S-Daniel/cms-platform/issues/658)): each
   preview builds with its branch's gate, so a gated site's draft preview shows
-  the coming-soon page too. Building previews with the gate open, or a
+  the coming-soon page too. Building previews with coming-soon mode off, or a
   preview-only bypass, were both declined (owner decision, 2026-11-17); the
   gate banner already says visitors see the coming-soon page.
 

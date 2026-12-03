@@ -21,7 +21,7 @@
  *        article_url, weight), stamped `test_fixture: true` by a Decap
  *        `preSave` listener (the collection has no widget for it).
  *     2. Save → Status:Ready → Publish now → cms PR → auto-merge → deploy.
- *     3. Assert /media/<slug>/ serves 200 and, while the site's go-live gate
+ *     3. Assert /media/<slug>/ serves 200 and, while the site's coming-soon mode
  *        (`site_live` in _data/settings.yml) is false, shows NONE of the
  *        item's own copy: the page is the coming-soon shell.
  *     4. Wait for the create PR to merge for real, re-open the entry as a
@@ -141,7 +141,7 @@ async function mainText(filePath) {
   return file === null ? null : decodeContents(file);
 }
 
-// While the go-live gate is closed the item must not show up publicly.
+// While the coming-soon mode is on the item must not show up publicly.
 async function gateIsClosed() {
   const settings = await mainText(SETTINGS_PATH);
   return settings !== null && readDataField(settings, "site_live") === false;
@@ -417,7 +417,7 @@ test(
       });
     });
 
-    await test.step("While the go-live gate is closed the page shows none of the item's copy", async () => {
+    await test.step("While the coming-soon mode is on the page shows none of the item's copy", async () => {
       if (!(await gateIsClosed())) {
         test.info().annotations.push({
           type: "gate",

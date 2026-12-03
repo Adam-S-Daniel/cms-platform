@@ -1,8 +1,8 @@
-// @lane: local — PURE-FS lint on deploy-production.yml's sign-off preview job
+// @lane: local — PURE-FS lint on deploy-production.yml's launch preview job
 /*
  * jodidaniel.com is in coming-soon mode (`cms.site_gate`), so neither
  * production nor a PR preview shows its owner the finished site as main has
- * it. The `signoff-preview` job rebuilds the deployed commit with coming-soon
+ * it. The `launch-preview` job rebuilds the deployed commit with coming-soon
  * mode off and publishes it to the preview bucket's `cms-<slug>/` prefix, served
  * at https://preview-cms-<slug>.<apex>/.
  *
@@ -32,20 +32,20 @@ const { readWorkflow, parseYaml, awsCommands, allStrings } = require("./workflow
 
 const wf = () => parseYaml(readWorkflow("deploy-production.yml"));
 
-test.describe("deploy-production.yml: the signoff-preview job", () => {
+test.describe("deploy-production.yml: the launch-preview job", () => {
   test("is opt-in, runs after deploy, cannot fail the run, and is time-bounded", () => {
     const root = wf();
-    const job = root.jobs["signoff-preview"];
+    const job = root.jobs["launch-preview"];
     expect(job).toBeTruthy();
     expect(job.needs).toBe("deploy");
-    expect(job.if).toBe("inputs.signoff_preview_slug != ''");
+    expect(job.if).toBe("inputs.launch_preview_slug != ''");
     expect(job["continue-on-error"]).toBe(true);
     expect(job["timeout-minutes"]).toBeGreaterThan(0);
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
     expect(job.concurrency).toBeUndefined();
     // A STEP timeout is a failure continue-on-error absorbs; a JOB timeout
     // ends the run cancelled. So the hang-prone steps carry their own.
-    for (const name of ["Setup Ruby", "Build Jekyll site (coming-soon mode off)", "Sync to S3 — sign-off preview"]) {
+    for (const name of ["Setup Ruby", "Build Jekyll site (coming-soon mode off)", "Sync to S3 — launch preview"]) {
       const step = job.steps.find((s) => s.name === name);
       expect(step && step["timeout-minutes"], name).toBeGreaterThan(0);
       expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
@@ -55,14 +55,14 @@ test.describe("deploy-production.yml: the signoff-preview job", () => {
 
   test("its inputs default to empty strings", () => {
     const inputs = wf().on.workflow_call.inputs;
-    for (const name of ["signoff_preview_slug", "preview_bucket"]) {
+    for (const name of ["launch_preview_slug", "preview_bucket"]) {
       expect(inputs[name]).toMatchObject({ required: false, type: "string", default: "" });
     }
   });
 
   test("validates the slug before any checkout or AWS step, and binds it via env", () => {
-    const job = wf().jobs["signoff-preview"];
-    expect(job.env.PREVIEW_SLUG).toBe("${{ inputs.signoff_preview_slug }}");
+    const job = wf().jobs["launch-preview"];
+    expect(job.env.PREVIEW_SLUG).toBe("${{ inputs.launch_preview_slug }}");
     expect(job.env.PREVIEW_BUCKET).toBe("${{ inputs.preview_bucket }}");
     expect(job.env.PRODUCTION_BUCKET_NAME).toBe("${{ inputs.prod_bucket }}");
     const first = job.steps[0];
@@ -76,7 +76,7 @@ test.describe("deploy-production.yml: the signoff-preview job", () => {
   });
 
   test("writes only to the preview bucket's cms-<slug>/ prefix and never touches production", () => {
-    const job = wf().jobs["signoff-preview"];
+    const job = wf().jobs["launch-preview"];
     const aws = job.steps.flatMap((s) => awsCommands(s.run));
     expect(aws.map((w) => w.slice(0, 5))).toEqual([
       ["aws", "s3", "sync", "./_site", "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"],
@@ -90,7 +90,7 @@ test.describe("deploy-production.yml: the signoff-preview job", () => {
   });
 
   test("turns coming-soon mode off with a YAML library and drops /admin before the upload", () => {
-    const steps = wf().jobs["signoff-preview"].steps;
+    const steps = wf().jobs["launch-preview"].steps;
     const gate = steps.findIndex((s) => s.id === "coming_soon");
     expect(gate).toBeGreaterThan(-1);
     expect(steps[gate].run).toContain('require "yaml"');
@@ -107,24 +107,24 @@ test.describe("deploy-production.yml: the signoff-preview job", () => {
   });
 
   test("the validate step accepts good slugs and refuses bad ones or the production bucket", () => {
-    const script = wf().jobs["signoff-preview"].steps[0].run;
+    const script = wf().jobs["launch-preview"].steps[0].run;
     const runIt = (slug, bucket = "p", prod = "q") =>
       spawnSync("bash", ["-e", "-c", script], {
         env: { PATH: process.env.PATH, PREVIEW_SLUG: slug, PREVIEW_BUCKET: bucket, PRODUCTION_BUCKET_NAME: prod },
         encoding: "utf8",
       }).status;
-    expect(runIt("signoff")).toBe(0);
+    expect(runIt("launch")).toBe(0);
     expect(runIt("a-b9")).toBe(0);
-    for (const bad of ["", "-x", "x-", "Signoff", "a_b", "a.b", "x".repeat(52), "a'b"]) {
+    for (const bad of ["", "-x", "x-", "Launch", "a_b", "a.b", "x".repeat(52), "a'b"]) {
       expect(runIt(bad), JSON.stringify(bad)).toBe(1);
     }
-    expect(runIt("signoff", "")).toBe(1);
-    expect(runIt("signoff", "same", "same")).toBe(1);
+    expect(runIt("launch", "")).toBe(1);
+    expect(runIt("launch", "same", "same")).toBe(1);
   });
 
   test("the coming-soon step turns the mode off, skips a site without one, and refuses escapes", () => {
-    const script = wf().jobs["signoff-preview"].steps.find((s) => s.id === "coming_soon").run;
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "signoff-preview-"));
+    const script = wf().jobs["launch-preview"].steps.find((s) => s.id === "coming_soon").run;
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "launch-preview-"));
     try {
       const runIn = (files) => {
         const dir = fs.mkdtempSync(path.join(scratch, "site-"));

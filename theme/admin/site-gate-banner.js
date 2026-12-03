@@ -3,7 +3,7 @@
  * is gated.
  *
  * ── The defect (docs/PUBLISHING-UX.md §2.6, row 6 of the nine) ──────────
- * A site can be gated: jodidaniel.com ships coming-soon behind a single
+ * A site can be in coming-soon mode: jodidaniel.com is, behind a single
  * boolean, `site_live` in `_data/settings.yml`, and `_layouts/home.html`
  * wraps every bio section in `{% if live %}`. While it is false, an editor
  * can write, save, publish, watch the deploy succeed, open the site — and
