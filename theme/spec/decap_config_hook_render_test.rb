@@ -227,6 +227,31 @@ class DecapConfigHookRenderTest < Minitest::Test
     assert_includes html, "window.CMS_MEDIA_SEARCH=true;"
   end
 
+  # #1192 — the Archived PDF status line shows only on a site that saves PDF
+  # copies automatically (`cms.pdf_archive`); a non-mapping value is not on.
+  def test_injects_pdf_archive_false_without_the_setting
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
+    assert_includes html, "window.CMS_PDF_ARCHIVE=false;"
+  end
+
+  def test_injects_pdf_archive_true_with_the_setting
+    @site.config["cms"]["pdf_archive"] = { "bucket" => "example-media-archive" }
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    %w[index.html index-local.html index-test.html].each do |shell|
+      html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
+      assert_includes html, "window.CMS_PDF_ARCHIVE=true;", shell
+      assert_includes html, '<script src="pdf-archive-status.js" defer></script>', shell
+    end
+  end
+
+  def test_a_pdf_archive_that_is_not_a_mapping_is_off
+    @site.config["cms"]["pdf_archive"] = "yes"
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
+    assert_includes html, "window.CMS_PDF_ARCHIVE=false;"
+  end
+
   # #1178 — a site that orders media by date names the key in
   # `.github/media-discovery.yml`; the New mentions page reads it.
   def test_injects_an_empty_media_order_without_the_setting
