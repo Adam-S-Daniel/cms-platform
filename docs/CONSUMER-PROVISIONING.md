@@ -289,6 +289,13 @@ text or a pattern: both sites are public.
 consumed by `deploy-production` / `deploy-preview`: **stack outputs** of
 `infrastructure/bootstrap/deploy.sh` (the `aws-bootstrap` skill shows how to read them).
 
+`MEDIA_ARCHIVE_CAPTURE_ROLE_ARN` (optional, #1192) is the stack output
+`MediaArchiveCaptureRoleArn`, present only when the stack created the media archive
+bucket. `publish-scheduled-posts` passes it to the `pdf-archive` job, which saves
+private PDF copies of new media items only when this secret AND `cms.pdf_archive` in
+`_config.yml` are both set (`docs/MEDIA-ARCHIVE.md` § Automatic capture). Set:
+`gh secret set MEDIA_ARCHIVE_CAPTURE_ROLE_ARN -R <owner>/<repo> --body <arn>`.
+
 ## Repository **variables** (not secrets) — site identity the workflows read via `vars.*`
 
 Don't set these by hand: the platform setter derives each from `APEX_DOMAIN` in the
