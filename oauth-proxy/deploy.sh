@@ -206,26 +206,74 @@ print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True
     || error "Could not write the client secret to Parameter Store (${SECRET_PARAM}). Check the AWS session and its ssm:PutParameter permission."
 }
 
+# What the parameter held before this run, so a failed deploy can put it back.
+# The value lives only in this shell variable: never printed, never in argv.
+PREV_EXISTS=0
+PREV_SECRET=""
+SECRET_WRITTEN=0
+DEPLOY_OK=0
+
+capture_previous_secret() {
+  local out
+  if out="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" \
+    --with-decryption --query 'Parameter.Value' --output text 2>&1)"; then
+    PREV_EXISTS=1
+    PREV_SECRET="$out"
+  elif [[ "$out" == *ParameterNotFound* ]]; then
+    PREV_EXISTS=0
+  else
+    error "Could not tell whether ${SECRET_PARAM} exists in Parameter Store, so the client secret cannot be kept safely. Check the AWS session and network, then re-run."
+  fi
+}
+
+# On any exit before sam deploy succeeds, undo this run's write.
+restore_secret_on_failure() {
+  [[ "$SECRET_WRITTEN" -eq 1 && "$DEPLOY_OK" -eq 0 ]] || return 0
+  if [[ "$PREV_EXISTS" -eq 1 ]]; then
+    warn "Deploy did not finish: restoring the previous client secret in Parameter Store"
+    SECRET_WRITTEN=0
+    set +e
+    SECRET_VALUE="$PREV_SECRET" python3 -c '
+import json, os, sys
+print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
+                  "Value": os.environ["SECRET_VALUE"]}))' "$SECRET_PARAM" \
+      | aws ssm put-parameter --region "$AWS_REGION" --cli-input-json file:///dev/stdin >/dev/null \
+      || echo "[WARN]  Could not restore ${SECRET_PARAM}; it still holds the new value." >&2
+  else
+    warn "Deploy did not finish: removing the client secret this run created in Parameter Store"
+    SECRET_WRITTEN=0
+    set +e
+    aws ssm delete-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" >/dev/null \
+      || echo "[WARN]  Could not delete ${SECRET_PARAM}." >&2
+  fi
+}
+trap restore_secret_on_failure EXIT
+
 if [[ "$CREDENTIAL_MODE" == "set" ]]; then
   info "Credentials: writing the client secret to Parameter Store (${SECRET_PARAM})"
+  capture_previous_secret
   put_secret_param GITHUB_CLIENT_SECRET
+  SECRET_WRITTEN=1
 else
-  # Keep: leave an existing parameter alone. A stack deployed before #1196 has
-  # none, and its secret is still in the live function's environment, so move it.
-  if PARAM_CHECK="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" \
+  # Keep. The live value is the function's environment variable while it still
+  # has one (a stack from before #1196): always copy that, even over an existing
+  # parameter (a leftover from a rollback may be stale). Once the function no
+  # longer has it, the parameter is the live value and is left alone.
+  OLD_CLIENT_SECRET="$(aws lambda get-function-configuration --region "$AWS_REGION" \
+    --function-name "$FUNCTION_NAME" \
+    --query 'Environment.Variables.GITHUB_CLIENT_SECRET' --output text 2>/dev/null)" \
+    || error "Could not read the live function ${FUNCTION_NAME} to check where its client secret is. Check the AWS session, or set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
+  if [[ -n "$OLD_CLIENT_SECRET" && "$OLD_CLIENT_SECRET" != "None" ]]; then
+    info "Credentials: migrating the client secret to Parameter Store (${SECRET_PARAM})"
+    capture_previous_secret
+    put_secret_param OLD_CLIENT_SECRET
+    SECRET_WRITTEN=1
+    unset OLD_CLIENT_SECRET
+  elif PARAM_CHECK="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" \
     --query 'Parameter.Name' --output text 2>&1)"; then
     info "Credentials: the client secret is already in Parameter Store, leaving it untouched"
   elif [[ "$PARAM_CHECK" == *ParameterNotFound* ]]; then
-    info "Credentials: migrating the client secret to Parameter Store (${SECRET_PARAM})"
-    OLD_CLIENT_SECRET="$(aws lambda get-function-configuration --region "$AWS_REGION" \
-      --function-name "$FUNCTION_NAME" \
-      --query 'Environment.Variables.GITHUB_CLIENT_SECRET' --output text 2>/dev/null)" \
-      || error "Could not read the live function ${FUNCTION_NAME} to migrate its client secret. Check the AWS session, or set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
-    if [[ -z "$OLD_CLIENT_SECRET" || "$OLD_CLIENT_SECRET" == "None" ]]; then
-      error "The client secret is not in Parameter Store (${SECRET_PARAM}) and the live function has none to migrate. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
-    fi
-    put_secret_param OLD_CLIENT_SECRET
-    unset OLD_CLIENT_SECRET
+    error "The client secret is not in Parameter Store (${SECRET_PARAM}) and the live function has none to migrate. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
   else
     error "Could not tell whether ${SECRET_PARAM} exists in Parameter Store, so the client secret cannot be kept safely. Check the AWS session and network, then re-run."
   fi
@@ -262,6 +310,7 @@ DEPLOY_ARGS=(
   --region "$AWS_REGION"
   --capabilities CAPABILITY_IAM
   --no-confirm-changeset
+  --no-fail-on-empty-changeset
   --parameter-overrides
   "AllowedOrigins=${ALLOWED_ORIGINS}"
   "GitHubScope=${GITHUB_SCOPE}"
@@ -287,6 +336,7 @@ else
 fi
 
 sam deploy "${DEPLOY_ARGS[@]}"
+DEPLOY_OK=1
 
 # ── Print outputs ────────────────────────────────────────────────────────
 info "Fetching stack outputs…"

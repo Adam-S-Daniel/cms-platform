@@ -322,7 +322,21 @@ value. It stops before deploying when:
 
 **The careful path** stops at the change set so it can be read before
 anything changes. It is the same deploy by hand, with the credentials left out
-of `--parameter-overrides`:
+of `--parameter-overrides`.
+
+**Precondition (#1196): the client secret must already be in Parameter Store.**
+This path skips `deploy.sh`'s write and migration, and the new template removes
+the secret from the function's environment. On a stack not yet migrated,
+executing the change set would leave the proxy with no secret anywhere (every
+sign-in a 502, the only copy gone). Check first:
+
+```bash
+aws ssm get-parameter --region us-east-1 --name /<prefix>-oauth-proxy/github-client-secret \
+  --query Parameter.Name --output text
+```
+
+If that fails with `ParameterNotFound`, run `deploy.sh` instead (with the
+credentials unset it migrates the secret), then use this path for later deploys.
 
 ```bash
 cd ~/repos/cms-platform/oauth-proxy        # checked out at the release tag
@@ -341,7 +355,9 @@ sam deploy --template-file .aws-sam/build/template.yaml \
 - `OAuthHttpApi` and `OAuthProxyFunction` are `Modify` with `Replacement:
   False` — the API URL does not move;
 - the function's `Environment` change is caused by `AllowedOrigins`,
-  `SiteApex` and `GitHubScope` only. A `ParameterReference` naming
+  `SiteApex` and `GitHubScope`, plus, on the first deploy after #1196, the
+  removal of `GITHUB_CLIENT_SECRET` and the new `GITHUB_CLIENT_SECRET_PARAM`
+  (expected only once the precondition above holds). A `ParameterReference` naming
   `GitHubClientId` means the client ID is about to change. (The secret is not
   a stack parameter since #1196, so a change set never shows it.)
 
@@ -369,19 +385,30 @@ for the container's life. `GITHUB_CLIENT_SECRET`, when set in the environment,
 still wins (tests, local runs). The client ID stays an environment variable; it
 is public.
 
-- **Both credentials set:** the parameter is overwritten, then the stack is
-  deployed with the new client ID.
-- **Both unset, parameter present:** left untouched.
-- **Both unset, parameter missing (every stack deployed before #1196):**
-  `deploy.sh` reads the secret from the live function's environment, writes it
-  to the parameter, then deploys, which removes the variable. It stops if the
-  function has no secret to move; set both credentials then.
+- **Both credentials set:** the previous parameter value (if any) is held in
+  the script's memory, the parameter is overwritten, then the stack is deployed
+  with the new client ID. If `sam deploy` fails, the previous value is restored
+  (or, if there was none, the new parameter is deleted); the value is never
+  printed or put on a command line.
+- **Both unset, the live function still has `GITHUB_CLIENT_SECRET` (every stack
+  deployed before #1196):** `deploy.sh` always copies it from there into the
+  parameter, even over an existing one (that is the live value; a leftover from
+  a rollback may be stale), then deploys, which removes the variable.
+- **Both unset, the function no longer has it:** an existing parameter is left
+  untouched; a missing one is an error (set both credentials).
 
 A release does not deploy the proxy, so each site's operator redeploys once
 from BOXY with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` left empty to
 migrate (the steps in [A release does not deploy the
 proxy](#a-release-does-not-deploy-the-proxy)). Until then the old function and
 its environment variable keep working.
+
+**Rotating the secret** is a set-credentials deploy; `deploy.sh` passes
+`--no-fail-on-empty-changeset`, because the new secret changes no stack
+resource. Running Lambda containers cache the old value, but `lambda.py` drops
+its cache and retries the token exchange once when GitHub answers
+`incorrect_client_credentials`, so a rotation is picked up on the next sign-in
+without a redeploy (a fresh container reads it at its first use).
 
 **Rollback:** the older template needs the secret as a stack parameter, so
 deploy an older release's `deploy.sh` with both credentials set again. The
@@ -507,10 +534,12 @@ build probe makes a missed one visible within a day.
   that prefix every call is denied. `deploy.sh` also defaults to
   `sam deploy --resolve-s3`, which creates SAM's own managed stack and bucket,
   outside the role entirely. A CI deploy needs both fixed first.
-- **The secret need not reach CI.** An in-place update can keep the stack's
-  current `GitHubClientSecret` (both live stacks were updated that way on
-  2026-10-02), and `deploy.sh` does that when both credentials are unset
-  (see "Deploying without touching the credentials").
+- **The secret need not reach CI.** An in-place update keeps the stored
+  secret (both live stacks were updated that way on 2026-10-02; since #1196 it
+  is the Parameter Store value, which `deploy.sh` leaves alone when both
+  credentials are unset; see "Deploying without touching the credentials"). The
+  deploying identity does need `ssm:GetParameter` and `ssm:PutParameter` on
+  `/<stack>/github-client-secret`, which the role above does not grant.
 - **It widens what a branch can do to sign-in.** The role trusts
   `repo:<owner>/<repo>:*`, so any workflow on any branch of the site repo can
   assume it. Adding the proxy deploy to that role puts the code that issues
@@ -539,7 +568,7 @@ is therefore expensive. What was weighed:
 | Security headers | **Deployed and enforced on both consumer sites** — [#515](https://github.com/Adam-S-Daniel/cms-platform/issues/515). Measured 2026-10-06 over HTTPS with TLS verification on: `/`, `/admin/` and `/admin/reviews/` on adamdaniel.ai and jodidaniel.com answer HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options` and `frame-ancestors 'self'`; the `/admin/` pages carry the full policy in the enforcing `Content-Security-Policy` header and no `Content-Security-Policy-Report-Only` header. The template default for a NEW site is still `AdminCspMode=report-only` | Both distributions send HSTS, `nosniff`, `Referrer-Policy` and same-origin framing once a site redeploys its bootstrap stack; `/admin/*` adds a CSP, Report-Only until `AdminCspMode=enforce`. Decap's `new Function` and the per-site inline scripts keep `script-src` loose; the gain is `connect-src`, `object-src`, `base-uri` and `frame-ancestors`. See [Security headers](#security-headers) below. |
 | Narrower permissions | Evaluated, spike pending — [#516](https://github.com/Adam-S-Daniel/cms-platform/issues/516); `read:user` replaces `user` in the proxy's default scope (platform default since #548). **Unverified: the live proxies' `GITHUB_SCOPE`** — the proxies were redeployed 2026-10-04 at v0.1.126, after #548, so `read:user` is probable, but nobody has observed it; the check is [below](#the-interim-step-readuser-instead-of-user) | An OAuth App cannot be limited to one repository. The real narrowing is a GitHub App user token (site repo only, fine-grained, optionally expiring), which changes how every editor signs in. The source evaluation, the minimal permission set and the spike kit are in [GitHub App sign-in](#github-app-sign-in-516) below. |
 | A separate origin for the editor | **Opt-in, per site** — [#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517); own-origin distribution/router shipped in [#549](https://github.com/Adam-S-Daniel/cms-platform/pull/549) and exact same-origin vendored RUM shipped in [#551](https://github.com/Adam-S-Daniel/cms-platform/pull/551). Neither consumer has opted in as of 2026-10-07: both public admin routes answer 200 with no redirect (see [rollout status](#rollout-status-and-owner-decision)); off until a site follows the [per-site runbook](#runbook-per-site). | Public pages share the origin, and so do their scripts. The CloudWatch RUM client is no longer fetched from AWS: the gem ships the exact release and pages load it from the site's own origin (rule below), which takes the RUM CDN out of the page but not the client out of the token's reach. Opted in, the editor is served by a distribution of its own that never returns a page with public-page script, and the apex only redirects to it. That closes public-page scripts' reach to the tokens once the old ones are revoked; content rendered inside the editor and the per-PR preview admins are not covered (see "What it closes, and what it does not"). |
-| Dashboards keeping their own copy (`gh_reviews_token`) | **Shipped** — [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196). The dashboards read `decap-cms-user` first, then `sessionStorage`; their own sign-in writes `sessionStorage` only when there is no Decap session; a legacy `localStorage` copy is moved to `sessionStorage` and deleted on load; a 401 clears the copy that was used. | The old `localStorage` copy survived Decap's sign-out, so a signed-out browser still held a live token. It was never extra exposure while signed in (`decap-cms-user` sits beside it), but it outlived the session. Locked by `e2e/admin-reviews-auth.spec.js`. |
+| Dashboards keeping their own copy (`gh_reviews_token`) | **Shipped** — [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196). The dashboards read their own `sessionStorage` token first, then `decap-cms-user`; their own sign-in always writes `sessionStorage`, so a failing Decap token can be replaced; a legacy `localStorage` copy is moved to `sessionStorage` and deleted on load; a 401 clears the copy that held the rejected token. **A 401 on a Decap-session token removes `decap-cms-user`, which signs the editor out of Decap in that browser** (the token is dead anyway), but only if it still holds that exact token: a newer sign-in is kept. | The old `localStorage` copy survived Decap's sign-out, so a signed-out browser still held a live token. It was never extra exposure while signed in (`decap-cms-user` sits beside it), but it outlived the session. Locked by `e2e/admin-reviews-auth.spec.js`. |
 
 ## Serving the editor from its own origin (opt-in, #517)
 
@@ -1449,7 +1478,9 @@ Checklist, all on that preview:
 | 13 | On the org-owned consumer: an org owner creates the same App under the org and installs it; repeat 1–3 there | sign-in works, no *OAuth App access restrictions* banner |
 
 Teardown: close the PR and delete `spike/github-app-signin`;
-`aws cloudformation delete-stack --stack-name <prefix>-oauth-proxy-app-spike`;
+`aws cloudformation delete-stack --stack-name <prefix>-oauth-proxy-app-spike`
+and `aws ssm delete-parameter --name /<prefix>-oauth-proxy-app-spike/github-client-secret`
+(CloudFormation does not own the parameter);
 revoke the App at <https://github.com/settings/apps/authorizations>, or keep it
 for the rollout.
 

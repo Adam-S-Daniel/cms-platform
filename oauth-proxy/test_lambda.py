@@ -650,6 +650,68 @@ class TestClientSecretFromParameterStore(_Base):
         urlopen.assert_not_called()
         self._assert_generic_failure(resp, logs, [])
 
+    def test_the_botocore_error_code_is_logged_but_not_the_value(self):
+        err = RuntimeError("denied")
+        err.response = {"Error": {"Code": "AccessDeniedException", "Message": "ssm-held-secret"}}
+        self._use(_FakeSsm(error=err))
+        with self.assertLogs(level="ERROR") as logs:
+            self.assertIsNone(handler_module._client_secret())
+        joined = "\n".join(logs.output)
+        self.assertIn("AccessDeniedException", joined)
+        self.assertNotIn("ssm-held-secret", joined)
+
+    def _resp(self, payload):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode()
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        return mock_resp
+
+    def test_a_rotated_secret_is_refetched_once_after_incorrect_client_credentials(self):
+        class _Rotating(_FakeSsm):
+            def get_parameter(self, **kwargs):
+                self.calls.append(kwargs)
+                return {"Parameter": {"Value": "old-value" if len(self.calls) == 1 else "new-value"}}
+
+        fake = self._use(_Rotating())
+        replies = [
+            self._resp({"error": "incorrect_client_credentials"}),
+            self._resp({"access_token": FAKE_TOKEN}),
+        ]
+        with patch("urllib.request.urlopen", side_effect=replies) as urlopen:
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 200)
+        self.assertEqual(len(fake.calls), 2)
+        secrets_sent = [
+            urllib.parse.parse_qs(c[0][0].data.decode())["client_secret"][0]
+            for c in urlopen.call_args_list
+        ]
+        self.assertEqual(secrets_sent, ["old-value", "new-value"])
+
+    def test_the_retry_happens_only_once(self):
+        fake = self._use(_FakeSsm())
+        bad = {"error": "incorrect_client_credentials"}
+        with (
+            patch("urllib.request.urlopen", side_effect=[self._resp(bad), self._resp(bad)]) as urlopen,
+            self.assertLogs(level="WARNING"),
+        ):
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_an_environment_secret_is_never_retried(self):
+        with (
+            patch.dict(os.environ, {"GITHUB_CLIENT_SECRET": "from-env"}),
+            patch(
+                "urllib.request.urlopen",
+                return_value=self._resp({"error": "incorrect_client_credentials"}),
+            ) as urlopen,
+        ):
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertEqual(urlopen.call_count, 1)
+
     def test_a_failed_fetch_is_not_cached(self):
         self._use(_FakeSsm(error=RuntimeError("boom")))
         with self.assertLogs(level="ERROR"):

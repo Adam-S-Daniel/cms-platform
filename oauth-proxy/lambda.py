@@ -433,7 +433,17 @@ def _client_secret() -> str | None:
         resp = _ssm_client.get_parameter(Name=GITHUB_CLIENT_SECRET_PARAM, WithDecryption=True)
         value = resp["Parameter"]["Value"]
     except Exception as exc:  # noqa: BLE001
-        logger.error("Could not read the client secret from Parameter Store (%s)", type(exc).__name__)
+        # The botocore error code (ParameterNotFound, AccessDeniedException, ...)
+        # when there is one; never the message or the value.
+        code = None
+        response = getattr(exc, "response", None)
+        if isinstance(response, dict):
+            code = (response.get("Error") or {}).get("Code")
+        logger.error(
+            "Could not read the client secret from Parameter Store (%s%s)",
+            type(exc).__name__,
+            f", code {_log_safe(code, 64)}" if code else "",
+        )
         return None
     if not value:
         logger.error("The client secret parameter is empty")
@@ -513,6 +523,52 @@ def handle_callback(params: dict, origin: str | None, cookies: dict[str, str], v
     return _with_cookie(response, _state_cookie("", 0), v2)
 
 
+def _drop_cached_secret() -> None:
+    global _client_secret_cache  # noqa: PLW0603
+    _client_secret_cache = None
+
+
+def _request_token(code: str, client_secret: str, origin: str | None):
+    """POST the code to GitHub. Returns (token_data, None), or (None, error_response)."""
+    post_data = urllib.parse.urlencode(
+        {
+            "client_id": GITHUB_CLIENT_ID,
+            "client_secret": client_secret,
+            "code": code,
+        }
+    ).encode("utf-8")
+
+    # URL is the hardcoded GITHUB_TOKEN_URL constant (https scheme), never
+    # user-derived, so the file:/custom-scheme risk S310/B310 warns about
+    # cannot occur here.
+    req = urllib.request.Request(  # noqa: S310
+        GITHUB_TOKEN_URL,
+        data=post_data,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": USER_AGENT,
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(  # noqa: S310  # nosec B310
+            req, timeout=HTTP_TIMEOUT_SECONDS
+        ) as resp:
+            return json.loads(resp.read().decode("utf-8")), None
+    except urllib.error.HTTPError as exc:
+        logger.error("GitHub token exchange HTTP error: %s", exc)
+        return None, _html_response(
+            _error_page(f"GitHub returned HTTP {exc.code}"), status=502, origin=origin
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Token exchange failed: %s", exc)
+        return None, _html_response(
+            _error_page("Token exchange failed."), status=502, origin=origin
+        )
+
+
 def _exchange_code(params: dict, origin: str | None, cookies: dict[str, str]) -> dict:
     if not ALLOWED_ORIGIN_PATTERNS:
         return _misconfigured_response(origin)
@@ -545,46 +601,25 @@ def _exchange_code(params: dict, origin: str | None, cookies: dict[str, str]) ->
             _error_page("No authorisation code received."), status=400, origin=origin
         )
 
-    client_secret = _client_secret()
-    if client_secret is None:
-        return _html_response(_error_page("Token exchange failed."), status=502, origin=origin)
-
-    # Exchange code → token
-    post_data = urllib.parse.urlencode(
-        {
-            "client_id": GITHUB_CLIENT_ID,
-            "client_secret": client_secret,
-            "code": code,
-        }
-    ).encode("utf-8")
-
-    # URL is the hardcoded GITHUB_TOKEN_URL constant (https scheme), never
-    # user-derived, so the file:/custom-scheme risk S310/B310 warns about
-    # cannot occur here.
-    req = urllib.request.Request(  # noqa: S310
-        GITHUB_TOKEN_URL,
-        data=post_data,
-        headers={
-            "Accept": "application/json",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": USER_AGENT,
-        },
-        method="POST",
-    )
-
-    try:
-        with urllib.request.urlopen(  # noqa: S310  # nosec B310
-            req, timeout=HTTP_TIMEOUT_SECONDS
-        ) as resp:
-            token_data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        logger.error("GitHub token exchange HTTP error: %s", exc)
-        return _html_response(
-            _error_page(f"GitHub returned HTTP {exc.code}"), status=502, origin=origin
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Token exchange failed: %s", exc)
-        return _html_response(_error_page("Token exchange failed."), status=502, origin=origin)
+    token_data = None
+    for attempt in (1, 2):
+        client_secret = _client_secret()
+        if client_secret is None:
+            return _html_response(_error_page("Token exchange failed."), status=502, origin=origin)
+        token_data, failure = _request_token(code, client_secret, origin)
+        if failure is not None:
+            return failure
+        # A rotated secret (a new SSM value) leaves this container holding the
+        # old one: drop it and ask once more with whatever is stored now.
+        if (
+            attempt == 1
+            and token_data.get("error") == "incorrect_client_credentials"
+            and not os.environ.get("GITHUB_CLIENT_SECRET")
+        ):
+            logger.warning("GitHub rejected the client credentials; refetching the secret once")
+            _drop_cached_secret()
+            continue
+        break
 
     token_error = token_data.get("error")
     if token_error:
