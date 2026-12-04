@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from .dedupe import urls_from_pr_bodies
-from .placement import place_media
+from .placement import front_matter, place_media
 from .render import Entry
 
 API = "https://api.github.com"
@@ -165,6 +165,10 @@ class GitHub:
                  and str(f.get("name", "")).endswith(".md")]
         if any(f.get("path") == entry.path for f in listing if isinstance(f, dict)):
             return False
+        # A site that orders media by date gives the entry no weight, and then
+        # nothing moves: the other items are not read.
+        if front_matter(entry.content).get("weight") is None:
+            files = []
         siblings = []
         for f in files:
             _, blob = self._call("GET", f"/repos/{r}/git/blobs/{quote(f['sha'], safe='')}",

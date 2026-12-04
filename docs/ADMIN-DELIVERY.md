@@ -80,6 +80,12 @@ hook) does, after every build:
     `docs/MEDIA-DISCOVERY.md`). The "New mentions" nav item
     (`media-search-nav-link.js`) and its page (`media-search.js`, which
     otherwise goes back to `/admin/`) appear only then.
+  - **`CMS_MEDIA_ORDER_BY`** (#1178): the front matter key the site orders
+    its media by, newest first, read from `collections.media.order_by` in
+    `.github/media-discovery.yml` by `media_order.rb` (shared by both
+    paths); `""` when unset, unreadable or not a plain key. When set,
+    `media-search.js` adds a find with that date, no `weight`, a slug with
+    no number prefix, and touches no other file.
   - **`CMS_PRODUCTION_BRANCH`** (v0.1.107): `backend.branch` read back, with a
     real YAML parse, from the `config.yml` just written, i.e. the branch
     production binds to. `deploy-preview.yml` patches the served copy to the

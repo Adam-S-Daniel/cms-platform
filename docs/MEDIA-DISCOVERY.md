@@ -140,7 +140,12 @@ else to the media folder (slug `<weight>-<title-slug>`, categories Talks &
 Panels, Podcasts & Interviews, Press Coverage, Articles & Commentary, Briefs,
 Testimony & Reports). In live mode a new media item is placed newest-first in
 its category and the items after it move down one weight (`placement.py`, kept
-in step with `placeMedia` in `theme/admin/media-search.js`). Every value is one
+in step with `placeMedia` in `theme/admin/media-search.js`). A site that orders
+media by date instead (`collections.media.order_by`, below) gets no weight and
+no number prefix: the slug is `<title-slug>`, the entry carries the find's date
+under that key as a quoted `"YYYY-MM-DD"` (the first of the month when only the
+month is known), leaves `date_display` out for the site to derive, and no other
+item is read or changed, so an add is one file. Every value is one
 line, stripped of control and Unicode format characters (bidi overrides,
 zero-width), capped at 300 characters. PyYAML writes the front matter and does
 the quoting; values are raw web text, **not HTML-escaped**, so a consuming site
@@ -175,6 +180,17 @@ collections:
   media: {folder: _media, weight: 1}
   events: {folder: _events}
 ```
+
+`collections.media.order_by` (optional) names the front matter key a site
+orders its media by, newest first, instead of a hand-typed `weight`, for
+example `order_by: sort_date`. It must be a plain key (lowercase letters,
+digits and underscores, starting with a letter), cannot be one Jekyll or the
+site already uses (`date`, `url`, `weight`, ...), and cannot be set together
+with `weight`. The admin build reads the same setting and injects it as
+`window.CMS_MEDIA_ORDER_BY` (`theme/lib/cms-platform-theme/media_order.rb`, both
+render paths), so the New mentions page writes a find the same way, including
+a find the search saved before the site switched (its weighted entry is
+written again with the date). Without it, nothing changes.
 
 Unknown keys are an error: a typo fails the run with an `::error::`.
 

@@ -4,6 +4,7 @@ import json
 import pytest
 from md_fixtures import CFG, make_candidate
 
+from media_discovery.config import load_config
 from media_discovery.dedupe import pr_marker
 from media_discovery.github_api import GitHub, GitHubError, OpenedPR
 from media_discovery.render import render_entry
@@ -227,3 +228,17 @@ def test_media_existing_branch_returns_none():
     t = Transport(routes)
     assert GitHub("t", transport=t).open_entry_pr("o/r", e, "T", "B", [], []) is None
     assert not any(p == "/repos/o/r/pulls" for _, p, *_ in t.calls)
+
+
+def test_date_ordered_media_entry_is_one_file_and_reads_no_other_item():
+    cfg = load_config("person: {names: [A B], identity_markers: [X]}\n"
+                      "collections: {media: {order_by: sort_date}}")
+    e = render_entry(make_candidate(kind="podcast", date="2026-03-12"), "podcast", cfg)
+    files = {"1-new.md": item(1, "October 2026"), "2-old.md": item(2, "May 2025")}
+    t = Transport(media_routes(files, e))
+    out = GitHub("t", transport=t).open_entry_pr("o/r", e, "T", "B", [], [])
+    assert out is not None and out.number == 7
+    tree = next(p for m, path, _, p in t.calls if path == "/repos/o/r/git/trees")
+    assert tree["tree"] == [{"path": e.path, "mode": "100644", "type": "blob",
+                             "content": e.content}]
+    assert not any("/git/blobs/" in path for _, path, *_ in t.calls)

@@ -278,6 +278,30 @@
   // `collections.media.weight` (default 1). Only the file name uses it:
   // placeMedia sets the real weight when the item is added.
   var MEDIA_SLUG_WEIGHT = 1;
+  // A site that orders its media by a date (newest first) instead of a
+  // hand-typed weight names the date's front matter key in
+  // `.github/media-discovery.yml` (`collections.media.order_by`); the admin
+  // build injects it as window.CMS_MEDIA_ORDER_BY ("" when unset). Port of
+  // config.py ORDER_BY_KEY: anything else reads as unset.
+  var ORDER_BY_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+  function mediaOrderBy(v) {
+    return typeof v === "string" && ORDER_BY_KEY.test(v) ? v : "";
+  }
+  var MEDIA_ORDER_BY = mediaOrderBy(typeof window !== "undefined" && window.CMS_MEDIA_ORDER_BY);
+
+  // "2026-05-14" for a day, "2026-05-01" for a month (render.py's
+  // parse_date(...).isoformat()).
+  function sortDate(d) {
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.year + "-" + pad(d.month) + "-" + pad(d.day === null ? 1 : d.day);
+  }
+
+  // Whether `content`'s front matter has a top-level `key:` line. `key` has
+  // passed ORDER_BY_KEY, so it is safe inside the pattern.
+  function hasFrontMatterKey(content, key) {
+    var m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(String(content || ""));
+    return !!m && new RegExp("^" + key + ":", "m").test(m[1]);
+  }
 
   // The types a find can be added as. An event needs an exact day, so
   // "Upcoming talk" is offered only for a find with a full date.
@@ -328,8 +352,9 @@
   }
 
   // Port of render.py render_entry, for a find whose type the editor changed
-  // to the other collection.
-  function renderEntry(f, kind) {
+  // to the other collection, or a media find the search wrote before the site
+  // ordered media by date. `orderBy` is the site's date key ("" for weight).
+  function renderEntry(f, kind, orderBy) {
     var target = KIND_TARGET[kind];
     var lines;
     var collection = target[0];
@@ -349,6 +374,19 @@
         yamlLine("location", ""),
         yamlLine("session", ""),
         yamlLine("event_url", cleanText(f.primary_url, URL_MAX)),
+        yamlLine("published", true),
+      ];
+    } else if (orderBy) {
+      var day = parseDate(f.date);
+      if (!day) return null;
+      slug = slugify(f.title);
+      folder = "_media";
+      lines = [
+        yamlLine("category", target[1]),
+        yamlLine("title", cleanText(f.title, VALUE_MAX)),
+        yamlLine("source", cleanText(f.outlet, VALUE_MAX)),
+        yamlLine(orderBy, sortDate(day)),
+        yamlLine("article_url", cleanText(f.primary_url, URL_MAX)),
         yamlLine("published", true),
       ];
     } else {
@@ -388,20 +426,29 @@
   // The find as it will be added: its entry for the chosen type, with the
   // site's "Show on site" switch (Jekyll's own `published` key) on or off.
   // Within media only the category changes, so the slug, path and the
-  // search's own wording stay as they were. Null when it cannot be added.
-  function prepareEntry(f, kind, live) {
+  // search's own wording stay as they were. On a site that orders media by
+  // date (`orderBy`, default the injected setting), a media entry the search
+  // wrote with a weight is written again with the date instead, so a find
+  // from before the switch adds no weight. Null when it cannot be added.
+  function prepareEntry(f, kind, live, orderBy) {
     if (!canAdd(f)) return null;
+    var by = orderBy === undefined ? MEDIA_ORDER_BY : mediaOrderBy(orderBy);
     var want = KIND_TARGET[kind] ? kind : f.kind;
     var target = KIND_TARGET[want];
     var entry = f.entry;
-    if (target && want !== f.kind) {
+    var stale = !!by && !!target && target[0] === "media" && entry.collection === "media" &&
+      (!hasFrontMatterKey(entry.content, by) || hasFrontMatterKey(entry.content, "weight"));
+    if (stale) {
+      entry = renderEntry(f, want, by);
+      if (!entry) return null;
+    } else if (target && want !== f.kind) {
       if (target[0] === "media" && entry.collection === "media") {
         entry = {
           collection: entry.collection, slug: entry.slug, path: entry.path,
           content: setFrontMatter(entry.content, "category", target[1]),
         };
       } else {
-        entry = renderEntry(f, want);
+        entry = renderEntry(f, want, by);
         if (!entry) return null;
       }
     }
@@ -865,7 +912,9 @@
       }
 
       var placed = { content: entry.content, moves: [] };
-      if (entry.collection === "media") {
+      // An entry with no weight (a site that orders media by date) moves
+      // nothing, so the other items are not read.
+      if (entry.collection === "media" && typeof frontMatter(entry.content).weight === "number") {
         var files = listing.filter(function (f) {
           return f && f.type === "file" && /\.md$/.test(f.name || "") && f.sha;
         });
@@ -977,6 +1026,7 @@
     frontMatter: frontMatter,
     dateKey: dateKey,
     placeMedia: placeMedia,
+    mediaOrderBy: mediaOrderBy,
     readToken: readToken,
     createApi: createApi,
   };
