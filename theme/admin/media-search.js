@@ -1142,7 +1142,10 @@
     if (open) card.appendChild(el("p", { class: "ms-open" }, [open]));
     var notes = notesBlock(f);
     if (notes) card.appendChild(notes);
-    if (!sure) card.appendChild(reasonList(f));
+    // reasonList is null when a find carries no readable reason; appending
+    // null threw and the whole page said it could not load.
+    var why = sure ? null : reasonList(f);
+    if (why) card.appendChild(why);
     var skipBtn = button(sure ? "Not for the site" : "Not me / skip", "ms-secondary",
       function () { decide(f, "skipped", card); });
     skipBtn.disabled = busy;
