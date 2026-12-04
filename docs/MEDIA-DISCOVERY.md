@@ -37,7 +37,8 @@ Publish.
    candidates and a `::warning::`, not a failure.
 2. **Validate** every candidate in code (`candidate.parse_candidates`); the
    strict schema is a convenience, not the check.
-3. **Skip duplicates** (`dedupe.is_duplicate`).
+3. **Skip duplicates** (`dedupe.is_duplicate`, then `dedupe.match` against the
+   results file and the run's earlier finds; see [Duplicates](#the-verification-rules-phase-1-precisely)).
 4. **Re-fetch and corroborate** every cited URL (`fetch.fetch`,
    `corroborate.verify`). For an unconfirmed candidate, sources that failed in a
    way a browser can fix (HTTP 403, 406, 429, 503, an identity check that found
@@ -80,16 +81,45 @@ reasoning. An invalid candidate is dropped and counted, never repaired.
 **Duplicates** (`dedupe.py`). URLs are normalized: scheme lowercased, leading
 `www.` and default port dropped, `utm_*`/`fbclid`/`gclid` removed, query
 sorted, fragment and trailing slash dropped. A candidate is skipped when any
-URL:
+URL is named in an earlier `media-discovery`-labeled PR, open or closed (each
+body starts `<!-- media-discovery:v1 url=... -->`), so a rejected find never
+returns.
 
-- is named in an earlier `media-discovery`-labeled PR, open or closed (each body
-  starts `<!-- media-discovery:v1 url=... -->`), so a rejected find never
-  returns;
-- is already on the site (`article_url` in the media folder, `event_url` in
-  the events folder);
+Everything else goes through ONE match rule, `dedupe.match` (ported to the
+New mentions page as `MediaSearch.matchItems`; both test suites run
+`scripts/media_discovery/tests/match_cases.json`). Each side is its normalized
+URLs, primary URL, title, date (a full `YYYY-MM-DD`, else none) and outlet.
 
-or when its title matches an existing item's (letters and digits only,
-case-insensitive).
+- **same**: the candidate's primary URL is any URL of the other item; or they
+  share a URL and have the same date; or their titles are equal (letters and
+  digits only, case-insensitive) with the same date or a date missing on
+  either side.
+- **possible**: not same, but they share a URL (on other dates); or they have
+  the same date and the same outlet (same comparison as titles) or similar
+  titles (at least two shared words, at least 60% of the shorter title's words,
+  not counting a few small words such as "the" and "of").
+
+A candidate is compared with every item in the media and events folders,
+hidden ones (`published: false`) included (media: the
+`collections.media.order_by` key as the date, `source` as the outlet; events:
+`start_date`, `org`), every finding in `findings.json` (decided or not, except
+its own id) and every earlier candidate of the same run (confirmed or not).
+**same** → not verified, recorded or emailed, counted in `duplicates`; when the
+match is an earlier finding, its `last_seen` moves. **possible** → handled as
+usual, and the finding carries `possible_duplicates` (up to three); the email
+says "Possibly already on the site: <title>" under it ("Possibly the same as
+another find" when the match is a find not added). Before the file is written,
+every undecided finding is compared with the site items again: **same** sets
+`duplicate_of`, **possible** refreshes the site entries of
+`possible_duplicates`.
+
+The New mentions page moves an undecided find out of New when it carries
+`duplicate_of` or is **same** as a find already added or skipped; the Skipped
+tab lists it as "Already on the site" or "Same as a find you added/skipped",
+linked, with no Undo. An undecided find with a **possible** match (another
+find, compared on the page, or `possible_duplicates`) shows "Possible duplicate
+of <title>", linked to the item in the website editor (a site item or an added
+find) or to the other find's page.
 
 **Talk timing** (`corroborate.effective_kind`). The model's label is ignored: a
 talk is `upcoming_talk` when its end date (or only date; a bare month counts as

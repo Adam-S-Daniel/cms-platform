@@ -1,6 +1,8 @@
 // @lane: local — pure-Node unit test for theme/admin/media-search.js (vm sandbox, fake fetch, no network).
 const { test, expect } = require("./base");
 const { readAdmin, runInSandbox } = require("./test-support");
+const fs = require("node:fs");
+const path = require("node:path");
 
 
 function load(extraWindow = {}) {
@@ -137,7 +139,7 @@ test.describe("media-search: grouping and decisions", () => {
   });
 
   test("handles missing data", () => {
-    expect(plain(MS.groupFindings(undefined, null))).toEqual({ fresh: [], added: [], skipped: [] });
+    expect(plain(MS.groupFindings(undefined, null))).toEqual({ fresh: [], added: [], skipped: [], already: [] });
   });
 
   test("merging and undoing never mutate the input", () => {
@@ -154,6 +156,102 @@ test.describe("media-search: grouping and decisions", () => {
       version: 1,
       decisions: { x: { decision: "added" } },
     });
+  });
+});
+
+test.describe("media-search: the match rule matches dedupe.py match", () => {
+  const cases = JSON.parse(fs.readFileSync(
+    path.join(__dirname, "..", "scripts", "media_discovery", "tests", "match_cases.json"), "utf8")).cases;
+  const item = (x) => MS.matchItem(x.primary, x.others, x.title, x.date, x.outlet);
+  test("the shared cases file is there", () => expect(cases.length).toBeGreaterThan(10));
+  for (const c of cases) {
+    test(c.name, () => expect(MS.matchItems(item(c.a), item(c.b))).toBe(c.expect));
+  }
+});
+
+// The three findings one keynote became in 2026-12 (example hosts), and the
+// two finds of one Second Opinion talk.
+const AUA = {
+  agenda: "https://example.org/uploads/2026/03/sau-aua-agenda.pdf",
+  speaker: "https://example.org/uploads/2026/07/0850_speaker.pdf",
+  events: "https://www.example.com/en/events/aua-annual-meeting-2026.html",
+};
+const aua = (id, title, primary, others) => ({
+  id, status: "unconfirmed", kind: "past_talk", title, outlet: "Society of Academic Urologists",
+  date: "2026-05-14", primary_url: primary, other_urls: others, reasons: [],
+  entry: { collection: "media", slug: id, path: "_media/" + id + ".md", content: "---\ntitle: \"x\"\n---\n" },
+});
+const AUA_FINDINGS = [
+  aua("8c22bf569a5d32e3", "2026 SAU at AUA", AUA.agenda, [AUA.events, AUA.speaker]),
+  aua("3be489d57e1cf61f", "American Urological Association Annual Meeting 2026", AUA.speaker, [AUA.events]),
+  aua("1b25fedd3fe117b9", "American Urological Association Annual Meeting 2026", AUA.events, [AUA.speaker]),
+];
+const ADDED = (at) => ({ decision: "added", at, by: "jodi", kind: "past_talk", live: true });
+
+test.describe("media-search: the same mention twice", () => {
+  test("with two of the keynote's finds added, the third is not New but Same as a find you added", () => {
+    const doc = { version: 1, decisions: { "8c22bf569a5d32e3": ADDED("2026-12-04T17:16:50Z"), "3be489d57e1cf61f": ADDED("2026-12-04T17:17:16Z") } };
+    const g = MS.groupFindings(AUA_FINDINGS, doc);
+    expect(g.fresh.map((f) => f.id)).toEqual([]);
+    expect(g.already.map((i) => i.finding.id)).toEqual(["1b25fedd3fe117b9"]);
+    const have = g.already[0].already;
+    expect(have.why).toBe("added");
+    expect(have.title).toBe("2026 SAU at AUA");
+    expect(have.href).toBe("/admin/#/collections/media/entries/8c22bf569a5d32e3");
+    expect(have.external).toBe(false);
+  });
+
+  test("a find the same as a skipped one links to that find's page", () => {
+    const doc = { version: 1, decisions: { "3be489d57e1cf61f": { decision: "skipped", at: "t", by: "j" } } };
+    const g = MS.groupFindings(AUA_FINDINGS.slice(1), doc);
+    expect(g.already[0].already).toEqual(expect.objectContaining({ why: "skipped", href: AUA.speaker, external: true }));
+  });
+
+  test("duplicate_of (on the site) takes it out of New and links the website editor entry", () => {
+    const f = { ...AUA_FINDINGS[2], duplicate_of: { where: "site", title: "On the site", url: AUA.speaker, path: "_media/aua.md", collection: "media", slug: "aua" } };
+    const g = MS.groupFindings([f], null);
+    expect(g.fresh).toEqual([]);
+    expect(plain(g.already[0].already)).toEqual({ why: "site", title: "On the site", href: "/admin/#/collections/media/entries/aua", external: false });
+    const bad = { ...f, duplicate_of: { where: "site", title: "x", url: "javascript:alert(1)" } };
+    expect(MS.groupFindings([bad], null).already[0].already.href).toBeNull();
+  });
+
+  test("two undecided finds of one keynote stay New, each noting the other", () => {
+    const g = MS.groupFindings(AUA_FINDINGS.slice(1), null);
+    expect(g.fresh.length).toBe(2);
+    const notes = MS.duplicateNotes(AUA_FINDINGS[2], AUA_FINDINGS.slice(1), null);
+    expect(plain(notes)).toEqual([{ title: "American Urological Association Annual Meeting 2026", href: AUA.speaker, external: true }]);
+  });
+
+  test("a possible match with an added find links its added entry; the search's notes follow", () => {
+    const talk = {
+      id: "so1", status: "confirmed", kind: "past_talk", title: "Privacy AI and the Future of HIPAA",
+      outlet: "Second Opinion Media", date: "2026-06-03", primary_url: "https://www.example.net/privacy", other_urls: [],
+      entry: { collection: "media", slug: "privacy", path: "_media/privacy.md", content: "---\ntitle: \"x\"\n---\n" },
+    };
+    const pod = {
+      id: "so2", status: "unconfirmed", kind: "podcast", title: "Privacy, AI & the future of HIPAA with the former founding director of ONC",
+      outlet: "Second Opinion Media", date: "2026-06-03", primary_url: "https://stream.example.com/watch/abc", other_urls: [],
+      possible_duplicates: [
+        { where: "site", title: "Site item", url: "https://example.com/s", path: "_media/site-item.md", collection: "media", slug: "site-item" },
+        { where: "finding", title: "Gone", url: "javascript:alert(1)", id: "zz", decision: null },
+        { where: "site", title: "Hidden one", url: "https://example.com/h" },
+        { where: "site", title: "A fourth" },
+      ],
+    };
+    const doc = { version: 1, decisions: { so1: ADDED("t") } };
+    const g = MS.groupFindings([talk, pod], doc);
+    expect(g.fresh.map((f) => f.id)).toEqual(["so2"]);
+    expect(plain(MS.duplicateNotes(pod, [talk, pod], doc))).toEqual([
+      { title: "Privacy AI and the Future of HIPAA", href: "/admin/#/collections/media/entries/privacy", external: false },
+      { title: "Site item", href: "/admin/#/collections/media/entries/site-item", external: false },
+      { title: "Gone", href: null, external: true },
+    ]);
+  });
+
+  test("no match, no note; junk possible_duplicates are ignored", () => {
+    const f = { ...AUA_FINDINGS[0], possible_duplicates: [null, "x", 3] };
+    expect(plain(MS.duplicateNotes(f, [f], null))).toEqual([]);
   });
 });
 

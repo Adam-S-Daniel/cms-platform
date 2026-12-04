@@ -21,13 +21,15 @@ from . import llm
 from .browser import BrowserSession
 from .config import ConfigError, load_config
 from .corroborate import Problem, effective_kind, source_notes, verify
-from .dedupe import is_duplicate, load_existing
+from .dedupe import (POSSIBLE, POSSIBLE_MAX, SAME, candidate_item, describe_finding,
+                     describe_site, finding_item, is_duplicate, load_existing, match,
+                     site_item)
 from .domains import normalize_url
 from .fetch import fetch
 from .github_api import GitHub, GitHubError
 from .mailer import SMTPLoginError, send_digest
 from .render import render_digest, render_entry, render_pr
-from .results import build_finding, finding_id, merge_results
+from .results import build_finding, finding_id, merge_results, recheck_against_site
 
 CONFIG_PATH = ".github/media-discovery.yml"
 LABELS = ["decap-cms/pending_review", "media-discovery"]
@@ -160,7 +162,16 @@ class _Results:
         if not _valid_findings(self.prior) or (self.prior is None and self.sha):
             raise GitHubError(0, "GET /repos/{repo}/contents/{path}")
 
-    def publish(self, person: str, now: str, say):
+    def decision_of(self, fid):
+        decided = (self.decisions or {}).get("decisions") if isinstance(self.decisions, dict) else None
+        rec = decided.get(fid) if isinstance(decided, dict) else None
+        return rec.get("decision") if isinstance(rec, dict) else None
+
+    def prior_findings(self):
+        return [f for f in (self.prior or {}).get("findings", [])
+                if isinstance(f, dict) and isinstance(f.get("id"), str)]
+
+    def publish(self, person: str, now: str, say, existing=()):
         """Merge this run into the file and write it. (findings that are new for
         the email, 1 when the file was written else 0). A refused write is a
         notice, never a failure: the digest still goes out."""
@@ -171,6 +182,7 @@ class _Results:
         for attempt in range(2):
             doc, new = merge_results(self.prior, self.decisions, self.run_findings,
                                      now=now, person=person, touched=self.touched)
+            recheck_against_site(doc, self.decisions, existing)
             try:
                 if not branch_ready:
                     self.client.ensure_branch(self.repo, self.branch)
@@ -315,6 +327,36 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     failure = None
     reviewer_misses = 0
     notes = {}  # source URL -> SourceNote, for the digest
+    possibles = {}  # finding id -> its possible_duplicates
+    # What each candidate is compared with (dedupe.match): the site's items,
+    # every finding already in the results file (decided or not) and every
+    # earlier candidate of this run that got past this check.
+    site_items = [(site_item(i), i) for i in existing]
+    prior_items = [] if results is None else [
+        (finding_item(f), f) for f in results.prior_findings()]
+    run_items = []
+
+    def compare(cand):
+        """(None, possible_duplicates), or (SAME, the prior finding's id or None)."""
+        item, cid = candidate_item(cand), finding_id(cand.primary_url)
+        possible = [describe_site(i) for s, i in site_items if match(item, s) == POSSIBLE]
+        for other, f in prior_items:
+            if f["id"] == cid:
+                continue  # the same find again: merge_results refreshes it
+            verdict = match(item, other)
+            if verdict == SAME:
+                return SAME, f["id"]
+            if verdict == POSSIBLE:
+                possible.append(describe_finding(f, results.decision_of(f["id"])))
+        for other, f in run_items:
+            if f["id"] == cid:
+                continue
+            verdict = match(item, other)
+            if verdict == SAME:
+                return SAME, None
+            if verdict == POSSIBLE:
+                possible.append(describe_finding(f, None))
+        return None, possible[:POSSIBLE_MAX]
 
     def record(cand, kind, status, problems, entry, pages, verdict=None):
         try:
@@ -326,10 +368,14 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
             return
         titles = {u: p.title for u, p in (pages or {}).items() if getattr(p, "title", "")}
         try:
-            results.run_findings.append(build_finding(
-                cand, kind, status, problems, entry, titles, cfg.person.names[0], found))
+            finding = build_finding(cand, kind, status, problems, entry, titles,
+                                    cfg.person.names[0], found)
         except Exception:  # noqa: BLE001 - a find that cannot be recorded is not a failure
             results.unrecorded += 1
+            return
+        if possibles.get(finding["id"]):
+            finding["possible_duplicates"] = possibles[finding["id"]]
+        results.run_findings.append(finding)
 
     def reject(cand, kind, problems, entry, pages, verdict):
         unconfirmed.append((cand, problems))
@@ -350,6 +396,16 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
             if is_duplicate(cand, existing, seen):
                 counts["duplicates"] += 1
                 continue
+            verdict, detail = compare(cand)
+            if verdict == SAME:
+                counts["duplicates"] += 1
+                if detail is not None:
+                    results.touched.add(detail)
+                continue
+            possibles[finding_id(cand.primary_url)] = detail
+            run_items.append((candidate_item(cand), {
+                "id": finding_id(cand.primary_url), "title": cand.title, "date": cand.date,
+                "outlet": cand.outlet, "primary_url": cand.primary_url}))
             kind, final_pages, verdict = cand.kind, {}, None
             try:
                 kind = effective_kind(cand, today)
@@ -413,7 +469,8 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     if results is not None:
         # Only what the results file did not already hold is worth an email.
         now = _iso(clock())
-        new_findings, results_written = results.publish(cfg.person.names[0], now, say)
+        new_findings, results_written = results.publish(cfg.person.names[0], now, say,
+                                                        existing)
         new_ids = {f["id"] for f in new_findings}
 
         def is_new(cand):
@@ -433,6 +490,9 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     digest = render_digest(_site_label(admin_url, site_name), cfg.person.names[0], new_prs,
                            unconfirmed, would_open, review_link=admin_url and review_link,
                            preview=mode != "live", notes=notes,
+                           possible={c.primary_url: possibles.get(finding_id(c.primary_url))
+                                     for c in [*new_prs, *would_open, *(c for c, _ in unconfirmed)]
+                                     if possibles.get(finding_id(c.primary_url))},
                            page_link=(admin_url.rstrip("/") + "/media-search.html"
                                       if admin_url and results_written
                                       and results.repo.lower() == args.repo.lower() else ""))

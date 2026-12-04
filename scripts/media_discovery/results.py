@@ -11,11 +11,27 @@ Schema (theme/admin/media-search.js reads it, decisions.json beside it):
        "sources": [{"url", "author"?, "excerpt"?}],
        "reasons": [{"url", "main", "code", "detail", "text", "title"?, "whole"?}],
        "entry": {"collection", "slug", "path", "content"} | null,
+       "possible_duplicates"?: [DUP, ...up to 3],
+       "duplicate_of"?: DUP,
        "first_seen": ISO, "last_seen": ISO}]}
+
+    DUP is an item the find may be (possible_duplicates) or is (duplicate_of),
+    by dedupe.match:
+      {"where": "site", "title", "date", "outlet", "url", "path", "collection",
+       "slug"} for an item on the site, hidden ones included;
+      {"where": "finding", "title", "date", "outlet", "url", "id",
+       "decision": "added"|"skipped"|null} for another finding.
+    possible_duplicates is set when the find is recorded (site items, earlier
+    findings and earlier finds of the same run) and its site items are
+    refreshed on every run while the find is undecided; duplicate_of is set
+    while an undecided find matches a site item as "same" (the page then lists
+    it as already on the site, not as new).
 """
 
 import hashlib
 
+from .dedupe import (POSSIBLE, POSSIBLE_MAX, SAME, describe_site, finding_item, match,
+                     site_item)
 from .domains import normalize_url
 from .render import WHOLE_PROBLEMS, problem_text
 
@@ -145,6 +161,39 @@ def merge_results(prior, decisions_doc, run_findings, *, now: str, person: str,
             new.append(have)
         else:
             have.update(reasons=f["reasons"], entry=f["entry"], sources=f["sources"])
+        if f.get("possible_duplicates"):
+            have["possible_duplicates"] = f["possible_duplicates"]
 
     doc = {"version": VERSION, "searched_at": now, "person": person, "findings": findings}
     return doc, new
+
+
+def recheck_against_site(doc, decisions_doc, existing) -> dict:
+    """Compare every undecided finding in `doc` with the site's items (in
+    place; returns `doc`): "same" sets duplicate_of to the first such item
+    (and removes it when none is left), "possible" replaces the site entries of
+    possible_duplicates, keeping its finding entries, up to POSSIBLE_MAX."""
+    decided = _decided(decisions_doc)
+    site = [(site_item(i), i) for i in existing]
+    for f in doc.get("findings", []):
+        if not isinstance(f, dict) or f.get("id") in decided:
+            continue
+        item = finding_item(f)
+        same, possible = None, []
+        for other, i in site:
+            verdict = match(item, other)
+            if verdict == SAME and same is None:
+                same = describe_site(i)
+            elif verdict == POSSIBLE:
+                possible.append(describe_site(i))
+        if same is None:
+            f.pop("duplicate_of", None)
+        else:
+            f["duplicate_of"] = same
+        old = f.get("possible_duplicates") if isinstance(f.get("possible_duplicates"), list) else []
+        keep = possible + [p for p in old if isinstance(p, dict) and p.get("where") != "site"]
+        if keep:
+            f["possible_duplicates"] = keep[:POSSIBLE_MAX]
+        else:
+            f.pop("possible_duplicates", None)
+    return doc

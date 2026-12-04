@@ -37,6 +37,15 @@
  * domains.py `normalize_url` and render.py `safe_md`, `slugify` and
  * `render_entry`; e2e/media-search.test.js pins them to values the Python
  * produced.
+ *
+ * ── The same mention twice ─────────────────────────────────────────────
+ * `matchItems` is a port of dedupe.py `match` (the rule is written out
+ * there); both test suites run the cases in
+ * scripts/media_discovery/tests/match_cases.json. An undecided find that is
+ * "same" as a find already added or skipped, or that the search marked
+ * `duplicate_of` an item already on the site, is not New: the Skipped tab
+ * lists it, with no Undo. One that only might repeat something carries a
+ * "Possible duplicate of …" note (`duplicateNotes`).
  */
 (function () {
   "use strict";
@@ -234,15 +243,22 @@
   // ones, newest first within each. The two done lists are newest decision
   // first. A decision about a find that is no longer in the results is
   // ignored.
+  // An undecided find the site or an earlier decision already covers
+  // (alreadyHave) is not New: it is listed in `already`, shown with the
+  // skipped ones.
   function groupFindings(findings, decisionsDoc) {
     var decisions = normalizeDecisions(decisionsDoc).decisions;
+    var list = Array.isArray(findings) ? findings : [];
     var fresh = [];
     var added = [];
     var skipped = [];
-    (Array.isArray(findings) ? findings : []).forEach(function (f) {
+    var already = [];
+    list.forEach(function (f) {
       if (!f || typeof f.id !== "string") return;
       var rec = decisions[f.id];
-      if (!rec) fresh.push(f);
+      var have = rec ? null : alreadyHave(f, list, decisions);
+      if (have) already.push({ finding: f, already: have });
+      else if (!rec) fresh.push(f);
       else if (rec.decision === "added") added.push({ finding: f, record: rec });
       else skipped.push({ finding: f, record: rec });
     });
@@ -255,11 +271,185 @@
     };
     added.sort(byAt);
     skipped.sort(byAt);
-    return { fresh: fresh, added: added, skipped: skipped };
+    already.sort(function (a, b) { return byDateDesc(a.finding, b.finding); });
+    return { fresh: fresh, added: added, skipped: skipped, already: already };
   }
 
   function kindLabel(kind) {
     return KIND_LABELS[kind] || "Mention";
+  }
+
+  // ── The same mention twice (port of dedupe.py match) ────────────────
+  var SMALL_WORDS = { a: 1, an: 1, and: 1, at: 1, "for": 1, "in": 1, of: 1, on: 1, the: 1, to: 1, "with": 1 };
+  var NOTES_MAX = 3;
+
+  function foldText(s) {
+    return String(s == null ? "" : s).toLowerCase().replace(/\u00df/g, "ss");
+  }
+
+  // dedupe.py _title_key: casefolded letters and digits only.
+  function titleKey(s) {
+    return foldText(s).replace(/[^\p{L}\p{N}]+/gu, "");
+  }
+
+  function titleWords(s) {
+    var out = {};
+    (foldText(s).match(/[\p{L}\p{N}]+/gu) || []).forEach(function (w) {
+      if (!SMALL_WORDS[w]) out[w] = true;
+    });
+    return Object.keys(out);
+  }
+
+  function similarTitles(a, b) {
+    var wa = titleWords(a);
+    var wb = titleWords(b);
+    var inB = {};
+    wb.forEach(function (w) { inB[w] = true; });
+    var shared = wa.filter(function (w) { return inB[w]; }).length;
+    return shared >= 2 && 5 * shared >= 3 * Math.min(wa.length, wb.length);
+  }
+
+  // A full YYYY-MM-DD, else "" (a month alone is no day).
+  function dayOf(v) {
+    var text = typeof v === "string" ? v.trim() : "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+  }
+
+  function normOrNull(u) {
+    try {
+      return typeof u === "string" && u ? normalizeUrl(u) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // dedupe.py make_item. `primary` is null for an item on the site.
+  function matchItem(primary, others, title, date, outlet) {
+    var urls = {};
+    [primary].concat(Array.isArray(others) ? others : []).forEach(function (u) {
+      var n = normOrNull(u);
+      if (n) urls[n] = true;
+    });
+    return {
+      urls: urls,
+      primary: primary ? normOrNull(primary) : null,
+      title: String(title == null ? "" : title),
+      date: dayOf(date),
+      outlet: String(outlet == null ? "" : outlet),
+    };
+  }
+
+  function findingItem(f) {
+    return matchItem(f && f.primary_url, f && f.other_urls, f && f.title, f && f.date, f && f.outlet);
+  }
+
+  // "same", "possible" or null for `cand` (a find) against `other`.
+  function matchItems(cand, other) {
+    var datesAgree = !cand.date || !other.date || cand.date === other.date;
+    var sameDay = !!cand.date && cand.date === other.date;
+    var shared = Object.keys(cand.urls).some(function (u) { return other.urls[u]; });
+    if (cand.primary && other.urls[cand.primary]) return "same";
+    if (shared && sameDay) return "same";
+    var key = titleKey(cand.title);
+    if (key && key === titleKey(other.title) && datesAgree) return "same";
+    if (shared) return "possible";
+    var outlet = titleKey(cand.outlet);
+    if (sameDay && ((outlet && outlet === titleKey(other.outlet)) || similarTitles(cand.title, other.title))) {
+      return "possible";
+    }
+    return null;
+  }
+
+  // Where a site item opens in the website editor, or null.
+  function siteEntry(d) {
+    if (!d || typeof d.collection !== "string" || !d.collection || typeof d.slug !== "string" || !d.slug) return null;
+    return { collection: d.collection, slug: d.slug };
+  }
+
+  // The entry as it was added: the type it was added as decides where it is.
+  function addedEntry(f, record) {
+    if (!canAdd(f)) return null;
+    return (record && record.kind && prepareEntry(f, record.kind, record.live)) || f.entry;
+  }
+
+  // Why an undecided find is not New, or null: { why, title, href, external }.
+  // `why` is "site" (the search found it on the site: `duplicate_of`),
+  // "added" or "skipped" (the same as a find already decided).
+  function alreadyHave(f, findings, decisions) {
+    var dup = f && f.duplicate_of;
+    if (dup && typeof dup === "object") {
+      var entry = siteEntry(dup);
+      return {
+        why: "site",
+        title: oneLine(dup.title, TITLE_MAX) || "the item on the site",
+        href: entry ? editorEntryPath(entry) : safeUrl(dup.url),
+        external: !entry,
+      };
+    }
+    var item = findingItem(f);
+    var found = null;
+    findings.some(function (g) {
+      var rec = g && g.id !== f.id && decisions[g.id];
+      if (!rec || matchItems(item, findingItem(g)) !== "same") return false;
+      found = { finding: g, record: rec };
+      return true;
+    });
+    if (!found) return null;
+    return Object.assign({ why: found.record.decision }, findingLink(found.finding, found.record));
+  }
+
+  // The link for another find: its added entry in the website editor, else its page.
+  function findingLink(g, rec) {
+    var entry = rec && rec.decision === "added" ? addedEntry(g, rec) : null;
+    return {
+      title: oneLine(g.title, TITLE_MAX) || "another find",
+      href: entry ? editorEntryPath(entry) : safeUrl(g.primary_url),
+      external: !entry,
+    };
+  }
+
+  // The "Possible duplicate of …" notes for an undecided find, up to three:
+  // other finds that match it ("possible", or "same" while both are
+  // undecided), then what the search noted (possible_duplicates). Each is
+  // { title, href, external }; href is null when there is nothing safe to
+  // link to.
+  function duplicateNotes(f, findings, decisionsDoc) {
+    var decisions = normalizeDecisions(decisionsDoc).decisions;
+    var list = Array.isArray(findings) ? findings : [];
+    var item = findingItem(f);
+    var notes = [];
+    var seen = {};
+    list.forEach(function (g) {
+      if (!g || typeof g.id !== "string" || g.id === f.id || seen[g.id]) return;
+      var rec = decisions[g.id];
+      var verdict = matchItems(item, findingItem(g));
+      if (verdict === "possible" || (verdict === "same" && !rec)) {
+        seen[g.id] = true;
+        notes.push(findingLink(g, rec));
+      }
+    });
+    (Array.isArray(f.possible_duplicates) ? f.possible_duplicates : []).forEach(function (d) {
+      if (!d || typeof d !== "object") return;
+      if (d.where === "site") {
+        var entry = siteEntry(d);
+        var key = "site:" + (d.path || d.url || d.title);
+        if (seen[key]) return;
+        seen[key] = true;
+        notes.push({
+          title: oneLine(d.title, TITLE_MAX) || "an item on the site",
+          href: entry ? editorEntryPath(entry) : safeUrl(d.url),
+          external: !entry,
+        });
+      } else if (typeof d.id === "string" && !seen[d.id]) {
+        seen[d.id] = true;
+        var g = null;
+        list.some(function (x) { return x && x.id === d.id && (g = x); });
+        notes.push(g ? findingLink(g, decisions[d.id]) : {
+          title: oneLine(d.title, TITLE_MAX) || "another find", href: safeUrl(d.url), external: true,
+        });
+      }
+    });
+    return notes.slice(0, NOTES_MAX);
   }
 
   // ── Changing a find's type ──────────────────────────────────────────
@@ -1009,6 +1199,9 @@
     mergeDecision: mergeDecision,
     removeDecision: removeDecision,
     groupFindings: groupFindings,
+    matchItem: matchItem,
+    matchItems: matchItems,
+    duplicateNotes: duplicateNotes,
     kindLabel: kindLabel,
     kindOptions: kindOptions,
     slugify: slugify,
@@ -1179,6 +1372,43 @@
     ]);
   }
 
+  // A link to the item a note names: in the website editor (same tab, like
+  // editorLink) or, for a page elsewhere, through extLink. Plain text when
+  // there is nothing safe to link to.
+  function dupLink(d) {
+    if (!d.href) return document.createTextNode(d.title);
+    if (d.external) return extLink(d.href, d.title) || document.createTextNode(d.title);
+    return el("a", { href: d.href, class: "ms-link", text: d.title });
+  }
+
+  // "Possible duplicate of <title>", one line per item, linked.
+  function duplicateBlock(f) {
+    var items = duplicateNotes(f, state.findings, state.decisions).map(function (d) {
+      return el("li", {}, [document.createTextNode("Possible duplicate of "), dupLink(d)]);
+    });
+    if (!items.length) return null;
+    return el("ul", { class: "ms-dup" }, items);
+  }
+
+  var ALREADY_TEXT = {
+    site: "Already on the site: ",
+    added: "Same as a find you added: ",
+    skipped: "Same as a find you skipped: ",
+  };
+
+  // An undecided find something already covers: no buttons, no Undo.
+  function alreadyCard(item) {
+    var f = item.finding;
+    var card = el("article", { class: "ms-card ms-done", "data-id": f.id });
+    card.appendChild(el("h3", { class: "ms-title", text: f.title || "Untitled" }));
+    card.appendChild(el("p", { class: "ms-when", text: whenLine(f) }));
+    card.appendChild(el("p", { class: "ms-when ms-already" }, [
+      document.createTextNode(ALREADY_TEXT[item.already.why] || ALREADY_TEXT.site),
+      dupLink(item.already),
+    ]));
+    return card;
+  }
+
   function newCard(f) {
     var sure = f.status === "confirmed";
     var busy = !!state.busy[f.id];
@@ -1188,6 +1418,8 @@
       addable ? kindPicker(f, busy) : null));
     card.appendChild(el("h3", { class: "ms-title", text: f.title || "Untitled" }));
     card.appendChild(el("p", { class: "ms-when", text: whenLine(f) }));
+    var dups = duplicateBlock(f);
+    if (dups) card.appendChild(dups);
     var open = extLink(f.primary_url, "Open the page");
     if (open) card.appendChild(el("p", { class: "ms-open" }, [open]));
     var notes = notesBlock(f);
@@ -1214,12 +1446,6 @@
     }
     card.appendChild(el("div", { class: "ms-actions" }, buttons));
     return card;
-  }
-
-  // The entry as it was added: the type it was added as decides where it is.
-  function addedEntry(f, record) {
-    if (!canAdd(f)) return null;
-    return (record && record.kind && prepareEntry(f, record.kind, record.live)) || f.entry;
   }
 
   function editorLink(entry) {
@@ -1256,7 +1482,11 @@
   // ── Page ─────────────────────────────────────────────────────────────
   function render() {
     var groups = groupFindings(state.findings, state.decisions);
-    var counts = { new: groups.fresh.length, added: groups.added.length, skipped: groups.skipped.length };
+    var counts = {
+      new: groups.fresh.length,
+      added: groups.added.length,
+      skipped: groups.skipped.length + groups.already.length,
+    };
     var searched = formatTimestamp(state.searchedAt);
     document.getElementById("ms-searched").textContent = searched ? "Last searched " + searched : "";
 
@@ -1285,7 +1515,8 @@
       items = groups.added.map(function (i) { return doneCard(i, false); });
       empty = ["Nothing added yet.", "Finds you add will be listed here."];
     } else {
-      items = groups.skipped.map(function (i) { return doneCard(i, true); });
+      items = groups.skipped.map(function (i) { return doneCard(i, true); })
+        .concat(groups.already.map(alreadyCard));
       empty = ["Nothing skipped.", "Finds you skip will be listed here, in case you change your mind."];
     }
     if (!items.length) {
