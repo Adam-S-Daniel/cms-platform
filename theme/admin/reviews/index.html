@@ -221,10 +221,11 @@
 
     let refreshTimer = null;
 
-    // The token (#1196): Decap's own session (localStorage `decap-cms-user`)
-    // is read first, so a signed-in editor has no second copy; only a visitor
-    // with no Decap session gets one, in sessionStorage (gone with the tab),
-    // never localStorage, which Decap's sign-out does not clear for this key.
+    // The token (#1196): this page's own sign-in lives in sessionStorage (gone
+    // with the tab) and is read first, so a visitor can always replace a Decap
+    // token that fails; otherwise Decap's session (localStorage
+    // `decap-cms-user`) is used, which leaves a signed-in editor no second copy.
+    // Never localStorage: Decap's sign-out does not clear this page's key there.
     const DECAP_USER_KEY = 'decap-cms-user';
     function decapToken() {
       try {
@@ -235,18 +236,20 @@
     function sessionToken() {
       try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
     }
-    function getToken() { return decapToken() || sessionToken() || null; }
+    function getToken() { return sessionToken() || decapToken() || null; }
     function setToken(t) {
-      if (decapToken()) return; // the Decap session already carries it
       try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* private mode: sign in again */ }
     }
-    // Drops whichever copy getToken() used: a rejected token must not be
-    // offered again from the other store.
-    function clearToken() {
-      if (decapToken()) {
+    // Drops the copy that held the REJECTED token. The Decap session goes only
+    // if it still holds that exact token (a newer sign-in is kept), which also
+    // signs the editor out of Decap in this browser: the token is dead anyway.
+    function clearToken(rejected) {
+      if (sessionToken() === rejected) {
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+      }
+      if (decapToken() === rejected) {
         try { localStorage.removeItem(DECAP_USER_KEY); } catch { /* ignore */ }
       }
-      try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
     }
     // Pages before #1196 left a copy in localStorage that Decap's sign-out never
     // cleared: move it into sessionStorage (if none is there) and delete it.
@@ -270,7 +273,7 @@
         },
       });
       if (res.status === 401) {
-        clearToken();
+        clearToken(token);
         showAuth();
         throw new Error('Token expired');
       }

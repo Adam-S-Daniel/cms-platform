@@ -220,6 +220,56 @@ test.describe(
         await expect(page.locator("#auth-screen")).toBeVisible();
       });
 
+      test(`${dashboardPath} reads its own sessionStorage token before the Decap session`, async ({
+        page,
+      }) => {
+        const seen = await firstGithubAuth(page);
+        await page.addInitScript((token) => {
+          localStorage.setItem("decap-cms-user", JSON.stringify({ token: "DECAP-TOKEN" }));
+          sessionStorage.setItem("gh_reviews_token", token);
+        }, FAKE_TOKEN);
+        await page.goto(dashboardPath);
+        await expect.poll(() => seen.length).toBeGreaterThan(0);
+        expect(seen[0]).toContain(FAKE_TOKEN);
+      });
+
+      test(`${dashboardPath} removes the Decap session when it holds the token GitHub rejected`, async ({
+        page,
+      }) => {
+        const seen = await firstGithubAuth(page, 401);
+        await page.addInitScript((token) => {
+          localStorage.setItem("decap-cms-user", JSON.stringify({ token }));
+        }, FAKE_TOKEN);
+        await page.goto(dashboardPath);
+        await expect.poll(() => seen.length).toBeGreaterThan(0);
+        await expect
+          .poll(() => page.evaluate(() => localStorage.getItem("decap-cms-user")))
+          .toBeNull();
+        await expect(page.locator("#auth-screen")).toBeVisible();
+      });
+
+      test(`${dashboardPath} keeps a newer Decap session when an older token is rejected`, async ({
+        page,
+      }) => {
+        // Between the request and its 401, another tab signs in again.
+        await page.route("https://api.github.com/**", async (route) => {
+          await page.evaluate(() => {
+            localStorage.setItem("decap-cms-user", JSON.stringify({ token: "NEWER-TOKEN" }));
+          });
+          await route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+        });
+        await page.addInitScript((token) => {
+          if (!sessionStorage.getItem("__seeded")) {
+            sessionStorage.setItem("__seeded", "1");
+            localStorage.setItem("decap-cms-user", JSON.stringify({ token }));
+          }
+        }, FAKE_TOKEN);
+        await page.goto(dashboardPath);
+        await expect(page.locator("#auth-screen")).toBeVisible();
+        const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("decap-cms-user")));
+        expect(kept.token).toBe("NEWER-TOKEN");
+      });
+
       // The two cases below share a shape: an impostor posts both the handshake
       // and the success payload and must get NOTHING — no reply, no stored
       // token, popup left open. Each ends with a control: the same listener
