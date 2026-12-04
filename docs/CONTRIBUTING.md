@@ -84,7 +84,7 @@ the consumer root; `--platform-dir <path>` when the platform tree is elsewhere).
 5. **cfn-lint** over the CloudFormation templates; version pinned so a new upstream rule
    arrives only by a deliberate bump; every listed template must exist (#525).
 6. **python-unit-tests**:
-   `python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates oauth-proxy -q`
+   `python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events oauth-proxy -q`
    (#525). On a PR touching `skills/`, `docs/skill-impact.md` or `scripts/skill_gates/`
    (an in-job salience step; the job always reports) it then runs
    `scripts/skill_gates/check_skill_gates.py --base HEAD^1 --head HEAD` on the merge

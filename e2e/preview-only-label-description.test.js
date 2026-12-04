@@ -1619,8 +1619,12 @@ function labelCreationHandlers() {
           const stmt = protectedTry(ancestors);
           expect(stmt && stmt.handler, "createLabel must have a testable handler").toBeTruthy();
           const fields = labelFields(node.arguments[0], value, METHOD);
+          // A workflow with two jobs creating the same label (the reusable
+          // publish-scheduled-posts.yml's two PR writers) numbers the second.
+          const base = `${path.basename(file)} ${fields.name}`;
+          const seen = handlers.filter((h) => h.id === base || h.id.startsWith(`${base} #`)).length;
           handlers.push({
-            id: `${path.basename(file)} ${fields.name}`,
+            id: seen ? `${base} #${seen + 1}` : base,
             name: fields.name,
             script: block.script.slice(stmt.start, stmt.end),
           });
@@ -1666,7 +1670,7 @@ const CASES = [
 
 test.describe("all createLabel handlers report sanitized failures", () => {
   const handlers = labelCreationHandlers();
-  test("all seven label creation handlers are exercised", () => {
+  test("all nine label creation handlers are exercised", () => {
     expect(handlers.map((h) => h.id)).toEqual([
       "cms-editorial-workflow.yml content-guard/override",
       "cms-editorial-workflow.yml cms/draft",
@@ -1675,6 +1679,8 @@ test.describe("all createLabel handlers report sanitized failures", () => {
       "label-non-decap-prs.yml not-decap-created",
       "publish-scheduled-posts.yml cms/draft",
       "publish-scheduled-posts.yml cms/ready",
+      "publish-scheduled-posts.yml cms/draft #2",
+      "publish-scheduled-posts.yml cms/ready #2",
     ]);
   });
   for (const handler of handlers) {
