@@ -385,11 +385,9 @@ for the container's life. `GITHUB_CLIENT_SECRET`, when set in the environment,
 still wins (tests, local runs). The client ID stays an environment variable; it
 is public.
 
-- **Both credentials set:** the previous parameter value (if any) is held in
-  the script's memory, the parameter is overwritten, then the stack is deployed
-  with the new client ID. If `sam deploy` fails, the previous value is restored
-  (or, if there was none, the new parameter is deleted); the value is never
-  printed or put on a command line.
+- **Both credentials set:** the parameter is overwritten, then the stack is
+  deployed with the new client ID. The value is never printed or put on a
+  command line.
 - **Both unset, the live function still has `GITHUB_CLIENT_SECRET` (every stack
   deployed before #1196):** `deploy.sh` always copies it from there into the
   parameter, even over an existing one (that is the live value; a leftover from
@@ -398,10 +396,18 @@ is public.
   untouched; a missing one is an error (set both credentials).
 
 A release does not deploy the proxy, so each site's operator redeploys once
-from BOXY with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` left empty to
+from the operator's machine with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` left empty to
 migrate (the steps in [A release does not deploy the
 proxy](#a-release-does-not-deploy-the-proxy)). Until then the old function and
 its environment variable keep working.
+
+**Deploys fail forward.** Once written, the parameter is never rolled back or
+deleted, because an interrupted `sam deploy` can still finish in CloudFormation
+and a rollback racing it could destroy the only copy of the secret. If the
+deploy fails, `deploy.sh` says so and points at
+`aws cloudformation describe-stacks`; re-running it with the same credentials
+is safe. A failed first deploy may therefore leave the parameter holding the
+secret you supplied (or the one migrated from the live function).
 
 **Rotating the secret** is a set-credentials deploy; `deploy.sh` passes
 `--no-fail-on-empty-changeset`, because the new secret changes no stack

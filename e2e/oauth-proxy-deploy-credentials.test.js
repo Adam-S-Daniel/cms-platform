@@ -345,40 +345,45 @@ test("both unset, the function still has its secret and the parameter exists: co
   expectSecretOnlyOnStdin(r, OLD);
 });
 
-test("a failed sam deploy restores the previous parameter value, never printing either", () => {
-  const PREV = "fake-previous-secret-dddd";
+const NOTICE = "The deploy did not finish. Parameter Store already holds the secret you supplied";
+const deletes = (calls) => calls.filter((c) => c.tool === "aws" && c.args[0] === "ssm" && c.args[1] === "delete-parameter");
+
+test("a failed sam deploy after a migration leaves the parameter in place and says so (fail forward)", () => {
+  const OLD = "fake-old-secret-cccc";
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "absent", STUB_OLD_SECRET: OLD, STUB_SAM_FAIL: "1" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(NOTICE);
+  expect(r.stderr).toContain(`aws cloudformation describe-stacks --stack-name ${STACK}`);
+  expect(putCalls(r.calls), "exactly the one migration write, no restoring put").toHaveLength(1);
+  expect(deletes(r.calls)).toEqual([]);
+  expectSecretOnlyOnStdin(r, OLD);
+});
+
+test("a failed sam deploy in set mode keeps the new value: one put-parameter, no delete", () => {
   const r = runDeploy({
     GITHUB_CLIENT_ID: FAKE_ID,
     GITHUB_CLIENT_SECRET: FAKE_SECRET,
     STUB_STACK: "exists",
     STUB_PARAM: "exists",
-    STUB_PREV_VALUE: PREV,
+    STUB_PREV_VALUE: "fake-previous-secret-dddd",
     STUB_SAM_FAIL: "1",
   });
   expect(r.status).not.toBe(0);
-  expect(putCalls(r.calls)).toHaveLength(2);
-  expect(r.stdins.map((b) => b.Value)).toEqual([FAKE_SECRET, PREV]);
-  for (const c of r.calls) for (const a of c.args) for (const v of [FAKE_SECRET, PREV]) expect(a).not.toContain(v);
-  for (const v of [FAKE_SECRET, PREV]) expect(r.out).not.toContain(v);
-});
-
-test("a failed sam deploy deletes a parameter this run created", () => {
-  const r = runDeploy({
-    GITHUB_CLIENT_ID: FAKE_ID,
-    GITHUB_CLIENT_SECRET: FAKE_SECRET,
-    STUB_STACK: "exists",
-    STUB_PARAM: "absent",
-    STUB_SAM_FAIL: "1",
-  });
-  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(NOTICE);
   expect(putCalls(r.calls)).toHaveLength(1);
-  const del = r.calls.filter((c) => c.tool === "aws" && c.args[0] === "ssm" && c.args[1] === "delete-parameter");
-  expect(del).toHaveLength(1);
-  expect(del[0].args).toContain(PARAM);
-  expect(r.out).not.toContain(FAKE_SECRET);
+  expect(deletes(r.calls)).toEqual([]);
+  expectSecretOnlyOnStdin(r, FAKE_SECRET);
+  expect(r.out).not.toContain("fake-previous-secret-dddd");
 });
 
-test("a successful deploy does not roll anything back, and tolerates an empty change set", () => {
+test("a failed sam deploy that wrote nothing (parameter kept) prints no Parameter Store notice", () => {
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "exists", STUB_SAM_FAIL: "1" });
+  expect(r.status).not.toBe(0);
+  expect(r.out).not.toContain(NOTICE);
+  expect(putCalls(r.calls)).toEqual([]);
+});
+
+test("a successful deploy deletes nothing, and tolerates an empty change set", () => {
   const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "exists" });
   expect(r.status, r.out).toBe(0);
   expect(putCalls(r.calls)).toHaveLength(1);
