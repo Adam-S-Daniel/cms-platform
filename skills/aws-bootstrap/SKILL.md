@@ -162,9 +162,9 @@ Safe to re-run `deploy.sh` — CloudFormation will create a new changeset.
 
 ## IAM role permissions (scope)
 
-Production: S3 objects on the production bucket, invalidations on its own
-distribution, archive read. Preview: S3 objects on the preview bucket, archive
-read. No IAM, Lambda, CloudFormation, ACM, Route53, API Gateway or Logs; the
+Production: S3 objects on the production bucket and the preview `cms-*` prefix,
+invalidations on its own distribution, archive read. Preview: preview bucket,
+archive read. No IAM, Lambda, CloudFormation, ACM, Route53, API Gateway or Logs; the
 transition is in `docs/CONSUMER-PROVISIONING.md`, "Deploy roles".
 
 ## Template location

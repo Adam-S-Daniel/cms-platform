@@ -296,7 +296,7 @@ The bootstrap stack makes two OIDC roles (security pass, 2026-11-30):
 
 | Secret | Stack output | Assumed by | Trusted `sub` | Can |
 |---|---|---|---|---|
-| `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket, invalidate the production distribution, read the media archive |
+| `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket and the preview bucket's `cms-*` prefix (the launch preview), invalidate the production distribution, read the media archive |
 | `AWS_PREVIEW_ROLE_ARN` | `PreviewRoleArn` | `deploy-preview`, `visual-regression` (`pull_request`) | `repo:<owner>/<repo>:pull_request` | write the preview bucket, read the media archive |
 
 Neither role can touch IAM, Lambda, CloudFormation, certificates or DNS; the
@@ -323,6 +323,10 @@ Moving a site from `shared` to `split`:
    review on a fresh pull request pass.
 4. `DEPLOY_ROLE_TRUST=split bash infrastructure/bootstrap/deploy.sh`.
    Roll back with `DEPLOY_ROLE_TRUST=shared`.
+5. On a site with `launch_preview_slug`, push to `main` and check that the
+   `launch-preview` job is green and that
+   `https://preview-cms-<slug>.<apex>/launch-preview.json` shows the new `sha`.
+   The job has `continue-on-error: true`, so the run is green either way.
 
 Both roles assume GitHub's default OIDC subject template:
 `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` must report

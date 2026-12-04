@@ -105,6 +105,7 @@ function statements(r) {
     Effect: s.Effect,
     Action: asList(s.Action).slice().sort(),
     Resource: asList(s.Resource).slice().sort(),
+    ...(s.Condition ? { Condition: s.Condition } : {}),
   }));
 }
 function trust(r) {
@@ -116,7 +117,13 @@ function trust(r) {
   return asList(stmt.Condition.StringEquals["token.actions.githubusercontent.com:sub"]).slice().sort();
 }
 const sorted = (xs) => xs.map((s) => ({ ...s, Action: s.Action.slice().sort(), Resource: s.Resource.slice().sort() }));
-const allow = (Action, Resource) => ({ Effect: "Allow", Action, Resource });
+const allow = (Action, Resource, Condition) => ({ Effect: "Allow", Action, Resource, ...(Condition ? { Condition } : {}) });
+// deploy-production.yml's launch-preview job publishes main to
+// `cms-<slug>/` in the preview bucket, under the production role.
+const LAUNCH_PREVIEW = [
+  allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["arn:aws:s3:::example-test-previews/cms-*"]),
+  allow(["s3:ListBucket"], ["arn:aws:s3:::example-test-previews"], { StringLike: { "s3:prefix": "cms-*" } }),
+];
 
 test("the template defines exactly the two deploy roles", () => {
   expect(roleNames()).toEqual(["GitHubActionsPreviewRole", "GitHubActionsRole"]);
@@ -132,12 +139,13 @@ test("role names: production keeps its name (and so AWS_ROLE_ARN), preview is it
 for (const archive of ["", "example-test-media-archive"]) {
   const label = archive ? "with a media archive" : "without a media archive";
 
-  test(`split, ${label}: production trusts only main and writes only production`, () => {
+  test(`split, ${label}: production trusts only main and writes production plus the launch preview prefix`, () => {
     const r = role("GitHubActionsRole", { DeployRoleTrust: "split", MediaArchiveBucketName: archive });
     expect(trust(r)).toEqual([MAIN]);
     const expected = [
       allow(S3_WRITE, PROD),
       allow(INVALIDATE, ["arn:aws:cloudfront::000000000000:distribution/<ref:ProductionDistribution>"]),
+      ...LAUNCH_PREVIEW,
       ...(archive ? [allow(READ, ARCHIVE)] : []),
     ];
     expect(statements(r)).toEqual(sorted(expected));
@@ -203,4 +211,19 @@ for (const file of ["deploy-preview.yml", "visual-regression.yml"]) {
 
 test("deploy-production.yml hands the reusable the production role only", () => {
   expect(callerSecrets("deploy-production.yml")).toBe("${{ secrets.AWS_ROLE_ARN }}");
+});
+
+// The split production role reaches the preview bucket only under `cms-*`,
+// so the launch-preview job must keep publishing there and keep assuming the
+// production role (it runs on main, which the preview role does not trust).
+test("deploy-production.yml's launch-preview job writes under cms- with AWS_ROLE_ARN", () => {
+  const wf = YAML.parse(
+    fs.readFileSync(path.join(__dirname, "..", ".github/workflows/deploy-production.yml"), "utf8"),
+  );
+  const steps = wf.jobs["launch-preview"].steps;
+  const creds = steps.filter((s) => String(s.uses || "").startsWith("aws-actions/configure-aws-credentials@"));
+  expect(creds.map((s) => s.with["role-to-assume"])).toEqual(["${{ secrets.AWS_ROLE_ARN }}"]);
+  const targets = steps.flatMap((s) => String(s.run || "").match(/s3:\/\/\$\{PREVIEW_BUCKET\}\/[^"\s]*/g) || []);
+  expect(targets.length, "one preview bucket target").toBeGreaterThan(0);
+  for (const t of targets) expect(t).toMatch(/^s3:\/\/\$\{PREVIEW_BUCKET\}\/cms-/);
 });

@@ -1320,6 +1320,8 @@ Resources:
   #   - GitHubActionsRole (`<prefix>-github-actions`, secret AWS_ROLE_ARN):
   #     deploy-production.yml, which runs on a push to main or a
   #     workflow_dispatch on main. Trust: `repo:<owner>/<repo>:ref:refs/heads/main`.
+  #     It also writes the preview bucket's `cms-*` prefix, where the
+  #     `launch-preview` job publishes main for sign-off.
   #   - GitHubActionsPreviewRole (`<prefix>-github-actions-preview`, secret
   #     AWS_PREVIEW_ROLE_ARN): deploy-preview.yml and visual-regression.yml,
   #     which run on pull_request. Trust: `repo:<owner>/<repo>:pull_request`.
@@ -1328,12 +1330,13 @@ Resources:
   # trusts pull_request runs and can write the preview bucket.
   #
   # Permissions are only what those workflows call: S3 object writes on the
-  # one bucket each deploys, an invalidation on the production distribution,
-  # and read-only access to the media archive. Nothing that can create or
-  # change IAM, Lambda, CloudFormation, certificates or DNS: a stolen token
-  # can deface a site until the next deploy, not take over the account. The
-  # stacks themselves are deployed by an operator's own credentials
-  # (infrastructure/bootstrap/deploy.sh, oauth-proxy/deploy.sh).
+  # bucket each deploys (plus the launch preview's prefix), an invalidation
+  # on the production distribution, and read-only access to the media
+  # archive. Nothing that can create or change IAM, Lambda, CloudFormation,
+  # certificates or DNS: a stolen token can deface a site until the next
+  # deploy, not take over the account. The stacks themselves are deployed by
+  # an operator's own credentials (infrastructure/bootstrap/deploy.sh,
+  # oauth-proxy/deploy.sh).
   #
   # The `sub` claims assume the repository keeps GitHub's default OIDC subject
   # template (`gh api repos/<owner>/<repo>/actions/oidc/customization/sub`
@@ -1388,6 +1391,28 @@ Resources:
                   - cloudfront:GetInvalidation
                   - cloudfront:ListInvalidations
                 Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${ProductionDistribution}"
+              # The launch preview (deploy-production.yml's `launch-preview`
+              # job, a site with `launch_preview_slug`) publishes main to
+              # `cms-<slug>/` in the preview bucket on every push. In `split`
+              # only that key prefix; `shared` already grants the whole bucket.
+              - !If
+                - DeployRoleShared
+                - !Ref "AWS::NoValue"
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                    - s3:PutObject
+                    - s3:DeleteObject
+                  Resource: !Sub "arn:aws:s3:::${PreviewBucketName}/cms-*"
+              - !If
+                - DeployRoleShared
+                - !Ref "AWS::NoValue"
+                - Effect: Allow
+                  Action: s3:ListBucket
+                  Resource: !Sub "arn:aws:s3:::${PreviewBucketName}"
+                  Condition:
+                    StringLike:
+                      "s3:prefix": "cms-*"
               # READ-ONLY, and a separate statement on purpose: the deploy
               # copies an opted-in PDF OUT of the archive, and must never be
               # able to write to or delete from the only copy of it. Present
