@@ -75,7 +75,7 @@ const PROD_HINTS = {
     featured_image_alt:
       "Describe the image for screen readers and search engines. Leave blank if it's purely decorative.",
     published:
-      "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later.",
+      "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below.",
     publish_date:
       "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off.",
     body: "The post itself. Add images, code and formatting here; to embed a video or form, use the HTML Embed button in the toolbar.",
@@ -97,7 +97,7 @@ const PROD_HINTS = {
     permalink:
       "The page's address, unique to it, such as /pages/about/. Must start and end with a slash. New pages are not added to the site menu; link to them from the menu or another page.",
     published:
-      "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the page but keeps it hidden.",
+      "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the page without deleting it.",
     body: "Page content.",
   },
 };

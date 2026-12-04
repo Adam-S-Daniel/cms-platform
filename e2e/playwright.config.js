@@ -194,6 +194,10 @@ const PLATFORM_META_SPECS = [
   "slug-pin.test.js",
   // cms-platform#735 — vm-sandboxes theme/admin/tags-input.js SOURCE; platform-internal likewise.
   "tags-suggest.test.js",
+  // cms-platform#1177 — vm-sandboxes theme/admin/switch-state-line.js SOURCE, and
+  // lints the theme/admin YAML for "publish"/"draft"; platform-internal likewise.
+  "switch-state-line.test.js",
+  "publish-words-lint.test.js",
   // cms-platform#730 — vm-sandboxes theme/admin/validation-feedback.js SOURCE.
   "validation-feedback.test.js",
   // vm-sandboxes theme/admin/list-row-affordance.js SOURCE (the control names).
@@ -204,6 +208,8 @@ const PLATFORM_META_SPECS = [
   "editor-component-image.test.js",
   // #732 — platform-only code widget registration and initialization regression.
   "code-block-language.test.js",
+  // #1179 — vm-sandboxes theme/admin/position-widget.js SOURCE (the position math and save gate).
+  "position-widget.test.js",
   // #516 row 11 — vm-sandboxes theme/admin/sign-in-renewal.js and the fetch
   // wrap that calls it, and reads the production shell's script order.
   "sign-in-renewal.test.js",

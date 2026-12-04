@@ -490,8 +490,16 @@ test.describe(
         'xpath=ancestor::div[contains(@class,"ControlContainer")][1]',
       );
       await expect(publishedControl).toContainText(
-        `Turn on to show this post on ${currentHost} when you select Publish.`,
+        `Turn this on and the post appears on ${currentHost} once you publish.`,
       );
+      // #1177: the switch says its state in words, as its accessible description.
+      const stateLine = publishedControl.locator("[data-cms-switch-state]");
+      await expect(stateLine).toHaveText(
+        (await published.getAttribute("aria-checked")) === "true"
+          ? "On: visitors see this post once you publish."
+          : "Off: hidden. Visitors never see this post, even after you publish.",
+      );
+      await expect(published).toHaveAttribute("aria-describedby", new RegExp(`(^| )${await stateLine.getAttribute("id")}($| )`));
 
       const publishDate = page.getByLabel(/^Publish Date/);
       const publishDateControl = publishDate.locator(
@@ -564,12 +572,7 @@ test.describe(
       await expect(archiveControl).toContainText(PDF_ARCHIVE_HINT);
 
       const publicPdf = page
-        .getByRole("switch", {
-          name: new RegExp(
-            `^Publish this PDF on ${currentHost.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: \\(optional\\))?$`,
-            "i",
-          ),
-        })
+        .getByRole("switch", { name: /^Let visitors download this PDF(?: \(optional\))?$/i })
         .first();
       await expect(publicPdf).toBeVisible();
       await expect(publicPdf, "archived PDFs should default to private").toHaveAttribute(
@@ -592,7 +595,7 @@ test.describe(
         'xpath=ancestor::div[contains(@class,"ControlContainer")][1]',
       );
       await expect(buttonLabelControl).toContainText(
-        `Optional. Leave blank to use the default "Download PDF". Set this only to override that default. This button appears only when "Publish this PDF on ${currentHost}" is ON.`,
+        `Optional. Leave blank to use the default "Download PDF". Set this only to override that default. This button appears only when "Let visitors download this PDF" is on.`,
       );
       await expect(buttonLabel).toHaveValue(
         AUTHORED_HOST_TOKEN,

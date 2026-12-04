@@ -12,18 +12,20 @@ const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 // datetime widget shows local time and stores the offset, which
 // scripts/publish_scheduled_posts.py honors), not UTC.
 const TOGGLE_LABEL = "Show on site";
+// #1177: the hint no longer explains Publish; the state line beside the
+// switch (switch-state-line.js) says what each position does.
 const POST_PUBLISHED_HINT =
-  "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later.";
+  "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
 const POST_DATE_HINT =
   "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. " +
   "Only used while Show on site is off.";
 const PAGE_PUBLISHED_HINT =
-  "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves the page but keeps it hidden.";
+  "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide the page without deleting it.";
 const CONTENT_PUBLISHED_HINT =
-  "Turn on to show this content on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves it but keeps it hidden — or set a Publish Date below to show it automatically later.";
+  "Turn this on and it appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide it without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
 const CONTENT_DATE_HINT =
   "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically. " +
   "Only used while Show on site is off.";

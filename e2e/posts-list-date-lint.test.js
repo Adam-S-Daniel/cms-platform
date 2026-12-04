@@ -28,7 +28,7 @@ const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"].
 
 const EXPECTED_SUMMARY =
   "{{title}}" +
-  "{{published | ternary('', ' — DRAFT')}}" +
+  "{{published | ternary('', ' — Hidden')}}" +
   "{{publish_date | ternary(' — Scheduled', '')}}" +
   "\u2063{{fields.slug}}\u2063{{fields.permalink}}";
 
