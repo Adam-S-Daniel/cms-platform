@@ -392,7 +392,7 @@ test("a successful deploy deletes nothing, and tolerates an empty change set", (
 });
 
 test("both unset and the parameter check fails for another reason: refused, not treated as missing", () => {
-  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "fail", STUB_OLD_SECRET: "fake-old-secret-cccc" });
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "fail" });
   expect(r.status).not.toBe(0);
   expect(r.stderr).toContain("Could not tell whether");
   expect(r.out).not.toContain("STUB-ERROR-TEXT");
