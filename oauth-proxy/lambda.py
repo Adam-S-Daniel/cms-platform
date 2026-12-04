@@ -390,6 +390,19 @@ def _success_page(token: str, nonce: str, provider: str = "github") -> str:
 </html>"""
 
 
+def _log_safe(value: object, limit: int = 200) -> str:
+    """Make a caller-supplied value safe to log: truncated, with every control
+    character (newline, carriage return, ESC) written as an escape sequence, so
+    it cannot forge a log line or smuggle terminal codes."""
+    text = str(value)
+    clipped = len(text) > limit
+    text = text[:limit]
+    escaped = "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
+    )
+    return escaped + ("..." if clipped else "")
+
+
 def _misconfigured_response(origin: str | None) -> dict:
     # Fail closed and loudly: with no valid origin the callback page could not
     # release the token to anyone, so refuse before any redirect or exchange.
@@ -484,7 +497,7 @@ def _exchange_code(params: dict, origin: str | None, cookies: dict[str, str]) ->
 
     if error:
         description = params.get("error_description", error)
-        logger.warning("GitHub OAuth error: %s", description)
+        logger.warning("GitHub OAuth error: %s", _log_safe(description))
         return _html_response(_error_page(description), status=400, origin=origin)
 
     if not code:
@@ -533,7 +546,7 @@ def _exchange_code(params: dict, origin: str | None, cookies: dict[str, str]) ->
     token_error = token_data.get("error")
     if token_error:
         description = token_data.get("error_description", token_error)
-        logger.error("Token error from GitHub: %s", description)
+        logger.error("Token error from GitHub: %s", _log_safe(description))
         return _html_response(_error_page(description), status=400, origin=origin)
 
     # Only `access_token` reaches the page. A GitHub App with expiring tokens

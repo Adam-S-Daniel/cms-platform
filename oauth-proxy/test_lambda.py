@@ -512,6 +512,42 @@ class TestGitHubAppTokenResponse(_Base):
         self.assertNotIn(self.REFRESH, "\n".join(logs.output))
 
 
+class TestCallbackErrorLogIsInjectionSafe(_Base):
+    """error_description comes from the callback URL, so it must not forge log lines."""
+
+    HOSTILE = "bad\r\nERROR forged line\x1b[31m red\x00"
+
+    def _callback_with(self, description):
+        evt = _event(
+            "/callback",
+            {"error": "access_denied", "error_description": description, "state": GOOD_STATE},
+            cookies={STATE_COOKIE: GOOD_STATE},
+        )
+        with self.assertLogs(level="WARNING") as logs:
+            resp = handler_module.handler(evt, None)
+        return resp, logs
+
+    def test_control_characters_never_reach_the_log_raw(self):
+        _resp, logs = self._callback_with(self.HOSTILE)
+        for record in logs.records:
+            line = record.getMessage()
+            for raw in ("\n", "\r", "\x1b", "\x00"):
+                self.assertNotIn(raw, line)
+        joined = "\n".join(logs.output)
+        self.assertIn("\\r\\nERROR forged line\\x1b[31m red\\x00", joined)
+
+    def test_long_values_are_truncated(self):
+        _resp, logs = self._callback_with("a" * 5000)
+        line = logs.records[0].getMessage()
+        self.assertLess(len(line), 300)
+        self.assertTrue(line.endswith("..."))
+
+    def test_the_page_response_is_unchanged(self):
+        resp, _logs = self._callback_with("plain reason")
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertIn("plain reason", resp["body"])
+
+
 class TestScopeLockstep(unittest.TestCase):
     """
     GITHUB_SCOPE has three homes: the Lambda's fallback, the SAM parameter's
