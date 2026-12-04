@@ -150,3 +150,51 @@ test.describe("publish-progress.js readArmedAt()", () => {
     expect(raw.readArmedAt(null, ["cms/ready"])).toBeNull();
   });
 });
+
+// After the merge the clock must not jump back to the save: the merged head's
+// checks are the draft's old ones, since arming pushes no commit.
+test.describe("publish-progress.js — the press-not-save clock holds after the merge (jodidaniel.com#651)", () => {
+  const CLOSED = `${API}/pulls?state=closed&head=owner%3A${encodeURIComponent(BRANCH)}&per_page=5`;
+  const MERGE_SHA = "00a40e688190c4b7870465c43289b152ac00e3af";
+  const MERGED_AT = "2026-12-04T17:30:43Z";
+  const now = Date.parse("2026-12-04T17:30:50Z");
+
+  function mergedRoutes(events) {
+    return {
+      [`${API}/pulls?state=open&per_page=100`]: [],
+      [CLOSED]: [
+        {
+          number: 651,
+          head: { ref: BRANCH, sha: SHA },
+          base: { ref: "main", repo: { default_branch: "main" } },
+          labels: [{ name: "cms/draft" }, { name: "cms/ready" }],
+          merged_at: MERGED_AT,
+          merge_commit_sha: MERGE_SHA,
+        },
+      ],
+      [`${API}/commits/${SHA}/check-runs?per_page=100`]: { check_runs: DRAFT_RUNS },
+      [`${API}/issues/651/events?per_page=100`]: events,
+      [`${API}/pulls/651/files?per_page=100`]: [],
+      [`${API}/deployments?environment=production&per_page=1`]: [
+        { id: 9, sha: MERGE_SHA, created_at: "2026-12-04T17:30:45Z" },
+      ],
+      [`${API}/deployments/9/statuses?per_page=1`]: [{ state: "in_progress" }],
+    };
+  }
+
+  test("the trip is timed from the arm, so the deploy reads about 1 minute, not longer than usual", async () => {
+    const { api } = loadProgress(mergedRoutes(EVENTS), { now, hash: HASH });
+    await api.refresh();
+    const facts = api.get().facts;
+    expect(facts.merged).toBe(true);
+    expect(facts.checksStartedAt).toBe(Date.parse(ARMED));
+    const label = words(facts, now).label;
+    expect(label).toBe("Going live… (about 1 minute left)");
+  });
+
+  test("a failed events read falls back to the merged head's checks (no worse than before)", async () => {
+    const { api } = loadProgress(mergedRoutes(null), { now, hash: HASH });
+    await api.refresh();
+    expect(api.get().facts.checksStartedAt).toBe(Date.parse(SAVED));
+  });
+});
