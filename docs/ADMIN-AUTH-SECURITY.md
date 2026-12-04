@@ -261,7 +261,8 @@ After any release that changes `oauth-proxy/`, for each site:
 cd ~/repos/<site> && git checkout main && git pull
 # 2. infrastructure/site-params.env carries the ALLOWED_ORIGINS you intend
 #    (with https://preview-*.<apex> unless PREVIEW_SIGN_IN=disabled), and
-#    GITHUB_CLIENT_ID/SECRET empty to keep the live credentials (see below)
+#    GITHUB_CLIENT_ID/SECRET empty to keep the live credentials (see below;
+#    the first such deploy after #1196 also moves the secret into Parameter Store)
 # 3. the same file carries APEX_DOMAIN, which any '*' entry needs. A file that
 #    predates the apex bound may lack it: add
 #      export APEX_DOMAIN="<the site's apex, e.g. example.com>"
@@ -298,9 +299,13 @@ To change only the code, `AllowedOrigins` or the scope, **leave both
 credentials unset and run `deploy.sh`**: empty the two lines in
 `site-params.env` (`export GITHUB_CLIENT_ID=""`,
 `export GITHUB_CLIENT_SECRET=""`) and deploy as above. `deploy.sh` then checks
-that the stack exists and deploys without either credential parameter, and
-CloudFormation keeps the stack's values: `sam deploy` sends every template
-parameter it is not given as `UsePreviousValue` on an update. It prints
+that the stack exists and deploys without the client-ID parameter, and
+CloudFormation keeps the stack's value: `sam deploy` sends every template
+parameter it is not given as `UsePreviousValue` on an update. The client
+secret is not a stack parameter: it is an SSM Parameter Store SecureString,
+`/<STACK_NAME>/github-client-secret`, which `deploy.sh` leaves untouched when
+the credentials are unset (see
+[Moving the secret out of the environment](#moving-the-secret-out-of-the-environment-1196)). It prints
 `keeping the stack's existing credentials`; with both set it prints
 `setting credentials from the environment` instead. It never prints either
 value. It stops before deploying when:
@@ -310,7 +315,10 @@ value. It stops before deploying when:
 - either credential starts or ends with whitespace (a `" "` is not empty);
 - only one of the two is set;
 - both are unset and the stack does not exist yet: a new stack needs both;
-- it cannot tell whether the stack exists (an expired session, no network).
+- it cannot tell whether the stack exists, or whether the secret's parameter
+  exists (an expired session, no network);
+- both are unset, the parameter does not exist yet and the live function has
+  no secret to migrate.
 
 **The careful path** stops at the change set so it can be read before
 anything changes. It is the same deploy by hand, with the credentials left out
@@ -334,15 +342,51 @@ sam deploy --template-file .aws-sam/build/template.yaml \
   False` — the API URL does not move;
 - the function's `Environment` change is caused by `AllowedOrigins`,
   `SiteApex` and `GitHubScope` only. A `ParameterReference` naming
-  `GitHubClientSecret` means the secret is about to change.
+  `GitHubClientId` means the client ID is about to change. (The secret is not
+  a stack parameter since #1196, so a change set never shows it.)
 
 Then `aws cloudformation execute-change-set --change-set-name <arn>` and
 `aws cloudformation wait stack-update-complete --stack-name <prefix>-oauth-proxy`.
 
 To learn whether a local file's secret is the live one without printing
-either, compare hashes: the deployed value is the function's
-`GITHUB_CLIENT_SECRET` environment variable
+either, compare hashes: the deployed value is the SecureString
+`/<prefix>-oauth-proxy/github-client-secret`
+(`aws ssm get-parameter --with-decryption`). On a proxy not yet migrated it is
+the function's `GITHUB_CLIENT_SECRET` environment variable
 (`aws lambda get-function-configuration`).
+
+### Moving the secret out of the environment (#1196)
+
+The client secret used to be a plain Lambda environment variable, readable by
+anyone who can read the function's configuration. It is now an SSM Parameter
+Store SecureString (Standard tier, the AWS-managed key `alias/aws/ssm`: no
+cost), `/<STACK_NAME>/github-client-secret`. CloudFormation cannot create a
+SecureString, so `deploy.sh` writes it with `aws ssm put-parameter` before
+`sam deploy`, passing the value as JSON on stdin (never on a command line, in a
+file or in output). The function role may call `ssm:GetParameter` on that one
+parameter ARN and nothing else; `lambda.py` reads it on first use and keeps it
+for the container's life. `GITHUB_CLIENT_SECRET`, when set in the environment,
+still wins (tests, local runs). The client ID stays an environment variable; it
+is public.
+
+- **Both credentials set:** the parameter is overwritten, then the stack is
+  deployed with the new client ID.
+- **Both unset, parameter present:** left untouched.
+- **Both unset, parameter missing (every stack deployed before #1196):**
+  `deploy.sh` reads the secret from the live function's environment, writes it
+  to the parameter, then deploys, which removes the variable. It stops if the
+  function has no secret to move; set both credentials then.
+
+A release does not deploy the proxy, so each site's operator redeploys once
+from BOXY with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` left empty to
+migrate (the steps in [A release does not deploy the
+proxy](#a-release-does-not-deploy-the-proxy)). Until then the old function and
+its environment variable keep working.
+
+**Rollback:** the older template needs the secret as a stack parameter, so
+deploy an older release's `deploy.sh` with both credentials set again. The
+SecureString is left behind; delete it with `aws ssm delete-parameter` once the
+rollback is final.
 
 ### Which proxy is a site running?
 

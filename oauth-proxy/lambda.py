@@ -37,7 +37,13 @@ logger.setLevel(logging.INFO)
 
 # ── Environment variables (set in SAM template / Lambda console) ────────────
 GITHUB_CLIENT_ID = os.environ["GITHUB_CLIENT_ID"]
-GITHUB_CLIENT_SECRET = os.environ["GITHUB_CLIENT_SECRET"]
+# The client secret is not read here (#1196): it lives in an SSM Parameter Store
+# SecureString named by GITHUB_CLIENT_SECRET_PARAM and is fetched on first use
+# (_client_secret). GITHUB_CLIENT_SECRET, when set, wins, for tests and local runs.
+GITHUB_CLIENT_SECRET_PARAM = os.environ.get("GITHUB_CLIENT_SECRET_PARAM", "")
+_LOG_VALUE_LIMIT = 200
+_client_secret_cache: str | None = None
+_ssm_client = None
 # Scope requested from GitHub:
 #   - `repo`      read/write repo contents (PRs, labels, content API)
 #   - `read:user` GET /user for Decap's "Logged in as ..." UI and the
@@ -390,7 +396,7 @@ def _success_page(token: str, nonce: str, provider: str = "github") -> str:
 </html>"""
 
 
-def _log_safe(value: object, limit: int = 200) -> str:
+def _log_safe(value: object, limit: int = _LOG_VALUE_LIMIT) -> str:
     """Make a caller-supplied value safe to log: truncated, with every control
     character (newline, carriage return, ESC) written as an escape sequence, so
     it cannot forge a log line or smuggle terminal codes."""
@@ -401,6 +407,39 @@ def _log_safe(value: object, limit: int = 200) -> str:
         ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
     )
     return escaped + ("..." if clipped else "")
+
+
+def _client_secret() -> str | None:
+    """The OAuth App client secret, or None when it cannot be had.
+
+    GITHUB_CLIENT_SECRET (tests, local runs) wins. Otherwise it is read once
+    from the SSM SecureString GITHUB_CLIENT_SECRET_PARAM names and kept for the
+    container's life. Never logged; a failure logs only the error type.
+    """
+    global _client_secret_cache, _ssm_client  # noqa: PLW0603
+    override = os.environ.get("GITHUB_CLIENT_SECRET")
+    if override:
+        return override
+    if _client_secret_cache:
+        return _client_secret_cache
+    if not GITHUB_CLIENT_SECRET_PARAM:
+        logger.error("No client secret source: GITHUB_CLIENT_SECRET_PARAM is not set")
+        return None
+    try:
+        if _ssm_client is None:
+            import boto3  # noqa: PLC0415  # lazy: tests and local runs need no AWS
+
+            _ssm_client = boto3.client("ssm")
+        resp = _ssm_client.get_parameter(Name=GITHUB_CLIENT_SECRET_PARAM, WithDecryption=True)
+        value = resp["Parameter"]["Value"]
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not read the client secret from Parameter Store (%s)", type(exc).__name__)
+        return None
+    if not value:
+        logger.error("The client secret parameter is empty")
+        return None
+    _client_secret_cache = value
+    return value
 
 
 def _misconfigured_response(origin: str | None) -> dict:
@@ -506,11 +545,15 @@ def _exchange_code(params: dict, origin: str | None, cookies: dict[str, str]) ->
             _error_page("No authorisation code received."), status=400, origin=origin
         )
 
+    client_secret = _client_secret()
+    if client_secret is None:
+        return _html_response(_error_page("Token exchange failed."), status=502, origin=origin)
+
     # Exchange code → token
     post_data = urllib.parse.urlencode(
         {
             "client_id": GITHUB_CLIENT_ID,
-            "client_secret": GITHUB_CLIENT_SECRET,
+            "client_secret": client_secret,
             "code": code,
         }
     ).encode("utf-8")

@@ -26,6 +26,11 @@
 # values), or a value with surrounding whitespace is refused before anything
 # touches AWS.
 #
+# The secret is stored in SSM Parameter Store at /<STACK_NAME>/github-client-secret
+# (#1196), written before the deploy: with credentials set it is replaced; with
+# both unset an existing parameter is kept, and a stack from before #1196 has its
+# secret moved there from the live function's environment (once).
+#
 # Cost: $0.00/month under AWS free tier (1M Lambda + 1M API Gateway requests).
 # =============================================================================
 
@@ -185,6 +190,47 @@ else
   info "Credentials: setting credentials from the environment (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET)"
 fi
 
+# ── The client secret lives in Parameter Store, not the environment (#1196) ──
+# An SSM SecureString (Standard tier, the AWS-managed key alias/aws/ssm: no
+# cost). CloudFormation cannot create one, so it is written here, before sam
+# deploy, and the function reads it by name. The value never appears on a
+# command line, in a file or in output: put-parameter takes it as JSON on stdin.
+SECRET_PARAM="/${STACK_NAME}/github-client-secret"
+
+put_secret_param() { # $1 names the shell variable holding the secret
+  SECRET_VALUE="${!1}" python3 -c '
+import json, os, sys
+print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
+                  "Value": os.environ["SECRET_VALUE"]}))' "$SECRET_PARAM" \
+    | aws ssm put-parameter --region "$AWS_REGION" --cli-input-json file:///dev/stdin >/dev/null \
+    || error "Could not write the client secret to Parameter Store (${SECRET_PARAM}). Check the AWS session and its ssm:PutParameter permission."
+}
+
+if [[ "$CREDENTIAL_MODE" == "set" ]]; then
+  info "Credentials: writing the client secret to Parameter Store (${SECRET_PARAM})"
+  put_secret_param GITHUB_CLIENT_SECRET
+else
+  # Keep: leave an existing parameter alone. A stack deployed before #1196 has
+  # none, and its secret is still in the live function's environment, so move it.
+  if PARAM_CHECK="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" \
+    --query 'Parameter.Name' --output text 2>&1)"; then
+    info "Credentials: the client secret is already in Parameter Store, leaving it untouched"
+  elif [[ "$PARAM_CHECK" == *ParameterNotFound* ]]; then
+    info "Credentials: migrating the client secret to Parameter Store (${SECRET_PARAM})"
+    OLD_CLIENT_SECRET="$(aws lambda get-function-configuration --region "$AWS_REGION" \
+      --function-name "$FUNCTION_NAME" \
+      --query 'Environment.Variables.GITHUB_CLIENT_SECRET' --output text 2>/dev/null)" \
+      || error "Could not read the live function ${FUNCTION_NAME} to migrate its client secret. Check the AWS session, or set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
+    if [[ -z "$OLD_CLIENT_SECRET" || "$OLD_CLIENT_SECRET" == "None" ]]; then
+      error "The client secret is not in Parameter Store (${SECRET_PARAM}) and the live function has none to migrate. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
+    fi
+    put_secret_param OLD_CLIENT_SECRET
+    unset OLD_CLIENT_SECRET
+  else
+    error "Could not tell whether ${SECRET_PARAM} exists in Parameter Store, so the client secret cannot be kept safely. Check the AWS session and network, then re-run."
+  fi
+fi
+
 # ── Move to script directory ──────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -227,12 +273,10 @@ DEPLOY_ARGS=(
 if [[ -n "$APEX_DOMAIN" ]]; then
   DEPLOY_ARGS+=("SiteApex=${APEX_DOMAIN}")
 fi
-# Omitted in "keep" mode, so CloudFormation keeps the stack's current values.
+# Omitted in "keep" mode, so CloudFormation keeps the stack's current value.
+# The secret is not a parameter any more: it is in Parameter Store (above).
 if [[ "$CREDENTIAL_MODE" == "set" ]]; then
-  DEPLOY_ARGS+=(
-    "GitHubClientId=${GITHUB_CLIENT_ID}"
-    "GitHubClientSecret=${GITHUB_CLIENT_SECRET}"
-  )
+  DEPLOY_ARGS+=("GitHubClientId=${GITHUB_CLIENT_ID}")
 fi
 
 # Resolve S3 bucket for artifacts (SAM managed or pre-existing)
