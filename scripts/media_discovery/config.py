@@ -1,5 +1,6 @@
 """Parse and validate a site's .github/media-discovery.yml."""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
@@ -31,10 +32,23 @@ class SourcesConfig:
     authoritative_domains: tuple[str, ...] = ()
 
 
+# A media collection the site orders by a date key instead of `weight`. Not
+# `date`: Jekyll gives that key its own meaning on a document. Not `url`:
+# Jekyll's DocumentDrop shadows it.
+ORDER_BY_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
+RESERVED_KEYS = frozenset({"date", "url", "weight", "slug", "title", "category", "published",
+                           "date_display", "content", "path", "id", "collection"})
+
+
 @dataclass(frozen=True)
 class MediaCollection:
     folder: str = "_media"
     weight: int = 1
+    # The front matter key holding the date the site orders the collection by
+    # (newest first), or None when it orders by a hand-typed `weight`. When
+    # set, a new entry carries that key, no weight, and a slug with no number
+    # prefix, and no other item is touched.
+    order_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,14 +148,25 @@ def load_config(text: str) -> Config:
                             authoritative_domains=authoritative)
 
     c = _mapping(root.get("collections") or {}, "collections", {"media", "events"})
-    m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight"})
+    m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight", "order_by"})
     weight = m.get("weight", 1)
     if isinstance(weight, bool) or not isinstance(weight, int) or weight < 0:
         raise ConfigError("collections.media.weight must be a non-negative integer")
+    order_by = m.get("order_by")
+    if order_by is not None:
+        if not isinstance(order_by, str) or not ORDER_BY_KEY.fullmatch(order_by):
+            raise ConfigError("collections.media.order_by must be a front matter key: lowercase "
+                              "letters, digits and underscores, starting with a letter")
+        if order_by in RESERVED_KEYS:
+            raise ConfigError(f"collections.media.order_by cannot be {order_by!r}: "
+                              "the site or Jekyll already uses that key")
+        if "weight" in m:
+            raise ConfigError("collections.media.weight and collections.media.order_by "
+                              "cannot both be set")
     e = _mapping(c.get("events") or {}, "collections.events", {"folder"})
     collections = CollectionsConfig(
         media=MediaCollection(_folder(m.get("folder", "_media"), "collections.media.folder"),
-                              weight),
+                              weight, order_by),
         events=EventsCollection(_folder(e.get("folder", "_events"),
                                         "collections.events.folder")),
     )
