@@ -1,0 +1,312 @@
+"""The whole run with fakes: items, captures, uploads, the status file, the issue."""
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+import yaml
+from mac_fixtures import (Clock, FakeFetch, FakeGitHub, FakePage, FakePrinter, FakeS3, article,
+                          make_pdf)
+
+from media_archive_capture import __main__ as cli
+from media_archive_capture import capture as cap
+from media_archive_capture.capture import Raw
+from media_archive_capture.items import load_settings
+from media_discovery.github_api import GitHubError
+
+TODAY = date(2026, 12, 5)
+CONFIG = """\
+url: "https://site.example.com"
+cms:
+  admin_origin: https://admin.example.com
+  pdf_archive:
+    bucket: example-media-archive
+"""
+PERSON_YML = """\
+person:
+  names: [Pat Rivera]
+  identity_markers: [Northwind]
+"""
+
+
+def make_site(tmp_path: Path, config: str = CONFIG) -> Path:
+    (tmp_path / "_config.yml").write_text(config, encoding="utf-8")
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "media-discovery.yml").write_text(PERSON_YML, encoding="utf-8")
+    (tmp_path / "_media").mkdir()
+    (tmp_path / "admin").mkdir()
+    (tmp_path / "admin" / "collections.site.yml").write_text(
+        "collections:\n  - name: press\n    folder: _media\n", encoding="utf-8")
+    return tmp_path
+
+
+def add_item(root: Path, slug: str, url: str = "", sort_date: str = "2026-12-01", **extra) -> Path:
+    front = {"title": f"Item {slug}", "sort_date": sort_date, "published": True}
+    if url:
+        front["article_url"] = url
+    front.update(extra)
+    path = root / "_media" / f"{slug}.md"
+    path.write_text("---\n" + yaml.safe_dump(front, sort_keys=False) + "---\nBody.\n",
+                    encoding="utf-8")
+    return path
+
+
+def front(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8").split("---\n")[1])
+
+
+def url_for(slug: str) -> str:
+    return f"https://news.example.com/{slug}"
+
+
+GOOD = article("Pat Rivera of Northwind")
+
+
+def deps(gh=None, s3=None, pages=None, fetch_routes=None, clock=None):
+    routes = {cap.CDX + "?*": Raw(200, "application/json", b"[]")}
+    routes.update(fetch_routes or {})
+    return cli.Deps(github=gh or FakeGitHub(), s3=s3 or FakeS3(),
+                    printer=FakePrinter(pages if pages is not None else {}),
+                    fetch=FakeFetch(routes), clock=clock or Clock())
+
+
+def run(root, d, skip=(), today=TODAY, budget=1800):
+    return cli.run(root, "owner/site", load_settings(root), today, set(skip), d, budget)
+
+
+def test_a_new_item_is_saved_uploaded_and_named(tmp_path):
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"))
+    gh, s3 = FakeGitHub(), FakeS3()
+    d = deps(gh, s3, pages={url_for("talk"): FakePage(200, GOOD)},
+             fetch_routes={url_for("talk"): Raw(200, "text/html")})
+    out = run(root, d)
+    assert out.edited == [path] and out.counts["saved"] == 1 and not out.problems
+    assert list(s3.objects) == ["media-pdfs/talk.pdf"]
+    assert s3.calls[0]["Bucket"] == "example-media-archive"
+    assert s3.calls[0]["ContentType"] == "application/pdf"
+    data = front(path)
+    assert data["pdf_archive_file"] == "talk.pdf" and data["pdf_public"] is False
+    write = gh.writes[0]
+    assert (write["branch"], write["path"], write["sha"]) == (
+        "persistent/media-archive", "capture-status.json", None)
+    assert write["data"]["items"]["talk"] == {"state": "saved", "attempts": 1,
+                                              "last_try": "2026-12-05", "file": "talk.pdf",
+                                              "landed": False}
+    assert gh.branches == ["persistent/media-archive"]
+
+
+def test_a_taken_name_gets_the_dated_name(tmp_path):
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"))
+    s3 = FakeS3(taken=["media-pdfs/talk.pdf"])
+    d = deps(s3=s3, pages={url_for("talk"): FakePage(200, GOOD)},
+             fetch_routes={url_for("talk"): Raw(200, "text/html")})
+    run(root, d)
+    assert s3.objects["media-pdfs/talk.pdf"] == b"old"
+    assert front(path)["pdf_archive_file"] == "talk-20261205.pdf"
+
+
+def test_both_names_taken_records_nothing_against_the_item(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "talk", url_for("talk"))
+    s3 = FakeS3(taken=["media-pdfs/talk.pdf", "media-pdfs/talk-20261205.pdf"])
+    gh = FakeGitHub()
+    d = deps(gh, s3, pages={url_for("talk"): FakePage(200, GOOD)},
+             fetch_routes={url_for("talk"): Raw(200, "text/html")})
+    out = run(root, d)
+    assert out.problems == ["upload"] and out.edited == [] and gh.writes == []
+
+
+def test_an_archive_refusal_stops_the_run_without_burning_retries(tmp_path):
+    from mac_fixtures import ClientError
+    root = make_site(tmp_path)
+    for slug in ("a", "b"):
+        add_item(root, slug, url_for(slug))
+    s3 = FakeS3(fail=ClientError("AccessDenied", 403))
+    pages = {url_for(s): FakePage(200, GOOD) for s in ("a", "b")}
+    d = deps(FakeGitHub(), s3, pages=pages,
+             fetch_routes={url_for(s): Raw(200, "text/html") for s in ("a", "b")})
+    out = run(root, d)
+    assert len(s3.calls) == 1 and out.counts["later"] == 2 and out.problems == ["upload"]
+
+
+def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "stub", url_for("stub"))
+    gh = FakeGitHub()
+    d = deps(gh, pages={url_for("stub"): FakePage(200, "Subscribe to continue reading.")},
+             fetch_routes={url_for("stub"): Raw(200, "text/html")})
+    out = run(root, d)
+    assert out.counts["failed_paywall_or_sign_in"] == 1 and out.edited == []
+    assert gh.writes[0]["data"]["items"]["stub"]["next_try"] == "2026-12-06"
+
+    again = run(root, deps(gh))
+    assert again.counts["waiting"] == 1
+
+
+def test_three_failures_stop_and_open_the_issue(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "gone", url_for("gone"), title="Old [talk](javascript:x) @someone #12")
+    gh = FakeGitHub()
+    routes = {url_for("gone"): Raw(404)}
+    for day in (date(2026, 12, 5), date(2026, 12, 6), date(2026, 12, 13)):
+        out = run(root, deps(gh, fetch_routes=routes), today=day)
+    assert out.counts["stopped_now"] == 1 and out.counts["issue_created"] == 1
+    issue = gh.issues[0]
+    assert "<!-- cms-platform:pdf-archive-stopped -->" in issue["body"]
+    line = next(ln for ln in issue["body"].splitlines() if ln.startswith("- "))
+    assert line.endswith("](<https://admin.example.com/admin/#/collections/press/entries/gone>)"
+                         ": the page is gone")
+    assert "[talk](javascript" not in line and "@someone" not in line
+    post = next(c for c in gh.calls if c[0] == "POST" and c[1].endswith("/issues"))
+    assert post[2]["labels"] == ["pdf-archive"]
+
+    # Fixed by hand: the item gets a file, so the list empties and the issue closes.
+    path = root / "_media" / "gone.md"
+    path.write_text(path.read_text().replace("published: true", 'published: true\npdf_archive_file: "x.pdf"'))
+    out = run(root, deps(gh), today=date(2026, 12, 14))
+    assert out.counts["issue_closed"] == 1 and gh.issues == []
+
+
+def test_saved_copy_is_reused_when_its_pull_request_never_merged(tmp_path):
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"))
+    doc = {"version": 1, "items": {"talk": {"state": "saved", "attempts": 1, "file": "talk.pdf",
+                                            "last_try": "2026-12-04", "landed": False}}}
+    gh, s3 = FakeGitHub(doc, "s1"), FakeS3()
+    d = deps(gh, s3)
+    out = run(root, d)
+    assert out.counts["reused"] == 1 and s3.calls == [] and d.fetch.calls == []
+    assert front(path)["pdf_archive_file"] == "talk.pdf"
+    assert gh.writes == []
+
+
+def test_a_landed_name_is_noted_and_a_later_removal_is_respected(tmp_path):
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"), pdf_archive_file="talk.pdf", pdf_public=False)
+    doc = {"version": 1, "items": {"talk": {"state": "saved", "attempts": 1, "file": "talk.pdf",
+                                            "last_try": "2026-12-04", "landed": False}}}
+    gh = FakeGitHub(doc, "s1")
+    run(root, deps(gh))
+    assert gh.writes[0]["data"]["items"]["talk"]["landed"] is True
+    assert gh.writes[0]["sha"] == "s1"
+
+    path.write_text(path.read_text().replace('pdf_archive_file: talk.pdf\n', ""))
+    d = deps(gh)
+    out = run(root, d)
+    assert out.edited == [] and d.fetch.calls == [] and out.counts["stopped"] == 0
+
+
+def test_skips_open_pull_requests_and_ticked_download_switches(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "editing", url_for("editing"))
+    add_item(root, "ticked", url_for("ticked"), pdf_public=True)
+    add_item(root, "nolink")
+    d = deps()
+    out = run(root, d, skip={"editing"})
+    assert out.counts["open_pull_request"] == 1 and out.counts["download_switch_on"] == 1
+    assert d.fetch.calls == [] and out.edited == []
+
+
+def test_at_most_the_limit_newest_first(tmp_path):
+    root = make_site(tmp_path, CONFIG + "    limit: 2\n")
+    for i, day in enumerate(("2026-01-01", "2026-03-01", "2026-02-01")):
+        add_item(root, f"i{i}", url_for(f"i{i}"), sort_date=day)
+    d = deps(fetch_routes={url_for(f"i{i}"): Raw(404) for i in range(3)})
+    out = run(root, d)
+    tried = [u for u in d.fetch.calls if u.startswith("https://news.example.com/")]
+    assert tried == [url_for("i1"), url_for("i2")] and out.counts["later"] == 1
+
+
+def test_the_time_budget_leaves_the_rest_for_later(tmp_path):
+    root = make_site(tmp_path)
+    for slug in ("a", "b", "c"):
+        add_item(root, slug, url_for(slug))
+    d = deps(fetch_routes={url_for(s): Raw(404) for s in "abc"}, clock=Clock(step=10))
+    out = run(root, d, budget=15)
+    assert out.counts["failed_not_found"] == 1 and out.counts["later"] == 2
+
+
+def test_an_unexpected_capture_crash_is_an_error_for_that_item_only(tmp_path, monkeypatch):
+    root = make_site(tmp_path)
+    add_item(root, "a", url_for("a"))
+
+    def boom(*a, **kw):
+        raise RuntimeError("https://secret.example.com/ in the message")
+
+    monkeypatch.setattr(cap, "capture", boom)
+    out = run(root, deps())
+    assert out.counts["failed_error"] == 1
+
+
+def test_an_unreadable_status_file_stops_everything(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "a", url_for("a"))
+    d = deps(FakeGitHub(None, "s1"))
+    with pytest.raises(Exception, match="not JSON"):
+        run(root, d)
+    assert d.fetch.calls == []
+
+
+def test_a_status_write_failure_is_a_problem_but_the_edit_stands(tmp_path):
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"))
+    gh = FakeGitHub()
+    gh.fail_write = GitHubError(409, "PUT /repos/{repo}/contents/{path}")
+    d = deps(gh, pages={url_for("talk"): FakePage(200, GOOD)},
+             fetch_routes={url_for("talk"): Raw(200, "text/html")})
+    out = run(root, d)
+    assert out.problems == ["status"] and out.edited == [path]
+
+
+def test_a_pdf_link_lands_unchanged(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "brief", url_for("brief"))
+    pdf = make_pdf(article("Pat Rivera"))
+    s3 = FakeS3()
+    run(root, deps(s3=s3, fetch_routes={url_for("brief"): Raw(200, "application/pdf", pdf)}))
+    assert s3.objects["media-pdfs/brief.pdf"] == pdf
+
+
+def test_the_log_names_no_title_or_url(tmp_path, capsys):
+    root = make_site(tmp_path)
+    add_item(root, "a", url_for("a"), title="Secret Title")
+    out = run(root, deps(fetch_routes={url_for("a"): Raw(404)}))
+    cli.print_summary(out)
+    printed = capsys.readouterr().out
+    assert "Not saved: page not found: 1" in printed
+    assert "Secret" not in printed and "example.com" not in printed
+
+
+def test_main_is_off_without_the_block(tmp_path, monkeypatch, capsys):
+    root = make_site(tmp_path, "title: x\n")
+    out_file = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    assert cli.main(["settings", "--site", str(root)]) == 0
+    assert out_file.read_text() == "enabled=false\nregion=\n"
+    assert cli.main(["run", "--site", str(root)]) == 0
+
+
+def test_main_settings_reports_the_region(tmp_path, monkeypatch):
+    root = make_site(tmp_path, CONFIG + "    region: eu-west-2\n")
+    out_file = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    assert cli.main(["settings", "--site", str(root)]) == 0
+    assert out_file.read_text() == "enabled=true\nregion=eu-west-2\n"
+
+
+def test_main_refuses_bad_settings_and_a_missing_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("MEDIA_ARCHIVE_GITHUB_TOKEN", raising=False)
+    bad = make_site(tmp_path, "cms:\n  pdf_archive: {bucket: X}\n")
+    assert cli.main(["settings", "--site", str(bad)]) == 1
+    (tmp_path / "_config.yml").write_text(CONFIG)
+    assert cli.main(["run", "--site", str(tmp_path), "--today", "2026-12-05"]) == 1
+    assert cli.main(["run", "--site", str(tmp_path), "--today", "Dec 5"]) == 1
+
+
+def test_admin_link_falls_back_to_the_site_url_and_folder_name(tmp_path):
+    root = make_site(tmp_path, 'url: "https://site.example.com"\n')
+    (root / "admin" / "collections.site.yml").unlink()
+    assert cli.site_admin(root, "_media") == ("https://site.example.com/admin/", "media")
