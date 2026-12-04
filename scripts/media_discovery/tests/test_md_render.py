@@ -385,3 +385,18 @@ def test_digest_never_shows_a_non_web_link():
     _, text = render_digest("s", "p", [], [(c, [])])
     assert "javascript:" not in text and "(link not shown: not a web address)" in text
     assert "‮" not in text and "1. TX Y" in text
+
+
+def test_digest_notes_a_possible_duplicate_one_line_and_cleaned():
+    c = make_candidate()
+    other = make_candidate(primary_url="https://other.example.com/x", title="Other find")
+    possible = {c.primary_url: [{"where": "site", "title": "Already\u202e\nThere\u200b"}],
+                other.primary_url: [{"where": "finding", "title": "A skipped one",
+                                     "decision": "skipped"}]}
+    _, body = render_digest("site.example.com", "Pat Rivera", [], [], [c, other], preview=True,
+                            possible=possible)
+    assert "\nPossibly already on the site: Already There\n" in body
+    assert "\nPossibly the same as another find: A skipped one\n" in body
+    assert "\u202e" not in body and "\u200b" not in body
+    _, plain = render_digest("site.example.com", "Pat Rivera", [], [], [c], preview=True)
+    assert "Possibly" not in plain

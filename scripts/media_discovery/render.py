@@ -261,8 +261,22 @@ def _note_lines(url: str, notes) -> list[str]:
     return out
 
 
-def _heading(cand: Candidate, notes=None) -> list[str]:
-    return [_clean(cand.title, 200), f"{_clean(cand.outlet, 100)} · {_when(cand)}", "",
+def _possible_line(cand: Candidate, possible) -> list[str]:
+    """"Possibly already on the site: <title>" for a find that may repeat a
+    site item or a find already added; "Possibly the same as another find"
+    for one that may repeat another find. Nothing when there is none."""
+    dups = (possible or {}).get(cand.primary_url) or []
+    dup = next((d for d in dups if isinstance(d, dict) and _clean(d.get("title"), 200)), None)
+    if dup is None:
+        return []
+    on_site = dup.get("where") == "site" or dup.get("decision") == "added"
+    lead = "Possibly already on the site" if on_site else "Possibly the same as another find"
+    return [f"{lead}: {_clean(dup.get('title'), 200)}"]
+
+
+def _heading(cand: Candidate, notes=None, possible=None) -> list[str]:
+    return [_clean(cand.title, 200), f"{_clean(cand.outlet, 100)} · {_when(cand)}",
+            *_possible_line(cand, possible), "",
             _plain_url(cand.primary_url), *_note_lines(cand.primary_url, notes)]
 
 
@@ -324,7 +338,8 @@ def _why(cand: Candidate, problems, person: str, notes=None) -> list[str]:
 
 def render_digest(site_label: str, person_name: str, new_drafts, unconfirmed, would_add=(),
                   *, review_link: str = "", preview: bool = False,
-                  page_link: str = "", notes=None) -> tuple[str, str] | None:
+                  page_link: str = "", notes=None,
+                  possible=None) -> tuple[str, str] | None:
     """The run's email, in plain words for a non-technical reader.
 
     `preview` is the default (email-only) mode, which writes nothing: `would_add`
@@ -334,7 +349,9 @@ def render_digest(site_label: str, person_name: str, new_drafts, unconfirmed, wo
     or compares it with live mode. `unconfirmed` is (candidate, problems).
     `page_link`, when set, is the New mentions admin page, linked at the top.
     `notes` maps a source URL to its corroborate.SourceNote (author, passage
-    naming the person), shown under that URL. Returns None, so no email is
+    naming the person), shown under that URL. `possible` maps a primary URL to
+    that find's possible_duplicates (results.py), noted under its heading.
+    Returns None, so no email is
     sent, when there is nothing to say."""
     ready = list(would_add if preview else new_drafts)
     if not ready and not unconfirmed:
@@ -371,13 +388,13 @@ def render_digest(site_label: str, person_name: str, new_drafts, unconfirmed, wo
                        "Nothing has been added to the website yet. Add the ones you want in "
                        "the website editor."), ""]
         for cand in ready:
-            lines += ["", *_heading(cand, notes), ""]
+            lines += ["", *_heading(cand, notes, possible), ""]
     if unconfirmed:
         lines += ["", RULE, "", f"COULDN'T CONFIRM ({len(unconfirmed)})", "",
                   "These may be real, but the search couldn't verify them on its own. "
                   "Open a link if you'd like to check yourself.", ""]
         for n, (cand, problems) in enumerate(unconfirmed, 1):
-            head = _heading(cand, notes)
+            head = _heading(cand, notes, possible)
             lines += ["", f"{n}. {head[0]}", *head[1:], "",
                       *_why(cand, problems, person, notes)]
     return subject, "\n".join(lines).rstrip("\n") + "\n"
