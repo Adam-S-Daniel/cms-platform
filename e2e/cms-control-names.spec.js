@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves ──────────────────────────────────────────────────────
 // Decap's icon-only controls reach a screen reader with no name, or with the
@@ -36,12 +37,7 @@ async function openNewPage(page) {
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
   page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^pages$/i })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/admin/index-test.html#/collections/pages/new");
+  await signInAt(page, "#/collections/pages/new");
   await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
 }
 

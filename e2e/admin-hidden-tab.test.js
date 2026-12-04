@@ -19,14 +19,11 @@
  * setTimeout and setInterval are captured or run inline, and nothing touches
  * the network or the wall clock.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox, flush } = require("./test-support");
 const { API, loadProgress } = require("./publish-progress-harness");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const read = (name) => fs.readFileSync(path.join(ADMIN, name), "utf8");
+const read = (name) => readAdmin(name);
 
 const SLUG = "2026-09-28-hello";
 const SHA = "4e40000000000000000000000000000000000000";
@@ -53,7 +50,6 @@ function openPrRoutes() {
   };
 }
 
-const settle = () => new Promise((r) => setImmediate(r));
 
 test.describe("#644 publish-progress.js — a requested refresh reads in a hidden tab", () => {
   test("refresh() finds the PR while document.hidden is true", async () => {
@@ -66,11 +62,11 @@ test.describe("#644 publish-progress.js — a requested refresh reads in a hidde
 
   test("the timer tick still reads nothing while hidden (the Budget guard)", async () => {
     const { calls, intervals } = loadProgress(openPrRoutes(), { hidden: true });
-    await settle();
+    await flush();
     expect(calls, "the load-time tick must not read in a hidden tab").toEqual([]);
     expect(intervals.length, "the poller must register its interval").toBeGreaterThan(0);
     for (const fn of intervals) fn();
-    await settle();
+    await flush();
     expect(calls, "a background poll must not spend the rate limit").toEqual([]);
   });
 });
@@ -187,9 +183,8 @@ function loadEditor(routes, { hidden = true } = {}) {
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
   for (const file of ["entry-status-model.js", "publish-progress.js", "publish-button.js"]) {
-    vm.runInContext(read(file), sandbox);
+    runInSandbox(read(file), sandbox);
   }
   const api = sandbox.window.__publishButton;
   expect(api && typeof api.doPublish, "publish-button.js must export its test hook").toBe("function");
@@ -201,7 +196,7 @@ function loadEditor(routes, { hidden = true } = {}) {
 test.describe("#644 publish-button.js — a Publish pressed just before switching tabs", () => {
   test("completes: the hidden tab still finds the PR and arms it", async () => {
     const { api, fetchCalls, decapHidden } = loadEditor(openPrRoutes());
-    await settle();
+    await flush();
     await api.doPublish();
     const posts = fetchCalls.filter((c) => c.method === "POST" && c.url === LABELS_POST);
     expect(posts.length, "exactly one cms/ready POST, from a hidden tab").toBe(1);
@@ -211,7 +206,7 @@ test.describe("#644 publish-button.js — a Publish pressed just before switchin
 
   test("the busy note names where this admin publishes, before the poller has facts", async () => {
     const { api, notesAtFetch } = loadEditor(openPrRoutes());
-    await settle();
+    await flush();
     await api.doPublish();
     const first = notesAtFetch[0] || "";
     expect(first, "the first read happens under the busy note").toContain("Sending it to");
@@ -227,14 +222,14 @@ test.describe("#644 publish-button.js — a Publish pressed just before switchin
   for (const [name, routes] of Object.entries(failures)) {
     test(`fails with a visible retry control when ${name}`, async () => {
       const { api, decapHidden, intervals, slotText } = loadEditor(routes);
-      await settle();
+      await flush();
       await api.doPublish();
       expect(api.lastError()).toContain("could not be published right now");
       expect(slotText()).toContain("press Publish once more");
       expect(decapHidden(), "the error path must give Decap's Publish control back").toBe(false);
       // The 500 ms render tick (and every other interval) must not hide it again.
       for (let i = 0; i < 3; i++) for (const fn of intervals) fn();
-      await settle();
+      await flush();
       expect(decapHidden(), "a steady-state render must not re-hide the restored control").toBe(false);
     });
   }
@@ -249,6 +244,10 @@ const RAF_SHIMS = [
   "collection-controls-trim.js",
   "reviews-nav-link.js",
   "media-search-nav-link.js",
+  "list-row-affordance.js",
+  "notice-toast-clearance.js",
+  "hide-fixture-media.js",
+  "publish-step-hint.js",
 ];
 
 /**
@@ -282,7 +281,7 @@ function loadShim(file, hidden) {
     getElementById: query(null),
   };
   const sandbox = {
-    window: { CMS_REPO: "owner/repo", addEventListener() {}, location },
+    window: { CMS_REPO: "owner/repo", CMS_MEDIA_SEARCH: true, addEventListener() {}, location },
     document,
     location,
     MutationObserver: class {
@@ -307,8 +306,7 @@ function loadShim(file, hidden) {
     URL,
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(read(file), sandbox);
+  runInSandbox(read(file), sandbox);
   // Drain whatever the load scheduled, so the next schedule starts clean.
   for (let i = 0; i < 10 && (frames.length || timers.length); i++) {
     frames.splice(0).forEach((fn) => fn());
@@ -358,14 +356,13 @@ test.describe("#644 admin shims — a hidden tab does not wait for an animation 
 
 test.describe("publish-button.js — the Publish label", () => {
   // A draft nobody published whose check failed has no publish to retry
-  // (jodidaniel.com#572): "Try publishing again" there reads as a failure of
-  // something the editor never did.
-  test("says Try publishing again only after a publish was asked for", () => {
+  // (jodidaniel.com#572), and re-adding the label re-runs neither a failed
+  // check nor the review gate: only a stall is worth trying again.
+  test("says Try publishing again only on a stall", () => {
     const { api } = loadEditor(openPrRoutes());
     expect(api.publishLabel({ hasOpenPr: true, checksFailed: true }, false)).toBe("Publish");
-    expect(api.publishLabel({ hasOpenPr: true, armed: true, checksFailed: true }, false)).toBe(
-      "Try publishing again",
-    );
+    expect(api.publishLabel({ hasOpenPr: true, armed: true, checksFailed: true }, false)).toBe("Publish");
+    expect(api.publishLabel({ hasOpenPr: true, armed: true, awaitingReviewGate: true }, false)).toBe("Publish");
     expect(api.publishLabel({ hasOpenPr: true, armed: true }, true)).toBe("Try publishing again");
     expect(api.publishLabel({ hasOpenPr: true }, false)).toBe("Publish");
   });

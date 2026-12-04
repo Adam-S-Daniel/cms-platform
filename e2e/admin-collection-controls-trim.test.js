@@ -42,8 +42,8 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox, scriptTag } = require("./test-support");
 
 const ADMIN_DIR = path.resolve(__dirname, "../theme/admin");
 const SHIM = "collection-controls-trim.js";
@@ -55,18 +55,8 @@ const SHIM = "collection-controls-trim.js";
 const SHELLS_WITH = ["index.html", "index-local.html"];
 const SHELLS_WITHOUT = ["index-test.html"];
 
-// Mirrors admin-shim-load-order.test.js / admin-329-shims.test.js.
-function scriptTag(html, basename) {
-  const re = new RegExp(
-    `<script\\s+src="${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"([^>]*)>\\s*</script>`,
-  );
-  const m = re.exec(html);
-  if (!m) return null;
-  return { index: m.index, defer: /\bdefer\b/.test(m[1]) };
-}
-
 function loadShim() {
-  const src = fs.readFileSync(path.join(ADMIN_DIR, SHIM), "utf8");
+  const src = readAdmin(SHIM);
   // The same inert document stub admin-publish-routing.test.js uses: the
   // registration code runs and finds nothing, MutationObserver is absent so
   // the try/catch takes its no-op branch.
@@ -80,8 +70,7 @@ function loadShim() {
     },
     setTimeout: () => 0,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   const api = sandbox.window.__collectionControlsTrim;
   expect(
     api && api.installed,
@@ -158,7 +147,7 @@ const groupDropdown = () => withText(dropdown(), "Group by");
 // Run the shim over a set of containers, returning a re-run hook so a second
 // pass can be driven the way Decap drives one (a route change).
 function runShimOver(containers) {
-  const src = fs.readFileSync(path.join(ADMIN_DIR, SHIM), "utf8");
+  const src = readAdmin(SHIM);
   const listeners = [];
   const sandbox = {
     window: {
@@ -180,8 +169,7 @@ function runShimOver(containers) {
       return 0;
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   return () => {
     for (const [type, fn] of listeners) if (type === "hashchange") fn();
   };
@@ -197,7 +185,7 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
 
   for (const shell of SHELLS_WITH) {
     test(`${shell} loads ${SHIM}, deferred`, () => {
-      const html = fs.readFileSync(path.join(ADMIN_DIR, shell), "utf8");
+      const html = readAdmin(shell);
       const tag = scriptTag(html, SHIM);
       expect(tag, `${shell} must load <script src="${SHIM}">`).not.toBeNull();
       expect(
@@ -209,7 +197,7 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
 
   for (const shell of SHELLS_WITHOUT) {
     test(`${shell} does NOT load ${SHIM}`, () => {
-      const html = fs.readFileSync(path.join(ADMIN_DIR, shell), "utf8");
+      const html = readAdmin(shell);
       expect(
         scriptTag(html, SHIM),
         `${shell} must NOT load ${SHIM} — it is the rehearsal shell and has to keep ` +
@@ -219,7 +207,7 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
   }
 
   test("hides by style, never by removing the node", () => {
-    const src = fs.readFileSync(path.join(ADMIN_DIR, SHIM), "utf8");
+    const src = readAdmin(SHIM);
     expect(
       /setProperty\(\s*"display"/.test(src),
       `${SHIM} must hide with an inline display style`,
@@ -322,6 +310,22 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
       container.attrs.has("aria-hidden"),
       "and leave the a11y tree unchanged",
     ).toBe(false);
+  });
+
+  test("clears Decap's saved sort, so a hidden Sort control cannot pin an old order", () => {
+    // Decap restores `decap-cms.entries.sort` ahead of the config's
+    // default_sort (newest first); with the control hidden nobody could undo it.
+    const removed = [];
+    const sandbox = {
+      window: {
+        addEventListener() {},
+        localStorage: { removeItem: (k) => removed.push(k) },
+      },
+      document: { readyState: "complete", documentElement: {}, addEventListener() {}, querySelectorAll: () => [] },
+      setTimeout: () => 0,
+    };
+    runInSandbox(readAdmin(SHIM), sandbox);
+    expect(removed).toEqual(["decap-cms.entries.sort"]);
   });
 
   test("the sort label matcher accepts only the sort control's own label", () => {

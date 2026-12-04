@@ -1,0 +1,17 @@
+{%- comment -%}
+  One post in a listing: post-meta.html, the title link and the safe excerpt
+  (`listing_excerpt`). Params: post (required); heading (h1-h6, default h2);
+  tags, tag_limit and indent pass to post-meta.html.
+  Call it once per post inside a site's own <ul class="post-list">.
+{%- endcomment -%}
+{%- assign _pli_post = include.post -%}
+{%- assign _pli_h = include.heading | default: 'h2' | downcase -%}
+{%- assign _pli_levels = 'h1,h2,h3,h4,h5,h6' | split: ',' -%}
+{%- unless _pli_levels contains _pli_h -%}{%- assign _pli_h = 'h2' -%}{%- endunless %}
+<li class="post-item">
+      {% include post-meta.html post=_pli_post tags=include.tags tag_limit=include.tag_limit indent=include.indent %}
+      <{{ _pli_h | escape }} class="post-title"><a href="{{ _pli_post.url | relative_url | escape }}">{{ _pli_post.title | escape }}</a></{{ _pli_h | escape }}>
+      {% if _pli_post.excerpt %}
+      <p class="post-excerpt">{{ _pli_post | listing_excerpt }}</p>
+      {% endif %}
+    </li>

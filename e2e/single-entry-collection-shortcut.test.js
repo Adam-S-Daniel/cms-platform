@@ -36,8 +36,8 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 
 const ADMIN = path.resolve(__dirname, "../theme/admin");
 const SHIM = path.join(ADMIN, "single-entry-collection-shortcut.js");
@@ -93,8 +93,7 @@ function loadShim({ hash, hrefs }) {
       return pending.length;
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
 
   const flush = () => {
     while (pending.length) pending.shift()();

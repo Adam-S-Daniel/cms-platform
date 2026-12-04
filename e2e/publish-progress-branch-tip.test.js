@@ -120,3 +120,56 @@ test.describe("publish-progress.js reads the branch tip, not the PR list's laggi
     );
   });
 });
+
+// The previous entry's PR must never describe this one: a tail match on a
+// shared suffix, a read that finishes after the editor moved on, or a
+// hashchange tick dropped because a read was already out.
+test.describe("publish-progress.js — the facts always belong to the entry on screen", () => {
+  const OTHER = "#/collections/posts/entries/2026-09-28-other";
+
+  test("an exact branch wins over a tail match, and a tail-only match is marked not exact", async () => {
+    const routes = baseRoutes();
+    const nested = pr({ number: 41, head: { ref: `cms/posts/x/2026-09-28-hello`, sha: OLD } });
+    routes[`${API}/pulls?state=open&per_page=100`] = [nested, pr()];
+    const { api } = load(routes);
+    await api.refresh();
+    expect(api.get().prNumber).toBe(42);
+    expect(api.get().prExact).toBe(true);
+
+    routes[`${API}/pulls?state=open&per_page=100`] = [nested];
+    await api.refresh();
+    expect(api.get().prNumber).toBe(41);
+    expect(api.get().prExact, "publish-button.js must not arm this one").toBe(false);
+  });
+
+  test("a read that finishes after the route moved on is discarded", async () => {
+    const { raw, sandbox, calls } = load(baseRoutes());
+    // The load-time read is out for 2026-09-28-hello; the editor opens another.
+    sandbox.location.hash = OTHER;
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    // The gather's last request: the read really finished, so the check below is not vacuous.
+    expect(calls).toContain(`${API}/pulls/42/files?per_page=100`);
+    const s = raw.get();
+    expect(s.entry === null || s.entry.slug !== "2026-09-28-hello", "hello's facts must not be stored").toBe(true);
+  });
+
+  test("a route change resets the state to not known until the new entry's read answers", async () => {
+    const { api, raw, sandbox, listeners } = load(baseRoutes());
+    await api.refresh();
+    expect(raw.get().ready).toBe(true);
+    sandbox.location.hash = OTHER;
+    listeners.hashchange.forEach((fn) => fn());
+    expect(raw.get().ready).toBe(false);
+    expect(raw.get().prNumber).toBeNull();
+  });
+
+  test("a refresh asked for while a read is out waits for a follow-up read", async () => {
+    const { raw, calls } = load(baseRoutes());
+    // The load-time read is in flight; this refresh must not return at once.
+    await raw.refresh();
+    const lists = calls.filter((u) => u === `${API}/pulls?state=open&per_page=100`);
+    expect(lists.length, "the load read plus one follow-up").toBe(2);
+    expect(raw.get().prNumber).toBe(42);
+  });
+});

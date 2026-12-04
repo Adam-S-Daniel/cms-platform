@@ -93,7 +93,7 @@
   // broken, so an overrun says "taking a little longer than usual" instead.
   var CHECKS_NOMINAL_MIN = 4;
   var DEPLOY_NOMINAL_MIN = 1;
-  var TYPICAL_PHRASE = "usually about " + (CHECKS_NOMINAL_MIN + DEPLOY_NOMINAL_MIN) + " minutes";
+  var TYPICAL_PHRASE = "about " + (CHECKS_NOMINAL_MIN + DEPLOY_NOMINAL_MIN) + " minutes";
   var MS_PER_MIN = 60 * 1000;
   // How long "nothing left to wait for, still not merged" has to hold before
   // it is a stall rather than the ordinary few seconds between the last check
@@ -121,10 +121,10 @@
 
   // One palette, shared by the bar's background and the list chip's fill.
   var BADGE_COLORS = {};
-  BADGE_COLORS[BADGE.LIVE] = "#1a7f37";
-  BADGE_COLORS[BADGE.DRAFT] = "#57606a";
-  BADGE_COLORS[BADGE.GOING_LIVE] = "#0969da";
-  BADGE_COLORS[BADGE.NEEDS_ATTENTION] = "#cf222e";
+  BADGE_COLORS[BADGE.LIVE] = "var(--cms-ui-success, #1a7f37)";
+  BADGE_COLORS[BADGE.DRAFT] = "var(--cms-ui-muted, #57606a)";
+  BADGE_COLORS[BADGE.GOING_LIVE] = "var(--cms-ui-accent, #0969da)";
+  BADGE_COLORS[BADGE.NEEDS_ATTENTION] = "var(--cms-ui-danger, #cf222e)";
 
   // ── What a publish of THIS entry will do (#636) ───────────────────────
   // The four badges say where the edit is in the pipeline. They said
@@ -147,6 +147,14 @@
   // wording is still true of a takedown ("it will not show"), whereas
   // take-down wording on a never-shown entry would be false.
   var TOGGLE_LABEL = "Show on site";
+  // In the hidden and takedown intents the bar's mention of the switch is a
+  // link that scrolls to it and focuses it (#1177): an in-page ACTION, not
+  // an address, which publish-step-hint.js's setDetail() renders as a link
+  // calling window.CMSSwitchState.focusPublished().
+  var FOCUS_TOGGLE = "focus-published";
+  function toggleLink() {
+    return { text: TOGGLE_LABEL, action: FOCUS_TOGGLE };
+  }
   var INTENT = { SHOW: "show", TAKEDOWN: "takedown", HIDDEN: "hidden" };
   var INTENT_WORDS = {
     show: {
@@ -513,7 +521,7 @@
   // (claiming progress that is not happening) rather than the §2.4 defect of
   // claiming failure that is not real. Both are lies; this orders them so
   // neither is told.
-  // ── The site gate (#625 item 1) ───────────────────────────────────────
+  // ── Coming-soon mode (#625 item 1) ───────────────────────────────────────
   // A site can be GATED (coming-soon mode): everything published is kept, but
   // visitors see only the coming-soon page until the site is switched on, so
   // "it then takes about 5 minutes to appear" would promise what they never
@@ -655,7 +663,7 @@
           : "This is saved, but it is not on " + dest.noun + " yet. Click Publish to " +
             "put it on " + dest.noun + "." + later;
       }
-      var draftLink = null;
+      var draftLink = intent === INTENT.SHOW ? null : toggleLink();
       if (f.checksFailed) {
         draftDetail =
           "This draft is saved. One of the automatic safety checks did not pass on it, so it " +
@@ -677,16 +685,19 @@
     // The pipeline is done. For the two hidden intents "Live" would be the
     // lie this block exists to stop: the page is not on the site.
     var doneLabel = "Live";
+    var doneLink = null;
     var doneDetail = opts.gated
       ? "This is saved on " + dest.noun + ", but " + GATED_NOTE + "."
       : "This is on " + dest.noun + " now." + later;
     if (intent === INTENT.TAKEDOWN) {
       doneLabel = "Off the site";
+      doneLink = toggleLink();
       doneDetail =
         "This is no longer on " + dest.noun + ". Turn on “" + TOGGLE_LABEL + "”, Save and " +
         "publish to show it again." + later;
     } else if (intent === INTENT.HIDDEN) {
       doneLabel = "Hidden — not on the site";
+      doneLink = toggleLink();
       doneDetail =
         "This is saved, but it is not shown on " + dest.noun + " " + toggleOff + ". Turn on “" +
         TOGGLE_LABEL + "”, Save and publish to show it." + later;
@@ -695,7 +706,7 @@
       badge: BADGE.LIVE,
       label: doneLabel,
       detail: doneDetail,
-      detailLink: null,
+      detailLink: doneLink,
       waitingOn: null,
       minutesLeft: null,
       modifiers: modifiers,
@@ -714,6 +725,7 @@
     STALL_GRACE_MIN: STALL_GRACE_MIN,
     derive: derive,
     TOGGLE_LABEL: TOGGLE_LABEL,
+    FOCUS_TOGGLE: FOCUS_TOGGLE,
     INTENT: INTENT,
     intentFor: intentFor,
     withSavedToggle: withSavedToggle,

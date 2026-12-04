@@ -1,4 +1,6 @@
-"""Decide whether a candidate is real: two independent pages must back it up."""
+"""Decide whether a candidate is real: two independent pages must back it up,
+or one page on a site the config names as the person's own publisher
+(`sources.authoritative_domains`)."""
 
 import re
 from dataclasses import dataclass, field
@@ -6,7 +8,7 @@ from datetime import date
 
 from .candidate import TALK_KINDS, Candidate, parse_date
 from .config import Config
-from .domains import is_blocked, registrable_domain
+from .domains import is_blocked, on_site, registrable_domain
 from .identity import IdentityResult, check_identity
 from .text import normalize
 
@@ -161,31 +163,50 @@ def _blocked(url: str, blocked_domains) -> bool:
         return False  # a hostless address is unusable, not blocked
 
 
+def _authoritative(url: str, final: str, cfg: Config) -> bool:
+    """Both the cited URL and where it landed are on an authoritative domain, so
+    a redirect off the site never inherits its trust."""
+    hosts = cfg.sources.authoritative_domains
+    try:
+        return bool(hosts) and on_site(url, hosts) and on_site(final, hosts)
+    except ValueError:
+        return False
+
+
+def _identity_ok(identity: IdentityResult | None, authoritative: bool) -> bool:
+    """An authoritative site publishes only this person, so the name alone ties
+    the page to them; an exclusion marker near the name still rules it out."""
+    if identity is None:
+        return False
+    return identity.ok or (authoritative and identity.reason == "no-identity-marker")
+
+
 def verify(candidate: Candidate, pages: dict[str, FetchedPage], cfg: Config) -> Verdict:
     urls = list(dict.fromkeys([candidate.primary_url, *candidate.supporting_urls]))
     reasons: list[str] = []
     problems: list[Problem] = []
     sources: list[SourceResult] = []
     qualified: list[bool] = []
+    primary_authoritative = False
     clusters: list[tuple[str, set, int]] = []  # (domain, shingles, id) of each cluster seed
+
+    def unchecked(url, domain, reason, code):
+        sources.append(SourceResult(url, domain, None, False, False, -1))
+        qualified.append(False)
+        reasons.append(reason)
+        problems.append(Problem(code, url))
 
     for url in urls:
         page = pages.get(url)
         is_primary = url == candidate.primary_url
         if page is None:
-            sources.append(SourceResult(url, _domain(url), None, False, False, -1))
-            qualified.append(False)
-            reasons.append(f"not fetched: {url}")
-            problems.append(Problem("not-fetched", url))
+            unchecked(url, _domain(url), f"not fetched: {url}", "not-fetched")
             continue
         final = page.final_url or url
         domain = _domain(final, url)
         if not _domain(final) or not _domain(url):
             # Never echo a hostless address: name the candidate's own URL instead.
-            sources.append(SourceResult(url, domain, None, False, False, -1))
-            qualified.append(False)
-            reasons.append(f"{url}: unusable address")
-            problems.append(Problem("unusable-address", url))
+            unchecked(url, domain, f"{url}: unusable address", "unusable-address")
             continue
         blocked = (_blocked(url, cfg.sources.blocked_domains)
                    or _blocked(final, cfg.sources.blocked_domains))
@@ -200,24 +221,31 @@ def verify(candidate: Candidate, pages: dict[str, FetchedPage], cfg: Config) -> 
             cluster = len(clusters)
             clusters.append((domain, sh, cluster))
         sources.append(SourceResult(url, domain, identity, supports, blocked, cluster))
-        qualified.append(ok_status and not blocked and bool(identity and identity.ok)
+        authoritative = _authoritative(url, final, cfg)
+        if is_primary:
+            primary_authoritative = authoritative
+        qualified.append(ok_status and not blocked and _identity_ok(identity, authoritative)
                          and supports)
         if not qualified[-1]:
             why = ("blocked domain" if blocked else
                    f"HTTP status {page.status}" if not ok_status else
-                   f"identity check failed ({identity.reason})" if not identity.ok else
+                   f"identity check failed ({identity.reason})"
+                   if not _identity_ok(identity, authoritative) else
                    "does not support the claim")
             reasons.append(f"{url}: {why}")
             problems.append(
                 Problem("blocked", url) if blocked else
                 Problem("unreadable-type", url) if page.unreadable_type else
                 Problem("http-status", url, str(page.status)) if not ok_status else
-                Problem("identity", url, identity.reason) if not identity.ok else
+                Problem("identity", url, identity.reason)
+                if not _identity_ok(identity, authoritative) else
                 Problem("no-match", url))
 
     confirmed = False
     if not qualified[0]:
         reasons.insert(0, "primary source does not check out")
+    elif primary_authoritative:
+        confirmed = True
     else:
         primary_cluster = sources[0].cluster
         confirmed = any(q and s.cluster != primary_cluster

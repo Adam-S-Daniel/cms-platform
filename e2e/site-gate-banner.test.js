@@ -18,8 +18,8 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { runInSandbox, flush } = require("./test-support");
 
 const ADMIN = path.resolve(__dirname, "..", "theme", "admin");
 const HOSTNAME = path.join(ADMIN, "site-hostname.js");
@@ -99,8 +99,6 @@ function fakeNode(tag) {
 function servedConfig(branch, siteURL) {
   return `backend:\n  name: github\n  repo: ${REPO}\n  branch: ${branch}\n\nsite_url: ${siteURL}\n`;
 }
-
-const flush = () => new Promise((r) => setImmediate(r));
 
 /**
  * One admin page: `adminURL` is where the tab was opened, `served` the
@@ -182,9 +180,8 @@ async function loadAdmin({ adminURL, served, flags, session = {}, hash = "" }) {
       return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("") });
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(HOSTNAME, "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(GATE, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(HOSTNAME, "utf8"), sandbox);
+  runInSandbox(fs.readFileSync(GATE, "utf8"), sandbox);
   for (let i = 0; i < 6; i += 1) await flush();
   return { banner: () => document.getElementById(GATE_ID), location, reloads, pushes, githubReads, store, body, api: sandbox.window.CMSSiteGate };
 }

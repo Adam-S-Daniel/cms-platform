@@ -135,6 +135,34 @@ because its front matter says `published: false` (the toggle is now labeled
 `site_live: false` hides every section, discoverable only inside one
 collection.
 
+**One meaning per word (#1177).** Even after the rename, the owner read the
+Publish button and the "Show on site" switch as the same action, because
+"Draft" and "Publish" each named more than one thing. Every surface now keeps
+to this table, and `e2e/publish-words-lint.test.js` (platform YAML) and
+jodidaniel.com's `scripts/verify-build-artifacts.rb` (its seam) fail a field
+label that says "publish" (other than Publish Date) or a `published` label,
+hint, filter or summary that says "draft":
+
+| Word | Means only | Never used for |
+|---|---|---|
+| **Publish** | The button. It sends saved changes to the site. | A field label, a list filter, the PDF switch ("Let visitors download this PDF") |
+| **Draft** | Saved changes that have not been published. | An item with the switch off |
+| **Hidden** / **shown** | The state of the "Show on site" switch. | Unpublished changes |
+
+So the posts summary marks a switched-off post " — Hidden" (it said
+" — DRAFT"), the posts filters are "Shown on site" / "Hidden", the posts-list
+pill reads "Hidden" for a switched-off post with nothing in flight (and
+"Draft" plus a Hidden chip when it also has unpublished changes), and the New
+mentions page offers "Add and show on site" / "Add, but keep it hidden".
+
+The switch also says its own state in words. `switch-state-line.js` appends
+one line inside each `published` and `pdf_public` switch's wrapper ("On:
+visitors see this item once you publish." / "Off: hidden. Visitors never see
+this item, even after you publish."; "On: visitors can download this PDF
+once you publish." / "Off: the PDF stays private."), as the switch's
+`aria-describedby` and a polite live region, set with `textContent` only. The
+noun is "post" or "page" on those collections and "item" elsewhere.
+
 ### 2.7 A publish can park on a gate no editor can even see
 
 `visual-regression / approve-regression` is a **required** context on
@@ -258,7 +286,7 @@ Every entry, in the list and in the editor, carries exactly one badge:
 |---|---|---|
 | **Live** | On the public site right now | No open `cms/*` PR for it, and the last deploy carrying it succeeded |
 | **Draft — not on the site yet** | Saved, not on the site | Open `cms/*` PR, auto-merge not armed |
-| **Going live… (about 10 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
+| **Going live… (about 5 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
 | **Needs attention** | Something stopped it | A required check failed, a merge conflict, or a park on the review gate |
 
 Two **modifiers** sit alongside the badge and are never merged into it,
@@ -346,7 +374,7 @@ Which origin each surface uses:
 
 | Surface | Origin |
 |---|---|
-| Publication links (Posts list "published ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
+| Publication links (Posts list "View ↗", publish button) | `CMSHostname.destinationOrigin()`: the HTTP(S) origin of the served config's `site_url` (protocol and port kept, path and credentials dropped), resolved at render time. Local/test config names `http://localhost:4000`. The button's fallback, used before the config settles, or if it is unreadable, times out (10 s) or is non-HTTP(S): `CMS_SITE_ORIGIN`, then `https://` + `CMS_APEX`. |
 | Other callers | `publicOrigin()`: the configured public site on a separate admin origin, else this tab's origin. |
 | New-post slug-collision `HEAD` probe | the tab's own origin, since a cross-origin answer blocked by CORS would read an occupied address as free; best-effort with its timeout. |
 | Live Preview; branch-binding banner | the tab (`current()`): BroadcastChannel is same-origin, and the banner names the preview the editor opened. |
@@ -473,10 +501,18 @@ Decap's datetime widget stores local time with its offset (`format:
 "YYYY-MM-DD HH:mm:ss ZZ"`), which `scripts/publish_scheduled_posts.py` parses
 with `%z`.
 
-Unchanged: Decap's toolbar "Published ▾" control (React-owned), the
-collection list chip (its facts carry no `publishedBefore`), and the posts
-list's "Published" / "Drafts" filters. `e2e/entry-status-model-intent.test.js`
-locks the rest.
+In the hidden and takedown intents (draft and done states), the bar's
+mention of "Show on site" is a link that scrolls to the switch and focuses it
+(#1177): the model returns `detailLink: { text: "Show on site", action:
+"focus-published" }`, and `publish-step-hint.js` renders it as an in-page
+link calling `window.CMSSwitchState.focusPublished()`. A failed check still
+links its run instead. "Draft" in the bar's labels means saved changes not yet
+published, the §2.6 meaning, in every intent.
+
+Unchanged: Decap's toolbar "Published ▾" control (React-owned) and the
+collection list chip (its facts carry no `publishedBefore`). The posts list's
+filters are now "Shown on site" / "Hidden" (§2.6).
+`e2e/entry-status-model-intent.test.js` locks the rest.
 
 ## 4. Staged plan
 
@@ -654,6 +690,22 @@ and the shim is inert. The banner is in NORMAL FLOW, not fixed: it is
 permanent while it applies, and permanent chrome that overlays is
 occlusion. (`oauth-app-restriction-detector.js` is fixed and correct to be:
 it is a transient, dismissible alert.)
+
+### The bar and the button belong to the entry on screen (2026-11-30)
+
+The poller's snapshot carries the entry it was read for. The bar, the button
+and the arm call ignore a snapshot for another entry; a route change resets the
+state, and a read that lands after the route moved is dropped. A pull request
+matches an entry by its exact `cms/<col>/<slug>` branch first and by tail only
+on a `/` boundary; a tail-only match (`prExact: false`) is never shown as the
+entry's status, and Publish neither offers nor arms it.
+After "Yes, publish" the button stays busy until the snapshot shows the publish
+armed. "Try publishing again" appears only on a stall; a failed check or the
+review gate disables Publish, since re-adding the label re-runs neither. When
+this tab watched an entry go from Going live through a merge to Live, the bar says "Live on
+<site> now" until the route changes instead of collapsing in silence. Tests:
+`e2e/publish-progress-branch-tip.test.js`, `e2e/publish-button-refresh.test.js`,
+`e2e/publish-status-links.test.js`.
 
 ### The branch binding — a tenth status, stated once (#412, v0.1.107)
 
@@ -909,10 +961,10 @@ cross-post. Revisit with a month of false-positive counts.
 - **The state bar as a chip in the toolbar row:** fits at 1280, squeezes the
   controls at 1024 (`flex-wrap: nowrap`). A full-width row below costs nothing
   at any width.
-- **Previewing an entry while the site is coming-soon**
+- **Previewing an entry while the site is in coming-soon mode**
   ([#658](https://github.com/Adam-S-Daniel/cms-platform/issues/658)): each
   preview builds with its branch's gate, so a gated site's draft preview shows
-  the coming-soon page too. Building previews with the gate open, or a
+  the coming-soon page too. Building previews with coming-soon mode off, or a
   preview-only bypass, were both declined (owner decision, 2026-11-17); the
   gate banner already says visitors see the coming-soon page.
 

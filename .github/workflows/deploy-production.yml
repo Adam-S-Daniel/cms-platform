@@ -47,6 +47,27 @@ on:
         required: false
         type: string
         default: "3.2"
+      launch_preview_slug:
+        description: >
+          Optional. When set, the `launch-preview` job also builds this same
+          commit with coming-soon mode (`_config.yml` `cms.site_gate`) turned
+          OFF and publishes it to the preview bucket's `cms-<slug>/` prefix,
+          served at https://preview-cms-<slug>.<apex>/ (noindex header, the
+          platform's preview robots.txt, no /admin). Needs `preview_bucket`
+          and `platform_ref` (pin consistency enforces the latter). A fixed,
+          always-current URL for signing off copy that production still
+          hides. Lowercase letters, digits and inner hyphens, at most 51
+          characters (a DNS label with the `preview-cms-` prefix). Pick one no Decap entry can produce: a CMS
+          alias is `<collection>-<entry>`, so a word with no hyphen that names
+          no collection is safe. Empty (the default) skips the job.
+        required: false
+        type: string
+        default: ""
+      preview_bucket:
+        description: "S3 bucket for previews; required when launch_preview_slug is set."
+        required: false
+        type: string
+        default: ""
     secrets:
       AWS_ROLE_ARN:
         description: "OIDC role to assume for S3/CloudFront."
@@ -79,6 +100,21 @@ jobs:
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
 
     steps:
+      # A caller's `workflow_dispatch` accepts any ref, so without this a
+      # branch nobody reviewed and no required check ran on could be built
+      # and synced to production by anyone able to push a branch and start a
+      # run. Production is only ever the default branch. An empty default
+      # branch (an event without one) refuses too.
+      - name: Refuse any ref but the default branch
+        env:
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::Production deploys only from the default branch; this run is on another ref."
+            exit 1
+          fi
+
       - name: Register GitHub Deployment (in_progress)
         id: deploy-start
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -112,7 +148,7 @@ jobs:
           fetch-depth: 0   # needed for last-modified dates in Jekyll
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199
+        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
         with:
           ruby-version: ${{ inputs.ruby_version }}
           bundler-cache: true   # runs `bundle install` and caches gems
@@ -350,3 +386,251 @@ jobs:
                 : `deploy-production.yml ${job}`,
             });
             core.notice(`Production deployment ${id} → ${state}`);
+
+  # ────────────────────────────────────────────────────────────
+  # Launch preview: production's commit with coming-soon mode OFF
+  # ────────────────────────────────────────────────────────────
+  # A site in coming-soon mode (`cms.site_gate`, jodidaniel.com's
+  # `site_live: false`) has no URL where its owner can read the finished site
+  # as it stands on main: production shows the coming-soon page, and a PR preview shows a
+  # branch. This job rebuilds the commit production just deployed with coming-soon
+  # mode turned off and publishes it to `cms-<slug>/` in the PREVIEW bucket, which
+  # the preview CloudFront Function already serves at
+  # https://preview-cms-<slug>.<apex>/ with `X-Robots-Tag: noindex, nofollow`.
+  # No infrastructure change: it is the same prefix shape a Decap entry's alias
+  # uses, so pick a slug no entry can produce (the input's description).
+  #
+  # `needs: deploy` so a failed production deploy publishes nothing here.
+  # `continue-on-error: true` so a failure HERE leaves the run's conclusion
+  # `success`: the publish loops (`waitForWorkflowRun` on deploy-production),
+  # the publish-watchdog signal and diagnose-stuck-pr all read that conclusion
+  # as "production deployed", which it did. A failure still shows as a red job
+  # in the run. This job runs only on a push to main or a dispatch, so it is
+  # no pull request's required check. Every step that waits on a network or
+  # runs a build carries its own `timeout-minutes`: a STEP timeout fails the
+  # step, which continue-on-error absorbs, while a JOB timeout ends the job
+  # `cancelled`, which it does not. The step walls add up to less than the
+  # job-level wall, so the job wall is only a backstop on how long a hung job
+  # can hold the workflow's `production` concurrency group that every later
+  # deploy waits on. The last step records each attempt as a GitHub
+  # Deployment, the signal a failure here would otherwise lack. No CloudFront invalidation: the preview distribution uses
+  # CachingDisabled and every object goes up `no-cache`, as deploy-preview.yml's
+  # do.
+  launch-preview:
+    needs: deploy
+    if: inputs.launch_preview_slug != ''
+    continue-on-error: true
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      deployments: write   # the launch-preview Deployment record (last step)
+    env:
+      AWS_REGION: ${{ inputs.aws_region }}
+      PREVIEW_BUCKET: ${{ inputs.preview_bucket }}
+      PRODUCTION_BUCKET_NAME: ${{ inputs.prod_bucket }}
+      APEX_DOMAIN: ${{ inputs.apex_domain }}
+      PREVIEW_SLUG: ${{ inputs.launch_preview_slug }}
+      MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+
+    steps:
+      - name: Validate the preview slug and bucket
+        # The slug becomes an S3 prefix and a host name. The same charset the
+        # preview CloudFront Function routes on, and the 51-character budget
+        # scripts/cms-preview-slug.sh enforces (`preview-cms-` + slug is one
+        # DNS label, at most 63 octets, which may not start or end with `-`).
+        # The bucket must not be the production one: the deploy role can write
+        # both, and this build there would publish the copy coming-soon mode hides at
+        # https://<apex>/cms-<slug>/ with no noindex header.
+        run: |
+          if [[ ! "$PREVIEW_SLUG" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || (( ${#PREVIEW_SLUG} > 51 )); then
+            echo "::error::launch_preview_slug must be lowercase letters, digits and inner hyphens, at most 51 characters."
+            exit 1
+          fi
+          if [[ -z "$PREVIEW_BUCKET" ]]; then
+            echo "::error::launch_preview_slug is set but preview_bucket is empty."
+            exit 1
+          fi
+          if [[ "$PREVIEW_BUCKET" == "$PRODUCTION_BUCKET_NAME" ]]; then
+            echo "::error::preview_bucket is the production bucket; the launch build must go to the preview bucket."
+            exit 1
+          fi
+
+      - name: Checkout
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}   # the commit the deploy job built
+          fetch-depth: 0   # needed for last-modified dates in Jekyll
+
+      - name: Setup Ruby
+        timeout-minutes: 8
+        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        with:
+          ruby-version: ${{ inputs.ruby_version }}
+          bundler-cache: true
+
+      - name: Turn coming-soon mode off
+        id: coming_soon
+        # Parsed and written with a YAML library: `cms.site_gate.path` names
+        # the data file and `.field` its top-level boolean. The rewrite drops
+        # the file's comments, which is harmless on a throwaway build tree. A
+        # site that declares no `cms.site_gate` has no coming-soon mode: its
+        # production site already IS the full site, so the rest of the job is skipped.
+        run: |
+          ruby - <<'RUBY'
+          require "yaml"
+          require "date"
+          out = ENV.fetch("GITHUB_OUTPUT")
+          classes = [Date, Time]
+          config = YAML.safe_load_file("_config.yml", permitted_classes: classes, aliases: true) || {}
+          gate = config.is_a?(Hash) && config["cms"].is_a?(Hash) ? config["cms"]["site_gate"] : nil
+          unless gate.is_a?(Hash) && gate["path"].is_a?(String) && gate["field"].is_a?(String)
+            puts "::notice::_config.yml declares no cms.site_gate; the site has no coming-soon mode, so no launch preview is published."
+            File.write(out, "off=false\n", mode: "a")
+            exit 0
+          end
+          root = File.realpath(".")
+          target = File.expand_path(gate["path"], root)
+          unless File.file?(target) && File.realpath(target).start_with?(root + "/")
+            abort "::error::cms.site_gate.path does not name a file inside the repository."
+          end
+          # Jekyll reads an unquoted `:word` as a plain string; Psych reads a
+          # Symbol. Load it, then turn each back into that string, so a value
+          # such as `:-)` neither stops this step nor changes on the page.
+          unsym = lambda do |v|
+            case v
+            when Symbol then ":#{v}"
+            when Hash then v.to_h { |k, x| [unsym.call(k), unsym.call(x)] }
+            when Array then v.map { |x| unsym.call(x) }
+            else v
+            end
+          end
+          data = unsym.call(YAML.safe_load_file(target, permitted_classes: classes + [Symbol], aliases: true))
+          unless data.is_a?(Hash) && data.key?(gate["field"])
+            abort "::error::cms.site_gate.field is not a top-level key of the file cms.site_gate.path names."
+          end
+          data[gate["field"]] = true
+          File.write(target, YAML.dump(data))
+          File.write(out, "off=true\n", mode: "a")
+          puts "Coming-soon mode turned off for this build only."
+          RUBY
+
+      - name: Calculate reading times
+        # The deploy job's step, repeated so this build matches production.
+        if: steps.coming_soon.outputs.off == 'true'
+        run: |
+          mkdir -p _data
+          echo "# Auto-generated — do not edit" > _data/reading_times.yml
+          shopt -s nullglob
+          for f in _posts/*.md; do
+            slug=$(basename "$f" .md)
+            # shellcheck disable=SC2002
+            words=$(cat "$f" | sed '/^---/,/^---/d' | wc -w)
+            mins=$(( (words / 200) + 1 ))
+            echo "${slug}: ${mins}" >> _data/reading_times.yml
+          done
+
+      - name: Build Jekyll site (coming-soon mode off)
+        timeout-minutes: 8
+        if: steps.coming_soon.outputs.off == 'true'
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll build
+
+      - name: Check out platform scripts
+        # For scripts/preview-robots.txt, and for the PDF script below when the
+        # site has a media archive. Pinned to `platform_ref`, which pin
+        # consistency requires alongside `launch_preview_slug`.
+        if: steps.coming_soon.outputs.off == 'true'
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+
+      - name: Drop the admin, serve the preview robots.txt and stamp the build
+        # No /admin on a read-only launch URL: it is production's editor,
+        # and the preview host is not an origin its sign-in expects. robots.txt
+        # becomes the platform's preview file, the same one deploy-preview.yml
+        # serves on every PR and CMS alias (e2e/preview-robots.test.js holds
+        # all three uploads to it).
+        if: steps.coming_soon.outputs.off == 'true'
+        run: |
+          rm -rf ./_site/admin
+          cp ./.cms-platform/scripts/preview-robots.txt ./_site/robots.txt
+          # A build stamp, so anyone (or any check) can tell which commit this
+          # URL shows and when it was published: /launch-preview.json. A full
+          # commit id is 40 hex characters and the date is ours, so neither
+          # needs escaping for JSON.
+          printf '{ "sha": "%s", "deployed_at": "%s" }\n' "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > ./_site/launch-preview.json
+
+      - name: Configure AWS credentials
+        if: steps.coming_soon.outputs.off == 'true'
+        timeout-minutes: 2
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Publish opted-in archived PDFs
+        # As in the deploy job, so a Download PDF button works here too.
+        if: steps.coming_soon.outputs.off == 'true' && inputs.media_archive_bucket != ''
+        timeout-minutes: 4
+        run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
+
+      - name: Sync to S3 — launch preview
+        timeout-minutes: 8
+        if: steps.coming_soon.outputs.off == 'true'
+        run: |
+          aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
+            --delete \
+            --cache-control "no-cache, must-revalidate"
+          echo "::notice::Launch preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"
+
+      - name: Record the launch preview deployment
+        # This job cannot fail the run (continue-on-error above), so a failure
+        # here would otherwise leave an old preview up with nothing to say so.
+        # Record every attempt as a GitHub Deployment in the `launch-preview`
+        # environment: the repository's Deployments list then shows the commit
+        # the preview holds, or a failed attempt on top of it. Skipped only
+        # when the site has no coming-soon mode.
+        if: always() && steps.coming_soon.outputs.off != 'false'
+        timeout-minutes: 2
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          JOB_STATUS: ${{ job.status }}
+        with:
+          script: |
+            const ok = process.env.JOB_STATUS === 'success';
+            const slug = process.env.PREVIEW_SLUG || '';
+            const apex = process.env.APEX_DOMAIN || '';
+            // The validate step may be what failed, so only a slug it would
+            // accept goes into a URL.
+            const url = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(slug) && slug.length <= 51
+              ? `https://preview-cms-${slug}.${apex}/`
+              : undefined;
+            const { data: deployment } = await github.rest.repos.createDeployment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              environment: 'launch-preview',
+              auto_merge: false,
+              required_contexts: [],
+              transient_environment: false,
+              production_environment: false,
+              description: 'deploy-production.yml launch-preview job',
+            });
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: deployment.id,
+              state: ok ? 'success' : 'failure',
+              log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              ...(ok && url ? { environment_url: url } : {}),
+              description: ok
+                ? 'Launch preview published'
+                : 'Launch preview NOT updated: the URL still shows an older commit',
+            });

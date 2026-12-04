@@ -1193,9 +1193,28 @@ Resources:
   # an HTML page from the site. No origin request policy, so no viewer query
   # string reaches S3 (whose REST API reads some, such as versionId).
   #
-  # CachingDisabled: the deploy invalidates only ProductionDistribution, and
-  # an editor must never get a stale admin bundle; the admin is small and
-  # used by a handful of people.
+  # Not CachingDisabled: CloudFront compresses only under a cache policy with
+  # gzip/brotli on (MaxTTL > 0). Never stale, though nothing invalidates it:
+  # admin/ is uploaded no-cache, which MinTTL 0 honors; MaxTTL caps the rest.
+  AdminCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Condition: HasAdminDomain
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${ResourcePrefix}-admin-cache"
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 1
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig:
+            CookieBehavior: none
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
   AdminDistribution:
     Type: AWS::CloudFront::Distribution
     Condition: HasAdminDomain
@@ -1212,7 +1231,7 @@ Resources:
         DefaultCacheBehavior:
           TargetOriginId: s3-rest
           ViewerProtocolPolicy: redirect-to-https
-          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad  # CachingDisabled
+          CachePolicyId: !Ref AdminCachePolicy
           AllowedMethods: [GET, HEAD]
           CachedMethods: [GET, HEAD]
           Compress: true

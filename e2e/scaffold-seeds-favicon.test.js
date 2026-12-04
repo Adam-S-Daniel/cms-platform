@@ -11,14 +11,13 @@
 // gets its own replaceable copy at assets/favicon.svg (shadows the gem asset)
 // so browser tabs show a generic mark until the owner drops in a real one.
 const { test, expect } = require("./base");
+const { scaffoldSite } = require("./test-support");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const YAML = require("yaml");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const SCAFFOLDER = path.join(REPO_ROOT, "scaffold", "create-site.js");
 const GEM_FAVICON = path.join(REPO_ROOT, "theme", "assets", "favicon.svg");
 const FAVICON_INCLUDE = path.join(REPO_ROOT, "theme", "_includes", "favicon.html");
 const LAYOUTS_DIR = path.join(REPO_ROOT, "theme", "_layouts");
@@ -79,13 +78,7 @@ test.describe("scaffolder seeds a neutral favicon (#325)", () => {
   let faviconText;
 
   test.beforeAll(() => {
-    target = fs.mkdtempSync(path.join(os.tmpdir(), "cms325-scaffold-"));
-    // --platform-ref pins the version so this test never hits the network.
-    execFileSync(
-      "node",
-      [SCAFFOLDER, target, "--yes", "--domain", "test.local", "--repo", "test", "--owner", "test-owner", "--platform-ref", "v0.1.52"],
-      { stdio: "pipe" },
-    );
+    target = scaffoldSite("cms325-scaffold-");
     const faviconPath = path.join(target, "assets", "favicon.svg");
     expect(fs.existsSync(faviconPath), `scaffolder must seed ${faviconPath}`).toBe(true);
     faviconText = fs.readFileSync(faviconPath, "utf8");

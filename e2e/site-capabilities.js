@@ -15,35 +15,27 @@
  * single-page consumer (e.g. jodidaniel.com) therefore has NO posts/blog, no
  * `_e2e` canaries, no `_tags`/`_projects`/`pages`.
  *
- * But ~a dozen platform e2e specs ASSUME those collections/content exist —
- * they read `_posts/`, `_e2e/canary-*.md`, the rendered `_site/admin/config.yml`
- * `posts`/`tags`/`projects`/`pages`/`e2e` collections, or the rendered
- * `_site/e2e/canary-<slug>/` pages — so an opted-out consumer's e2e was PERMANENTLY
- * RED on every branch. These predicates let each such spec self-skip PRECISELY
- * when the collection/content is genuinely absent, while still RUNNING FULLY
- * where it exists (the platform fixture-site + adamdaniel.ai).
+ * But ~a dozen platform e2e specs ASSUME those collections/content exist, so an
+ * opted-out consumer's e2e was PERMANENTLY RED on every branch. These
+ * predicates let each such spec self-skip PRECISELY when the collection/content
+ * is genuinely absent, while still RUNNING FULLY where it exists (the platform
+ * fixture-site + adamdaniel.ai).
  *
- * The discriminator is SITE_ROOT — the consuming site's repo root, the same
- * value playwright.config.js's webServer and e2e/cms-config.spec.js's
- * RENDERED_CONFIG resolve against. Every predicate takes an explicit
- * `siteRoot` (defaulting to `process.env.SITE_ROOT || <harness>/..`, the exact
- * fallback the rest of the harness uses) so the unit test can point it at
- * either fixture shape.
+ * Every predicate takes an explicit `siteRoot` (the consuming site's repo
+ * root), defaulting to `process.env.SITE_ROOT || <harness>/..` like the rest of
+ * the harness, so the unit test can point it at either fixture shape.
  *
  * Two independent signal sources, by design:
  *   1. SOURCE — `_config.yml` `cms.base_collections` (the editor's declared
- *      opt-out intent) + the presence of `_posts/`, `_e2e/canary-*.md` source
- *      files. Available WITHOUT a build (the node-unit-lints lane).
+ *      opt-out intent) + the `_posts/`, `_e2e/canary-*.md` source files.
+ *      Available WITHOUT a build (the node-unit-lints lane).
  *   2. RENDERED — the gem-emitted `_site/admin/config.yml` collections list +
- *      the built `_site/e2e/canary-<slug>/` pages. Available only after a local
- *      Jekyll build (the consumer e2e lane). The rendered admin config is the
- *      ground truth Decap actually loads, so the admin-collection predicates
- *      prefer it; the keep-list predicates work pre-build off the source.
+ *      the built `_site/e2e/canary-<slug>/` pages: only after a local Jekyll
+ *      build (the consumer e2e lane). The rendered admin config is the ground
+ *      truth Decap loads, so the admin-collection predicates prefer it.
  *
  * Pure Node — deliberately NO `require("./base")` — so it stays a plain,
- * unit-testable library (same discipline as public-content.js /
- * fixture-baseline.js). Parses YAML with the real `yaml` lib (AGENTS.md: no
- * regex config scraping).
+ * unit-testable library. Parses YAML with the real `yaml` lib.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -66,6 +58,16 @@ function readYamlIfExists(file) {
   return YAML.parse(fs.readFileSync(file, "utf8")) || {};
 }
 
+// The (siteRoot, arg) predicates also accept (arg) alone, siteRoot then
+// defaulting to the env-derived root.
+const rootAndArg = (siteRoot, arg) => (arg === undefined ? [defaultSiteRoot(), siteRoot] : [siteRoot, arg]);
+
+// Does `<siteRoot>/<dir>` hold a file whose name passes `test`?
+function dirHas(siteRoot, dir, test) {
+  const abs = path.join(siteRoot, dir);
+  return fs.existsSync(abs) && fs.readdirSync(abs).some(test);
+}
+
 // ── SOURCE signals (no build required) ───────────────────────────────────
 
 // The site's `_config.yml` `cms.base_collections` keep-list, normalized:
@@ -85,15 +87,9 @@ function baseCollectionsKeepList(siteRoot = defaultSiteRoot()) {
 // Does the site KEEP the named base collection? UNSET keep-list ⇒ true for
 // every base name (back-compat). A keep-list ⇒ membership test. A name that
 // isn't a platform base collection is reported as kept (it's the site's own).
-//
-// Signature is (siteRoot, name) — siteRoot FIRST, so call sites read "does
-// THIS site keep <name>". siteRoot defaults to the env-derived root when
-// omitted, in which case the sole argument is the collection name.
-function keepsBaseCollection(siteRoot, name) {
-  if (name === undefined) {
-    name = siteRoot;
-    siteRoot = defaultSiteRoot();
-  }
+// Signature is (siteRoot, name), or (name) alone (see rootAndArg).
+function keepsBaseCollection(...args) {
+  const [siteRoot, name] = rootAndArg(...args);
   const keep = baseCollectionsKeepList(siteRoot);
   if (!BASE_COLLECTION_NAMES.includes(name)) return true;
   if (keep == null) return true;
@@ -104,8 +100,7 @@ function keepsBaseCollection(siteRoot, name) {
 // link that the site keeps. A dropped collection has no sidebar link, so
 // waiting for it would time out.
 function linkCrawlerCollections(siteRoot = defaultSiteRoot()) {
-  const names = ["posts", "tags", "projects", "pages"];
-  return names.filter((name) => keepsBaseCollection(siteRoot, name));
+  return ["posts", "tags", "projects", "pages"].filter((name) => keepsBaseCollection(siteRoot, name));
 }
 
 // Is this a single-page consumer that opted out of ALL base collections
@@ -120,17 +115,13 @@ function isSinglePageConsumer(siteRoot = defaultSiteRoot()) {
 // Source `_posts/*.md` present? (A non-empty `_posts/` dir with at least one
 // markdown file.) Single-page consumers ship no `_posts/`.
 function hasSourcePosts(siteRoot = defaultSiteRoot()) {
-  const dir = path.join(siteRoot, "_posts");
-  if (!fs.existsSync(dir)) return false;
-  return fs.readdirSync(dir).some((f) => f.endsWith(".md"));
+  return dirHas(siteRoot, "_posts", (f) => f.endsWith(".md"));
 }
 
 // Source `_e2e/canary-*.md` canary fixtures present? These are the
 // publish-loop targets; an opted-out consumer ships none.
 function hasE2ECanaries(siteRoot = defaultSiteRoot()) {
-  const dir = path.join(siteRoot, "_e2e");
-  if (!fs.existsSync(dir)) return false;
-  return fs.readdirSync(dir).some((f) => /^canary-.*\.md$/.test(f));
+  return dirHas(siteRoot, "_e2e", (f) => /^canary-.*\.md$/.test(f));
 }
 
 // The shared private-archive PDF fields (theme/admin/field_library.yml →
@@ -217,10 +208,7 @@ function readFrontMatter(file) {
 // the extension. Returns null when there is none.
 function findLayoutFile(dir, name) {
   if (!fs.existsSync(dir)) return null;
-  const hit = fs
-    .readdirSync(dir)
-    .filter((f) => path.parse(f).name === name)
-    .sort()[0];
+  const hit = fs.readdirSync(dir).filter((f) => path.parse(f).name === name).sort()[0];
   return hit ? path.join(dir, hit) : null;
 }
 
@@ -231,15 +219,8 @@ function scopePathApplies(scopePath, relPath) {
   const scope = String(scopePath == null ? "" : scopePath).replace(/^\/+|\/+$/g, "");
   if (scope === "") return true;
   if (scope.includes("*")) {
-    const re = new RegExp(
-      "^" +
-        scope
-          .split("*")
-          .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-          .join("[^/]*") +
-        "(/|$)",
-    );
-    return re.test(relPath);
+    const segments = scope.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+    return new RegExp(`^${segments.join("[^/]*")}(/|$)`).test(relPath);
   }
   return relPath === scope || relPath.startsWith(scope + "/");
 }
@@ -277,14 +258,14 @@ function homeSourceFile(siteRoot) {
     .map((e) => e.name)
     .sort();
   for (const f of pages) {
-    let fm = null;
     try {
-      fm = readFrontMatter(path.join(siteRoot, f));
+      const fm = readFrontMatter(path.join(siteRoot, f));
+      if (fm && ["/", "/index.html"].includes(fm.permalink)) return f;
     } catch {
-      continue;
+      // front matter that does not parse: Jekyll warns and carries on
     }
-    if (fm && ["/", "/index.html"].includes(fm.permalink)) return f;
   }
+
   return HOME_INDEX_FILES.find((f) => fs.existsSync(path.join(siteRoot, f))) || null;
 }
 
@@ -384,22 +365,16 @@ function adminCollections(siteRoot = defaultSiteRoot()) {
 // false when the site isn't built (no rendered claim to make).
 //
 // Signature is (siteRoot, name) — siteRoot FIRST (see keepsBaseCollection).
-function hasAdminCollection(siteRoot, name) {
-  if (name === undefined) {
-    name = siteRoot;
-    siteRoot = defaultSiteRoot();
-  }
+function hasAdminCollection(...args) {
+  const [siteRoot, name] = rootAndArg(...args);
   return adminCollections(siteRoot).includes(name);
 }
 
 // Built `_site/e2e/<slug>/index.html` present? The on-demand-noindex spec
 // reads these; an opted-out consumer (no `e2e` collection, no `_e2e` source)
 // renders none. Signature is (siteRoot, slug) — siteRoot FIRST.
-function hasRenderedCanary(siteRoot, slug) {
-  if (slug === undefined) {
-    slug = siteRoot;
-    siteRoot = defaultSiteRoot();
-  }
+function hasRenderedCanary(...args) {
+  const [siteRoot, slug] = rootAndArg(...args);
   return fs.existsSync(path.join(siteRoot, "_site", "e2e", slug, "index.html"));
 }
 

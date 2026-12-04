@@ -23,12 +23,10 @@
  * With the looping form it never settles and this test times out the
  * cycle budget; with the idempotent form it settles in one corrective pass.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../theme/admin/posts-list-enhance.js"), "utf8");
+const SRC = readAdmin("posts-list-enhance.js");
 
 // ── Minimal DOM ─────────────────────────────────────────────────────
 function makeDom() {
@@ -200,7 +198,7 @@ function store() {
  * per-cycle mutation counts, whether it converged (a 0-mutation cycle),
  * the final <li> order, and the entry-card count.
  */
-function runEnhance(posts) {
+function runEnhance(posts, { drafts = [], hash = "#/collections/posts" } = {}) {
   const dom = makeDom();
   const { El } = dom;
 
@@ -220,6 +218,24 @@ function runEnhance(posts) {
     a.appendChild(h2);
     li.appendChild(a);
     ul.appendChild(li);
+  }
+  // Editorial workflow: Decap's "Unpublished Entries" separator and the
+  // drafts' grid follow the published grid in the same container.
+  if (drafts.length) {
+    const sep = new El("div");
+    sep.className = "css-x-SectionSeparator";
+    container.appendChild(sep);
+    const draftUl = new El("ul");
+    draftUl.className = "css-y-CardsGrid";
+    container.appendChild(draftUl);
+    for (const slug of drafts) {
+      const li = new El("li");
+      const a = new El("a");
+      a.setAttribute("href", "#/collections/posts/entries/" + slug);
+      a.appendChild(new El("h2"));
+      li.appendChild(a);
+      draftUl.appendChild(li);
+    }
   }
   dom.resetMutations();
 
@@ -266,12 +282,11 @@ function runEnhance(posts) {
     createElement: (tag) => new El(tag),
     addEventListener() {},
   };
-  sandbox.location = { hash: "#/collections/posts" };
+  sandbox.location = { hash };
   sandbox.window.location = sandbox.location;
   sandbox.addEventListener = () => {};
 
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
 
   const MAX = 40;
   const perCycle = [];
@@ -293,7 +308,15 @@ function runEnhance(posts) {
     return { slug, fix: posts.find((p) => p.slug === slug).fix };
   });
 
-  return { perCycle, converged, order, cardCount: ul.children.length };
+  const style = head.children.find((c) => c.id === "cms-ple-style");
+  return {
+    perCycle,
+    converged,
+    order,
+    cardCount: ul.children.length,
+    css: style ? style.textContent : "",
+    containerKids: container.children.map((c) => c.id || c.className || c.tagName),
+  };
 }
 
 const REAL = (n) => ({ slug: "2026-05-1" + n + "-real-post-" + n, fix: false });
@@ -333,5 +356,37 @@ test.describe("posts-list-enhance.js — reorderFixturesLast fixed point", () =>
       "2099-01-02-e2e-canary-2",
       "2099-01-03-e2e-canary-3",
     ]);
+  });
+});
+
+// Drafts first (CSS `order` only): the "Unpublished Entries" section is shown
+// above the published grid on any collection list, and no Decap node moves.
+test.describe("posts-list-enhance.js — unpublished section shown first", () => {
+  const ORDER_RULES = [
+    "div:has(>[class*='SectionSeparator']){display:flex;flex-direction:column;}",
+    "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
+    "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']{order:-1;}",
+    "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
+    // The published grid, now below the drafts, gets its own heading.
+    "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
+    "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
+  ];
+
+  test("on the posts list the style lifts the drafts and leaves the DOM order alone", () => {
+    const { converged, css, containerKids } = runEnhance([REAL(1), REAL(2)], {
+      drafts: ["2026-05-20-draft"],
+    });
+    expect(converged).toBe(true);
+    for (const rule of ORDER_RULES) expect(css).toContain(rule);
+    expect(css).toContain("div:has(>[class*='SectionSeparator'])>#cms-ple-bar,");
+    // The bar is inserted before the published grid (as before); Decap's
+    // separator and drafts grid keep their place after it.
+    expect(containerKids).toEqual(["cms-ple-bar", "UL", "css-x-SectionSeparator", "css-y-CardsGrid"]);
+  });
+
+  test("another collection's list gets the same rule, and nothing else", () => {
+    const { css, containerKids } = runEnhance([], { hash: "#/collections/pages", drafts: [] });
+    for (const rule of ORDER_RULES) expect(css).toContain(rule);
+    expect(containerKids).toEqual(["UL"]);
   });
 });

@@ -203,8 +203,7 @@ function renderWrite(w) {
     );
   }
   if (w.changes && w.changes.length) {
-    out.push("");
-    out.push("  ```diff");
+    out.push("", "  ```diff");
     for (const c of w.changes) for (const l of renderDiff(c)) out.push(`  ${l}`);
     out.push("  ```");
   }
@@ -219,21 +218,15 @@ function renderPlanDocs(docs) {
   const unfixables = (docs || []).flatMap((d) => (d && d.unfixables) || []);
   const gated = writes.filter((w) => w.verdict === "gated");
   const safe = writes.filter((w) => w.verdict !== "gated");
-  const out = [];
-  out.push("### Needs review");
-  out.push("");
+  const out = ["### Needs review", ""];
   if (gated.length) for (const w of gated) out.push(...renderWrite(w));
   else out.push("_(no gated write in the plan document)_");
   if (safe.length) {
-    out.push("");
-    out.push("### Also applied on approval (non-weakening)");
-    out.push("");
+    out.push("", "### Also applied on approval (non-weakening)", "");
     for (const w of safe) out.push(...renderWrite(w));
   }
   if (unfixables.length) {
-    out.push("");
-    out.push("### Not applied by this workflow (reconcile by hand)");
-    out.push("");
+    out.push("", "### Not applied by this workflow (reconcile by hand)", "");
     for (const u of unfixables) out.push(`- ${u}`);
   }
   return out;

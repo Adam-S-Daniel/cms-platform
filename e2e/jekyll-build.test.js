@@ -19,6 +19,7 @@ const {
   creditWaitToTest,
   acquire,
   release,
+  withBuildLock,
   STALE_MS,
   WAIT_TIMEOUT_MS,
 } = require("./jekyll-build");
@@ -317,6 +318,34 @@ test("the lock wait is credited to the test budget while it is still waiting", (
     expect(calls, "onWait must fire once per poll, not once at the end").toBeGreaterThan(1);
   } finally {
     release(lock, "other");
+  }
+});
+
+test("withBuildLock holds the build lock around fn, returns its value, releases on throw", () => {
+  // A spec deleting a static file under the site while another worker builds
+  // fails that build with ENOENT, so its file operations share the build lock.
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), "site-"));
+  const lock = lockDirFor(site);
+  fs.rmSync(lock, { recursive: true, force: true });
+  expect(withBuildLock(site, () => {
+    expect(fs.existsSync(lock), "fn must run while the lock is held").toBe(true);
+    // A concurrent build cannot take the lock while fn runs.
+    expect(() => acquire(lock, "build", { staleMs: 999_999, waitMs: 50, pollMs: 10 }))
+      .toThrow(/timed out/);
+    return "value";
+  })).toBe("value");
+  expect(fs.existsSync(lock), "released after fn returns").toBe(false);
+  expect(() => withBuildLock(site, () => { throw new Error("boom"); })).toThrow("boom");
+  expect(fs.existsSync(lock), "released after fn throws").toBe(false);
+  // And fn waits for a build that already holds the lock.
+  acquire(lock, "build");
+  let ran = false;
+  try {
+    expect(() => withBuildLock(site, () => { ran = true; },
+      { staleMs: 999_999, waitMs: 50, pollMs: 10 })).toThrow(/timed out/);
+    expect(ran, "fn must not run while a build holds the lock").toBe(false);
+  } finally {
+    release(lock, "build");
   }
 });
 

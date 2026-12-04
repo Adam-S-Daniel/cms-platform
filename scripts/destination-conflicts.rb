@@ -36,9 +36,15 @@
 # both before it shipped. The site's own `source:` and `destination:` are
 # honored too: this runs from the site's directory and overrides neither.
 #
-# NOT COVERED: files a plugin copies into `_site` from a post-write hook, such
-# as the theme's `admin/`. Jekyll does not know their destinations, so a page
-# claiming `/admin/` is not reported here.
+# /admin/ IS RESERVED. The theme copies its admin files into `_site/admin`
+# from a post-write hook, so Jekyll does not know their destinations and a
+# page claiming one collides with nothing above. It is also the one place
+# site content must never land: the admin host serves `/admin/...` on the
+# origin where every editor's browser keeps a GitHub sign-in token, so a page
+# with permalink `/admin/help/` and an HTML embed would run its script there.
+# Any page, post or other RENDERED file written under `/admin/` therefore
+# fails. Static files (the site's `admin/collections.site.yml`, a vendored
+# copy of the admin) are not rendered from content and stay allowed.
 #
 # Output: one `FAIL` line per shared address naming the address and every
 # file, JSON-quoted (a file name may hold a newline, which must not start a
@@ -78,11 +84,28 @@ begin
     relative.call(path, source).sub(%r{\A/}, "")
   end
 
+  admin_root = "#{File.join(destination, 'admin')}/"
+  in_admin = by_destination.flat_map do |dest, items|
+    next [] unless dest.start_with?(admin_root)
+
+    items.reject { |item| item.is_a?(Jekyll::StaticFile) }.map { |item| [dest, item] }
+  end
   conflicts = by_destination.select { |_dest, items| items.size > 1 }
-  if conflicts.empty?
+  if conflicts.empty? && in_admin.empty?
     puts "ok   no two files share an address (#{by_destination.size} files checked)"
     exit 0
   end
+
+  in_admin.sort_by { |dest, item| [dest, describe.call(item)] }.each do |dest, item|
+    puts "FAIL #{JSON.generate(describe.call(item))} is written to " \
+         "#{JSON.generate("/#{relative.call(dest, destination)}")}, inside the editor's own /admin/ address"
+  end
+  unless in_admin.empty?
+    puts
+    puts "#{in_admin.size} file(s) are written under /admin/, which is reserved for the editor. " \
+         "Give each a permalink outside /admin/."
+  end
+  exit 1 if conflicts.empty?
 
   conflicts.sort_by(&:first).each do |dest, items|
     address = "/#{relative.call(dest, destination)}"

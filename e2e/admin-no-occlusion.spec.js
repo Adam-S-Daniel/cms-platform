@@ -22,42 +22,7 @@
 const { test, expect } = require("./base");
 const { expectReachable, expectNoInjectedOverlap } = require("./ui-visibility");
 const { openMediaLibrary, MEDIA_LIBRARY_TOP_SELECTOR } = require("./cms-editor-ui");
-
-const SEED_POST_SLUG = "2026-04-25-replacement-test-post-1";
-const SEED_POST_CONTENT = [
-  "---",
-  "title: Replacement test post 1",
-  "slug: ''",
-  "date: 2026-04-25 16:33:00 -0400",
-  "excerpt: ''",
-  "tags: []",
-  "featured_image: ''",
-  "published: true",
-  "publish_date: ''",
-  "reading_time: null",
-  "---",
-  "",
-  "Wow, a post",
-  "",
-].join("\n");
-
-async function login(page) {
-  await page.addInitScript((content) => {
-    window.repoFiles = {
-      _posts: { "2026-04-25-replacement-test-post-1.md": { content } },
-      _tags: {},
-      _projects: {},
-      pages: {},
-    };
-    window.repoFilesUnpublished = [];
-  }, SEED_POST_CONTENT);
-  page.on("pageerror", (err) => console.log(`[pageerror] ${err.name}: ${err.message}`));
-  await page.goto("/admin/index-test.html");
-  await page.getByRole("button", { name: /login/i }).click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({
-    timeout: 30_000,
-  });
-}
+const { SEED_POST_SLUG, loadTestAdmin } = require("./cms-test-backend");
 
 test.describe(
   "Admin UI — controls are reachable (not clipped or occluded)",
@@ -68,7 +33,7 @@ test.describe(
     test.describe.configure({ mode: "serial", timeout: 180_000 });
 
     test("collection list — New button and nav are reachable", async ({ page }) => {
-      await login(page);
+      await loadTestAdmin(page);
       await expectReachable(
         page,
         page.locator('[class*="CollectionTopNewButton"]').first(),
@@ -82,8 +47,7 @@ test.describe(
     });
 
     test("entry editor — Save / Publish / Delete are reachable", async ({ page }) => {
-      await login(page);
-      await page.goto(`/admin/index-test.html#/collections/posts/entries/${SEED_POST_SLUG}`);
+      await loadTestAdmin(page, { route: `#/collections/posts/entries/${SEED_POST_SLUG}` });
       await expect(page.getByLabel(/^Title$/)).toBeVisible({ timeout: 60_000 });
 
       await expectReachable(
@@ -151,7 +115,6 @@ test.describe(
       page,
     }) => {
       const native = page.viewportSize();
-      await login(page);
 
       // A draft, not the seeded published post: the editorial-workflow
       // toolbar (Status + Publish + the platform's publish-state bar) only
@@ -161,7 +124,7 @@ test.describe(
       // platform-owned config-test.yml on every consumer (that file is
       // copied verbatim into the built admin, so `cms.base_collections`
       // never filters it away).
-      await page.goto("/admin/index-test.html#/collections/tags/new");
+      await loadTestAdmin(page, { route: "#/collections/tags/new" });
       const nameField = page.getByLabel(/^Name$/);
       await expect(nameField).toBeVisible({ timeout: 60_000 });
       await nameField.fill("Occlusion probe tag");
@@ -197,8 +160,7 @@ test.describe(
     });
 
     test("editorial workflow board — New control and columns are reachable", async ({ page }) => {
-      await login(page);
-      await page.goto("/admin/index-test.html#/workflow");
+      await loadTestAdmin(page, { route: "#/workflow" });
       await expect(page.getByRole("heading", { name: /Editorial Workflow/i })).toBeVisible({
         timeout: 30_000,
       });
@@ -220,7 +182,7 @@ test.describe(
     test("media-library modal — action buttons reachable and not pushed behind the asset grid", async ({
       page,
     }) => {
-      await login(page);
+      await loadTestAdmin(page);
       // openMediaLibrary (shared, cms-editor-ui.js): click "Media" + wait
       // for the library header.
       const libraryTop = await openMediaLibrary(page);

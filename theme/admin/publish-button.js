@@ -183,6 +183,18 @@
     return window.CMSPublishProgress || null;
   }
 
+  // The poller's snapshot, or null when it describes ANOTHER entry: right
+  // after a switch between entries it still holds the previous entry's PR,
+  // and a Publish pressed then would arm that one. Same check as
+  // live-url-banner.js's. A snapshot with no `entry` (none read yet) passes.
+  function snapshot(p) {
+    var s = p ? p.get() : null;
+    var e = s && s.entry;
+    if (!e || typeof p.currentEntry !== "function") return s;
+    var cur = p.currentEntry();
+    return cur && cur.collection === e.collection && cur.slug === e.slug ? s : null;
+  }
+
   // The public URL this entry will appear at. window.LiveURL knows the
   // routable collections (posts/tags/projects); every other collection —
   // jodidaniel.com's nine per-section ones, every file collection — has no
@@ -296,6 +308,9 @@
       if (!pr || !Array.isArray(pr.labels) || !pr.labels.every(function (label) {
         return label && typeof label === "object" && typeof label.name === "string";
       })) throw new Error("Invalid publish labels");
+      // Merged or closed since the poller last looked: nothing to arm. The
+      // caller re-reads, and the bar shows what happened to it instead.
+      if (pr.state && pr.state !== "open") return false;
       if (pr.labels.some(function (label) { return label.name === "cms/ready"; })) {
         status = "unknown";
         var removed = await fetch(base + "/issues/" + prNumber + "/labels/" + encodeURIComponent("cms/ready"), {
@@ -316,8 +331,11 @@
       body: JSON.stringify({ labels: ["cms/ready"] }),
     });
     if (!res.ok && res.status !== 422) {
+      // The owner's message is plain words; the status stays here to diagnose.
+      console.warn("publish-button: label add failed (HTTP " + res.status + ")");
       throw new Error("GitHub returned " + res.status);
     }
+    return true;
   }
 
   // ── Why doPublish() re-reads before it gives up (#386) ────────────────
@@ -329,18 +347,25 @@
   // navigates /new → entries/<slug>, which fires hashchange and a tick. Two
   // consecutive adamdaniel.ai host-loop runs measured exactly that split
   // (CREATE armed, UPDATE sat unarmed). So: with no PR in hand, ask the
-  // poller to read again, and keep asking a bounded few times — refresh()
-  // returns at once while a tick is already in flight, leaving the snapshot
-  // unchanged, so one unchanged read proves nothing. (The other half of
+  // poller to read again, and keep asking a bounded few times — GitHub can
+  // take a moment to list a just-opened PR, so one unchanged read proves
+  // nothing. The same bounded re-read holds the busy state after the arm
+  // until the snapshot shows it armed. (The other half of
   // #386 is the browser's HTTP cache answering GitHub GETs for 60 s — see
   // publish-progress.js's header; without its `cache: "no-cache"` these
   // re-reads would return the same stale body.)
   var REFRESH_RETRIES = 4;
   var REFRESH_RETRY_MS = 1500;
 
+  // Never a tail-matched PR (`prExact` false): it may be another entry's.
   function readPrNumber(p) {
-    var s = p ? p.get() : null;
-    return (s && s.prNumber) || null;
+    var s = snapshot(p);
+    return (s && s.prExact !== false && s.prNumber) || null;
+  }
+
+  function readArmed(p) {
+    var s = snapshot(p);
+    return Boolean(s && s.facts && (s.facts.armed || s.facts.merged || !s.facts.hasOpenPr));
   }
 
   function wait(ms) {
@@ -379,19 +404,27 @@
     lastError = null;
     render();
     try {
-      await arm(prNumber, token);
-      mode = "";
+      var sent = await arm(prNumber, token);
       lastError = null;
-      // Flip the bar to "Going live…" immediately rather than up to 30 s
-      // later on the next poll.
-      if (typeof p.refresh === "function") p.refresh();
+      // Stay busy until the bar can say "Going live…": rendering from the
+      // pre-arm snapshot fell back to Draft and Publish for seconds.
+      for (var j = 0; sent && j < REFRESH_RETRIES && typeof p.refresh === "function"; j++) {
+        try {
+          await p.refresh();
+        } catch (e) {
+          console.info("publish-button: re-read after publish failed; the next poll will show it.");
+        }
+        if (readArmed(p)) break;
+        if (j < REFRESH_RETRIES - 1) await wait(REFRESH_RETRY_MS);
+      }
+      if (!sent && typeof p.refresh === "function") p.refresh();
+      mode = "";
     } catch (err) {
       mode = "";
       lastError =
         ((window.CMSHostname && window.CMSHostname.destination()) || "The destination") +
-        " did not accept the publish just now (" +
-        (err && err.message ? err.message : "unknown error") +
-        "). Nothing you typed has been lost — press Publish again in a moment.";
+        " did not accept the publish just now. Nothing you typed has been lost. " +
+        "Wait a minute, then press Publish again.";
     }
     render();
   }
@@ -512,6 +545,7 @@
   // Same shape as one-door-publish.js's window.__oneDoorPublish.
   window.__publishButton = {
     doPublish: doPublish,
+    plan: plan,
     publishLabel: publishLabel,
     decapPublishMenuItem: decapPublishMenuItem,
     lastError: function () {
@@ -570,20 +604,20 @@
   function styleButton(b, primary) {
     b.style.cssText =
       [
-        "font:600 0.8rem/1 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "font-family:var(--cms-ui-font);font-size:0.8rem;line-height:1;font-weight:600",
         "padding:0.45rem 0.9rem",
-        "border-radius:5px",
+        "border-radius:var(--cms-ui-radius)",
         "cursor:pointer",
         "white-space:nowrap",
         primary
-          ? "background:#1f7a3d;color:#fff;border:1px solid #1a6733"
-          : "background:#fff;color:#3d3115;border:1px solid #c9ae63",
+          ? "background:var(--cms-ui-success, #1a7f37);color:var(--cms-ui-on-accent, #fff);border:1px solid var(--cms-ui-success)"
+          : "background:var(--cms-ui-surface, #fff);color:var(--cms-ui-warn-text, #5c4813);border:1px solid var(--cms-ui-warn-line)",
       ].join(";") + ";";
   }
 
   function disabledNote(slot, text) {
     var note = document.createElement("span");
-    note.style.cssText = "font:500 0.75rem/1.35 inherit;color:#6b5a20;";
+    note.style.cssText = "font-weight:500;font-size:var(--cms-ui-text-xs);line-height:1.35;color:var(--cms-ui-warn-text);";
     note.textContent = text;
     slot.appendChild(note);
   }
@@ -674,7 +708,7 @@
 
   function plan() {
     var p = progress();
-    var state = p ? p.get() : null;
+    var state = snapshot(p);
     var facts = state && state.ready ? state.facts : null;
 
     if (mode === "busy") {
@@ -686,6 +720,10 @@
         facts || !window.CMSHostname ? destination(facts || {}).noun : window.CMSHostname.destination();
       return { kind: "busy", note: "Sending it to " + noun + "…" };
     }
+
+    // A pull request found only by a tail match may be another entry's: its
+    // facts are not this entry's status, so offer nothing and keep Decap's.
+    if (facts && facts.hasOpenPr && state.prExact === false) return { kind: "unknown" };
 
     if (hasUnsavedChanges()) {
       return { kind: "disabled" };
@@ -715,6 +753,13 @@
       !stalled
     ) {
       return { kind: "none" };
+    }
+
+    // A failed check or the review gate: pressing Publish again re-runs
+    // neither, and the bar already says why it cannot go out. Keep the
+    // button on screen, disabled, rather than offer a press that does nothing.
+    if ((facts.checksFailed || facts.awaitingReviewGate) && !stalled) {
+      return { kind: "disabled" };
     }
 
     if (mode === "confirm") {
@@ -763,13 +808,12 @@
     return { kind: "publish", label: publishLabel(facts, stalled) };
   }
 
-  // "Again" only after a publish was asked for (`armed`): a draft whose check
-  // failed before anyone pressed Publish has nothing to retry
-  // (jodidaniel.com#572).
+  // "Again" only on a stall, the one stop a re-arm can restart: a failed
+  // check or the review gate is not re-run by re-adding the label, and a
+  // draft whose check failed before anyone pressed Publish has nothing to
+  // retry (jodidaniel.com#572). plan() disables the button for those.
   function publishLabel(facts, stalled) {
-    return (facts.armed && facts.checksFailed) || facts.awaitingReviewGate || stalled
-      ? "Try publishing again"
-      : "Publish";
+    return stalled ? "Try publishing again" : "Publish";
   }
 
   function render() {
@@ -838,7 +882,7 @@
       disabled.disabled = true;
       disabled.textContent = "Publish";
       styleButton(disabled, true);
-      disabled.style.opacity = "0.45";
+      disabled.style.cssText += "background:var(--cms-ui-bg, #f6f8fa);color:var(--cms-ui-muted, #57606a);border-color:var(--cms-ui-line);";
       disabled.style.cursor = "not-allowed";
       slot.appendChild(disabled);
       hideDecapPublish();

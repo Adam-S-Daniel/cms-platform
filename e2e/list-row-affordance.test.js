@@ -14,12 +14,11 @@
  *                              > span.DragIconContainer, button
  *     NestedObjectLabel (the summary; stays in the DOM when the row is open)
  */
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin } = require("./test-support");
 
-const SHIM = fs.readFileSync(path.resolve(__dirname, "../theme/admin/list-row-affordance.js"), "utf8");
+const SHIM = readAdmin("list-row-affordance.js");
 
 // ── A tiny DOM: elements, attributes, and exactly the selectors the shim uses ──
 // Compound selectors of tag, [attr], [attr="v"], [attr*="v"], joined by spaces
@@ -184,9 +183,15 @@ function load(body) {
       this.opts = opts;
     }
   }
-  const sandbox = { document, MutationObserver: FakeObserver };
+  const frames = [];
+  const sandbox = { document, MutationObserver: FakeObserver, requestAnimationFrame: (fn) => frames.push(fn) };
   vm.runInNewContext(SHIM, sandbox, { filename: "list-row-affordance.js" });
-  return { pass: () => observers.forEach((o) => o.cb([])), observers, documentElement };
+  // A mutation queues one pass per frame; run the frame it asked for.
+  const pass = () => {
+    observers.forEach((o) => o.cb([]));
+    frames.splice(0).forEach((fn) => fn());
+  };
+  return { pass, observers, documentElement, frames };
 }
 
 test.describe("list-row-affordance.js names the unnamed admin controls", () => {

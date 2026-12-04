@@ -15,18 +15,23 @@ const API = "https://api.github.com/repos/owner/repo";
  * `routes` maps an exact URL to a JSON body; a missing URL or `null` answers
  * 404. `now` fixes Date.now() inside the sandbox. `hash` is the Decap route.
  * `hidden` stubs document.hidden (a background tab); `intervals` collects what
- * the poller hands setInterval, so a test can fire a timer tick by hand.
+ * the poller hands setInterval, so a test can fire a timer tick by hand, and
+ * `listeners` what it hands window.addEventListener (hashchange).
  */
 function loadProgress(routes, { now = Date.UTC(2026, 8, 28, 13, 41, 0), hash, hidden = false } = {}) {
   const calls = [];
   const intervals = [];
+  const listeners = {};
   class FixedDate extends Date {
     static now() {
       return now;
     }
   }
   const sandbox = {
-    window: { CMS_REPO: "owner/repo", addEventListener() {} },
+    window: {
+      CMS_REPO: "owner/repo",
+      addEventListener: (type, fn) => (listeners[type] = listeners[type] || []).push(fn),
+    },
     document: { hidden, readyState: "complete", addEventListener() {} },
     location: { hash: hash || "#/collections/posts/entries/2026-09-28-hello" },
     localStorage: { getItem: (k) => (k === "decap-cms-user" ? JSON.stringify({ token: "t0k3n" }) : null) },
@@ -57,7 +62,8 @@ function loadProgress(routes, { now = Date.UTC(2026, 8, 28, 13, 41, 0), hash, hi
     calls.length = 0;
     await api.refresh();
   };
-  return { api: { get: api.get, refresh }, calls, intervals };
+  // `raw` and `sandbox` let a test drive a route change mid-read.
+  return { api: { get: api.get, refresh }, raw: api, sandbox, listeners, calls, intervals };
 }
 
 module.exports = { API, loadProgress };

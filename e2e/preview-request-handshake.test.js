@@ -20,14 +20,15 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
 const ROOT = path.resolve(__dirname, "..");
-const ADMIN = path.join(ROOT, "theme", "admin");
-const PANE_SRC = fs.readFileSync(path.join(ADMIN, "preview-pane.js"), "utf8");
-const BRIDGE_SRC = fs.readFileSync(path.join(ADMIN, "preview-bridge.js"), "utf8");
+const PANE_SRC = readAdmin("preview-pane.js");
+const BRIDGE_SRC = readAdmin("preview-bridge.js");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = readAdmin("admin-kit.js");
 const LAYOUT = fs.readFileSync(path.join(ROOT, "theme", "_layouts", "preview.html"), "utf8");
 
 const ORIGIN = "https://site.example.com";
@@ -113,9 +114,9 @@ function bootEditor(bus, { hash, origin = ORIGIN } = {}) {
     Date,
     setTimeout,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(PANE_SRC, sandbox);
-  vm.runInContext(BRIDGE_SRC, sandbox);
+  runInSandbox(KIT, sandbox);
+  runInSandbox(PANE_SRC, sandbox);
+  runInSandbox(BRIDGE_SRC, sandbox);
   expect(typeof handlers.postSave, "the bridge registers postSave").toBe("function");
   const channel = bus.channels[bus.channels.length - 1];
   return {
@@ -213,8 +214,7 @@ function bootPreview(bus, { search = "?collection=posts", storedUser, origin = O
     CSS: { escape: (s) => s },
     setTimeout() {},
   };
-  vm.createContext(sandbox);
-  vm.runInContext(previewScript(), sandbox);
+  runInSandbox(previewScript(), sandbox);
   const channel = bus.channels[bus.channels.length - 1];
   const active = variants.find((v) => !v.removed);
   return {
@@ -414,7 +414,7 @@ test.describe("Body field hints leave /preview/ to the Live Preview button (#646
     };
     for (const f of ["config.base.yml", "config-local.base.yml", "config-test.yml", "field_library.yml"]) {
       // Template placeholders ({{CMS_REPO}}) are not YAML; name them plainly.
-      const text = fs.readFileSync(path.join(ADMIN, f), "utf8").replace(/\{\{(\w+)\}\}/g, "$1");
+      const text = readAdmin(f).replace(/\{\{(\w+)\}\}/g, "$1");
       collect(YAML.parse(text), f);
     }
     expect(hints.length, "the walk found the configs' hints").toBeGreaterThan(10);

@@ -42,12 +42,12 @@ def test_media_entry():
     assert (e.collection, e.slug, e.path, e.branch) == (
         "media", "1-say-hi-now", "_media/1-say-hi-now.md", "cms/media/1-say-hi-now")
     assert list(front(e)) == [
-        "category", "title", "source", "date_display", "article_url", "weight"]
+        "category", "title", "source", "date_display", "article_url", "weight", "published"]
     assert type(front(e)["weight"]) is int
     assert front(e) == {
         "category": "Podcasts & Interviews", "title": 'Say "Hi" \\ now',
         "source": "Example Radio", "date_display": "May 2026",
-        "article_url": c.primary_url, "weight": 1}
+        "article_url": c.primary_url, "weight": 1, "published": True}
 
 
 @pytest.mark.parametrize("kind,category", [
@@ -66,6 +66,30 @@ def test_media_uses_configured_folder_and_weight():
     assert e.path == "media_items/7-open-data-in-practice.md" and front(e)["weight"] == 7
 
 
+DATE_ORDERED = load_config("person: {names: [A B], identity_markers: [X]}\n"
+                           "collections: {media: {order_by: sort_date}}")
+
+
+def test_date_ordered_media_entry_carries_the_date_and_no_weight():
+    c = make_candidate(kind="podcast", title="Say Hi", date="2026-05-14")
+    e = render_entry(c, "podcast", DATE_ORDERED)
+    assert (e.slug, e.path, e.branch) == ("say-hi", "_media/say-hi.md", "cms/media/say-hi")
+    assert list(front(e)) == [
+        "category", "title", "source", "sort_date", "article_url", "published"]
+    # A quoted string, never a YAML date: the site's check reads it as text.
+    assert 'sort_date: "2026-05-14"\n' in e.content
+    assert front(e)["sort_date"] == "2026-05-14"
+
+
+def test_date_ordered_media_entry_uses_the_first_of_the_month_for_a_month():
+    e = render_entry(make_candidate(kind="press", date="2026-05"), "press", DATE_ORDERED)
+    assert front(e)["sort_date"] == "2026-05-01"
+
+
+def test_date_ordering_leaves_events_alone():
+    c = make_candidate(kind="upcoming_talk", date="2026-05-14")
+    assert render_entry(c, "upcoming_talk", DATE_ORDERED) == render_entry(c, "upcoming_talk", CFG)
+
 def test_event_entry_round_trip():
     c = make_candidate(kind="upcoming_talk", date="2026-12-03", location="Springfield: Hall A",
                        session="Panel #2", title="Data \u2013 Next")
@@ -74,12 +98,13 @@ def test_event_entry_round_trip():
         "events", "2026-12-03-data-next", "cms/events/2026-12-03-data-next")
     assert e.path == "_events/2026-12-03-data-next.md"
     assert list(front(e)) == [
-        "title", "org", "start_date", "date_display", "location", "session", "event_url"]
+        "title", "org", "start_date", "date_display", "location", "session", "event_url",
+        "published"]
     assert type(front(e)["start_date"]) is str
     assert front(e) == {
         "title": "Data \u2013 Next", "org": "Example Summit", "start_date": "2026-12-03",
         "date_display": "December 3, 2026", "location": "Springfield: Hall A",
-        "session": "Panel #2", "event_url": c.primary_url}
+        "session": "Panel #2", "event_url": c.primary_url, "published": True}
 
 
 def test_ampersand_in_title_still_renders():
@@ -171,7 +196,7 @@ def test_every_string_value_is_double_quoted_and_weight_is_plain():
         pairs = list(zip(scalars[0::2], scalars[1::2]))
         assert pairs and all(k.style is None for k, _ in pairs)
         for key, val in pairs:
-            if key.value == "weight":
+            if key.value in ("weight", "published"):
                 assert val.style is None
             else:
                 assert val.style == '"', key.value

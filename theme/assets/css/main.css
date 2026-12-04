@@ -1,5 +1,5 @@
 /* ===================================================
-   adamdaniel.ai — Cobalt Thermal Design System
+   cms-platform-theme — Cobalt Thermal Design System
    =================================================== */
 
 *, *::before, *::after {
@@ -323,7 +323,9 @@ main {
   animation: text-thermal 8s ease-in-out infinite alternate;
 }
 
-.site-nav a:hover {
+.site-nav a:hover,
+.site-nav a:focus-visible {
+  animation: none;
   color: var(--text-bright);
   border: none;
 }
@@ -629,7 +631,8 @@ main {
   margin-bottom: 1rem;
 }
 
-.post-content {
+.post-content,
+.page-content {
   font-size: 1.05rem;
   line-height: 1.8;
   color: var(--text-secondary);
@@ -672,7 +675,8 @@ main {
   max-width: 100%;
 }
 
-.post-content h2 {
+.post-content h2,
+.page-content h2 {
   margin: 2.5rem 0 1rem;
 }
 
@@ -680,22 +684,29 @@ main {
   margin: 2rem 0 0.8rem;
 }
 
-.post-content ul, .post-content ol {
+.post-content ul, .post-content ol,
+.page-content ul, .page-content ol {
   margin: 1rem 0 1.2rem 1.5rem;
 }
 
-.post-content li {
+.post-content li,
+.page-content li {
   margin-bottom: 0.4rem;
 }
 
-.post-content a {
+.post-content a,
+.page-content a {
   color: var(--text-dim);
   border-bottom: 1px solid var(--border);
   animation: text-thermal 8s ease-in-out infinite alternate,
              border-thermal 8s ease-in-out infinite alternate;
 }
 
-.post-content a:hover {
+/* A running animation outranks a plain declaration, so the hover color only
+   shows once the shimmer stops (the same fix as `.site-nav a.active`). */
+.post-content a:hover, .post-content a:focus-visible,
+.page-content a:hover, .page-content a:focus-visible {
+  animation: none;
   color: var(--text-bright);
   border-bottom-color: var(--text-bright);
 }
@@ -847,33 +858,6 @@ main {
   overflow-wrap: break-word;
 }
 
-/* ── Page content ───────────────────────────────── */
-
-.page-content {
-  font-size: 1.05rem;
-  line-height: 1.8;
-  color: var(--text-secondary);
-}
-
-.page-content h2 {
-  margin: 2.5rem 0 1rem;
-}
-
-.page-content ul, .page-content ol {
-  margin: 1rem 0 1.2rem 1.5rem;
-}
-
-.page-content li {
-  margin-bottom: 0.4rem;
-}
-
-.page-content a {
-  color: var(--text-dim);
-  border-bottom: 1px solid var(--border);
-  animation: text-thermal 8s ease-in-out infinite alternate,
-             border-thermal 8s ease-in-out infinite alternate;
-}
-
 /* ── Page not found ─────────────────────────────── */
 
 .page-not-found {
@@ -942,15 +926,8 @@ main:focus {
   border-width: 0;
 }
 
-.text-center { text-align: center; }
-.mt-1 { margin-top: 0.5rem; }
-.mt-2 { margin-top: 1rem; }
 .mt-3 { margin-top: 1.5rem; }
 .mt-4 { margin-top: 2rem; }
-.mb-1 { margin-bottom: 0.5rem; }
-.mb-2 { margin-bottom: 1rem; }
-.mb-3 { margin-bottom: 1.5rem; }
-.mb-4 { margin-bottom: 2rem; }
 
 /* ── Feed Link (RSS icon) ───────────────────────── */
 

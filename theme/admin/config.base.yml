@@ -162,7 +162,7 @@ collections:
     # `slug:` differs from its file name was linked at a 404. `{{fields.<name>}}`
     # reads the entry's data (decap-cms-lib-widgets stringTemplate), so it works
     # for `permalink`, which has no field widget, and it renders '' when absent.
-    summary: "{{title}}{{published | ternary('', ' — DRAFT')}}{{publish_date | ternary(' — Scheduled', '')}}\u2063{{fields.slug}}\u2063{{fields.permalink}}"
+    summary: "{{title}}{{published | ternary('', ' — Hidden')}}{{publish_date | ternary(' — Scheduled', '')}}\u2063{{fields.slug}}\u2063{{fields.permalink}}"
     # Newest first by default (#650): without a default, Decap lists in
     # repository order, so a just-saved post jumped to the top until a reload
     # dropped it to the bottom. Decap 3.15.1's schema wants `sortable_fields`
@@ -184,10 +184,10 @@ collections:
     # by DEFAULT (issue #1042: "default to not checked, pre-existing
     # options checked") and renders a toggle to reveal them.
     view_filters:
-      - label: Published
+      - label: Shown on site
         field: published
         pattern: true
-      - label: Drafts
+      - label: Hidden
         field: published
         pattern: false
       - label: Automated tests
@@ -200,13 +200,14 @@ collections:
         required: true
         hint: "The post headline — make it compelling"
 
-      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
-      - name: slug
-        label: URL Slug
-        widget: string
-        required: false
-        hint: "URL path on {{CMS_CURRENT_HOST}}. Filled in for you the first time you save, so changing the title later does not move the page. Changing this moves the page to a new address and breaks links people have saved."
-
+      - name: body
+        label: Body
+        widget: markdown
+        required: true
+        hint: "The post itself. Add images, code and formatting here; to embed a video or form, use the HTML Embed button in the toolbar."
+        modes:
+          - rich_text
+          - raw
       - name: date
         label: Date
         widget: datetime
@@ -220,19 +221,19 @@ collections:
         label: Excerpt
         widget: text
         required: false
-        hint: "A short summary shown in post listings and meta tags (≤ 160 chars recommended)"
+        hint: "A short summary shown in post lists and search results. Best under 160 characters."
 
       - name: tags
         label: Tags
         widget: list
         required: false
-        hint: "Type a tag and press Enter, or separate tags with commas (news, release). Every tag gets its own archive page automatically; add a matching entry in the Tags collection only to give a tag a description."
+        hint: "Type a tag and press Enter, or separate tags with commas (news, release). Each tag gets its own page; add it under Tags only to give it a description."
 
       - name: featured_image
         label: Featured Image
         widget: image
         required: false
-        hint: "Displayed as the post hero image and in social sharing cards"
+        hint: "Shown at the top of the post and when it is shared on social media."
         media_library:
           config:
             multiple: false
@@ -247,7 +248,7 @@ collections:
         label: Show on site
         widget: boolean
         default: false
-        hint: "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later."
+        hint: "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below."
 
       - name: publish_date
         label: Publish Date
@@ -257,6 +258,13 @@ collections:
         time_format: "HH:mm"
         format: "YYYY-MM-DD HH:mm:ss ZZ"
         hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
+
+      # Keep this editable so legacy stored slugs remain available for exact URL derivation.
+      - name: slug
+        label: URL Slug
+        widget: string
+        required: false
+        hint: "The post's address on {{CMS_CURRENT_HOST}}. Set from the title when you first save, so a later title change does not move the post. Changing it moves the post and breaks links people have saved."
 
       # Hidden, non-editor-facing marker for E2E canary / automated-test
       # fixtures (issue #1042). `widget: hidden` keeps it out of the edit
@@ -269,14 +277,6 @@ collections:
         widget: hidden
         default: false
 
-      - name: body
-        label: Body
-        widget: markdown
-        required: true
-        hint: "Full post content. Supports Markdown, images, code blocks, and embedded content such as a video or form (use the 'HTML Embed' button in the toolbar)."
-        modes:
-          - rich_text
-          - raw
 
   # ── Tags ──────────────────────────────────────────────────
   - name: tags
@@ -293,13 +293,13 @@ collections:
         label: Name
         widget: string
         required: true
-        hint: "Tag label shown on posts (e.g. 'Machine Learning', 'Python')"
+        hint: "The tag as shown on posts, for example “Machine Learning” or “Python”."
 
       - name: description
         label: Description
         widget: text
         required: false
-        hint: "Optional short description shown on the tag archive page"
+        hint: "A short description shown on the tag's own page."
 
   # ── Projects ──────────────────────────────────────────────
   - name: projects
@@ -393,16 +393,16 @@ collections:
         required: true
         # No default: a shared default makes every new page claim the same
         # URL (#639). Decap cannot derive one from the title here.
-        hint: "The URL path the page lives at, unique per page, e.g. /pages/about/. Must start and end with a slash. A page is not added to the site menu automatically; link to it from the menu or another page."
+        hint: "The page's address, unique to it, such as /pages/about/. Must start and end with a slash. New pages are not added to the site menu; link to them from the menu or another page."
         pattern:
-          - "^/(?!pages/$).+/$"
+          - "^/(?!pages/$)(?!admin(/|$)).+/$"
           - "Must start and end with a slash and name the page, e.g. /pages/about/ (not just /pages/)"
 
       - name: published
         label: Show on site
         widget: boolean
         default: false
-        hint: "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the page but keeps it hidden."
+        hint: "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the page without deleting it."
 
       - name: body
         label: Content

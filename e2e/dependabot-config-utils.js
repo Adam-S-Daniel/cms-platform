@@ -33,8 +33,8 @@
  * exactly, because the wildcard semantics are the one piece of this fix that
  * can't be proven empirically inside CI — nothing here talks to Dependabot.
  *
- * Four callers share this module so the assertions (and their failure
- * messages) can't drift between them:
+ * Its callers share this module so the assertions (and their failure
+ * messages) can't drift between them, among them:
  *   - e2e/dependabot-theme-gem-ignored.test.js — CONSUMER mode only, reads
  *     `<SITE_ROOT>/.github/dependabot.yml`; covers both #242 and #244.
  *   - e2e/scaffold-seeds-dependabot-ignore.test.js — PLATFORM mode, reads the
@@ -56,11 +56,14 @@ function parseDependabotConfig(filePath) {
   return YAML.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-// Every `updates` entry whose `package-ecosystem` is `bundler`.
-function bundlerEntries(doc) {
-  const updates = Array.isArray(doc && doc.updates) ? doc.updates : [];
-  return updates.filter((u) => u && u["package-ecosystem"] === "bundler");
-}
+const updatesOf = (doc) => (Array.isArray(doc && doc.updates) ? doc.updates : []);
+
+// Every `updates` entry whose `package-ecosystem` is `ecosystem`.
+const ecosystemEntries = (doc, ecosystem) => updatesOf(doc).filter((u) => u && u["package-ecosystem"] === ecosystem);
+
+// An entry's `cooldown` block when it is an object, else null.
+const cooldownOf = (entry) =>
+  entry && typeof entry.cooldown === "object" && entry.cooldown !== null ? entry.cooldown : null;
 
 // The `cms-platform-theme` entry inside a bundler update's `ignore` array, or
 // undefined. YAML parsing already normalises quoted/unquoted scalar values to
@@ -78,15 +81,14 @@ function themeIgnoreEntry(bundlerUpdate) {
 // is the file path under test; every failure message names it so a red run
 // always says which file to fix.
 function assertUnscopedThemeIgnore(label, doc) {
-  const updates = bundlerEntries(doc);
+  const updates = ecosystemEntries(doc, "bundler");
   expect(
     updates.length,
     `${label}: expected exactly one 'updates' entry with 'package-ecosystem: bundler', ` +
       `found ${updates.length}.`,
   ).toBe(1);
 
-  const [bundlerUpdate] = updates;
-  const themeIgnore = themeIgnoreEntry(bundlerUpdate);
+  const themeIgnore = themeIgnoreEntry(updates[0]);
   expect(
     themeIgnore,
     `${label}: the bundler entry's 'ignore' array must contain an entry with ` +
@@ -117,28 +119,16 @@ function assertUnscopedThemeIgnore(label, doc) {
 
 const DEFAULT_PLATFORM_REPO = "Adam-S-Daniel/cms-platform";
 
-// A faithful JS port of dependabot-core's
-// `Dependabot::Config::UpdateConfig.wildcard_match?` (in
-// common/lib/dependabot/config/update_config.rb) — the matcher GitHub
-// actually applies to an `ignore:` `dependency-name`.
-// Ruby source: lowercase the pattern, split on `*`, Regexp.quote each
-// literal segment, join the pieces with `.*`, anchor `^...$`, and test
-// against the lowercased candidate. `*` becomes `.*`, and `.` matches `/`
-// by default in both Ruby and JS regex, so a single wildcard segment DOES
-// cross path separators — that's why `Adam-S-Daniel/cms-platform/*` covers
-// `Adam-S-Daniel/cms-platform/.github/workflows/e2e-tests.yml`. This is the
-// one piece of the #244 fix that cannot be proven empirically inside CI (no
-// call here actually talks to Dependabot), so the lint has to encode the
-// semantics directly instead.
-function escapeRegExpLiteral(segment) {
-  return segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
+// A faithful JS port of `wildcard_match?` (see the header). Ruby source:
+// lowercase the pattern, split on `*`, Regexp.quote each literal segment, join
+// the pieces with `.*`, anchor `^...$`, and test against the lowercased
+// candidate. `.` matches `/` in both Ruby and JS regex, so `*` crosses path
+// separators: `Adam-S-Daniel/cms-platform/*` covers
+// `Adam-S-Daniel/cms-platform/.github/workflows/e2e-tests.yml`.
 function wildcardMatches(pattern, candidate) {
   if (typeof pattern !== "string" || typeof candidate !== "string") return false;
-  const segments = pattern.toLowerCase().split("*").map(escapeRegExpLiteral);
-  const re = new RegExp(`^${segments.join(".*")}$`);
-  return re.test(candidate.toLowerCase());
+  const segments = pattern.toLowerCase().split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${segments.join(".*")}$`).test(candidate.toLowerCase());
 }
 
 // Recursively walk a parsed workflow document and collect every `uses:`
@@ -148,15 +138,10 @@ function wildcardMatches(pattern, candidate) {
 function collectUsesFromNode(node, out) {
   if (Array.isArray(node)) {
     for (const item of node) collectUsesFromNode(item, out);
-    return;
-  }
-  if (node && typeof node === "object") {
+  } else if (node && typeof node === "object") {
     for (const [key, value] of Object.entries(node)) {
-      if (key === "uses" && typeof value === "string") {
-        out.push(value);
-      } else {
-        collectUsesFromNode(value, out);
-      }
+      if (key === "uses" && typeof value === "string") out.push(value);
+      else collectUsesFromNode(value, out);
     }
   }
 }
@@ -168,10 +153,8 @@ function collectUsesFromNode(node, out) {
 function collectUsesRefs(workflowsDir) {
   if (!fs.existsSync(workflowsDir)) return [];
   const out = [];
-  const files = fs.readdirSync(workflowsDir).filter((f) => /\.ya?ml$/.test(f));
-  for (const file of files) {
-    const doc = YAML.parse(fs.readFileSync(path.join(workflowsDir, file), "utf8"));
-    collectUsesFromNode(doc, out);
+  for (const file of fs.readdirSync(workflowsDir).filter((f) => /\.ya?ml$/.test(f))) {
+    collectUsesFromNode(YAML.parse(fs.readFileSync(path.join(workflowsDir, file), "utf8")), out);
   }
   return out;
 }
@@ -195,20 +178,10 @@ function usesDependencyName(uses) {
 // matching wildcard_match?'s own case-folding.
 function platformActionNames(workflowsDir, platformRepo = DEFAULT_PLATFORM_REPO) {
   const repoLower = platformRepo.toLowerCase();
-  const names = collectUsesRefs(workflowsDir)
-    .map(usesDependencyName)
-    .filter(Boolean)
-    .filter((name) => {
-      const nameLower = name.toLowerCase();
-      return nameLower === repoLower || nameLower.startsWith(`${repoLower}/`);
-    });
+  const ours = (name) => name.toLowerCase() === repoLower || name.toLowerCase().startsWith(`${repoLower}/`);
+  const names = collectUsesRefs(workflowsDir).map(usesDependencyName).filter(Boolean).filter(ours);
   return Array.from(new Set(names)).sort();
-}
 
-// Every `updates` entry whose `package-ecosystem` is `github-actions`.
-function actionsEntries(doc) {
-  const updates = Array.isArray(doc && doc.updates) ? doc.updates : [];
-  return updates.filter((u) => u && u["package-ecosystem"] === "github-actions");
 }
 
 // Representative third-party action names none of the platform ignore
@@ -217,9 +190,7 @@ function actionsEntries(doc) {
 // own promise (stated in the comment above the ignore) that a genuine
 // third-party action is still picked up the moment one is added.
 const THIRD_PARTY_PROBE_ACTIONS = [
-  "actions/checkout",
-  "actions/setup-node",
-  "ruby/setup-ruby",
+  ...["actions/checkout", "actions/setup-node", "ruby/setup-ruby"],
   "aws-actions/configure-aws-credentials",
 ];
 
@@ -232,15 +203,14 @@ const THIRD_PARTY_PROBE_ACTIONS = [
 // scaffolder output in PLATFORM mode) — coverage is only meaningful when
 // checked against that repo's own `uses:` refs.
 function assertPlatformActionsIgnored(label, doc, workflowsDir) {
-  const updates = actionsEntries(doc);
+  const updates = ecosystemEntries(doc, "github-actions");
   expect(
     updates.length,
     `${label}: expected exactly one 'updates' entry with 'package-ecosystem: github-actions', ` +
       `found ${updates.length}.`,
   ).toBe(1);
 
-  const [actionsUpdate] = updates;
-  const ignoreEntries = Array.isArray(actionsUpdate.ignore) ? actionsUpdate.ignore : [];
+  const ignoreEntries = Array.isArray(updates[0].ignore) ? updates[0].ignore : [];
 
   // Non-vacuity: refuse to pass a check that never looked at anything. This
   // repo has been burned by that failure mode twice — v0.1.77's pin-
@@ -264,10 +234,7 @@ function assertPlatformActionsIgnored(label, doc, workflowsDir) {
       !ignoreEntries.some((entry) => wildcardMatches(entry && entry["dependency-name"], name)),
   );
   const shownUncovered = uncovered.slice(0, 5);
-  const uncoveredTail =
-    uncovered.length > shownUncovered.length
-      ? ` …and ${uncovered.length - shownUncovered.length} more`
-      : "";
+  const uncoveredTail = uncovered.length > 5 ? ` …and ${uncovered.length - 5} more` : "";
   expect(
     uncovered.length,
     `${label}: the github-actions entry's 'ignore' array does not cover ${uncovered.length} ` +
@@ -338,14 +305,11 @@ function assertPlatformActionsIgnored(label, doc, workflowsDir) {
 // upstream request to add the support.
 const UNSUPPORTED_ACTIONS_COOLDOWN_KEYS = ["semver-major-days", "semver-minor-days", "semver-patch-days"];
 
-// Full assertion for a parsed dependabot.yml doc: every `github-actions`
-// `updates[]` entry's `cooldown` block (if any — the key is optional) must
-// carry none of the per-SemVer-tier keys. Entries for other ecosystems (npm,
-// bundler, ...) are unconstrained by this rule; they legitimately use these
-// keys.
+// Every `github-actions` entry's optional `cooldown` carries none of those
+// keys; other ecosystems legitimately use them.
 function assertNoUnsupportedActionsCooldownDays(label, doc) {
-  for (const entry of actionsEntries(doc)) {
-    const cooldown = entry && typeof entry.cooldown === "object" && entry.cooldown !== null ? entry.cooldown : null;
+  for (const entry of ecosystemEntries(doc, "github-actions")) {
+    const cooldown = cooldownOf(entry);
     if (!cooldown) continue;
     for (const key of UNSUPPORTED_ACTIONS_COOLDOWN_KEYS) {
       expect(
@@ -365,9 +329,9 @@ function assertNoUnsupportedActionsCooldownDays(label, doc) {
 // cooling-off rule for third-party releases (version updates only; security
 // updates bypass cooldown). An entry without it gets GitHub's implicit 3 days.
 function assertEveryEntryHasCooldown(label, doc) {
-  const updates = Array.isArray(doc && doc.updates) ? doc.updates : [];
-  updates.forEach((entry, i) => {
-    const cooldown = entry && typeof entry.cooldown === "object" && entry.cooldown !== null ? entry.cooldown : null;
+  updatesOf(doc).forEach((entry, i) => {
+    const cooldown = cooldownOf(entry);
+
     const name = `${label}: updates[${i}] (${entry && entry["package-ecosystem"]} ${entry && entry.directory})`;
     expect(cooldown, `${name} has no 'cooldown' block; add 'cooldown: default-days: 7'`).not.toBeNull();
     expect(cooldown["default-days"], `${name}: cooldown.default-days must be 7`).toBe(7);

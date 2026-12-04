@@ -194,7 +194,7 @@
             "because “Show on site” is off. Turn on “Show on site” and Save to show it."
           );
         }
-        // Gated (coming-soon) site: the 5-minute promise would be false for
+        // Site in coming-soon mode: the 5-minute promise would be false for
         // visitors. Same sentence entry-status-model.js uses (#625 item 1).
         if (HAS_REAL_DEPLOY && siteGated()) {
           return (
@@ -216,11 +216,11 @@
   // Badge → the bar's colours. One palette, four states, so a glance at the
   // colour is the same information as a read of the words.
   var TONE = {
-    live: { bg: "#e6f4ea", fg: "#14532d", rule: "#8fcfa4" },
-    draft: { bg: "#fdf3d8", fg: "#5c4813", rule: "#e8c766" },
-    "going-live": { bg: "#e7f0fb", fg: "#10345f", rule: "#8fb8e8" },
-    "needs-attention": { bg: "#fdecea", fg: "#7a1c12", rule: "#e8a49b" },
-    unsaved: { bg: "#fdf3d8", fg: "#5c4813", rule: "#e8c766" },
+    live: { bg: "var(--cms-ui-ok-bg, #e6f4ea)", fg: "var(--cms-ui-ok-text, #14532d)", rule: "var(--cms-ui-ok-line)" },
+    draft: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
+    "going-live": { bg: "var(--cms-ui-info-bg, #e7f0fb)", fg: "var(--cms-ui-info-text, #10345f)", rule: "var(--cms-ui-info-line)" },
+    "needs-attention": { bg: "var(--cms-ui-error-bg, #fdecea)", fg: "var(--cms-ui-error-text, #7a1c12)", rule: "var(--cms-ui-error-line)" },
+    unsaved: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
     // A settled live entry can collapse the row when it has no action.
     idle: { bg: "transparent", fg: "inherit", rule: "transparent" },
   };
@@ -296,6 +296,9 @@
   function domState() {
     var save = q(SAVE_BUTTON);
     if (save && !save.disabled) return "unsaved";
+    // Simple mode (no editorial workflow) has no Save button and keeps its
+    // Publish menu on screen while edits are unsaved: nothing is saved yet.
+    if (!save && q('[class*="BackStatusChanged"]')) return null;
     if (q(PUBLISH_TRIGGER)) return "draft";
     return null;
   }
@@ -316,6 +319,15 @@
     var progress = window.CMSPublishProgress;
     var model = window.CMSEntryStatus;
     var snapshot = progress && typeof progress.get === "function" ? progress.get() : null;
+    // Right after a switch between entries the poller can still hold the
+    // previous entry's facts; never describe this entry with them.
+    var entry = snapshot && snapshot.entry;
+    var routed = Boolean(progress && typeof progress.currentEntry === "function");
+    var cur = routed ? progress.currentEntry() : null;
+    var entryKey = cur ? cur.collection + "/" + cur.slug : null;
+    if (entry && routed && entryKey !== entry.collection + "/" + entry.slug) snapshot = null;
+    // A pull request found only by a tail match may be another entry's.
+    if (snapshot && snapshot.prExact === false && snapshot.facts && snapshot.facts.hasOpenPr) snapshot = null;
     if (model && snapshot && snapshot.ready && snapshot.facts) {
       // The words follow the SAVED `published` value (#636): the poller reads
       // it off the PR's diff when it changed, the switch fills it otherwise.
@@ -334,7 +346,27 @@
       // state of an entry nobody is publishing. Showing a green bar on every
       // such entry is noise, not information — the bar earns its row only
       // when there is something to say.
+      // Except right after THIS tab watched it go live: say so once, until the
+      // route changes, rather than collapse the bar as if nothing happened.
+      if (derived.badge === "going-live") wentLive = entryKey;
+      // A closed-unmerged PR also ends in Live; only a seen merge confirms it.
+      if (snapshot.facts.merged) wentLiveMerged = entryKey;
       if (derived.badge === "live" && !derived.modifiers.length) {
+        if (wentLive && wentLive === entryKey && wentLiveMerged === entryKey && !siteGated() && typeof model.destination === "function") {
+          var dest = model.destination(facts, {
+            currentHostname: window.CMSHostname && window.CMSHostname.destination(),
+            canonicalHostname: window.CMSHostname && window.CMSHostname.canonical(),
+          });
+          // LiveURL computes the LIVE site's path, so a preview gets no link.
+          var url = dest.preview ? null : liveUrl();
+          return {
+            state: "live",
+            label: derived.label,
+            detail: "Live on " + dest.noun + " now.",
+            detailLink: url ? { text: dest.noun, href: url } : null,
+            modifiers: [],
+          };
+        }
         return { state: "idle", label: "", detail: "", modifiers: [], settledLive: true };
       }
       // The Draft sentence ends "Click Publish to put it on <site>", and
@@ -363,10 +395,31 @@
         state: "draft",
         label: hidden ? FALLBACK.draft.hiddenLabel : FALLBACK.draft.label,
         detail: FALLBACK.draft.detail(hidden),
+        detailLink: hidden ? { text: "Show on site", action: "focus-published" } : null,
         modifiers: [],
       };
     }
     return null;
+  }
+
+  // The entry (`<collection>/<slug>`) this tab saw Going live…, so its Live
+  // that follows can be confirmed; cleared when the route changes.
+  var wentLive = null;
+  var wentLiveMerged = null;
+  window.addEventListener("hashchange", function () {
+    wentLive = null;
+    wentLiveMerged = null;
+  });
+
+  // The entry's public URL from live-url-derive.js, or null. Only an http(s)
+  // URL may reach an href.
+  function liveUrl() {
+    try {
+      var c = window.LiveURL && typeof window.LiveURL.compute === "function" ? window.LiveURL.compute() : null;
+      return c && typeof c.url === "string" && /^https?:\/\//.test(c.url) ? c.url : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   function span(id, css) {
@@ -398,7 +451,7 @@
         "gap:0.5rem 0.75rem",
         "padding:0.5rem 1rem",
         "min-height:" + ROW_MIN_HEIGHT,
-        "font:600 0.8rem/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.45;font-weight:600",
       ].join(";") + ";";
 
     el.appendChild(
@@ -408,7 +461,7 @@
           "background:rgba(255,255,255,0.7);font-weight:700;white-space:nowrap;",
       ),
     );
-    el.appendChild(span(TEXT_ID, "font-weight:500;flex:1 1 16rem;min-width:12rem;"));
+    el.appendChild(span(TEXT_ID, "font-weight:500;flex:1 1 16rem;min-width:12rem;max-width:80ch;"));
     el.appendChild(span(MODIFIERS_ID, "font-weight:600;opacity:0.85;white-space:nowrap;"));
     // publish-button.js owns everything inside this slot.
     el.appendChild(
@@ -436,10 +489,21 @@
   // built from text nodes, never markup — the phrase can hold a check name.
   var DETAIL_SIG_ATTR = "data-detail-sig";
 
+  // A link is either an address ({text, href}, opened in a new tab) or an
+  // in-page action ({text, action: "focus-published"}, #1177): the bar's
+  // mention of "Show on site" scrolls to that switch and focuses it.
+  function linkTarget(link) {
+    if (!link || !link.text) return "";
+    if (link.href) return link.href;
+    if (link.action === "focus-published") return "#" + link.action;
+    return "";
+  }
+
   function setDetail(el, text, link) {
     if (!el) return;
-    var at = link && link.text && link.href ? text.indexOf(link.text) : -1;
-    var sig = at === -1 ? text : text + "\n" + link.href;
+    var target = linkTarget(link);
+    var at = target ? text.indexOf(link.text) : -1;
+    var sig = at === -1 ? text : text + "\n" + target;
     if (el.getAttribute(DETAIL_SIG_ATTR) === sig) return;
     el.setAttribute(DETAIL_SIG_ATTR, sig);
     if (at === -1) {
@@ -449,11 +513,21 @@
     }
     while (el.firstChild) el.removeChild(el.firstChild);
     var a = document.createElement("a");
-    a.setAttribute("href", link.href);
-    // A new tab: following it must not unload the editor.
-    a.setAttribute("target", "_blank");
-    a.setAttribute("rel", "noopener noreferrer");
-    a.style.cssText = "color:inherit;text-decoration:underline;";
+    a.setAttribute("href", target);
+    if (link.href) {
+      // A new tab: following it must not unload the editor.
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+    } else {
+      // The href is a placeholder; a click must not change Decap's hash route.
+      a.setAttribute("data-cms-focus-switch", "");
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        var api = window.CMSSwitchState;
+        if (api && typeof api.focusPublished === "function") api.focusPublished();
+      });
+    }
+    a.style.cssText = "color:inherit;font-weight:600;text-decoration:underline;";
     a.textContent = link.text;
     if (at > 0) el.appendChild(document.createTextNode(text.slice(0, at)));
     el.appendChild(a);
@@ -525,8 +599,30 @@
     if (el.getAttribute("data-state") !== view.state) el.setAttribute("data-state", view.state);
   }
 
+  // Coalesce observer passes to one per frame (the one-door-publish.js
+  // idiom): each render() queries the DOM and measures the toolbar, which
+  // forced a layout on every keystroke when run per mutation.
+  var pending = false;
+  function run() {
+    if (!pending) return;
+    pending = false;
+    render();
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    // A background tab fires no animation frame (#644), so there the next
+    // task runs the pass, and a tab hidden with a frame pending runs it now.
+    if (document.hidden) setTimeout(run, 0);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) run();
+  });
+
   try {
-    new MutationObserver(render).observe(document.documentElement, {
+    new MutationObserver(schedule).observe(document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,

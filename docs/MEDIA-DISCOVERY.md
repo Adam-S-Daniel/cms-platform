@@ -122,13 +122,30 @@ domain (last two labels, or three under short multi-part suffixes such as
 release). **Confirmed** = the primary source qualifies and another qualifying
 source sits in a different cluster.
 
+**Authoritative sites.** A site can list hosts where the person publishes in
+their own name (`sources.authoritative_domains`, such as a firm blog that
+carries their author feed). A primary page there needs no second source, and
+its identity check accepts the name without a marker nearby, because the site
+publishes only this person among those who share the name. Everything else
+still applies: the name must appear, no exclusion marker may sit near it, and
+the page must name the item and its year. Trust matches the host and its
+subdomains, never the wider registrable domain, and holds only when both the
+cited URL and the post-redirect URL are on it. The model is told it may leave
+`supporting_urls` empty for such an item. A host on both this list and
+`blocked_domains` is a config error.
+
 **Rendering** (`render.py`). Upcoming talks go to the events folder (slug
 `<YYYY-MM-DD>-<title-slug>`; no full date → reported unconfirmed); everything
 else to the media folder (slug `<weight>-<title-slug>`, categories Talks &
 Panels, Podcasts & Interviews, Press Coverage, Articles & Commentary, Briefs,
 Testimony & Reports). In live mode a new media item is placed newest-first in
 its category and the items after it move down one weight (`placement.py`, kept
-in step with `placeMedia` in `theme/admin/media-search.js`). Every value is one
+in step with `placeMedia` in `theme/admin/media-search.js`). A site that orders
+media by date instead (`collections.media.order_by`, below) gets no weight and
+no number prefix: the slug is `<title-slug>`, the entry carries the find's date
+under that key as a quoted `"YYYY-MM-DD"` (the first of the month when only the
+month is known), leaves `date_display` out for the site to derive, and no other
+item is read or changed, so an add is one file. Every value is one
 line, stripped of control and Unicode format characters (bidi overrides,
 zero-width), capped at 300 characters. PyYAML writes the front matter and does
 the quoting; values are raw web text, **not HTML-escaped**, so a consuming site
@@ -151,8 +168,11 @@ person:
 sources:
   # Left out of search results and never counted as a source (registrable domains).
   blocked_domains: ["content-farm.example.net"]
-  # https pages the model checks first (a bio page, a speaking page).
+  # https pages the model checks first (a bio page, a speaking page, an RSS feed).
   seed_urls: ["https://www.example.com/people/pat-rivera"]
+  # Hosts where the person publishes in their own name; a page there confirms
+  # an item without a second site ("www." dropped, subdomains included).
+  authoritative_domains: ["insights.example.com"]
 # Extra search phrasing for the model.
 search_hints: ["Pat Rivera data policy panel", "Rivera Northwind Legal webinar"]
 # Optional; these are the defaults.
@@ -160,6 +180,17 @@ collections:
   media: {folder: _media, weight: 1}
   events: {folder: _events}
 ```
+
+`collections.media.order_by` (optional) names the front matter key a site
+orders its media by, newest first, instead of a hand-typed `weight`, for
+example `order_by: sort_date`. It must be a plain key (lowercase letters,
+digits and underscores, starting with a letter), cannot be one Jekyll or the
+site already uses (`date`, `url`, `weight`, ...), and cannot be set together
+with `weight`. The admin build reads the same setting and injects it as
+`window.CMS_MEDIA_ORDER_BY` (`theme/lib/cms-platform-theme/media_order.rb`, both
+render paths), so the New mentions page writes a find the same way, including
+a find the search saved before the site switched (its weighted entry is
+written again with the date). Without it, nothing changes.
 
 Unknown keys are an error: a typo fails the run with an `::error::`.
 

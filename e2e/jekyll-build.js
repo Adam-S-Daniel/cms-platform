@@ -194,16 +194,14 @@ function release(lockDir, token) {
 }
 
 /*
- * Rebuild the site at `cwd` into its own `_site`, one build at a time.
- *
- * `future: true` is needed by specs whose fixture post is future-dated (Jekyll
- * skips those unless asked) — see cms-featured-image-lifecycle.
+ * Run `fn` while holding the build lock for the site at `cwd`, and return its
+ * value. A spec that deletes a static file from the site's SOURCE tree must do
+ * it under this lock: Jekyll lists static files when it reads the site and
+ * stats each one when it writes, so a file deleted in between fails a
+ * concurrent build with `Errno::ENOENT` (cms-inline-image's cleanup did this to
+ * other specs' builds). Not re-entrant: `fn` must not call jekyllBuild.
  */
-function jekyllBuild({ cwd, future = false } = {}) {
-  if (!cwd) throw new Error("[jekyll-build] cwd is required (the site root to build)");
-  const args = ["exec", "jekyll", "build", "--quiet"];
-  if (future) args.push("--future");
-
+function withBuildLock(cwd, fn, lockOpts = {}) {
   const lockDir = lockDirFor(cwd);
   // Unique per call, so `release` can prove the lock it is removing is ours.
   const token = `pid${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
@@ -221,17 +219,31 @@ function jekyllBuild({ cwd, future = false } = {}) {
       credited += pending;
     }
   };
-  acquire(lockDir, token, { onWait });
+  acquire(lockDir, token, { ...lockOpts, onWait });
   onWait();
   try {
-    execFileSync("bundle", args, { cwd, stdio: "inherit" });
+    return fn();
   } finally {
     release(lockDir, token);
   }
 }
 
+/*
+ * Rebuild the site at `cwd` into its own `_site`, one build at a time.
+ *
+ * `future: true` is needed by specs whose fixture post is future-dated (Jekyll
+ * skips those unless asked) — see cms-featured-image-lifecycle.
+ */
+function jekyllBuild({ cwd, future = false } = {}) {
+  if (!cwd) throw new Error("[jekyll-build] cwd is required (the site root to build)");
+  const args = ["exec", "jekyll", "build", "--quiet"];
+  if (future) args.push("--future");
+  withBuildLock(cwd, () => execFileSync("bundle", args, { cwd, stdio: "inherit" }));
+}
+
 module.exports = {
   jekyllBuild,
+  withBuildLock,
   lockDirFor,
   creditWaitToTest,
   acquire,

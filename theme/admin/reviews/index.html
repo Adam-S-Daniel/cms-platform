@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="cms-ui-page">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -17,246 +17,139 @@
       document.title = 'Visual Regression Reviews — ' + window.CMS_SITE_TITLE;
     }
   </script>
+  <link rel="stylesheet" href="../admin-tokens.css" />
+  <link rel="stylesheet" href="../admin-pages.css" />
   <style>
-    :root {
-      color-scheme: dark;
-      --primary: #285aff;
-      --bg-page: #04060f;
-      --bg-surface: #060d1f;
-      --bg-elevated: #0a1530;
-      --bg-overlay: #111e40;
-      --text-primary: #d8e4ff;
-      --text-secondary: #c8d4f0;
-      --text-muted: #8ab0e8;
-      --border-subtle: #1a2a5e;
-      --border-default: #2a3a7e;
-      --success: #22c27a;
-      --error: #ff4d6d;
-    }
-
-    *, *::before, *::after { box-sizing: border-box; }
-
-    html, body {
-      height: 100%; margin: 0; padding: 0;
-      background: var(--bg-page);
-      color: var(--text-primary);
-      font-family: 'Helvetica Neue', Arial, sans-serif;
-    }
-
-    body::before {
-      content: '';
-      position: fixed; inset: 0;
-      background: radial-gradient(ellipse 70% 50% at 50% 20%, rgba(40,90,255,0.12), transparent 70%);
-      pointer-events: none; z-index: 0;
-    }
-    /* Print drops the decorative glow: print rendering painted it as a solid,
-       hard-edged bright-blue oval over the header and first card
-       (2026-10-06). */
-    @media print {
-      body::before { display: none; }
-    }
-
-    .container {
-      position: relative; z-index: 1;
-      max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem;
-    }
-
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 2rem; padding-bottom: 1rem;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    header h1 {
-      font-size: 1.4rem; font-weight: 300;
-      letter-spacing: 0.04em; margin: 0;
-    }
-    .header-actions { display: flex; gap: 0.75rem; align-items: center; }
-    /* Phone width: the buttons get their own row under the title instead of
-       squeezing it ("Back to CMS" broke onto three lines at 393px). */
-    @media (max-width: 600px) {
-      header { flex-wrap: wrap; gap: 0.75rem; }
-      .header-actions { width: 100%; flex-wrap: wrap; }
-    }
-
-    .btn {
-      display: inline-flex; align-items: center; gap: 0.4rem;
-      padding: 0.5rem 1rem; border: 1px solid var(--border-default);
-      border-radius: 6px; background: var(--bg-elevated);
-      color: var(--text-secondary); font-size: 0.8rem;
-      cursor: pointer; text-decoration: none; white-space: nowrap;
-      transition: border-color 0.2s, background 0.2s;
-    }
-    .btn:hover { border-color: var(--primary); background: var(--bg-overlay); }
-    .btn-approve {
-      background: rgba(34,194,122,0.12); border-color: rgba(34,194,122,0.3);
-      color: var(--success);
-    }
-    .btn-approve:hover { background: rgba(34,194,122,0.22); border-color: var(--success); }
-    .btn-reject {
-      background: rgba(255,77,109,0.1); border-color: rgba(255,77,109,0.25);
-      color: var(--error);
-    }
-    .btn-reject:hover { background: rgba(255,77,109,0.2); border-color: var(--error); }
-
-    .user-info {
-      font-size: 0.75rem; color: var(--text-muted);
-    }
-
-    #auth-screen {
-      display: flex; flex-direction: column; align-items: center;
-      justify-content: center; min-height: 60vh; gap: 1.5rem;
-      text-align: center;
-    }
-    #auth-screen h2 { font-weight: 200; font-size: 1.6rem; margin: 0; }
-    #auth-screen p { color: var(--text-muted); margin: 0; font-size: 0.9rem; }
-    #login-btn {
-      padding: 0.7rem 2rem; border-radius: 8px;
-      background: var(--primary); border: none;
-      color: white; font-size: 0.9rem; cursor: pointer;
-      transition: opacity 0.2s;
-    }
-    #login-btn:hover { opacity: 0.85; }
-
-    .review-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px; padding: 1.5rem;
-      margin-bottom: 1.5rem;
-      transition: border-color 0.2s;
-    }
-    .review-card:hover { border-color: var(--border-default); }
-
+    /* This page's own layout; the shared frame, buttons, cards, pills,
+     * spinner and toast are in ../admin-pages.css. */
+    .review-card { padding: var(--cms-ui-space-5); margin-bottom: var(--cms-ui-space-5); }
     .review-header {
-      display: flex; justify-content: space-between;
-      align-items: flex-start; margin-bottom: 1rem;
+      display: flex; justify-content: space-between; flex-wrap: wrap;
+      align-items: flex-start; gap: var(--cms-ui-space-3); margin-bottom: var(--cms-ui-space-4);
     }
-    .review-title {
-      font-size: 1.1rem; font-weight: 400; margin: 0 0 0.3rem;
-    }
-    .review-title a {
-      color: var(--text-primary); text-decoration: none;
-    }
-    .review-title a:hover { color: var(--primary); }
-    .review-meta {
-      font-size: 0.75rem; color: var(--text-muted);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .review-meta span { margin-right: 1rem; }
+    .review-title { font-size: var(--cms-ui-text-md); font-weight: 600; margin: 0 0 var(--cms-ui-space-1); overflow-wrap: anywhere; }
+    .review-title a { color: var(--cms-ui-text); text-decoration: none; }
+    .review-title a:hover { color: var(--cms-ui-accent); }
+    .review-meta { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); font-family: var(--cms-ui-font-mono); }
+    .review-meta span { margin-right: var(--cms-ui-space-4); }
 
-    .review-video {
-      margin: 1rem 0; border-radius: 8px; overflow: hidden;
-      border: 1px solid var(--border-subtle);
-      background: #000;
+    /* Before/after viewer (compare.js): one full-width picture, switched in
+     * place. Both pictures share a grid cell, so a switch keeps the zoom and
+     * the scroll position. */
+    .review-compare:empty { display: none; }
+    .compare-bar {
+      display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+      gap: var(--cms-ui-space-2);
+    }
+    .compare-step { min-width: var(--cms-ui-tap); font-size: var(--cms-ui-text-xl); line-height: 1; }
+    .compare-where { min-width: 0; text-align: center; }
+    .compare-path {
+      display: block; font-family: var(--cms-ui-font-mono); font-size: var(--cms-ui-text-sm);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .compare-count, .compare-hint, .compare-text { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
+    .compare-frame { margin: var(--cms-ui-space-3) 0; }
+    .compare-stage {
+      display: grid; aspect-ratio: 16 / 9; overflow: hidden; cursor: pointer;
+      border: 1px solid var(--cms-ui-line); border-radius: var(--cms-ui-radius);
+      background: var(--cms-ui-bg); touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+    }
+    .compare-stage:focus-visible { outline: 2px solid var(--cms-ui-accent); outline-offset: 2px; }
+    .compare-shot { grid-area: 1 / 1; width: 100%; height: auto; display: block; user-select: none; -webkit-user-select: none; }
+    .compare-hidden { visibility: hidden; }
+    .compare-stage.compare-actual { aspect-ratio: auto; max-height: 75vh; overflow: auto; touch-action: auto; }
+    .compare-actual .compare-shot { width: auto; max-width: none; }
+    /* The edge under the Before / After buttons takes the color of the
+     * pressed one, so the side on show is readable from the picture too. */
+    .compare-stage[data-side="pr"] { border-top: 3px solid var(--cms-ui-accent); }
+    .compare-stage[data-side="prod"] { border-top: 3px solid var(--cms-ui-muted); }
+    .compare-missing-note { display: none; margin: var(--cms-ui-space-2) 0 0; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-muted); }
+    .compare-missing ~ .compare-missing-note { display: block; }
+    .compare-controls { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); align-items: center; margin-top: var(--cms-ui-space-2); }
+    .compare-sides { display: flex; flex: 1 1 12rem; }
+    /* No fade: a switch should read as instant, like the picture's. */
+    .compare-side { flex: 1; border-radius: 0; transition: none; }
+    .compare-side:first-child { border-radius: var(--cms-ui-radius) 0 0 var(--cms-ui-radius); }
+    .compare-side:last-child { border-radius: 0 var(--cms-ui-radius) var(--cms-ui-radius) 0; margin-left: -1px; }
+    .review-compare .btn[aria-pressed="true"] {
+      background: var(--cms-ui-accent); border-color: var(--cms-ui-accent); color: var(--cms-ui-on-accent);
+    }
+    .review-compare .compare-side:first-child[aria-pressed="true"] {
+      background: var(--cms-ui-muted); border-color: var(--cms-ui-muted);
+    }
+    .compare-status { margin: var(--cms-ui-space-3) 0 0; font-size: var(--cms-ui-text-sm); font-weight: 600; }
+    .compare-status[data-status="different"] { color: var(--cms-ui-danger); }
+    .compare-text { margin: var(--cms-ui-space-1) 0 0; overflow-wrap: anywhere; }
+    .compare-hint { display: none; margin: var(--cms-ui-space-2) 0 0; }
+    @media (pointer: coarse) { .compare-hint { display: block; } }
+    /* Phone width: the picture runs to the screen edges, past the card's
+     * and the page's padding (and the card's 1px border). */
+    @media (max-width: 600px) {
+      .compare-frame { margin-inline: calc(-1px - var(--cms-ui-space-5) - var(--cms-ui-space-4)); }
+      .compare-stage { border-inline: 0; border-radius: 0; }
+      /* The four counts fit one row, so the picture starts higher. */
+      .review-card .stat-grid { grid-template-columns: repeat(4, 1fr); gap: var(--cms-ui-space-2); }
+      .review-card .stat-card { padding: var(--cms-ui-space-2); }
+      .review-card .stat-card .stat-value { font-size: var(--cms-ui-text-md); }
+    }
+
+    .review-video { margin: var(--cms-ui-space-4) 0; }
+    .review-video summary {
+      display: flex; align-items: center; min-height: var(--cms-ui-tap);
+      cursor: pointer; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-accent);
+      -webkit-tap-highlight-color: transparent;
     }
     .review-video video {
-      width: 100%; display: block;
+      width: 100%; display: block; background: #000;
+      border: 1px solid var(--cms-ui-line); border-radius: var(--cms-ui-radius);
     }
 
-    .review-actions {
-      display: flex; gap: 0.75rem; align-items: center;
-      flex-wrap: wrap;
-    }
+    .review-actions { display: flex; gap: var(--cms-ui-space-2); align-items: center; flex-wrap: wrap; }
+    .btn-approve { background: var(--cms-ui-ok-bg); border-color: var(--cms-ui-ok-line); color: var(--cms-ui-ok-text); }
+    .btn-reject { background: var(--cms-ui-error-bg); border-color: var(--cms-ui-error-line); color: var(--cms-ui-error-text); }
+    .btn-approve:hover { border-color: var(--cms-ui-success); }
+    .btn-reject:hover { border-color: var(--cms-ui-danger); }
 
-    .reject-form {
-      display: none; width: 100%; margin-top: 0.75rem;
-    }
+    .reject-form { display: none; width: 100%; margin-top: var(--cms-ui-space-3); }
     .reject-form textarea {
-      width: 100%; min-height: 60px; padding: 0.6rem;
-      background: var(--bg-elevated); border: 1px solid var(--border-default);
-      border-radius: 6px; color: var(--text-primary);
-      font-family: inherit; font-size: 0.85rem; resize: vertical;
+      width: 100%; min-height: 60px; padding: var(--cms-ui-space-2);
+      background: var(--cms-ui-surface); border: 1px solid var(--cms-ui-line);
+      border-radius: var(--cms-ui-radius); color: var(--cms-ui-text);
+      font: inherit; font-size: var(--cms-ui-text-sm); resize: vertical;
     }
-    .reject-form textarea::placeholder { color: var(--text-muted); }
-    .reject-form-actions {
-      display: flex; gap: 0.5rem; margin-top: 0.5rem;
-    }
+    .reject-form textarea::placeholder { color: var(--cms-ui-muted); }
+    .reject-form-actions { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); margin-top: var(--cms-ui-space-2); }
 
-    .empty-state {
-      text-align: center; padding: 4rem 1rem;
-      color: var(--text-muted); font-size: 0.95rem;
-    }
-    .empty-state p:first-child {
-      font-size: 2rem; margin-bottom: 0.5rem; opacity: 0.3;
-    }
-
-    .status-badge {
-      display: inline-block; padding: 0.15rem 0.5rem;
-      border-radius: 4px; font-size: 0.7rem;
-      text-transform: uppercase; letter-spacing: 0.06em;
-    }
-    .status-waiting {
-      background: rgba(40,90,255,0.15); color: var(--primary);
-    }
-    .status-decided {
-      background: rgba(34,194,122,0.15); color: var(--success);
-    }
-    .btn:disabled { opacity: 0.5; cursor: default; }
+    .empty-state p:first-child { font-size: 2rem; line-height: 1; opacity: 0.4; }
 
     .stat-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 0.75rem;
-      margin: 1rem 0;
+      grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+      gap: var(--cms-ui-space-3);
+      margin: var(--cms-ui-space-4) 0;
     }
     .stat-card {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      padding: 0.75rem 1rem;
+      background: var(--cms-ui-bg);
+      border: 1px solid var(--cms-ui-line);
+      border-radius: var(--cms-ui-radius);
+      padding: var(--cms-ui-space-3) var(--cms-ui-space-4);
     }
-    .stat-card .stat-label {
-      font-size: 0.7rem; text-transform: uppercase;
-      letter-spacing: 0.06em; color: var(--text-muted);
-      margin: 0 0 0.3rem;
-    }
-    .stat-card .stat-value {
-      font-size: 1.5rem; font-weight: 200;
-      color: var(--text-primary); margin: 0;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-    .stat-card.stat-different .stat-value { color: var(--error); }
-    .stat-card.stat-identical .stat-value { color: var(--success); }
-    .stat-card.stat-affected .stat-value { color: var(--text-secondary); }
+    .stat-card .stat-label { font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); margin: 0 0 var(--cms-ui-space-1); }
+    .stat-card .stat-value { font-size: var(--cms-ui-text-xl); color: var(--cms-ui-text); margin: 0; font-family: var(--cms-ui-font-mono); }
+    .stat-card.stat-different .stat-value { color: var(--cms-ui-danger); }
+    .stat-card.stat-identical .stat-value { color: var(--cms-ui-success); }
+    .stat-card.stat-affected .stat-value { color: var(--cms-ui-muted); }
 
-    .stat-pages {
-      margin: 0.5rem 0 0;
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      word-break: break-all;
-    }
-    .stat-pages-loading {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-style: italic;
-      margin: 0.5rem 0 0;
-    }
+    .stat-pages, .stat-pages-loading { margin: var(--cms-ui-space-2) 0 0; font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
+    .stat-pages { font-family: var(--cms-ui-font-mono); overflow-wrap: anywhere; }
+    .stat-pages-loading { font-style: italic; }
 
-    .spinner {
-      display: inline-block; width: 14px; height: 14px;
-      border: 2px solid transparent; border-top-color: currentColor;
-      border-radius: 50%; animation: spin 0.6s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .superseded-note {
-      margin: 0 0 1rem; font-size: 0.75rem; color: var(--text-muted);
-    }
-    .superseded-note a { color: var(--primary); }
-
-    .toast {
-      position: fixed; bottom: 2rem; left: 50%;
-      transform: translateX(-50%); padding: 0.7rem 1.5rem;
-      background: var(--bg-overlay); border: 1px solid var(--border-default);
-      border-radius: 8px; color: var(--text-primary);
-      font-size: 0.85rem; z-index: 9999;
-      opacity: 0; transition: opacity 0.3s;
-    }
-    .toast.visible { opacity: 1; }
+    .superseded-note { margin: 0 0 var(--cms-ui-space-4); font-size: var(--cms-ui-text-xs); color: var(--cms-ui-muted); }
   </style>
 </head>
 <body>
   <div class="container">
+    <a id="back-to-cms" href="/admin/" class="page-back">&larr; Back to the website editor</a>
     <div id="auth-screen" style="display:none">
       <h2>Visual Regression Reviews</h2>
       <p>Sign in with GitHub to review pending visual regressions.</p>
@@ -271,21 +164,21 @@
         </div>
         <div class="header-actions">
           <a id="sibling-dashboard" href="/admin/reviews/health.html" class="btn">QA health</a>
-          <a id="back-to-cms" href="/admin/" class="btn">Back to CMS</a>
           <button class="btn" id="refresh-btn">Refresh</button>
         </div>
       </header>
       <div id="reviews-list"></div>
     </div>
 
-    <div id="loading" style="text-align:center;padding:4rem;">
-      <div class="spinner" style="width:24px;height:24px;border-width:3px;color:var(--primary);margin:0 auto 1rem;"></div>
-      <p style="color:var(--text-muted);font-size:0.85rem;">Loading...</p>
+    <div id="loading" class="page-loading">
+      <div class="spinner"></div>
+      <p>Loading…</p>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
 
+  <script src="compare.js"></script>
   <script>
     // Site identity is injected at build by scripts/render-decap-config.rb
     // (window.CMS_REPO / CMS_APEX / CMS_OAUTH_BASE_URL — derived from
@@ -417,7 +310,7 @@
       window.addEventListener('message', authHandler);
     });
 
-    document.getElementById('refresh-btn').addEventListener('click', loadReviews);
+    document.getElementById('refresh-btn').addEventListener('click', () => loadReviews(true));
 
     async function init() {
       const token = getToken();
@@ -443,7 +336,14 @@
     const decidedRuns = new Set();
     const REFRESH_AFTER_DECISION_MS = 4000;
 
-    async function loadReviews() {
+    // The list markup last written, and each card's place in its before/after
+    // viewer by run id. The 60s refresh leaves an unchanged list alone, so it
+    // cannot restart a video or reload a picture mid-review; when the list
+    // does change, the viewers reopen where they were.
+    let renderedList = '';
+    const compareState = new Map();
+
+    async function loadReviews(force) {
       const list = document.getElementById('reviews-list');
 
       try {
@@ -463,6 +363,7 @@
         );
 
         if (runs.length === 0) {
+          renderedList = '';
           list.innerHTML = `
             <div class="empty-state">
               <p>&#10003;</p>
@@ -520,6 +421,7 @@
 
           const videoUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression.mp4`;
           const diffsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression.json`;
+          const shotsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression/`;
           const previewUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/`;
           const prUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/pull/${prNum}`;
           const envId = pendingDeps[0]?.environment?.id;
@@ -545,11 +447,13 @@
               <div class="review-stats" data-diffs-url="${diffsUrl}">
                 <p class="stat-pages-loading">Loading visual-diff stats…</p>
               </div>
+              <div class="review-compare" data-shots-url="${shotsUrl}"></div>
               <!-- #t=0.1: iOS Safari paints nothing for preload="metadata"
                    until play; seeking a hair in makes it show a first frame. -->
-              <div class="review-video">
+              <details class="review-video">
+                <summary>Watch as a video</summary>
                 <video controls preload="metadata" src="${videoUrl}#t=0.1"></video>
-              </div>
+              </details>
               <div class="review-actions">
                 <button class="btn btn-approve" onclick="approveRun(${run.id}, ${envId}, this)">Approve</button>
                 <button class="btn btn-reject" onclick="toggleReject(this)">Request Changes</button>
@@ -565,12 +469,19 @@
             </div>`;
         }
 
-        // eslint-disable-next-line no-unsanitized/property -- `html` and `notes` are built above from static markup, validated integers (run.id, prNum, envId) and escapeHtml()'d API strings.
-        list.innerHTML = (html || `
+        const markup = (html || `
           <div class="empty-state">
             <p>&#10003;</p>
             <p>No pending regression reviews.</p>
           </div>`) + notes;
+        if (!force && markup === renderedList) {
+          // Nothing to redraw; only retry the stats reads that failed.
+          list.querySelectorAll('.review-stats[data-failed]').forEach(renderStats);
+          return;
+        }
+        renderedList = markup;
+        // eslint-disable-next-line no-unsanitized/property -- `html` and `notes` are built above from static markup, validated integers (run.id, prNum, envId) and escapeHtml()'d API strings.
+        list.innerHTML = markup;
 
         // Per-card visual-diff stats. Fetched separately because each
         // PR has its own regression.json on its preview subdomain — no
@@ -579,6 +490,7 @@
           renderStats(node);
         }
       } catch (err) {
+        renderedList = '';
         list.innerHTML = `
           <div class="empty-state">
             <p>!</p>
@@ -587,12 +499,26 @@
       }
     }
 
+    // The before/after viewer is the main way to review; the video stays one
+    // tap away. A run with no pictures (regression.json from before they were
+    // uploaded, or unreadable) gets the video open instead.
+    function renderCompare(card, diffs) {
+      const host = card.querySelector('.review-compare');
+      const runId = Number(card.dataset.runId);
+      if (!compareState.has(runId)) compareState.set(runId, {});
+      const mounted = Boolean(diffs) &&
+        window.CmsReviewCompare?.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId));
+      if (!mounted) card.querySelector('.review-video').open = true;
+    }
+
     async function renderStats(node) {
       const url = node.dataset.diffsUrl;
+      const card = node.closest('.review-card');
+      let diffs = null;
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const diffs = await res.json();
+        diffs = await res.json();
         const t = diffs.totals || {};
         const visuallyDifferentPages = (diffs.pages || [])
           .filter(p => p.status === 'different' || p.status === 'new')
@@ -617,11 +543,16 @@
 
         // eslint-disable-next-line no-unsanitized/property -- `grid` and `pagesLine` hold static markup plus escapeHtml()'d values from regression.json; every class name is a literal above.
         node.innerHTML = `<div class="stat-grid">${grid}</div>${pagesLine}`;
+        delete node.dataset.failed;
       } catch {
         // Don't make the dashboard scary just because the JSON 404s — older
-        // PRs won't have one. Fall back to a quiet placeholder.
+        // PRs won't have one. Fall back to a quiet placeholder; the mark has
+        // the next refresh retry this read without redrawing the list.
         node.innerHTML = `<p class="stat-pages-loading">Visual-diff stats not available for this run.</p>`;
+        node.dataset.failed = '';
+        diffs = null;
       }
+      renderCompare(card, diffs);
     }
 
     function toggleReject(btn) {

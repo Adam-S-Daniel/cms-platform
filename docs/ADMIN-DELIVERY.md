@@ -75,6 +75,17 @@ hook) does, after every build:
   - **`CMS_CROSS_POST`**: a JSON array of the keys of the site's top-level
     `cross_post.profiles` (`[]` when unset), read by
     `branch-binding-banner.js`.
+  - **`CMS_MEDIA_SEARCH`**: `true` only when the site has
+    `.github/media-discovery.yml` (it runs the weekly search,
+    `docs/MEDIA-DISCOVERY.md`). The "New mentions" nav item
+    (`media-search-nav-link.js`) and its page (`media-search.js`, which
+    otherwise goes back to `/admin/`) appear only then.
+  - **`CMS_MEDIA_ORDER_BY`** (#1178): the front matter key the site orders
+    its media by, newest first, read from `collections.media.order_by` in
+    `.github/media-discovery.yml` by `media_order.rb` (shared by both
+    paths); `""` when unset, unreadable or not a plain key. When set,
+    `media-search.js` adds a find with that date, no `weight`, a slug with
+    no number prefix, and touches no other file.
   - **`CMS_PRODUCTION_BRANCH`** (v0.1.107): `backend.branch` read back, with a
     real YAML parse, from the `config.yml` just written, i.e. the branch
     production binds to. `deploy-preview.yml` patches the served copy to the
@@ -145,6 +156,58 @@ order in every shell. Run it from `e2e/` with a blocking sentinel first on
 ```sh
 unshare --user --map-current-user --pid --fork --mount-proc -- npx playwright test --config=playwright.unit.config.js code-block-language.test.js
 ```
+
+### Position in the list: the `position` widget (#1179)
+
+A collection the site lists by `weight` used to ask the editor to type an
+order number, which nothing kept unique and which meant nothing without the
+neighbors' numbers
+([#1179](https://github.com/Adam-S-Daniel/cms-platform/issues/1179)).
+[position-widget.js](../theme/admin/position-widget.js), loaded after Decap
+in all three shells, registers a `position` widget a site opts into from its
+seam:
+
+```yaml
+- { name: weight, label: "Position in the list", widget: position, label_field: title }
+```
+
+- **What it shows.** The collection's other items in site order (weight,
+  then file name; items with no number last), each by `label_field`, with
+  the edited item highlighted and two 44 px buttons, Move up and Move down,
+  labeled for screen readers ("Move up, now 3 of 7") and announced after a
+  move. A new item starts at the bottom. Optional `group_field` limits the
+  list to items sharing that field's value.
+- **What it stores.** A number in the same key, so layouts keep
+  `sort: 'weight'`. A move writes the midpoint between the new neighbors;
+  the top, the first value minus 1; the bottom, the last plus 1. Only the
+  edited file changes. Fractions round-trip through Decap's front-matter
+  serializer (`weight: 2.5` saves and reopens in place).
+- **No collisions.** `isValid` refuses a save while another item has the
+  same number. Two neighbors sharing a number (old data or a hand edit) are
+  skipped, with a plain note naming both, so a move lands on the nearest
+  free place.
+- **Where the list comes from.** Decap's own `query` prop (its entry list
+  for the collection, from whichever backend is configured, `test-repo`
+  included), never a GitHub request of its own. A failed load says "Could
+  not load the list; the position is unchanged." and saves only the stored
+  value.
+- **Untrusted text.** Titles reach the page as React text children only;
+  no HTML is built from them.
+- **Limits.** The edited row shows the title as last loaded (or "This
+  item" for a new one): the widget re-renders on its own value, not on
+  keystrokes in the Title field. A site with no `position` field, or with
+  `base_collections: []`, is unaffected: the script only registers the
+  widget.
+
+Tests: [position-widget.test.js](../e2e/position-widget.test.js)
+(platform-only vm test of the math and the save gate, required
+`node-unit-lints`), [cms-position-widget.spec.js](../e2e/cms-position-widget.spec.js)
+(`@lane: local`, the real Decap bundle on `index-test.html` with a `ranked`
+collection appended to the test config: move, save one file, rebuilt order,
+fraction round trip, equal neighbors, a refused collision, a new item, a
+failed load), and an iPhone-size check in
+[cms-mobile-layout.spec.js](../e2e/cms-mobile-layout.spec.js) (no sideways
+scroll at 393 px, 44 px buttons, nothing `position: fixed`).
 
 **`scripts/write-commit-json.sh`** writes `_site/admin/commit.json`, which the
 commit pill fetches. CI deploys do this; the script is for local dev.
@@ -355,6 +418,24 @@ Tests: `e2e/route-focus.test.js` (vm sandbox, in `PLATFORM_META_SPECS`),
 `e2e/cms-route-focus.spec.js` (real Decap), load order in
 `e2e/admin-shim-load-order.test.js`.
 
+## Admin chrome stylesheets: one palette, one copy of each rule
+
+Decap stays unthemed (`e2e/admin-theme-removed.test.js`); what the platform paints
+over it, and its three standalone pages, share these files in `theme/admin/`
+(shipped by the same whole-directory copy as the scripts, and byte-compared by
+`e2e/admin-bundle-parity.js`):
+
+| File | Linked from | Holds |
+|---|---|---|
+| `admin-tokens.css` | every shell and standalone page, first | the `--cms-ui-*` colors, type scale, spacing, radii and tap size, with a role table at the top. Dark values apply only under `html.cms-ui-page`, so the light-only Decap shells never darken. Scripts that still paint inline hex should move to these tokens. |
+| `admin-chrome.css` | `index.html`, `index-local.html` | the floating Live Preview / Reviews links. Link it before `admin-mobile.css`, whose phone rules win on source order. |
+| `admin-pages.css` | `media-search.html`, `reviews/*.html` | base type, buttons, cards, status pills, the dashboard frame, spinner and toast. The dashboards build cards from template strings, so their class names are a contract with the scripts and specs. |
+| `admin-mobile.css`, `admin-notice-band.css` | the shells | the phone layer and the notice band, as below. |
+
+A page keeps inline only its own layout. `e2e/admin-css-banned-patterns.test.js`
+scans every `.css` here and every admin page's `<style>`, the dashboards included
+(their old `body::before` glow was the banned fixed pseudo-element).
+
 ## Admin keyboard focus ring (UX round 3: ad-kbd K14, jd-kbd F11b)
 
 The browser's default ring vanished on dark fills ("＋ Post") and was clipped
@@ -365,8 +446,9 @@ outline plus a `#1d4ed8` shadow outside it; for `SidebarNavList a`, the same
 tones inside the link (offset -2px, inset shadow). Decap's `overflow: hidden`
 dropdowns get the inside ring via `#nc-root [role="menuitem"]` (UX round 4
 package 2), **which must stay after the general rule**. Mouse clicks are
-unchanged. Not covered: inputs, the standalone `reviews/` pages, modal
-portals outside `#nc-root`.
+unchanged. The floating links sit outside `#nc-root` and get the same two
+tones from `admin-chrome.css`; the standalone pages get a single 3px ring from
+`admin-pages.css`. Not covered: inputs, modal portals outside `#nc-root`.
 
 Test: `e2e/cms-admin-focus-ring.spec.js` (`@admin-write`, run in CI on
 `chromium-desktop-3k` by `self-fixture-e2e.yml`; Firefox is checked locally
@@ -436,8 +518,10 @@ page of both consumers. Same shadowing pattern as the logo:
   (`seedFavicon()` in `scaffold/create-site.js`, like `seedLogo()`).
 - **SVG only, deliberately.** A declared icon stops the `/favicon.ico` probe in
   every supported browser (Chromium/Firefox since ~2021, Safari 16.4+), and an
-  `.ico`/`.png` would be the gem's only raster asset. A site needing older
-  browsers or `apple-touch-icon` adds those tags itself.
+  `.ico`/`.png` would be the gem's only raster asset. A site that ships its own
+  `/favicon.ico` or `/apple-touch-icon.png` gets each linked automatically (the
+  include checks `site.static_files`; no file, no tag), so it needs no
+  `favicon.html` override (`theme/spec/public_theme_seams_build_test.rb`).
 
 Locked by `theme/spec/neutral_favicon_test.rb` (wordless, square viewBox,
 override comment) and `e2e/scaffold-seeds-favicon.test.js` (scaffold output,
@@ -472,7 +556,8 @@ shell.
 `theme/admin/not-found.html` is not the site's 404. It is what a site that
 serves its editor from its own origin (`AdminDomainName`, see
 `docs/ADMIN-AUTH-SECURITY.md`) answers every miss on that host with, so it
-shares an origin with the editor's tokens: plain HTML, no script, no style, no
+shares an origin with the editor's tokens: plain HTML, no script, no style
+attribute, one inline `<style>` that loads nothing (no `url()`, no `@import`), no
 external resource, no layout or include, and no `window.CMS_*` injection (the
 render paths only touch `index*.html`, `reviews/*.html` and `media-search.html`).
 `theme/spec/admin_not_found_page_test.rb` parses it against an allowlist.
@@ -498,7 +583,14 @@ dead-ended on single-page sites.
 - generic copy with no site identity;
 - the shape: no `layout:`, a full `<!DOCTYPE html>…</html>`, no `main.css` or
   gem header/footer, at least a few `--*` custom properties;
-- `e2e/fixture-site/404.html` byte-identical to the scaffold output.
+- `e2e/fixture-site/404.html` byte-identical to the scaffold output;
+- a `<main>` landmark holding the heading and the link home, a
+  `<meta name="description" content="{{ page.description | escape }}">`, and
+  `{% include favicon.html %}` in `<head>` (parsed with parse5; the built page
+  must carry a `rel="icon"` link). Lighthouse on the built fixture 404 failed
+  `landmark-one-main`, `meta-description` and `errors-in-console` (the browser's
+  `/favicon.ico` probe, which 404s on a site that ships none) without them. Its
+  `is-crawlable` failure is the intended `noindex`.
 
 Existing consumers keep their committed `404.html`; a `platform_ref` bump does
 not change it. To adopt the new shape, copy the `SEED_404` template into the
@@ -540,8 +632,18 @@ logic (pure functions on `window.MediaSearch`, tested by
 GitHub REST API with the editor's session token (`decap-cms-user`). The
 `DATA_SOURCE` block atop `media-search.js` says where: today `findings.json`
 and `decisions.json` on the `persistent/media-search` branch of `CMS_REPO`.
-"Add to site" opens the same draft as `scripts/media_discovery/github_api.py`
-`open_entry_pr` (branch `cms/<collection>/<slug>`, a `Create Media “slug”` pull
-request, labels `decap-cms/pending_review` + `media-discovery`, the dedupe
-marker first in the body), so it shows in the editor's Workflow list. Keep
-`normalizeUrl` and `safeMd` in step with `domains.py` and `render.py`.
+Each card's type is a menu: another media type rewrites only the entry's
+`category`, and switching to or from "Upcoming talk" re-renders the entry for
+the other collection (`renderEntry`, a port of `render.py` `render_entry`; an
+event needs a full date, so that option is offered only then). "Add and show
+on site" and "Add, but keep it hidden" open the same pull request shape as
+`scripts/media_discovery/github_api.py` `open_entry_pr` (branch
+`cms/<collection>/<slug>`, a `Create Media “slug”` pull request, the dedupe
+marker first in the body), but labeled `decap-cms/pending_publish` +
+`cms/ready` + `media-discovery`, the labels the editor's own Publish leaves, so
+the site's `auto-merge-when-ready` job merges it once the checks pass. The two
+buttons differ only in the entry's `published` key, which a site shows as a
+"Show on site" switch; a site that uses the hidden-draft button needs that
+switch in its seam for each collection, or the editor cannot turn the item on.
+Keep `normalizeUrl`, `safeMd`, `slugify` and `renderEntry` in step with
+`domains.py` and `render.py`.

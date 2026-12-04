@@ -16,12 +16,9 @@
  * sandbox with a scripted CMSPublishProgress and a recording fetch. No
  * timers: the sandbox's setTimeout runs its callback synchronously.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const SHIM_PATH = path.resolve(__dirname, "../theme/admin/publish-button.js");
 const READY_LABEL_PATH = "/repos/owner/repo/issues/42/labels";
 const PR_DETAIL_PATH = "/repos/owner/repo/pulls/42";
 
@@ -36,8 +33,8 @@ function response(status = 200, body = { labels: [] }) {
  * should behave like publish-progress.js's in-flight guard — return without
  * changing anything — is spelled as a repeated snapshot.
  */
-function load(snapshots, responses = {}) {
-  const src = fs.readFileSync(SHIM_PATH, "utf8");
+function load(snapshots, responses = {}, { currentEntry } = {}) {
+  const src = readAdmin("publish-button.js");
   let i = 0;
   const refreshCalls = [];
   const fetchCalls = [];
@@ -52,6 +49,7 @@ function load(snapshots, responses = {}) {
     getToken: () => "t0k3n",
     subscribe: () => () => {},
   };
+  if (currentEntry) progress.currentEntry = () => currentEntry;
   const sandbox = {
     window: { CMS_REPO: "owner/repo", CMSPublishProgress: progress, addEventListener() {} },
     document: {
@@ -74,8 +72,7 @@ function load(snapshots, responses = {}) {
     },
     console: { info() {}, warn: (...args) => warnings.push(args) },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   const api = sandbox.window.__publishButton;
   expect(api && typeof api.doPublish, "publish-button.js must export window.__publishButton.doPublish").toBe(
     "function",
@@ -90,6 +87,7 @@ const PR_42 = {
   prNumber: 42,
   prUrl: "https://github.com/owner/repo/pull/42",
 };
+const PR_42_ARMED = { ...PR_42, facts: { hasOpenPr: true, armed: true } };
 
 function armPosts(fetchCalls) {
   return fetchCalls.filter((c) => c.method === "POST" && c.url.endsWith(READY_LABEL_PATH));
@@ -127,13 +125,66 @@ test.describe("publish-button — a stale poller snapshot is re-read before givi
   });
 
   test("the fast path is unchanged: a fresh snapshot arms without a pre-flight refresh", async () => {
-    const { api, fetchCalls, refreshCalls } = load([PR_42]);
+    const { api, fetchCalls, refreshCalls } = load([PR_42, PR_42_ARMED]);
     await api.doPublish();
     expect(armPosts(fetchCalls).length).toBe(1);
-    // The one refresh() is the POST-arm "Going live…" nudge that already
-    // existed; nothing runs before the arm.
+    // The one refresh() is the POST-arm "Going live…" re-read; nothing runs
+    // before the arm, and the first read showing it armed ends the busy state.
     expect(refreshCalls.length).toBe(1);
     expect(api.lastError()).toBeNull();
+  });
+});
+
+test.describe("publish-button — after Yes, publish the bar stays busy until it reads armed", () => {
+  test("re-reads until the snapshot shows the arm, then stops", async () => {
+    const { api, refreshCalls } = load([PR_42, PR_42, PR_42, PR_42_ARMED]);
+    await api.doPublish();
+    expect(refreshCalls.length, "three reads: two unchanged, then armed").toBe(3);
+    expect(api.lastError()).toBeNull();
+  });
+
+  test("bounded: a snapshot that never shows the arm ends without an error", async () => {
+    const { api, refreshCalls } = load([PR_42]);
+    await api.doPublish();
+    expect(refreshCalls.length).toBeLessThanOrEqual(5);
+    expect(api.lastError()).toBeNull();
+  });
+
+  test("a pull request merged or closed since the last poll is not armed", async () => {
+    const { api, fetchCalls } = load([PR_42], { GET: response(200, { state: "closed", labels: [] }) });
+    await api.doPublish();
+    expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
+    expect(api.lastError()).toBeNull();
+  });
+});
+
+test.describe("publish-button — never arms another entry's pull request", () => {
+  test("a snapshot of the previous entry is not this entry's PR", async () => {
+    const stale = { ...PR_42, entry: { collection: "posts", slug: "a-post" } };
+    const { api, fetchCalls } = load([stale], {}, { currentEntry: { collection: "posts", slug: "b-post" } });
+    await api.doPublish();
+    expect(armPosts(fetchCalls)).toEqual([]);
+    expect(api.lastError()).toContain("could not be published right now");
+  });
+
+  test("the current entry's snapshot still arms", async () => {
+    const entry = { collection: "posts", slug: "a-post" };
+    const { api, fetchCalls } = load([{ ...PR_42, entry }, { ...PR_42_ARMED, entry }], {}, { currentEntry: entry });
+    await api.doPublish();
+    expect(armPosts(fetchCalls).length).toBe(1);
+  });
+
+  test("a PR found only by a tail match is not armed", async () => {
+    const { api, fetchCalls } = load([{ ...PR_42, prExact: false }]);
+    await api.doPublish();
+    expect(armPosts(fetchCalls)).toEqual([]);
+    expect(api.lastError()).toContain("could not be published right now");
+  });
+
+  test("a PR found only by a tail match offers nothing and keeps Decap's control", () => {
+    const { api } = load([{ ...PR_42, prExact: false }]);
+    expect(api.plan()).toEqual({ kind: "unknown" });
+    expect(load([{ ...PR_42, prExact: true }]).api.plan().kind).toBe("publish");
   });
 });
 
@@ -183,7 +234,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
         expect(armPosts(fetchCalls)).toEqual([]);
         expect(fetchCalls.map((c) => c.method)).toEqual(method === "GET" ? ["GET"] : ["GET", "DELETE"]);
         expect(warnings).toEqual([[`publish-button: label re-arm failed (HTTP ${status})`]]);
-        expect(api.lastError()).toContain("Could not re-arm publishing");
+        expect(api.lastError()).toContain("did not accept the publish just now");
+        expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
         expect(api.lastError()).not.toContain("private");
         expect(refreshCalls).toEqual([]);
       });
@@ -196,7 +248,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(armPosts(fetchCalls)).toEqual([]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP unknown)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
       expect(api.lastError()).not.toContain("private");
     });
 
@@ -208,7 +261,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(armPosts(fetchCalls)).toEqual([]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP unknown)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
       expect(api.lastError()).not.toContain("private");
     });
   }
@@ -221,7 +275,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
       await api.doPublish();
       expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
       expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP 200)"]]);
-      expect(api.lastError()).toContain("Could not re-arm publishing");
+      expect(api.lastError()).toContain("did not accept the publish just now");
+      expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
     });
   }
 
@@ -232,7 +287,8 @@ test.describe("publish-button — re-arm only after checking the current labels"
     await api.doPublish();
     expect(fetchCalls.map((c) => c.method)).toEqual(["GET"]);
     expect(warnings).toEqual([["publish-button: label re-arm failed (HTTP 200)"]]);
-    expect(api.lastError()).toContain("Could not re-arm publishing");
+    expect(api.lastError()).toContain("did not accept the publish just now");
+    expect(api.lastError()).not.toMatch(/re-arm|HTTP|GitHub/);
     expect(api.lastError()).not.toContain("private");
   });
 });

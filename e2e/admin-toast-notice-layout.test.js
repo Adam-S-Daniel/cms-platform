@@ -1,12 +1,9 @@
 // @lane: local — parsed CSS and runtime contract for notice-safe Decap toasts.
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const postcss = require("postcss");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
-const ADMIN = path.resolve(__dirname, "../theme/admin");
-const notices = postcss.parse(fs.readFileSync(path.join(ADMIN, "admin-notice-band.css"), "utf8"));
+const notices = postcss.parse(readAdmin("admin-notice-band.css"));
 
 function declaration(rule, name) {
   let found;
@@ -39,33 +36,43 @@ test("notice clearance follows wrapped banners and removes stale offsets", () =>
       removeProperty: (key) => values.delete(key),
     } },
     getElementById: (id) => notices.get(id) || null,
+    addEventListener() {},
   };
+  const frames = [];
+  const flush = () => frames.splice(0).forEach((fn) => fn());
   const sandbox = {
     document,
     window: { addEventListener: (kind, fn) => { if (kind === "resize") resize = fn; } },
+    requestAnimationFrame: (fn) => frames.push(fn),
     MutationObserver: class {
       constructor(fn) { mutated = fn; }
       observe() {}
     },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(ADMIN, "notice-toast-clearance.js"), "utf8"), sandbox);
+  runInSandbox(readAdmin("notice-toast-clearance.js"), sandbox);
   expect(values.size, "a page without notices keeps Decap's default position").toBe(0);
 
   notices.set("cms-branch-binding-banner", { getBoundingClientRect: () => ({ bottom: 90 }) });
   notices.set("cms-site-gate-banner", { getBoundingClientRect: () => ({ bottom: 236.2 }) });
   mutated();
+  mutated();
+  expect(frames.length, "mutations in one frame coalesce to one pass").toBe(1);
+  expect(values.size, "and nothing is measured until that frame").toBe(0);
+  flush();
   expect(values.get("--cms-admin-notice-bottom")).toBe("237px");
   notices.set("cms-site-gate-banner", { getBoundingClientRect: () => ({ bottom: 310 }) });
   resize();
+  flush();
   expect(values.get("--cms-admin-notice-bottom")).toBe("310px");
   notices.clear();
   mutated();
+  flush();
   expect(values.size).toBe(0);
 });
 
 test("the production shell loads the notice measurement after both banners", async () => {
   const { parse } = await import("parse5");
-  const html = parse(fs.readFileSync(path.join(ADMIN, "index.html"), "utf8"));
+  const html = parse(readAdmin("index.html"));
   const scripts = [];
   function visit(node) {
     if (node.tagName === "script") {

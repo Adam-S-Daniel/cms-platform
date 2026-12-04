@@ -1,5 +1,6 @@
 // @lane: local — drives the in-browser test-repo Decap admin (index-test.html); no network, no GitHub
 const { test, expect } = require("./base");
+const { signInAt } = require("./cms-test-backend");
 
 // ── What this proves (UX round 3: ad-kbd K14, jd-kbd F11b; round 4: menus) ──
 // Decap leaves buttons and links on the browser's default focus ring, a dark
@@ -33,16 +34,8 @@ async function openList(page) {
     window.repoFilesUnpublished = [];
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-  // Reload WITHOUT the hash, as cms-route-focus.spec.js's openList does: a load
-  // already carrying `#/collections/posts` starts single-entry-collection-shortcut.js's
-  // 700 ms timer at first paint, which on a slow boot jumps to the harness
-  // banner's nonexistent entry (one entry link, no "+ New" link yet).
-  await page.goto("/admin/index-test.html");
+  // Sign in without the hash, as cms-route-focus.spec.js's openList does.
+  await signInAt(page, "");
   await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
   await page.evaluate(() => {
     location.hash = "#/collections/posts";
@@ -66,12 +59,7 @@ async function openReadyEntry(page) {
     };
     window.__AUTOSAVE_IDLE_MS = 3_600_000;
   });
-  await page.goto("/admin/index-test.html");
-  const loginBtn = page.getByRole("button", { name: /login/i });
-  await expect(loginBtn).toBeVisible({ timeout: 60_000 });
-  await loginBtn.click();
-  await expect(page.getByRole("link", { name: /^posts$/i })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/admin/index-test.html#/collections/tags/entries/ready-tag");
+  await signInAt(page, "#/collections/tags/entries/ready-tag");
   await expect(page.getByLabel(/^Name$/)).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(PUBLISH_TRIGGER)).toBeVisible({ timeout: 30_000 });
 }

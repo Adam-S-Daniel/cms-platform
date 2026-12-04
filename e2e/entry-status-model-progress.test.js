@@ -13,18 +13,8 @@
  *      median 3.9 min (p80 5.0); merged → production deployed median 0.67 min
  *      (p80 0.72); whole trip median 4.6 min (p80 5.5, max 6.3).
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
-
-function loadModel() {
-  const src = fs.readFileSync(path.resolve(__dirname, "../theme/admin/entry-status-model.js"), "utf8");
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
-  return sandbox.window.CMSEntryStatus;
-}
+const { loadEntryStatusModel } = require("./test-support");
 
 const NOW = Date.parse("2026-09-28T13:36:00Z");
 const MIN = 60 * 1000;
@@ -33,7 +23,7 @@ const armed = (o) =>
 
 test.describe("entry-status-model — checks in plain English, as x of y", () => {
   test("one check left: names what it does, never its job id, and says 'of y'", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({ checks: { total: 9, pending: ["e2e"] } }), {
       now: NOW,
       currentHostname: "example.com",
@@ -46,7 +36,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   });
 
   test("several left: 'n of y', with each one named", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({ checks: { total: 9, pending: ["e2e", "parity"] } }), {
       now: NOW,
       currentHostname: "example.net",
@@ -59,7 +49,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   });
 
   test("every known check key has a plain name with no job-id vocabulary in it", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     for (const [key, name] of Object.entries(m.CHECK_NAMES)) {
       expect(name, key).not.toMatch(/\b(e2e|ci|job|workflow|parity|regression|lint|gitleaks|playwright)\b/i);
       expect(name.length, key).toBeGreaterThan(8);
@@ -67,7 +57,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   });
 
   test("site-wide checks name the production or preview destination supplied to the pure model", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const productionOptions = {
       now: NOW,
       currentHostname: "example.com",
@@ -99,7 +89,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   // a trial build (vX.Y.Z-rc.N) of the shared publishing system, on changes
   // headed for the main branch, so the name says exactly that.
   test("the prerelease guard is named for what it checks: a finished, not trial, publishing system", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.CHECK_NAMES["prerelease-guard"]).toBe(
       "the check that {{destination}} will be built with a finished version of its publishing system, not a trial one",
     );
@@ -116,7 +106,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   });
 
   test("the plain-English 'x of y' phrase is the one linked to the check run (#473 + #3857)", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const url = "https://github.com/owner/repo/actions/runs/1";
     const got = m.derive(armed({ checks: { total: 9, pending: ["e2e"] }, checksUrl: url }), { now: NOW });
     expect(got.detailLink).toEqual({ text: got.waitingOn, href: url });
@@ -124,14 +114,14 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
   });
 
   test("an unknown check gets a generic plain name, not its id", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({ checks: { total: 3, pending: ["some-new-job"] } }), { now: NOW });
     expect(got.waitingOn).toBe("the last of 3 automatic safety checks (an automatic safety check)");
     expect(got.detail).not.toMatch(/some-new-job/);
   });
 
   test("checks not started yet, and all done but not merged, each read sensibly", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(armed({ checks: { total: 0, pending: [] } }), { now: NOW }).waitingOn).toBe(
       "the automatic safety checks to start",
     );
@@ -149,7 +139,7 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
     [9, "All 9 automatic safety checks passed; now putting it live."],
   ]) {
     test(`all ${total} passed, not merged yet: "${sentence}"`, () => {
-      const m = loadModel();
+      const m = loadEntryStatusModel();
       const got = m.derive(armed({ checks: { total, pending: [] } }), {
         now: NOW,
         currentHostname: "example.com",
@@ -165,36 +155,36 @@ test.describe("entry-status-model — checks in plain English, as x of y", () =>
 
 test.describe("entry-status-model — the ETA counts to LIVE, from measured durations", () => {
   test("at the start of the checks it says about 5 minutes — the whole trip, not just the checks", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({ startedAt: NOW }), { now: NOW });
     expect(got.minutesLeft).toBe(5);
     expect(got.label).toBe("Going live… (about 5 minutes left)");
   });
 
   test("counts down through the checks", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(armed({ startedAt: NOW - 3 * MIN }), { now: NOW }).minutesLeft).toBe(2);
   });
 
   test("after the merge only the deploy is left: about 1 minute", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive({ merged: true, startedAt: NOW, deployState: "pending" }, { now: NOW });
     expect(got.minutesLeft).toBe(1);
     expect(got.label).toBe("Going live… (about 1 minute left)");
   });
 
   test("past the estimate it says so, rather than sitting on '1 minute left'", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({ startedAt: NOW - 9 * MIN }), { now: NOW });
     expect(got.minutesLeft).toBeNull();
     expect(got.label).toBe("Going live… (taking a little longer than usual)");
   });
 
   test("with no start time it gives the typical duration, not a made-up countdown", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(armed({}), { now: NOW });
     expect(got.minutesLeft).toBeNull();
-    expect(got.label).toBe("Going live… (usually about 5 minutes)");
+    expect(got.label).toBe("Going live… (about 5 minutes)");
   });
 });
 
@@ -207,19 +197,19 @@ test.describe("entry-status-model — the ETA never goes back up and never runs 
   const merged = (o) => Object.assign({ merged: true, deployState: "pending" }, o);
 
   test("45 s after the merge the one-minute deploy estimate has not run out", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const got = m.derive(merged({ startedAt: NOW - 45 * 1000 }), { now: NOW });
     expect(got.minutesLeft).toBe(1);
     expect(got.label).toBe("Going live… (about 1 minute left)");
   });
 
   test("4.75 minutes into the checks there is still about 1 minute, not an overrun", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     expect(m.derive(armed({ startedAt: NOW - 4.75 * MIN }), { now: NOW }).minutesLeft).toBe(1);
   });
 
   test("checks that overran stay 'longer than usual' after the merge", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const before = m.derive(armed({ startedAt: NOW - 6 * MIN, checks: { total: 2, pending: [] } }), { now: NOW });
     expect(before.label).toBe("Going live… (taking a little longer than usual)");
     const after = m.derive(merged({ startedAt: NOW, checksStartedAt: NOW - 6 * MIN }), { now: NOW });
@@ -228,7 +218,7 @@ test.describe("entry-status-model — the ETA never goes back up and never runs 
   });
 
   test("sampled every 15 s across a merge, the reading only ever goes down", () => {
-    const m = loadModel();
+    const m = loadEntryStatusModel();
     const start = NOW;
     const mergedAt = start + 3.5 * MIN;
     const rank = (got) => (got.minutesLeft === null ? 0 : got.minutesLeft);

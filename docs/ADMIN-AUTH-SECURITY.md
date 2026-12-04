@@ -541,9 +541,13 @@ How the admin distribution keeps that from happening:
   inferred (it is all the REST endpoint returns for a missing key), not stated
   by AWS and not observed live.
 - **One cache behavior**, guarded by the `admin-site` viewer-request function
-  (`AdminSiteFunction`); `GET`/`HEAD` only; `CachingDisabled`, because the
-  site's deploy invalidates only the production distribution; no origin
-  request policy, so no viewer query string reaches S3.
+  (`AdminSiteFunction`); `GET`/`HEAD` only; the stack's own `AdminCachePolicy`
+  (TTL 0/0/1 s, gzip and brotli on), never stale because the site's deploy
+  uploads `admin/` as `no-cache` and invalidates only the production
+  distribution, and compressed, which the managed `CachingDisabled` policy
+  never is; no origin request policy, so no viewer query string reaches S3.
+  Compression on an existing admin host takes effect only after the operator
+  redeploys the bootstrap stack (`infrastructure/bootstrap/deploy.sh`).
 - **Paths**: CloudFront normalizes a path (dot segments, `//`) only to choose
   a cache behavior and then "sends the raw URI path to the origin"
   ([AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DownloadDistValuesCacheBehavior.html#path-normalization)).

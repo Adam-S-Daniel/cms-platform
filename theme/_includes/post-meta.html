@@ -1,0 +1,20 @@
+{%- comment -%}
+  A post's date, reading time (200 words a minute, rounded up) and tag pills.
+  Params: post (required); content (counted for the reading time, default
+  post.content); tags=false hides the pills; tag_limit and indent pass to
+  tag-pills.html. Indented for a caller at six spaces (post.html, a listing
+  item), so the rendered bytes match the markup it replaced.
+{%- endcomment -%}
+{%- assign _pm_post = include.post -%}
+{%- assign _pm_words = include.content | default: _pm_post.content | number_of_words -%}
+<div class="post-meta">
+        <time class="post-date" datetime="{{ _pm_post.date | date_to_xmlschema }}">
+          {{ _pm_post.date | date: "%B %-d, %Y" }}
+        </time>
+        <span class="post-reading-time">{{ _pm_words | divided_by: 200 | plus: 1 | escape }} min read</span>
+        {% if include.tags != false and _pm_post.tags %}
+        <div class="post-tags">
+          {% include tag-pills.html tags=_pm_post.tags limit=include.tag_limit indent=include.indent %}
+        </div>
+        {% endif %}
+      </div>

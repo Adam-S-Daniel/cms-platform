@@ -145,8 +145,8 @@ If it reports a mismatch, a reference was missed (commonly `Gemfile.lock`'s
 `revision:` on jodidaniel, or a stale version token in a LEFTOVER `# vX.Y.Z`
 trailing comment — house style carries none). Fix, re-run.
 Then commit, push, open the PR, and merge once CI is green. Both consumers
-require `e2e / e2e` and `parity / parity`; on adamdaniel.ai wait for the real
-e2e run, not just the docs-stub.
+require `e2e / e2e` and `parity / parity`; on either site wait for the real
+e2e run, not just the docs-stub (both ship `e2e-stub.yml`).
 
 **Delegating the bump?** Put that exact command in the spec as the definition of
 done and require its exit code in the report; a subagent that cannot run it must

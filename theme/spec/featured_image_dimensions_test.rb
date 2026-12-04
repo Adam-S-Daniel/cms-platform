@@ -4,7 +4,8 @@
 # featured_image_dimensions hook (#688). The post hero <img> had no width or
 # height, so the page shifted as it loaded. It must carry both when they are
 # known (front matter, else the image file) and neither, never an empty
-# attribute, when they are not. It decodes async and is never lazy-loaded.
+# attribute, when they are not. It decodes async, is fetched at high priority
+# and is never lazy-loaded.
 # Run with: ruby theme/spec/featured_image_dimensions_test.rb
 # Needs jekyll 4.4.1 and jekyll-seo-tag 2.9.1 (the ruby-theme-specs lane installs both).
 
@@ -109,7 +110,7 @@ class FeaturedImageDimensionsTest < Minitest::Test
     %w[default.html post.html].each do |layout|
       FileUtils.cp(File.join(ROOT, 'theme', '_layouts', layout), File.join(source, '_layouts', layout))
     end
-    %w[feed-link.html favicon.html rel-me.html header.html footer.html share-row.html tag-pills.html analytics/cloudwatch-rum.html].each do |include|
+    %w[feed-link.html favicon.html rel-me.html header.html footer.html share-row.html tag-pills.html post-meta.html post-list-item.html analytics/cloudwatch-rum.html].each do |include|
       destination = File.join(source, '_includes', include)
       FileUtils.mkdir_p(File.dirname(destination))
       FileUtils.cp(File.join(ROOT, 'theme', '_includes', include), destination)
@@ -193,6 +194,10 @@ class FeaturedImageDimensionsTest < Minitest::Test
       attributes = hero(slug)
       assert_equal 'async', attributes['decoding'], slug
       refute attributes.key?('loading'), "#{slug}: the above-the-fold hero must not be lazy-loaded"
+      # The hero is usually the LCP element; without the hint the browser
+      # queues it at low priority behind the stylesheet (Lighthouse
+      # lcp-discovery-insight, measured on a live post).
+      assert_equal 'high', attributes['fetchpriority'], slug
       assert_equal '', attributes['alt'], slug
     end
     assert_empty heroes('without-image')

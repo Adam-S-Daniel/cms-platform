@@ -24,6 +24,9 @@
   "use strict";
 
   if (typeof window === "undefined" || typeof document === "undefined") return;
+  // Only a site that runs the search has mentions to show (both render
+  // paths set this from the site's .github/media-discovery.yml).
+  if (window.CMS_MEDIA_SEARCH !== true) return;
   if (window.__mediaSearchNavLinkInstalled) return;
   window.__mediaSearchNavLinkInstalled = true;
 
@@ -33,9 +36,10 @@
   var HREF = "/admin/media-search.html";
   var NAV_LIST = '[class*="AppHeaderNavList"]';
   var ACTIVE_CLASS = "header-link-active";
-  // A magnifying glass.
+  // A newspaper (Material "newspaper"): the page lists news and articles
+  // that mention the owner. A magnifying glass read as "search".
   var ICON_PATH =
-    "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z";
+    "M22 3l-1.67 1.67L18.67 3 17 4.67 15.33 3l-1.66 1.67L12 3l-1.67 1.67L8.67 3 7 4.67 5.33 3 3.67 4.67 2 3v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V3zM11 19H4v-6h7v6zm9 0h-7v-2h7v2zm0-4h-7v-2h7v2zm0-4H4V8h16v3z";
 
   function contentsLink(list) {
     var anchors = list.querySelectorAll("a[href]");

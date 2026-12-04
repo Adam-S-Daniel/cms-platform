@@ -35,6 +35,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { readAdmin, scriptTag } = require("./test-support");
 const {
   fixedPositionEvidence,
   hasCssDisplayNoneHide,
@@ -66,17 +67,7 @@ const ALL_SHELLS_FILES = [MODEL];
 const NEW_FILES = [MODEL, POLLER, BUTTON, ONE_DOOR, GATE_BANNER, BRANCH_BANNER];
 
 function admin(name) {
-  return fs.readFileSync(path.join(ADMIN_DIR, name), "utf8");
-}
-
-// Mirrors admin-329-shims.test.js / admin-shim-load-order.test.js.
-function scriptTag(html, basename) {
-  const re = new RegExp(
-    `<script\\s+src="${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"([^>]*)>\\s*</script>`,
-  );
-  const m = re.exec(html);
-  if (!m) return null;
-  return { index: m.index, defer: /\bdefer\b/.test(m[1]) };
+  return readAdmin(name);
 }
 
 test.describe("publishing UX phases 2-5 — files and wiring", () => {
@@ -345,7 +336,7 @@ test.describe("#371 — a publish that stops must stop SAYING it is in flight", 
   });
 });
 
-test.describe("publishing UX phase 5 — the site gate", () => {
+test.describe("publishing UX phase 5 — coming-soon mode", () => {
   // The platform must never hardcode one site's identity, and "which boolean
   // gates this site" is identity. A site with no gate — adamdaniel.ai, every
   // scaffolded site — must get a completely inert shim, not a banner about a
@@ -381,23 +372,39 @@ test.describe("publishing UX phase 5 — the site gate", () => {
     }
   });
 
-  // Ruby's Hash#inspect emits `{"a"=>1}`, which is a SYNTAX ERROR in
-  // JavaScript — and it would land inside the shell's <script> block, taking
-  // the whole admin down rather than degrading. Every other injected global is
-  // a string, where .inspect happens to be valid JS, so this is the one key
-  // where the file's own established idiom is wrong.
-  test("the gate is serialised as JSON, never with Ruby's inspect", () => {
+  // Every injected global goes through CmsPlatformTheme::ScriptSafe.js: JSON
+  // with `<`, `>`, `&`, U+2028 and U+2029 escaped. Ruby's inspect is not
+  // JavaScript (`{"a"=>1}` for a Hash, which would take the whole admin shell
+  // down), and neither inspect nor plain JSON.generate escapes "</script>",
+  // which lets a value end the block. Behavior is tested in
+  // theme/spec/decap_config_hook_render_test.rb; this keeps the old idioms
+  // from coming back on the injected line.
+  test("every injected global is written by ScriptSafe.js, never inspect or bare JSON.generate", () => {
     for (const p of [
       path.join(REPO_ROOT, "scripts", "render-decap-config.rb"),
       path.join(REPO_ROOT, "theme", "lib", "cms-platform-theme", "decap_config_hook.rb"),
     ]) {
+      const rel = path.relative(REPO_ROOT, p);
       const src = fs.readFileSync(p, "utf8");
-      expect(
-        /gate_js\s*=\s*gate\.nil\?\s*\?\s*['"]null['"]\s*:\s*JSON\.generate\(gate\)/.test(src),
-        `${path.relative(REPO_ROOT, p)} must build the gate global with JSON.generate — ` +
-          "Ruby's Hash#inspect emits `{\"a\"=>1}`, a JS syntax error that would break " +
-          "the whole admin shell rather than degrade",
-      ).toBe(true);
+      const lines = src.split("\n").filter((l) => /^\s*js = %\{<script>window\.CMS_REPO=/.test(l));
+      expect(lines, `${rel}: exactly one injected <script> line`).toHaveLength(1);
+      const values = [...lines[0].matchAll(/window\.CMS_[A-Z0-9_]+=#\{([^}]*)\}/g)].map((m) => m[1]);
+      expect(values.length, `${rel}: injected globals found`).toBeGreaterThan(5);
+      for (const value of values) {
+        expect(
+          /^(?:CmsPlatformTheme::)?ScriptSafe\.js\(\w+\)$/.test(value) || /^(?:gate|cross_post)_js$/.test(value),
+          `${rel}: ${value} must be ScriptSafe.js(...)`,
+        ).toBe(true);
+      }
+      expect(lines[0].split("#{").length - 1, `${rel}: every interpolation is a global's value`).toBe(
+        values.length,
+      );
+      for (const name of ["gate_js", "cross_post_js"]) {
+        expect(
+          new RegExp(`^\\s*${name} = (?:CmsPlatformTheme::)?ScriptSafe\\.js\\(`, "m").test(src),
+          `${rel}: ${name} must be built with ScriptSafe.js`,
+        ).toBe(true);
+      }
     }
   });
 });
@@ -463,6 +470,18 @@ test.describe("#412 — the branch binding is stated once, from the config", () 
         fs.readFileSync(p, "utf8").includes("window.CMS_PRODUCTION_BRANCH="),
         `${path.relative(REPO_ROOT, p)} must inject window.CMS_PRODUCTION_BRANCH — parity alone ` +
           "cannot catch both paths dropping it together",
+      ).toBe(true);
+    }
+  });
+
+  test("both render paths inject window.CMS_MEDIA_SEARCH", () => {
+    for (const p of [
+      path.join(REPO_ROOT, "scripts", "render-decap-config.rb"),
+      path.join(REPO_ROOT, "theme", "lib", "cms-platform-theme", "decap_config_hook.rb"),
+    ]) {
+      expect(
+        fs.readFileSync(p, "utf8").includes("window.CMS_MEDIA_SEARCH="),
+        `${path.relative(REPO_ROOT, p)} must inject window.CMS_MEDIA_SEARCH`,
       ).toBe(true);
     }
   });

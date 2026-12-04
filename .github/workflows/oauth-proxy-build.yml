@@ -77,7 +77,7 @@ jobs:
       # runner image's system ruby, which moves with the image (3.2 -> 3.3 on
       # Ubuntu 26.04, rolling out from 2026-10-19).
       - name: Setup Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199
+        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
         with:
           ruby-version: '3.2'
 

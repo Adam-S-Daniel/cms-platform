@@ -4,16 +4,12 @@
 // changes CMS content only skips the browser matrix and the site verifier's
 // self-tests, so a brittle test cannot block a publish (adamdaniel.ai PR 5001).
 //
-// What these tests hold:
-//   1. the rule: `content` is the narrow answer and every doubt is `full`;
-//   2. the composite that feeds it (.github/actions/content-route): driven
-//      over REAL git, on a real merge commit, with `npm` stubbed so nothing
-//      touches the network;
-//   3. the wiring: in e2e-tests.yml every work step carries the route
-//      condition, so a step added later cannot silently run (or be skipped)
-//      on the wrong route;
-//   4. visual review: a CMS edit to a file collection skips it, the site's
-//      publish gate never does.
+// Held here: (1) the rule: `content` is the narrow answer, every doubt is
+// `full`; (2) the composite (.github/actions/content-route) over REAL git on a
+// real merge commit, `npm` stubbed; (3) the wiring: every e2e-tests.yml work
+// step carries the route condition, so a later step cannot run (or skip) on
+// the wrong route; (4) visual review: a CMS file-collection edit skips it, the
+// publish gate never does.
 const { test, expect } = require("./base");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -28,12 +24,7 @@ const { YAML_PACKAGE_ENV, loadTrustedYaml } = require("./trusted-yaml");
 const ROUTE_CLI = path.join(__dirname, "content-route.js");
 const YAML_PACKAGE = path.dirname(require.resolve("yaml/package.json"));
 // The files the rule needs at run time, as a job has them under `.cms-platform`.
-const PLATFORM_FILES = [
-  "e2e/content-route.js",
-  "e2e/trusted-yaml.js",
-  "e2e/visual-regression-salient.js",
-  "scripts/content-pr-guard.js",
-];
+const PLATFORM_FILES = ["e2e/content-route.js", "e2e/trusted-yaml.js", "e2e/visual-regression-salient.js", "scripts/content-pr-guard.js"];
 function copyPlatform(dest) {
   for (const rel of PLATFORM_FILES) {
     fs.mkdirSync(path.dirname(path.join(dest, rel)), { recursive: true });
@@ -52,7 +43,7 @@ const ROUTE_WITH = {
 };
 
 // jodidaniel.com's shape: folder collections, file collections under
-// `_data/`, and a publish gate that is one of those files.
+// `_data/`, and a coming-soon mode file that is one of those files.
 const SEAM = `collections:
   - name: expertise
     folder: "_expertise"
@@ -100,17 +91,9 @@ test.describe("content-route: the rule", () => {
 
   test("anything outside CMS-managed content is full, alone or mixed with content", () => {
     for (const p of [
-      "_layouts/post.html",
-      "_includes/header.html",
-      "_config.yml",
-      "Gemfile.lock",
-      ".github/workflows/e2e-tests.yml",
-      "admin/collections.site.yml",
-      "assets/css/site.css",
-      "scripts/verify-build-artifacts.rb",
-      "README.md",
-      "_data/navigation.yml",
-      "_postsX/x.md",
+      ...["_layouts/post.html", "_includes/header.html", "_config.yml", "Gemfile.lock", ".github/workflows/e2e-tests.yml"],
+      ...["admin/collections.site.yml", "assets/css/site.css", "scripts/verify-build-artifacts.rb", "README.md"],
+      ...["_data/navigation.yml", "_postsX/x.md"],
     ]) {
       expect(route([M(p)]), p).toBe("full");
       expect(route([M("_posts/2026-01-01-x.md"), M(p)]), `post + ${p}`).toBe("full");
@@ -129,7 +112,7 @@ test.describe("content-route: the rule", () => {
     expect(route([D("_data/about.yml")])).toBe("full");
   });
 
-  test("the site's publish gate is full: taking a site live runs the whole suite", () => {
+  test("the site's coming-soon mode file is full: taking a site live runs the whole suite", () => {
     expect(route([M("_data/settings.yml")])).toBe("full");
     expect(route([M("_data/about.yml"), M("_data/settings.yml")])).toBe("full");
   });
@@ -178,29 +161,14 @@ test.describe("content-route: the rule", () => {
   });
 
   test("a content directory is not proof of content: entries are Markdown, uploads are plain media", () => {
+    const up = (names) => names.map((n) => `assets/images/uploads/${n}`);
     for (const p of [
-      "pages/home.html",
-      "pages/app.js",
-      "_posts/2026-01-01-x.html",
-      "_posts/_plugin.rb",
-      "_e2e/config.yml",
-      "_expertise/x.liquid",
-      "assets/images/uploads/sw.js",
-      "assets/images/uploads/x.html",
-      "assets/images/uploads/logo.svg",
-      "assets/images/uploads/noextension",
-      "assets/images/uploads/photo.png.html",
+      ...["pages/home.html", "pages/app.js", "_posts/2026-01-01-x.html", "_posts/_plugin.rb", "_e2e/config.yml", "_expertise/x.liquid"],
+      ...up(["sw.js", "x.html", "logo.svg", "noextension", "photo.png.html"]),
     ]) {
       expect(route([A(p)]), p).toBe("full");
     }
-    for (const p of [
-      "pages/about.md",
-      "_posts/2026-01-01-x.markdown",
-      "assets/images/uploads/photo.PNG",
-      "assets/images/uploads/img_2020.jpeg",
-      "assets/images/uploads/paper.pdf",
-      "assets/images/uploads/clip.mp4",
-    ]) {
+    for (const p of ["pages/about.md", "_posts/2026-01-01-x.markdown", ...up(["photo.PNG", "img_2020.jpeg", "paper.pdf", "clip.mp4"])]) {
       expect(route([A(p)]), p).toBe("content");
     }
   });
@@ -302,10 +270,7 @@ test.describe("content-route: the rule", () => {
 
   test("cmsDataFiles is the seam's files minus the gate, and empty when the gate is unknown", () => {
     expect(cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG, YAML })).toEqual(["_data/about.yml"]);
-    expect(cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG_NO_GATE, YAML })).toEqual([
-      "_data/about.yml",
-      "_data/settings.yml",
-    ]);
+    expect(cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG_NO_GATE, YAML })).toEqual(["_data/about.yml", "_data/settings.yml"]);
     expect(cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG, YAML: null })).toEqual([]);
     expect(cmsDataFiles({ seamYamlText: null, configYamlText: CONFIG, YAML })).toEqual([]);
   });
@@ -315,7 +280,7 @@ test.describe("visual review and CMS file collections", () => {
   const cmsFiles = cmsDataFiles({ seamYamlText: SEAM, configYamlText: CONFIG, YAML });
   const salient = (records, opts) => isSalientChange(records, { YAML, ...opts });
 
-  test("a CMS edit to a file collection skips the review; the publish gate keeps it", () => {
+  test("a CMS edit to a file collection skips the review; the coming-soon mode file keeps it", () => {
     expect(salient([M("_data/about.yml")], { fromCms: true, cmsFiles })).toBe(false);
     expect(salient([M("_data/settings.yml")], { fromCms: true, cmsFiles })).toBe(true);
   });
@@ -334,6 +299,7 @@ test.describe("visual review and CMS file collections", () => {
 // ── The composite, over real git ────────────────────────────────────────
 // A site repo with a base commit on `main`, a `cms/` branch, and the merge
 // commit GitHub checks out for a pull request (first parent = base tip).
+// `prFiles` may be a function that edits the work tree (symlinks) instead.
 function mergeRepo(sb, prFiles, { baseFiles = {} } = {}) {
   const repo = sb.initRepo("site");
   sb.commit(
@@ -350,7 +316,8 @@ function mergeRepo(sb, prFiles, { baseFiles = {} } = {}) {
     "base",
   );
   sb.git(repo, ["checkout", "-q", "-b", "cms/posts/x"]);
-  sb.commit(repo, prFiles, "pr");
+  if (typeof prFiles === "function") prFiles(repo);
+  sb.commit(repo, typeof prFiles === "function" ? {} : prFiles, "pr");
   sb.git(repo, ["checkout", "-q", "main"]);
   // A later base commit, so HEAD^1 (base tip) differs from the merge base.
   sb.commit(repo, { "README.md": "base moved\n" }, "base moves");
@@ -379,7 +346,8 @@ function actionStep() {
 // (never a symlink: Node resolves a symlink to its real path first, which
 // would hide what the workspace's own `node_modules` can shadow), WITHOUT
 // node_modules, so `yaml` is reachable only through the stubbed install.
-function runAction(sb, repo, { fromCms = "true", event = "pull_request", npm = "fail", headSha, extraEnv = {} } = {}) {
+// `platform` names a ready-made platform directory instead of the copy.
+function runAction(sb, repo, { fromCms = "true", event = "pull_request", npm = "fail", headSha, extraEnv = {}, platform } = {}) {
   const scratch = fs.mkdtempSync(path.join(sb.root, "run-"));
   const bin = path.join(scratch, "bin");
   fs.mkdirSync(bin);
@@ -391,9 +359,10 @@ mkdir -p "$prefix/node_modules" && ln -sfn "${YAML_PACKAGE}" "$prefix/node_modul
       : "exit 1";
   fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho called >> "${called}"\n${body}\n`);
   fs.chmodSync(path.join(bin, "npm"), 0o755);
-  const platform = path.join(repo, ".cms-platform");
-  fs.rmSync(platform, { recursive: true, force: true });
-  copyPlatform(platform);
+  if (!platform) {
+    fs.rmSync(path.join(repo, ".cms-platform"), { recursive: true, force: true });
+    copyPlatform(path.join(repo, ".cms-platform"));
+  }
   const script = path.join(scratch, "step.sh");
   const output = path.join(scratch, "github_output");
   fs.writeFileSync(script, actionStep().run);
@@ -415,32 +384,30 @@ mkdir -p "$prefix/node_modules" && ln -sfn "${YAML_PACKAGE}" "$prefix/node_modul
       RUNNER_TEMP: scratch,
       ROUTE_FROM_CMS: fromCms,
       ROUTE_HEAD_SHA: head,
-      PLATFORM_DIR: ".cms-platform",
+      PLATFORM_DIR: platform || ".cms-platform",
       ...extraEnv,
     },
   });
-  return {
-    status: r.status,
-    stdout: r.stdout,
-    stderr: r.stderr,
-    output: fs.readFileSync(output, "utf8"),
-    npmCalled: fs.existsSync(called),
-    scratch,
-  };
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, output: fs.readFileSync(output, "utf8"), npmCalled: fs.existsSync(called), scratch };
 }
 
 test.describe("content-route: the composite over a real merge commit", () => {
   let sb;
+  test.beforeEach(() => {
+    sb = createSandbox("content-route-");
+  });
   test.afterEach(() => sb && sb.cleanup());
+  const expectRoute = (r, want, what = "") => {
+    expect(r.status, what + r.stderr).toBe(0);
+    expect(r.output, what).toBe(`route=${want}\n`);
+  };
 
   const POST = { "_posts/2026-11-18-quoting.md": "---\ntitle: Q\nfeatured_image_alt: Dean Ball\n---\nbody\n" };
 
   test("a new post with an upload routes content, without installing anything", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { ...POST, "assets/images/uploads/img 2020.jpeg": "bytes\n" });
     const r = runAction(sb, repo);
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.output).toBe("route=content\n");
+    expectRoute(r, "content");
     expect(r.npmCalled).toBe(false);
     expect(r.stdout).toContain("::notice title=content route::");
   });
@@ -456,37 +423,29 @@ test.describe("content-route: the composite over a real merge commit", () => {
   });
 
   test("a post plus a layout routes full", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { ...POST, "_layouts/post.html": "<html></html>\n" });
     const r = runAction(sb, repo);
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.output).toBe("route=full\n");
+    expectRoute(r, "full");
     expect(r.stdout).not.toContain("::notice title=content route::");
   });
 
   test("a file collection edit routes content once yaml installs, and full when it cannot", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { "_data/about.yml": "bio: new\n" });
     const ok = runAction(sb, repo, { npm: "ok" });
-    expect(ok.status, ok.stderr).toBe(0);
+    expectRoute(ok, "content");
     expect(ok.npmCalled).toBe(true);
-    expect(ok.output).toBe("route=content\n");
-
     const failed = runAction(sb, repo, { npm: "fail" });
-    expect(failed.status, failed.stderr).toBe(0);
-    expect(failed.output).toBe("route=full\n");
+    expectRoute(failed, "full");
     expect(failed.stdout).toContain("::warning::could not install yaml");
   });
 
-  test("the publish gate routes full even with yaml installed", () => {
-    sb = createSandbox("content-route-");
+  test("the coming-soon mode file routes full even with yaml installed", () => {
     const repo = mergeRepo(sb, { "_data/settings.yml": "site_live: true\n" });
     expect(runAction(sb, repo, { npm: "ok" }).output).toBe("route=full\n");
   });
 
   test("a pull request cannot widen its own route: the seam is read from the base", () => {
     // The branch adds `_layouts` to the seam as if it were a collection.
-    sb = createSandbox("content-route-");
     const widened = `${SEAM}  - name: sneaky\n    folder: _layouts\n`;
     const repo = mergeRepo(sb, { "admin/collections.site.yml": widened, "_layouts/post.html": "x\n" });
     expect(runAction(sb, repo).output).toBe("route=full\n");
@@ -498,51 +457,24 @@ test.describe("content-route: the composite over a real merge commit", () => {
   });
 
   test("not a pull request, not from the CMS, or not a merge commit: full, and the step still succeeds", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, POST);
     for (const opts of [{ event: "workflow_dispatch" }, { event: "schedule" }, { fromCms: "false" }, { fromCms: "" }]) {
-      const r = runAction(sb, repo, opts);
-      expect(r.status, JSON.stringify(opts) + r.stderr).toBe(0);
-      expect(r.output, JSON.stringify(opts)).toBe("route=full\n");
+      expectRoute(runAction(sb, repo, opts), "full", JSON.stringify(opts));
     }
     // A plain (non-merge) HEAD has no second parent.
     sb.git(repo, ["checkout", "-q", "--detach", "HEAD^1"]);
-    const plain = runAction(sb, repo);
-    expect(plain.status, plain.stderr).toBe(0);
-    expect(plain.output).toBe("route=full\n");
+    expectRoute(runAction(sb, repo), "full");
   });
 
   test("a classifier that is missing or broken is full, never content", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, POST);
-    const head = sb.rev(repo, "HEAD^2");
-    const scratch = fs.mkdtempSync(path.join(sb.root, "broken-"));
-    const output = path.join(scratch, "out");
     for (const body of [null, "process.stdout.write('content-ish'); process.exit(0);", "throw new Error('boom');"]) {
-      const platform = fs.mkdtempSync(path.join(scratch, "p-"));
+      const platform = fs.mkdtempSync(path.join(sb.root, "p-"));
       if (body !== null) {
         fs.mkdirSync(path.join(platform, "e2e"));
         fs.writeFileSync(path.join(platform, "e2e", "content-route.js"), body);
       }
-      fs.writeFileSync(output, "");
-      const script = path.join(scratch, "step.sh");
-      fs.writeFileSync(script, actionStep().run);
-      const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", script], {
-        cwd: repo,
-        encoding: "utf8",
-        env: {
-          ...sb.env,
-          PATH: `${path.dirname(process.execPath)}:${sb.env.PATH}`,
-          GITHUB_EVENT_NAME: "pull_request",
-          GITHUB_OUTPUT: output,
-          RUNNER_TEMP: scratch,
-          ROUTE_FROM_CMS: "true",
-          ROUTE_HEAD_SHA: head,
-          PLATFORM_DIR: platform,
-        },
-      });
-      expect(r.status, String(body) + r.stderr).toBe(0);
-      expect(fs.readFileSync(output, "utf8"), String(body)).toBe("route=full\n");
+      expectRoute(runAction(sb, repo, { platform }), "full", String(body));
     }
   });
 
@@ -558,43 +490,34 @@ test.describe("content-route: the composite over a real merge commit", () => {
   };
 
   test("a yaml module committed by the pull request is never loaded: a layout change stays full", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { ...HIJACK, "_layouts/default.html": "<html>owned</html>\n" });
     for (const npm of ["fail", "ok"]) {
       const marker = path.join(sb.root, `hijack-${npm}`);
-      const r = runAction(sb, repo, { npm, extraEnv: { HIJACK_MARKER: marker } });
-      expect(r.status, r.stderr).toBe(0);
-      expect(r.output, `npm ${npm}`).toBe("route=full\n");
+      expectRoute(runAction(sb, repo, { npm, extraEnv: { HIJACK_MARKER: marker } }), "full", `npm ${npm}`);
       expect(fs.existsSync(marker), `the committed module must not run (npm ${npm})`).toBe(false);
     }
   });
 
   test("a committed yaml module cannot answer for a data file either: the real parser decides", () => {
     // With a `_data/` edit the step installs yaml. The committed module would
-    // answer `content` for the publish gate; the installed one says full.
-    sb = createSandbox("content-route-");
+    // answer `content` for the coming-soon mode file; the installed one says full.
     const repo = mergeRepo(sb, { ...HIJACK, "_data/settings.yml": "site_live: true\n" });
     const marker = path.join(sb.root, "hijack-gate");
-    const r = runAction(sb, repo, { npm: "ok", extraEnv: { HIJACK_MARKER: marker } });
-    expect(r.output).toBe("route=full\n");
+    expectRoute(runAction(sb, repo, { npm: "ok", extraEnv: { HIJACK_MARKER: marker } }), "full");
     expect(fs.existsSync(marker)).toBe(false);
   });
 
   test("the parser's directory cannot be inherited or point into the workspace", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { ...HIJACK, "_data/about.yml": "bio: new\n" });
     const marker = path.join(sb.root, "hijack-env");
     // An inherited value naming the committed module is dropped by the step;
     // with the install failing there is then no parser, so the edit is full.
-    const r = runAction(sb, repo, {
-      npm: "fail",
-      extraEnv: {
-        HIJACK_MARKER: marker,
-        [YAML_PACKAGE_ENV]: path.join(repo, "node_modules", "yaml"),
-        NODE_PATH: path.join(repo, "node_modules"),
-      },
-    });
-    expect(r.output).toBe("route=full\n");
+    const extraEnv = {
+      HIJACK_MARKER: marker,
+      [YAML_PACKAGE_ENV]: path.join(repo, "node_modules", "yaml"),
+      NODE_PATH: path.join(repo, "node_modules"),
+    };
+    expectRoute(runAction(sb, repo, { npm: "fail", extraEnv }), "full");
     expect(fs.existsSync(marker)).toBe(false);
     // And the loader itself refuses a relative path, a path inside the
     // workspace, a missing directory and a module that is not a YAML parser.
@@ -611,67 +534,48 @@ test.describe("content-route: the composite over a real merge commit", () => {
 
   test("the visual review classifier does not load a committed yaml module either", () => {
     // Before the fix this printed "false" (no review) for a layout change.
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, { ...HIJACK, "_layouts/default.html": "<html>owned</html>\n" });
     copyPlatform(path.join(repo, ".cms-platform"));
     const marker = path.join(sb.root, "hijack-vr");
-    const r = spawnSync(
-      process.execPath,
-      [path.join(repo, ".cms-platform", "e2e", "visual-regression-salient.js"), "--status", "--base-rev", "HEAD^1"],
-      {
-        cwd: repo,
-        input: "M\0_layouts/default.html\0",
-        encoding: "utf8",
-        env: { ...sb.env, VR_FROM_CMS: "true", HIJACK_MARKER: marker, GITHUB_WORKSPACE: repo },
-      },
-    );
+    const r = spawnSync(process.execPath, [path.join(repo, ".cms-platform/e2e/visual-regression-salient.js"), "--status", "--base-rev", "HEAD^1"], {
+      cwd: repo,
+      input: "M\0_layouts/default.html\0",
+      encoding: "utf8",
+      env: { ...sb.env, VR_FROM_CMS: "true", HIJACK_MARKER: marker, GITHUB_WORKSPACE: repo },
+    });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toBe("true");
     expect(fs.existsSync(marker)).toBe(false);
   });
 
   test("a symlink, a type change or a submodule inside a content folder routes full", () => {
-    sb = createSandbox("content-route-");
-    const repo = sb.initRepo("site");
-    sb.commit(
-      repo,
-      { "_config.yml": CONFIG, "admin/collections.site.yml": SEAM, "_posts/2026-01-01-old.md": "old\n", "_layouts/default.html": "x\n" },
-      "base",
-    );
-    sb.git(repo, ["checkout", "-q", "-b", "cms/posts/x"]);
     // An existing post replaced by a symlink to a layout (status T), and a new
     // "upload" that is a symlink out of the tree.
-    fs.rmSync(path.join(repo, "_posts/2026-01-01-old.md"));
-    fs.symlinkSync("../_layouts/default.html", path.join(repo, "_posts/2026-01-01-old.md"));
-    sb.git(repo, ["add", "-A"]);
-    sb.git(repo, ["commit", "-q", "-m", "type change"]);
-    sb.git(repo, ["checkout", "-q", "main"]);
-    sb.git(repo, ["merge", "-q", "--no-ff", "-m", "merge", "cms/posts/x"]);
+    const repo = mergeRepo(
+      sb,
+      (dir) => {
+        fs.rmSync(path.join(dir, "_posts/2026-01-01-old.md"));
+        fs.symlinkSync("../_layouts/default.html", path.join(dir, "_posts/2026-01-01-old.md"));
+      },
+      { baseFiles: { "_layouts/default.html": "x\n" } },
+    );
     expect(sb.git(repo, ["diff", "--raw", "--no-renames", "HEAD^1", "HEAD"])).toMatch(/^:100644 120000 \S+ \S+ T\t_posts/);
-    expect(runAction(sb, repo).output).toBe("route=full\n");
+    expectRoute(runAction(sb, repo), "full");
 
     sb.cleanup();
     sb = createSandbox("content-route-");
-    const repo2 = sb.initRepo("site");
-    sb.commit(repo2, { "_config.yml": CONFIG, "admin/collections.site.yml": SEAM }, "base");
-    sb.git(repo2, ["checkout", "-q", "-b", "cms/posts/x"]);
-    fs.mkdirSync(path.join(repo2, "assets/images/uploads"), { recursive: true });
-    fs.symlinkSync("/etc/hostname", path.join(repo2, "assets/images/uploads/p.png"));
-    sb.git(repo2, ["add", "-A"]);
-    sb.git(repo2, ["commit", "-q", "-m", "symlink upload"]);
-    sb.git(repo2, ["checkout", "-q", "main"]);
-    sb.git(repo2, ["merge", "-q", "--no-ff", "-m", "merge", "cms/posts/x"]);
-    expect(runAction(sb, repo2).output).toBe("route=full\n");
+    const repo2 = mergeRepo(sb, (dir) => {
+      fs.mkdirSync(path.join(dir, "assets/images/uploads"), { recursive: true });
+      fs.symlinkSync("/etc/hostname", path.join(dir, "assets/images/uploads/p.png"));
+    });
+    expectRoute(runAction(sb, repo2), "full");
   });
 
   test("the merge commit must be THIS pull request's: a different or missing head commit is full", () => {
-    sb = createSandbox("content-route-");
     const repo = mergeRepo(sb, POST);
     expect(runAction(sb, repo).output).toBe("route=content\n");
     for (const headSha of ["f".repeat(40), "", "HEAD^2", sb.rev(repo, "HEAD^1"), sb.rev(repo, "HEAD^2").slice(0, 12)]) {
-      const r = runAction(sb, repo, { headSha });
-      expect(r.status, r.stderr).toBe(0);
-      expect(r.output, JSON.stringify(headSha)).toBe("route=full\n");
+      expectRoute(runAction(sb, repo, { headSha }), "full", JSON.stringify(headSha));
     }
   });
 
@@ -682,27 +586,15 @@ test.describe("content-route: the composite over a real merge commit", () => {
       { oldMode: "100644", newMode: "100644", status: "M", path: "x\ny.md" },
     ]);
     expect(parseNulRaw("")).toEqual([]);
-    for (const bad of [
-      "M\0_posts/x.md\0",
-      `:100644 100644 ${sha} ${sha} M\0`,
-      `:100644 100644 ${sha} ${sha} R100\0a\0`,
-      `:100644 100644 ${sha} ${sha} M\0a\0trailing\0`,
-    ]) {
+    const raw = `:100644 100644 ${sha} ${sha}`;
+    for (const bad of ["M\0_posts/x.md\0", `${raw} M\0`, `${raw} R100\0a\0`, `${raw} M\0a\0trailing\0`]) {
       expect(() => parseNulRaw(bad), JSON.stringify(bad)).toThrow();
     }
   });
 
   test("the CLI prints exactly one route word and exits 0 on garbage input", () => {
-    for (const [input, args] of [
-      ["M\0", ["--base-rev", "HEAD"]],
-      ["", []],
-      ["M\0_posts/x.md\0", ["--base-rev"]],
-    ]) {
-      const r = spawnSync(process.execPath, [ROUTE_CLI, ...args], {
-        input,
-        encoding: "utf8",
-        env: { ...process.env, ROUTE_FROM_CMS: "true" },
-      });
+    for (const [input, args] of [["M\0", ["--base-rev", "HEAD"]], ["", []], ["M\0_posts/x.md\0", ["--base-rev"]]]) {
+      const r = spawnSync(process.execPath, [ROUTE_CLI, ...args], { input, encoding: "utf8", env: { ...process.env, ROUTE_FROM_CMS: "true" } });
       expect(r.status).toBe(0);
       expect(r.stdout).toBe("full");
     }
@@ -723,19 +615,12 @@ test.describe("content-route: e2e-tests.yml", () => {
     const route = steps[routeAt];
     expect(route.uses).toBe("./.cms-platform/.github/actions/content-route");
     expect(route.if, "the route step itself is unconditional").toBeUndefined();
-    const siteCheckout = index(
-      (s) => /^actions\/checkout@/.test(String(s.uses || "")) && !(s.with && s.with.repository),
-      "a checkout of the site",
-    );
+    const isCheckout = (s) => /^actions\/checkout@/.test(String(s.uses || ""));
+    const siteCheckout = index((s) => isCheckout(s) && !(s.with && s.with.repository), "a checkout of the site");
     expect(steps[siteCheckout].with, "the merge commit and both parents").toEqual({ "fetch-depth": 2 });
-    const platformCheckout = index(
-      (s) => /^actions\/checkout@/.test(String(s.uses || "")) && s.with && s.with.path === ".cms-platform",
-      "a checkout of the platform",
-    );
+    const platformCheckout = index((s) => isCheckout(s) && s.with && s.with.path === ".cms-platform", "a checkout of the platform");
     const node = index((s) => /^actions\/setup-node@/.test(String(s.uses || "")), "setup-node");
-    expect(siteCheckout).toBeLessThan(routeAt);
-    expect(platformCheckout).toBeLessThan(routeAt);
-    expect(node).toBeLessThan(routeAt);
+    for (const i of [siteCheckout, platformCheckout, node]) expect(i).toBeLessThan(routeAt);
     expect(route.with).toEqual(ROUTE_WITH);
   });
 
@@ -755,11 +640,7 @@ test.describe("content-route: e2e-tests.yml", () => {
     expect(after.length).toBeGreaterThanOrEqual(8);
     // The WHOLE condition, not a substring: `always() || <route condition>`
     // would contain it and run on every route.
-    const allowed = new Set([
-      `\${{ ${ROUTE_CONDITION} }}`,
-      `\${{ inputs.target == 'local' && ${ROUTE_CONDITION} }}`,
-      `\${{ !cancelled() && ${ROUTE_CONDITION} }}`,
-    ]);
+    const allowed = new Set(["", "inputs.target == 'local' && ", "!cancelled() && "].map((p) => `\${{ ${p}${ROUTE_CONDITION} }}`));
     for (const s of after) {
       if (exempt.has(s.name)) continue;
       expect(

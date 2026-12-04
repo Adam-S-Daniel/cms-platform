@@ -40,7 +40,7 @@ field_library:
     label: Body
     widget: markdown
     required: true
-    hint: "Full content. Supports Markdown, images, code blocks, and HTML embeds. Switches between rich-text and raw modes."
+    hint: "The main content. Add images, code and formatting; to embed a video or form, use the HTML Embed button in the toolbar."
     modes:
       - rich_text
       - raw
@@ -60,13 +60,14 @@ field_library:
 
   # An image widget honouring the flat public_folder contract (Decap appends
   # only the basename to public_folder; see the media_folder/public_folder
-  # invariant in config.base.yml). Single field.
+  # invariant in config.base.yml), so the stored file and the URL written into
+  # content resolve to the same place. Single field.
   image_widget:
     name: image
     label: Image
     widget: image
     required: false
-    hint: "Upload or pick an image. Stored under the flat media path so the on-disk file and the URL written into content resolve to the same place."
+    hint: "Upload an image, or pick one you already uploaded."
     media_library:
       config:
         multiple: false
@@ -79,7 +80,7 @@ field_library:
       label: Show on site
       widget: boolean
       default: false
-      hint: "Turn on to show this content on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves it but keeps it hidden — or set a Publish Date below to show it automatically later."
+      hint: "Turn this on and it appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide it without deleting it. To show it automatically later, leave it off and set a Publish Date below."
     - name: publish_date
       label: Publish Date
       widget: datetime
@@ -102,7 +103,7 @@ field_library:
       pattern: ['[.]pdf$', 'Must be a PDF file name (.pdf)']
       hint: "Optional. Enter the PDF file name from the private media archive, for example \"example-article.pdf\". Leave blank when there is no archived copy. The site maintainer adds files to the private archive separately."
     - name: pdf_public
-      label: "Publish this PDF on {{CMS_CURRENT_HOST}}"
+      label: "Let visitors download this PDF"
       widget: boolean
       required: false
       default: false
@@ -111,4 +112,4 @@ field_library:
       label: "PDF Button Label"
       widget: string
       required: false
-      hint: "Optional. Leave blank to use the default \"Download PDF\". Set this only to override that default. This button appears only when \"Publish this PDF on {{CMS_CURRENT_HOST}}\" is ON."
+      hint: "Optional. Leave blank to use the default \"Download PDF\". Set this only to override that default. This button appears only when \"Let visitors download this PDF\" is on."

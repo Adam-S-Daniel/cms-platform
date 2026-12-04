@@ -1,9 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 
 // Locks in the robustness behaviours of admin/deploy-status-pill.js:
 //
@@ -30,7 +30,7 @@ function readScript() {
   return fs.readFileSync(SCRIPT, "utf8");
 }
 
-async function renderDestinationPills() {
+async function renderDestinationPills(previewLogUrl = "https://github.com/owner/repo/actions/runs/202") {
   const pills = {};
   const toolbar = {
     firstChild: null,
@@ -52,16 +52,19 @@ async function renderDestinationPills() {
       { id: 22, environment: "preview-pr-42" },
     ],
     "https://api.github.com/repos/owner/repo/deployments/22/statuses?per_page=1": [
-      { id: 202, state: "failure", log_url: "https://github.com/owner/repo/actions/runs/202" },
+      { id: 202, state: "failure", log_url: previewLogUrl },
     ],
   };
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
+      CMS_PRODUCTION_BRANCH: "main",
       CMSHostname: {
         canonical: () => "example.com",
         current: () => "preview-pr42.example.com",
         destination: () => "preview-pr42.example.com",
+        // A preview admin: the preview pill exists only there.
+        binding: () => Promise.resolve({ branch: "claude/feature" }),
       },
     },
     document: {
@@ -89,8 +92,7 @@ async function renderDestinationPills() {
     JSON,
     Promise,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(readScript(), sandbox);
+  runInSandbox(readScript(), sandbox);
   await new Promise(setImmediate);
   return pills;
 }
@@ -175,6 +177,21 @@ test.describe("deploy-status-pill: robustness invariants", () => {
     expect(preview.innerHTML).toContain("Update to preview-pr42.example.com did not finish");
     expect(preview.title).toBe("View why the update to preview-pr42.example.com did not finish");
     expect(`${prod.title} ${preview.title}`).not.toMatch(/\b(deploy|run|log)\b/i);
+  });
+
+  // `log_url` is whatever a deployment status was created with, and anything
+  // holding deployments:write on the repo can create one. The pill is a link
+  // on the origin that holds the editor's sign-in token, so only an https URL
+  // may become its address; anything else gets the repo's Actions page.
+  test("only an https log_url becomes the pill's link", async () => {
+    const good = await renderDestinationPills();
+    expect(good["cms-preview-build-pill"].href).toBe("https://github.com/owner/repo/actions/runs/202");
+    for (const hostile of ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "//evil.example", 7]) {
+      const pills = await renderDestinationPills(hostile);
+      expect(pills["cms-preview-build-pill"].href, String(hostile)).toBe(
+        "https://github.com/owner/repo/actions",
+      );
+    }
   });
 
   test("pollOne passes its resolved environment label into every renderPill call", () => {

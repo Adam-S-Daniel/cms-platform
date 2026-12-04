@@ -110,8 +110,24 @@ def render_entry(candidate: Candidate, kind: str, cfg: Config) -> Entry:
             ("location", _clean(candidate.location, VALUE_MAX)),
             ("session", _clean(candidate.session, VALUE_MAX)),
             ("event_url", _clean(candidate.primary_url, 2000)),
+            ("published", True),
         ]
         folder = cfg.collections.events.folder
+    elif cfg.collections.media.order_by:
+        # The site orders media by this date key, newest first: the entry
+        # carries the find's date (the first of the month when only the month
+        # is known), no weight, and a slug with no number prefix. The site
+        # shows the month and year from the date, so date_display is left out.
+        slug = slugify(candidate.title)
+        fields = [
+            ("category", _clean(category, VALUE_MAX)),
+            ("title", _clean(candidate.title, VALUE_MAX)),
+            ("source", _clean(candidate.outlet, VALUE_MAX)),
+            (cfg.collections.media.order_by, parse_date(candidate.date).isoformat()),
+            ("article_url", _clean(candidate.primary_url, 2000)),
+            ("published", True),
+        ]
+        folder = cfg.collections.media.folder
     else:
         weight = cfg.collections.media.weight
         slug = f"{weight}-{slugify(candidate.title)}"
@@ -122,8 +138,11 @@ def render_entry(candidate: Candidate, kind: str, cfg: Config) -> Entry:
             ("date_display", _clean(_month_year(parse_date(candidate.date)), VALUE_MAX)),
             ("article_url", _clean(candidate.primary_url, 2000)),
             ("weight", weight),
+            ("published", True),
         ]
         folder = cfg.collections.media.folder
+    # `published` is a site's "Show on site" switch; a site's editor shows a
+    # missing boolean as off, so the entry states it.
     # PyYAML does the quoting (including date-looking strings such as start_date).
     # Every string VALUE is double-quoted so YAML 1.1 (Jekyll) and 1.2 (Decap) loaders
     # keep text such as 1,000 or 1e5 as text; keys stay plain.

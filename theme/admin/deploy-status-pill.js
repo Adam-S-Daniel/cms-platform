@@ -281,12 +281,18 @@
       pill.style.display = "none";
       return;
     }
-    pill.href = logUrl || "https://github.com/" + REPO + "/actions";
+    // Only an https address may become the link: `log_url` is whatever the
+    // deployment status was created with, and a `javascript:` one would run
+    // on this origin when clicked.
+    pill.href =
+      typeof logUrl === "string" && /^https:\/\//i.test(logUrl)
+        ? logUrl
+        : "https://github.com/" + REPO + "/actions";
     var dest = destination || "the published destination";
 
     if (state === "in_progress" || state === "queued" || state === "pending") {
-      pill.style.color = "#0969da";
-      pill.style.borderColor = "#0969da";
+      pill.style.color = "var(--cms-ui-accent, #0969da)";
+      pill.style.borderColor = "var(--cms-ui-accent)";
       pill.title = "View publishing details for " + dest;
       pill.innerHTML =
         '<svg width="10" height="10" viewBox="0 0 24 24" style="vertical-align:-1px;margin-right:0.4em" aria-hidden="true">' +
@@ -298,8 +304,8 @@
         "…</span>";
       pill.style.display = "";
     } else if (state === "failure" || state === "error") {
-      pill.style.color = "#cf222e";
-      pill.style.borderColor = "#cf222e";
+      pill.style.color = "var(--cms-ui-danger, #cf222e)";
+      pill.style.borderColor = "var(--cms-ui-danger)";
       pill.title = "View why the update to " + dest + " did not finish";
       pill.innerHTML =
         "<span>⚠ Update to " + escapeHtml(dest) + " did not finish — view details</span>";
@@ -334,8 +340,8 @@
   function renderStalePill(pill, destination, lastPollAt, nowMs) {
     if (!pill) return;
     var dest = destination || "the published destination";
-    pill.style.color = "#9a6700";
-    pill.style.borderColor = "#d4a72c";
+    pill.style.color = "var(--cms-ui-warning, #9a6700)";
+    pill.style.borderColor = "var(--cms-ui-warn-line)";
     pill.title =
       "Publishing details for " + dest + " may be out of date. View the last update.";
     // eslint-disable-next-line no-unsanitized/property -- the destination is HTML-escaped and formatAgo returns a numeric-derived time string.
@@ -382,12 +388,11 @@
         "margin-right:0.5rem",
         "padding:0.2rem 0.55rem",
         "background:rgba(255,255,255,0.95)",
-        "border:1px solid #d0d7de",
-        "border-radius:3px",
-        "color:#57606a",
-        "font-family:ui-monospace,SFMono-Regular,Menlo,monospace",
-        "font-size:0.7rem",
-        "letter-spacing:0.03em",
+        "border:1px solid var(--cms-ui-line)",
+        "border-radius:var(--cms-ui-radius-sm)",
+        "color:var(--cms-ui-muted, #57606a)",
+        "font-family:var(--cms-ui-font)",
+        "font-size:var(--cms-ui-text-xs)",
         "text-decoration:none",
         "vertical-align:middle",
         "cursor:pointer",
@@ -439,12 +444,47 @@
   // 4. on no-deployment: hide pill, console.info diagnostic
   // 5. on fetch failure: leave existing render, but if the pill is
   //    visible AND lastSuccessfulPollAt is stale, flip to amber.
+  // The preview pill reports the newest `preview-pr-<N>` deployment of ANY
+  // pull request, so it only means something on a preview admin: one bound to
+  // a branch other than the production one (the posts list's deployTarget
+  // reads the same verdict). On production it would report someone else's
+  // preview as an update, so it is never created there.
+  var previewAdmin = false;
+  var previewAdminRead = null;
+  function readPreviewAdmin() {
+    if (previewAdminRead) return previewAdminRead;
+    var names = window.CMSHostname;
+    var productionBranch = window.CMS_PRODUCTION_BRANCH;
+    if (!names || typeof names.binding !== "function" || !productionBranch) return Promise.resolve(false);
+    // Only a read that named a branch is kept; an unknown one is asked again
+    // on the next tick rather than hiding the preview pill for good.
+    previewAdminRead = Promise.resolve(names.binding()).then(
+      function (bound) {
+        if (!bound || !bound.branch) {
+          previewAdminRead = null;
+          return false;
+        }
+        previewAdmin = bound.branch !== productionBranch;
+        return previewAdmin;
+      },
+      function (err) {
+        console.warn("[deploy-status-pill] branch binding unreadable: " + (err && err.message ? err.message : err));
+        previewAdminRead = null;
+        return false;
+      },
+    );
+    return previewAdminRead;
+  }
+
   async function tick() {
+    // A background tab spends no rate limit; the tab coming back re-polls
+    // at once (start()), as publish-progress.js does.
+    if (document.hidden) return;
     var token = getToken();
     if (!token) return;
 
     var prodPill = ensurePillInToolbar(PROD_PILL_ID);
-    var previewPill = ensurePillInToolbar(PREVIEW_PILL_ID);
+    var previewPill = (await readPreviewAdmin()) ? ensurePillInToolbar(PREVIEW_PILL_ID) : null;
     if (!prodPill && !previewPill) return; // no toolbar yet (collection list view)
 
     var now = Date.now();
@@ -574,7 +614,7 @@
     if (observer) return;
     observer = new MutationObserver(function () {
       ensurePillInToolbar(PROD_PILL_ID);
-      ensurePillInToolbar(PREVIEW_PILL_ID);
+      if (previewAdmin) ensurePillInToolbar(PREVIEW_PILL_ID);
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
@@ -583,6 +623,9 @@
     watchToolbar();
     tick();
     setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) tick();
+    });
   }
 
   if (document.readyState === "loading") {

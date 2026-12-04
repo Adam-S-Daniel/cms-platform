@@ -22,18 +22,17 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox, flush, scriptTag } = require("./test-support");
 
 const ADMIN = path.resolve(__dirname, "../theme/admin");
-const SRC = fs.readFileSync(path.join(ADMIN, "draft-media-fallback.js"), "utf8");
+const SRC = readAdmin("draft-media-fallback.js");
 const ORIGIN = "https://site.example.com";
 const isGitHubApi = (url) => new URL(url, ORIGIN).host === "api.github.com";
 
 function loadHelpers() {
   const sandbox = { window: {}, URL };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   const api = sandbox.window.CMSDraftMedia;
   expect(api && typeof api.normalizeUploadName, "must expose window.CMSDraftMedia").toBe("function");
   return api;
@@ -71,7 +70,7 @@ test.describe("draft-media-fallback.js helpers", () => {
 
   test("parseConfig reads the platform's own base config", () => {
     const api = loadHelpers();
-    const cfg = api.parseConfig(fs.readFileSync(path.join(ADMIN, "config.base.yml"), "utf8"));
+    const cfg = api.parseConfig(readAdmin("config.base.yml"));
     expect(cfg.publicFolder).toBe("/assets/images/uploads");
     expect(cfg.mediaFolder).toBe("assets/images/uploads");
     expect(cfg.backendName).toBe("github");
@@ -150,10 +149,6 @@ class FakeFile {
   }
 }
 
-function flush() {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
 async function settle() {
   for (let i = 0; i < 10; i += 1) await flush();
 }
@@ -204,8 +199,7 @@ function bootRuntime({ hash = "", token = "t0k3n", branchFiles = {}, config = CO
       return Promise.resolve({ ok: false, status: 404 });
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
+  runInSandbox(SRC, sandbox);
   function img(src) {
     const attrs = {};
     return {
@@ -304,16 +298,10 @@ test.describe("draft-media-fallback.js runtime", () => {
 
 // ── Where it loads ─────────────────────────────────────────────────────
 
-function scriptTag(html, src) {
-  const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`<script\\s+src="${escaped}"([^>]*)>\\s*</script>`).exec(html);
-  return m ? { index: m.index, defer: /\bdefer\b/.test(m[1]) } : null;
-}
-
 test.describe("draft-media-fallback.js load order", () => {
   for (const shell of ["index.html", "index-local.html"]) {
     test(`theme/admin/${shell} loads it non-deferred, before decap-cms.js`, () => {
-      const html = fs.readFileSync(path.join(ADMIN, shell), "utf8");
+      const html = readAdmin(shell);
       const decap = /<script\s+src="https:\/\/unpkg\.com\/decap-cms@[^"']+"[^>]*>/.exec(html);
       expect(decap, `${shell} loads the decap-cms bundle`).not.toBeNull();
       const tag = scriptTag(html, "draft-media-fallback.js");
@@ -374,8 +362,7 @@ function runLoader({ href, siteUrl, adminOrigin }) {
     window: { location: { hostname: loc.hostname, origin: loc.origin } },
     document: { currentScript: me, createElement: (tag) => ({ tagName: tag }) },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(loader.body, sandbox);
+  runInSandbox(loader.body, sandbox);
   return { inserted, window: sandbox.window };
 }
 

@@ -69,20 +69,20 @@ const PROD_HINTS = {
   posts: {
     title: "The post headline — make it compelling",
     slug:
-      "URL path on {{CMS_CURRENT_HOST}}. Filled in for you the first time you save, so changing the title later does not move the page. Changing this moves the page to a new address and breaks links people have saved.",
-    excerpt: "A short summary shown in post listings and meta tags (≤ 160 chars recommended)",
-    featured_image: "Displayed as the post hero image and in social sharing cards",
+      "The post's address on {{CMS_CURRENT_HOST}}. Set from the title when you first save, so a later title change does not move the post. Changing it moves the post and breaks links people have saved.",
+    excerpt: "A short summary shown in post lists and search results. Best under 160 characters.",
+    featured_image: "Shown at the top of the post and when it is shared on social media.",
     featured_image_alt:
       "Describe the image for screen readers and search engines. Leave blank if it's purely decorative.",
     published:
-      "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later.",
+      "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below.",
     publish_date:
       "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off.",
-    body: "Full post content. Supports Markdown, images, code blocks, and embedded content such as a video or form (use the 'HTML Embed' button in the toolbar).",
+    body: "The post itself. Add images, code and formatting here; to embed a video or form, use the HTML Embed button in the toolbar.",
   },
   tags: {
-    name: "Tag label shown on posts (e.g. 'Machine Learning', 'Python')",
-    description: "Optional short description shown on the tag archive page",
+    name: "The tag as shown on posts, for example “Machine Learning” or “Python”.",
+    description: "A short description shown on the tag's own page.",
   },
   projects: {
     title: null,
@@ -95,9 +95,9 @@ const PROD_HINTS = {
   pages: {
     title: "The page heading — also used as the browser tab title",
     permalink:
-      "The URL path the page lives at, unique per page, e.g. /pages/about/. Must start and end with a slash. A page is not added to the site menu automatically; link to it from the menu or another page.",
+      "The page's address, unique to it, such as /pages/about/. Must start and end with a slash. New pages are not added to the site menu; link to them from the menu or another page.",
     published:
-      "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the page but keeps it hidden.",
+      "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the page without deleting it.",
     body: "Page content.",
   },
 };

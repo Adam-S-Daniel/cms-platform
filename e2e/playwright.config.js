@@ -35,6 +35,9 @@ const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 // basenames; the regex below matches them anywhere under the testDir.
 const CONSUMER = !!process.env.SITE_ROOT;
 const PLATFORM_META_SPECS = [
+  // Reads the platform's own docs/, skills/ and README.md: every relative link
+  // and #anchor resolves. A consumer has none of those files.
+  "docs-links-resolve.test.js",
   // Page-frame alert (#1070): unit tests of scripts/page-frame-alert.js, which
   // lives only in the platform; runs in self-ci node-unit-lints.
   "page-frame-alert.test.js",
@@ -66,7 +69,6 @@ const PLATFORM_META_SPECS = [
   "cms-posts-list-enhance.spec.js",
   // Parses theme/admin/config*.yml in the platform tree (#639 Pages permalink lock).
   "pages-permalink-no-shared-default.test.js",
-  "e2e-posts-public-exclusion.test.js",
   // KEEP LISTED. It walks `theme/admin/` in the platform tree, which
   // admin-spec-source-read-lint.test.js forbids a consumer-lane spec from doing
   // and platform-meta-spec-registry.test.js's #16 recurrence guard independently
@@ -100,6 +102,8 @@ const PLATFORM_META_SPECS = [
   // platform-internal and testIgnored on a CONSUMER lane.
   "admin-shim-load-order.test.js",
   "confirm-wrap-local-backup.test.js",
+  // vm-sandbox unit test of theme/admin/admin-kit.js (absent on a consumer).
+  "admin-kit.test.js",
   // #652 — vm-sandbox test of theme/admin/hide-fixture-media.js + probe invariants
   // (reads the platform theme/admin tree, absent on a consumer).
   "hide-fixture-media.test.js",
@@ -190,6 +194,10 @@ const PLATFORM_META_SPECS = [
   "slug-pin.test.js",
   // cms-platform#735 — vm-sandboxes theme/admin/tags-input.js SOURCE; platform-internal likewise.
   "tags-suggest.test.js",
+  // cms-platform#1177 — vm-sandboxes theme/admin/switch-state-line.js SOURCE, and
+  // lints the theme/admin YAML for "publish"/"draft"; platform-internal likewise.
+  "switch-state-line.test.js",
+  "publish-words-lint.test.js",
   // cms-platform#730 — vm-sandboxes theme/admin/validation-feedback.js SOURCE.
   "validation-feedback.test.js",
   // vm-sandboxes theme/admin/list-row-affordance.js SOURCE (the control names).
@@ -200,6 +208,8 @@ const PLATFORM_META_SPECS = [
   "editor-component-image.test.js",
   // #732 — platform-only code widget registration and initialization regression.
   "code-block-language.test.js",
+  // #1179 — vm-sandboxes theme/admin/position-widget.js SOURCE (the position math and save gate).
+  "position-widget.test.js",
   // #516 row 11 — vm-sandboxes theme/admin/sign-in-renewal.js and the fetch
   // wrap that calls it, and reads the production shell's script order.
   "sign-in-renewal.test.js",
@@ -822,6 +832,15 @@ const PLATFORM_META_SPECS = [
   "deploy-production-document-cache.test.js",
   // The production admin prefix is uploaded no-cache (#663): same reason.
   "deploy-production-admin-cache.test.js",
+  // Every preview upload serves scripts/preview-robots.txt, and production's
+  // is left alone: parses the platform's deploy-preview.yml and
+  // deploy-production.yml DEFINITIONS.
+  "preview-robots.test.js",
+  // The launch preview job's shape: same reason.
+  "deploy-production-launch-preview.test.js",
+  // The launch preview freshness check: parses the platform's
+  // page-frame-live.yml DEFINITION and runs a platform script.
+  "launch-preview-freshness.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.

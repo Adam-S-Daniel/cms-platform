@@ -54,7 +54,7 @@ const KNOWN_BUGS = [
   // pages/about.md ships with `published: false` but the live-url banner
   // still computes /pages/about/ from its frontmatter `permalink`. The
   // banner's "published === false" branch already guards the URL surface
-  // (renders "Not yet published.") — so this 404 means the banner state
+  // (renders "Hidden — “Show on site” is off.") — so this 404 means the banner state
   // is detached from the rendered DOM. Belongs to the same A1 / banner
   // code path; remove this entry once `data.published` is plumbed
   // correctly for Pages.
@@ -84,7 +84,7 @@ function isKnownBug(url) {
 // the same run create entries through the CMS (cms-html-embed's
 // `e2e-html-embed` post, cms-smoke's `decap-smoke-test` tag, …), so the
 // admin lists entries the static site has no page for. Since #682 the
-// admin's public links (the posts list's "published ↗", the live-URL
+// admin's public links (the posts list's "View ↗", the live-URL
 // banner) use the served config's site_url, which locally is this same
 // origin, so the crawler HEADs them and gets a 404 that says nothing about
 // the admin: the entry simply postdates the build. Which entries exist at
@@ -192,13 +192,18 @@ function shouldSkip(rawHref, adminOrigin) {
 async function openCollectionEditor(page, collection) {
   await page.goto(`${ADMIN_PATH}#/collections/${collection}`);
 
-  // Decap renders entry links as <a href="…#/collections/<name>/entries/<slug>">.
-  // Wait briefly for any to appear; if none do, route into the New form
-  // to still mount the editor surface.
+  // Decap renders entry links as <a href="…#/collections/<name>/entries/<slug>">,
+  // or its "No Entries" message once an empty collection has loaded. Wait
+  // for whichever comes first (an empty folder used to sit out the whole
+  // 15 s); with no entry link, route into the New form to still mount the
+  // editor surface.
   const entryLink = page.locator(`a[href*="#/collections/${collection}/entries/"]`).first();
+  const noEntries = page.locator('[class*="NoEntriesMessage"]');
   const haveEntry = await entryLink
+    .or(noEntries)
+    .first()
     .waitFor({ timeout: 15_000 })
-    .then(() => true)
+    .then(() => entryLink.isVisible())
     .catch(() => false);
 
   if (haveEntry) {

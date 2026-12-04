@@ -5,8 +5,28 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml } = require("./workflow-yaml-utils");
-const { gate, evaluate, pages, gemPin } = require("../scripts/release-candidate-gate");
-const { classify, wait, describe } = require("../scripts/release-candidate-wait");
+// Each gate() run parses four Gemfiles through a `ruby` Ripper spawn
+// (parseCandidateGemfile), which was most of this file's time. Ripper's output
+// is a pure function of its input, so the modules loaded here get an
+// execFileSync that memoizes exactly that call by its input: every distinct
+// Gemfile is still parsed by real Ruby, once. Fresh module instances capture
+// the wrapper; the global is restored at once.
+const childProcess = require("node:child_process");
+const { gate, evaluate, pages, gemPin, bounded, READ_CONCURRENCY, api, READ_TIMEOUT_MS, classify, wait, describe, GATE_REFRESH_MS } = (() => {
+  const real = childProcess.execFileSync;
+  const parsed = new Map();
+  const RIPPER = "puts JSON.generate(Ripper.sexp(STDIN.read))";
+  const modules = ["../scripts/check-platform-pin-consistency", "../scripts/release-candidate-gate", "../scripts/release-candidate-wait"];
+  for (const name of modules) delete require.cache[require.resolve(name)];
+  childProcess.execFileSync = function (cmd, args, options) {
+    if (cmd !== "ruby" || !args?.includes(RIPPER) || typeof options?.input !== "string") return real.apply(this, arguments);
+    if (!parsed.has(options.input)) parsed.set(options.input, real.apply(this, arguments));
+    return parsed.get(options.input);
+  };
+  try {
+    return { ...require("../scripts/release-candidate-gate"), ...require("../scripts/release-candidate-wait") };
+  } finally { childProcess.execFileSync = real; }
+})();
 const ROOT = path.resolve(__dirname, "..");
 const ACTIONS_APP = 15368;
 const platform = "Adam-S-Daniel/cms-platform";
@@ -99,6 +119,39 @@ test("legacy statuses participate and latest results supersede older attempts", 
     data[checksKey()].check_runs.push({ ...latest, id: 0, conclusion: "failure" });
   });
   expect((await gate(args)).ok).toBe(true);
+});
+// One read at a time made the gate 46-95 s per run (~240 GETs); it runs twice
+// per release. Both consumers and their independent reads now overlap, capped.
+test("the gate reads both consumers at once, never more than the cap in flight", async () => {
+  const { args } = fixture();
+  const read = args.read;
+  const active = new Map();
+  let max = 0, overlap = false;
+  args.read = async (repo, endpoint) => {
+    active.set(repo, (active.get(repo) || 0) + 1);
+    const total = [...active.values()].reduce((a, b) => a + b, 0);
+    max = Math.max(max, total);
+    if (repos.every((r) => active.get(r) > 0)) overlap = true;
+    await new Promise((done) => setImmediate(done));
+    try { return await read(repo, endpoint); } finally { active.set(repo, active.get(repo) - 1); }
+  };
+  expect((await gate(args)).ok).toBe(true);
+  expect(max).toBe(READ_CONCURRENCY);
+  expect(overlap).toBe(true);
+});
+test("bounded reads keep order, cap concurrency and pass refusals through", async () => {
+  let active = 0, max = 0;
+  const limited = bounded(async (value) => {
+    active++; max = Math.max(max, active);
+    await new Promise((done) => setImmediate(done));
+    active--;
+    if (value === "bad") throw new Error("refused");
+    return value * 2;
+  }, 3);
+  expect(await Promise.all([1, 2, 3, 4, 5, 6, 7].map((v) => limited(v)))).toEqual([2, 4, 6, 8, 10, 12, 14]);
+  expect(max).toBe(3);
+  await expect(limited("bad")).rejects.toThrow("refused");
+  expect(await limited(8)).toBe(16);
 });
 test("all check and legacy-status pages are read", async () => {
   for (const key of ["check_runs", null]) {
@@ -245,17 +298,39 @@ test("stable tag creation follows validation and report upload; prereleases bypa
   expect(steps[uploadIndex].with["if-no-files-found"]).toBe("error");
   expect(steps.find((s) => s.name === "Fan out bump dispatches to consumers").if).toBe("${{ inputs.prerelease != true }}");
 });
+// The CLI tests' `gh`: a /bin/sh stub (one node start per API read made these
+// the slowest tests in the lane) that answers only `gh api --method GET
+// <endpoint>`, from a file per mocked endpoint under $MOCK_DATA, and prints a
+// stand-in API body on stderr for an endpoint it does not have.
+const GH_STUB = `#!/bin/sh
+[ "$1" = api ] && [ "$2" = --method ] && [ "$3" = GET ] || exit 98
+if [ ! -f "$MOCK_DATA/$4" ]; then echo sensitive-response-body >&2; exit 1; fi
+exec cat "$MOCK_DATA/$4"
+`;
+function serve(dir, data) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [endpoint, value] of Object.entries(data)) {
+    const target = path.join(dir, endpoint);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(value));
+  }
+}
+function cliSandbox(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.writeFileSync(path.join(dir, "gh"), GH_STUB, { mode: 0o755 });
+  const [first, ...rest] = process.env.PATH.split(path.delimiter);
+  const env = { ...process.env, PATH: [first, dir, ...rest].join(path.delimiter), GH_TOKEN: "", TOKEN_ADAMDANIEL_AI: "", TOKEN_JODIDANIEL_COM: "", GH_REPO: platform, CANDIDATE_SHA: candidate, VERSION: "v0.1.160", CANDIDATE_ADAMDANIEL_AI_PR: "1", CANDIDATE_JODIDANIEL_COM_PR: "1", MOCK_DATA: path.join(dir, "data"), CANDIDATE_REPORT: path.join(dir, "report.json") };
+  return { dir, env, reportPath: env.CANDIDATE_REPORT, serve: (data) => serve(env.MOCK_DATA, data) };
+}
 test("CLI reads only mocked GET endpoints and writes a sanitized report on pass and failure", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "candidate-cli-"));
+  const { dir, env, reportPath, serve: mock } = cliSandbox("candidate-cli-");
   try {
-    fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nif (args[0] !== 'api' || args[1] !== '--method' || args[2] !== 'GET') process.exit(98);\nconst data = JSON.parse(fs.readFileSync(process.env.MOCK_DATA, 'utf8'));\nif (!(args[3] in data)) { console.error('sensitive-response-body'); process.exit(1); }\nprocess.stdout.write(JSON.stringify(data[args[3]]));\n`, { mode: 0o755 });
-    const reportPath = path.join(dir, "report.json");
-    const env = { ...process.env, PATH: [process.env.PATH.split(path.delimiter)[0], dir, ...process.env.PATH.split(path.delimiter).slice(1)].join(path.delimiter), GH_TOKEN: "", TOKEN_ADAMDANIEL_AI: "", TOKEN_JODIDANIEL_COM: "", GH_REPO: platform, CANDIDATE_SHA: candidate, VERSION: "v0.1.160", CANDIDATE_ADAMDANIEL_AI_PR: "1", CANDIDATE_JODIDANIEL_COM_PR: "1", MOCK_DATA: path.join(dir, "data.json"), CANDIDATE_REPORT: reportPath };
-    fs.writeFileSync(env.MOCK_DATA, JSON.stringify(fixture().data));
+    mock(fixture().data);
     const pass = spawnSync(process.execPath, ["scripts/release-candidate-gate.js"], { cwd: ROOT, env, encoding: "utf8" });
     expect(pass.status).toBe(0);
     expect(JSON.parse(fs.readFileSync(reportPath)).ok).toBe(true);
-    fs.writeFileSync(env.MOCK_DATA, "{}");
+    mock({});
     const fail = spawnSync(process.execPath, ["scripts/release-candidate-gate.js"], { cwd: ROOT, env, encoding: "utf8" });
     expect(fail.status).toBe(1);
     expect(fail.stderr).not.toContain("sensitive-response-body");
@@ -274,7 +349,7 @@ function clocked(steps = []) {
   const slept = [];
   return { slept, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; (steps.shift() || (() => {}))(); } };
 }
-function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000 } = {}) {
+function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000, refreshMs } = {}) {
   const { data, args } = fixture(change);
   let gateRuns = 0;
   const read = args.read;
@@ -283,7 +358,7 @@ function waitRun({ change, steps, timeoutMs = 10_000, intervalMs = 1_000 } = {})
     return read(repo, endpoint);
   } };
   const clock = clocked((steps || []).map((step) => () => step(data)));
-  return wait({ args: counted, timeoutMs, intervalMs, ...clock }).then((result) => ({ ...result, slept: clock.slept, gateRuns: () => gateRuns }));
+  return wait({ args: counted, timeoutMs, intervalMs, refreshMs, ...clock }).then((result) => ({ ...result, slept: clock.slept, gateRuns: () => gateRuns }));
 }
 const runsOf = (data, repo = repos[0]) => data[checksKey(repo)].check_runs;
 
@@ -312,6 +387,42 @@ test("wait: a context with no result yet is waited for, even once every visible 
   });
   expect(result.verdict.state).toBe("pass");
   expect(result.slept).toEqual([1_000]);
+});
+// Each full gate run is ~120 reads per consumer token (5,000/hour). Run on
+// every 20 s poll while a required context is missing, it would exhaust the
+// token in ~17 minutes and fail as "GitHub read failed" instead of naming it.
+test("wait: a required context missing for the whole 90 minutes re-runs the gate every five minutes, not every poll", async () => {
+  const result = await waitRun({ timeoutMs: 5_400_000, intervalMs: 20_000,
+    change: (data) => { for (const repo of repos) data[checksKey(repo)].check_runs = runsOf(data, repo).filter((c) => c.name !== "live-extra"); } });
+  expect(result.verdict.state).toBe("timeout");
+  expect(result.verdict.waiting).toContainEqual(expect.objectContaining({ repo: repos[0], context: "live-extra", conclusions: ["missing"] }));
+  expect(result.slept).toHaveLength(270);
+  // Every consumer reads its rules once per gate run.
+  const gateRuns = result.gateRuns() / repos.length;
+  expect(GATE_REFRESH_MS).toBe(300_000);
+  expect(gateRuns).toBe(19);
+});
+test("wait: a newly posted check re-runs the gate on the next poll, not after the five-minute fallback", async () => {
+  let missing;
+  const result = await waitRun({ intervalMs: 20_000, timeoutMs: 600_000,
+    change: (data) => { missing = runsOf(data).find((c) => c.name === "live-extra"); data[checksKey()].check_runs = runsOf(data).filter((c) => c !== missing); },
+    steps: [() => {}, (data) => { runsOf(data).push(missing); }] });
+  expect(result.verdict.state).toBe("pass");
+  // t=0 pending gate, t=20 s unchanged (no gate), t=40 s the check appeared: gate passes.
+  expect(result.slept).toEqual([20_000, 20_000]);
+  expect(result.gateRuns() / repos.length).toBe(2);
+});
+test("api: a hung gh is cut off after the timeout and refuses like any failed read", async () => {
+  const calls = [];
+  const hung = async (cmd, args, options) => {
+    calls.push(options);
+    const error = new Error("Command failed: gh api (secret body)"); error.killed = true; error.signal = "SIGTERM";
+    throw error;
+  };
+  await expect(api(repos[0], "repos/x/y/pulls/1", hung)).rejects.toThrow(/^GitHub read failed or returned invalid data$/);
+  expect(calls[0].timeout).toBe(READ_TIMEOUT_MS);
+  expect(READ_TIMEOUT_MS).toBe(60_000);
+  expect(await api(repos[0], "repos/x/y/pulls/1", async () => ({ stdout: "{\"ok\":1}" }))).toEqual({ ok: 1 });
 });
 test("wait: a failure on one consumer stops at once while the other is still running, naming the context", async () => {
   const result = await waitRun({ change: (data) => {
@@ -364,22 +475,20 @@ test("describe: a context name cannot end the annotation and start another workf
   expect(line).toContain("evil%0A::warning::x%25");
 });
 test("wait CLI: a failed candidate exits 1 naming it, writes the report and never echoes an API body", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "candidate-wait-cli-"));
+  const { dir, env: base, reportPath, serve: mock } = cliSandbox("candidate-wait-cli-");
+  const env = { ...base, POLL_SECONDS: "0", POLL_INTERVAL: "1" };
   try {
-    fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nif (args[0] !== 'api' || args[1] !== '--method' || args[2] !== 'GET') process.exit(98);\nconst data = JSON.parse(fs.readFileSync(process.env.MOCK_DATA, 'utf8'));\nif (!(args[3] in data)) { console.error('sensitive-response-body'); process.exit(1); }\nprocess.stdout.write(JSON.stringify(data[args[3]]));\n`, { mode: 0o755 });
-    const reportPath = path.join(dir, "report.json");
-    const env = { ...process.env, PATH: [process.env.PATH.split(path.delimiter)[0], dir, ...process.env.PATH.split(path.delimiter).slice(1)].join(path.delimiter), GH_TOKEN: "", TOKEN_ADAMDANIEL_AI: "", TOKEN_JODIDANIEL_COM: "", GH_REPO: platform, CANDIDATE_SHA: candidate, VERSION: "v0.1.160", CANDIDATE_ADAMDANIEL_AI_PR: "1", CANDIDATE_JODIDANIEL_COM_PR: "1", MOCK_DATA: path.join(dir, "data.json"), CANDIDATE_REPORT: reportPath, POLL_SECONDS: "0", POLL_INTERVAL: "1" };
-    fs.writeFileSync(env.MOCK_DATA, JSON.stringify(fixture().data));
+    mock(fixture().data);
     const pass = spawnSync(process.execPath, ["scripts/release-candidate-wait.js"], { cwd: ROOT, env, encoding: "utf8" });
     expect(pass.status, pass.stderr).toBe(0);
     expect(JSON.parse(fs.readFileSync(reportPath)).ok).toBe(true);
     const { data } = fixture((d) => { d[checksKey()].check_runs[0].conclusion = "failure"; });
-    fs.writeFileSync(env.MOCK_DATA, JSON.stringify(data));
+    mock(data);
     const fail = spawnSync(process.execPath, ["scripts/release-candidate-wait.js"], { cwd: ROOT, env, encoding: "utf8" });
     expect(fail.status).toBe(1);
     expect(fail.stderr).toContain(`::error::${repos[0]}#1: "${data[checksKey()].check_runs[0].name}" is failure`);
     expect(JSON.parse(fs.readFileSync(reportPath)).ok).toBe(false);
-    fs.writeFileSync(env.MOCK_DATA, "{}");
+    mock({});
     const unreadable = spawnSync(process.execPath, ["scripts/release-candidate-wait.js"], { cwd: ROOT, env, encoding: "utf8" });
     expect(unreadable.status).toBe(1);
     expect(unreadable.stderr).not.toContain("sensitive-response-body");

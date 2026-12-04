@@ -52,7 +52,7 @@ class PublicA11yPolishBuildTest < Minitest::Test
     %w[default.html post.html].each do |layout|
       FileUtils.cp(File.join(ROOT, 'theme', '_layouts', layout), File.join(source, '_layouts', layout))
     end
-    %w[favicon.html rel-me.html header.html footer.html share-row.html tag-pills.html analytics/cloudwatch-rum.html].each do |inc|
+    %w[favicon.html rel-me.html header.html footer.html share-row.html tag-pills.html post-meta.html post-list-item.html analytics/cloudwatch-rum.html].each do |inc|
       target = File.join(source, '_includes', inc)
       FileUtils.mkdir_p(File.dirname(target))
       FileUtils.cp(File.join(ROOT, 'theme', '_includes', inc), target)
@@ -169,7 +169,7 @@ class PublicA11yPolishBuildTest < Minitest::Test
   def test_blank_featured_image_alt_keeps_the_decorative_empty_alt
     assert_equal '', hero('blank-alt').attributes['alt']
     html = File.read(File.join(@destination, 'blog', 'blank-alt', 'index.html'))
-    assert_includes html, 'decoding="async" alt="">'
+    assert_includes html, 'fetchpriority="high" alt="">'
   end
 
   def test_footer_links_to_feed_and_each_configured_profile

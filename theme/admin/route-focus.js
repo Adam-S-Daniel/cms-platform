@@ -207,9 +207,12 @@
     var s = document.createElement("style");
     s.id = STYLE_ID;
     s.textContent =
-      "#" + SKIP_ID + "{position:fixed;left:8px;top:-100px;z-index:2147483000;padding:8px 14px;" +
-      "background:#fff;color:#1d4ed8;border:2px solid #1d4ed8;border-radius:4px;" +
-      "font:600 14px/1.2 system-ui,sans-serif;text-decoration:none}" +
+      "#" + SKIP_ID + "{position:fixed;left:8px;top:-100px;z-index:2147483000;" +
+      "padding:var(--cms-ui-space-2) var(--cms-ui-space-4);" +
+      "background:var(--cms-ui-surface,#fff);color:var(--cms-ui-focus,#1d4ed8);" +
+      "border:2px solid var(--cms-ui-focus);border-radius:var(--cms-ui-radius-sm);" +
+      "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);font-weight:600;line-height:1.2;" +
+      "text-decoration:none}" +
       "#" + SKIP_ID + ":focus{top:8px}" +
       "[" + MARK + "]:focus{outline:none}";
     document.head.appendChild(s);

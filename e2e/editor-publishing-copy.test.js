@@ -1,12 +1,10 @@
 // @lane: local — runtime copy checks plus parsed Decap config contracts.
-const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { readAdmin, runInSandbox } = require("./test-support");
 
 const ROOT = path.resolve(__dirname, "..");
-const ADMIN = path.join(ROOT, "theme", "admin");
 const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 
 // #636: the toggle is "Show on site", and a publish with it off saves the
@@ -14,18 +12,20 @@ const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 // datetime widget shows local time and stores the offset, which
 // scripts/publish_scheduled_posts.py honors), not UTC.
 const TOGGLE_LABEL = "Show on site";
+// #1177: the hint no longer explains Publish; the state line beside the
+// switch (switch-state-line.js) says what each position does.
 const POST_PUBLISHED_HINT =
-  "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later.";
+  "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
 const POST_DATE_HINT =
   "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. " +
   "Only used while Show on site is off.";
 const PAGE_PUBLISHED_HINT =
-  "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves the page but keeps it hidden.";
+  "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide the page without deleting it.";
 const CONTENT_PUBLISHED_HINT =
-  "Turn on to show this content on {{CMS_CURRENT_HOST}} when you select Publish. " +
-  "While it is off, Publish saves it but keeps it hidden — or set a Publish Date below to show it automatically later.";
+  "Turn this on and it appears on {{CMS_CURRENT_HOST}} once you publish. " +
+  "Turn it off to hide it without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
 const CONTENT_DATE_HINT =
   "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically. " +
   "Only used while Show on site is off.";
@@ -193,9 +193,8 @@ function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled =
     },
     console: { info() {}, warn() {} },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ADMIN, "publish-step-hint.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ADMIN, "publish-button.js"), "utf8"), sandbox);
+  runInSandbox(readAdmin("publish-step-hint.js"), sandbox);
+  runInSandbox(readAdmin("publish-button.js"), sandbox);
   return {
     doc,
     intervals,
@@ -325,7 +324,7 @@ test.describe("editor publishing copy", () => {
 test.describe("Decap publishing fields", () => {
   for (const configName of CONFIGS) {
     test(`${configName} keeps the post slug editable and carries hostname-aware hints`, () => {
-      const config = YAML.parse(fs.readFileSync(path.join(ADMIN, configName), "utf8"));
+      const config = YAML.parse(readAdmin(configName));
       const posts = collection(config, "posts");
       const slug = field(posts, "slug");
       expect(slug.widget).toBe("string");
@@ -341,8 +340,14 @@ test.describe("Decap publishing fields", () => {
     });
   }
 
+  test("every config lists the post fields in config.base.yml's order", () => {
+    const names = (configName) =>
+      collection(YAML.parse(readAdmin(configName)), "posts").fields.map((f) => f.name);
+    for (const configName of CONFIGS) expect(names(configName), configName).toEqual(names("config.base.yml"));
+  });
+
   test("field_library.yml uses the same plain-language contract for reusable content", () => {
-    const library = YAML.parse(fs.readFileSync(path.join(ADMIN, "field_library.yml"), "utf8"));
+    const library = YAML.parse(readAdmin("field_library.yml"));
     const pair = library.field_library.published_pair;
     expect(field({ fields: pair }, "published").hint).toBe(CONTENT_PUBLISHED_HINT);
     expect(field({ fields: pair }, "published").label).toBe(TOGGLE_LABEL);

@@ -1,8 +1,7 @@
-const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("./base");
-const { parseYaml, allStrings } = require("./workflow-yaml-utils");
+const { loadWorkflow, allStrings } = require("./workflow-yaml-utils");
 
 // Locks in the per-CMS-slug preview alias structure of
 // .github/workflows/deploy-preview.yml — added per the spike at
@@ -32,13 +31,9 @@ const { parseYaml, allStrings } = require("./workflow-yaml-utils");
 // run the real script (which lives at scripts/cms-preview-slug.sh in the
 // platform repo and is invoked from .cms-platform/ in the workflow).
 
-const WORKFLOW = path.join(__dirname, "..", ".github", "workflows", "deploy-preview.yml");
-
 const SLUG_SCRIPT = path.join(__dirname, "..", "scripts", "cms-preview-slug.sh");
 
-function workflow() {
-  return parseYaml(fs.readFileSync(WORKFLOW, "utf8"));
-}
+const workflow = () => loadWorkflow("deploy-preview.yml");
 
 // Every script/expression/JS string the workflow carries, joined. Shell
 // and github-script content checks run against this — the tokens that

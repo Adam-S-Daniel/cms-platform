@@ -3,9 +3,12 @@
  *
  * The weekly search for new mentions writes its finds to a data file on a results
  * branch. This page lets the site owner decide, find by find, whether it
- * belongs on the site. "Add to site" opens the SAME draft the website
- * editor's own "new entry" flow opens (so it shows up in the editor's
- * Workflow list); "Not for the site" only records the decision.
+ * belongs on the site. The type menu changes what the find is added as.
+ * "Add and show on site" and "Add, but keep it hidden" open the same kind of
+ * pull request the website editor's own "new entry" flow opens, already
+ * marked for publishing, so it merges once the checks pass; the two differ
+ * only in the entry's `published` key (the site's "Show on site" switch).
+ * "Not for the site" only records the decision.
  *
  * ── Shape ──────────────────────────────────────────────────────────────
  * Everything that decides something is a pure function on `MediaSearch`
@@ -27,11 +30,13 @@
  * render.py `render_pr`: branch cms/<collection>/<slug> from the production
  * branch head, the entry file committed on it, a pull request to the
  * production branch titled `Create Media “slug”` (or Events), labels
- * decap-cms/pending_review + media-discovery, and the dedupe marker
+ * decap-cms/pending_publish + cms/ready + media-discovery (the search's own
+ * pull requests stay pending_review), and the dedupe marker
  * `<!-- media-discovery:v1 url=… -->` on the body's first line.
- * `normalizeUrl` and `safeMd` are ports of domains.py `normalize_url` and
- * render.py `safe_md`; e2e/media-search.test.js pins them to values the
- * Python produced.
+ * `normalizeUrl`, `safeMd`, `slugify` and `renderEntry` are ports of
+ * domains.py `normalize_url` and render.py `safe_md`, `slugify` and
+ * `render_entry`; e2e/media-search.test.js pins them to values the Python
+ * produced.
  */
 (function () {
   "use strict";
@@ -48,7 +53,10 @@
   // The draft's production branch: the site's configured one, else the
   // repository's default branch (what the weekly search itself uses).
   var PRODUCTION_BRANCH = (typeof window !== "undefined" && window.CMS_PRODUCTION_BRANCH) || "";
-  var DRAFT_LABELS = ["decap-cms/pending_review", "media-discovery"];
+  // `decap-cms/pending_publish` + `cms/ready` are what the editor's own
+  // Publish leaves on a pull request (publish-via-auto-merge.js): the
+  // site's auto-merge-when-ready job merges it once the checks pass.
+  var ADD_LABELS = ["decap-cms/pending_publish", "cms/ready", "media-discovery"];
   var TOKEN_STORAGE_KEY = "decap-cms-user";
   var API = "https://api.github.com";
   var EDITOR_PATH = "/admin/";
@@ -254,6 +262,204 @@
     return KIND_LABELS[kind] || "Mention";
   }
 
+  // ── Changing a find's type ──────────────────────────────────────────
+  // Port of render.py KIND_TARGET: kind -> [collection, media category].
+  var KIND_TARGET = {
+    upcoming_talk: ["events", null],
+    past_talk: ["media", "Talks & Panels"],
+    podcast: ["media", "Podcasts & Interviews"],
+    press: ["media", "Press Coverage"],
+    authored_article: ["media", "Articles & Commentary"],
+    brief_testimony: ["media", "Briefs, Testimony & Reports"],
+  };
+  var VALUE_MAX = 300;
+  var URL_MAX = 2000;
+  // The slug prefix render.py takes from the search's
+  // `collections.media.weight` (default 1). Only the file name uses it:
+  // placeMedia sets the real weight when the item is added.
+  var MEDIA_SLUG_WEIGHT = 1;
+  // A site that orders its media by a date (newest first) instead of a
+  // hand-typed weight names the date's front matter key in
+  // `.github/media-discovery.yml` (`collections.media.order_by`); the admin
+  // build injects it as window.CMS_MEDIA_ORDER_BY ("" when unset). Port of
+  // config.py ORDER_BY_KEY: anything else reads as unset.
+  var ORDER_BY_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+  function mediaOrderBy(v) {
+    return typeof v === "string" && ORDER_BY_KEY.test(v) ? v : "";
+  }
+  var MEDIA_ORDER_BY = mediaOrderBy(typeof window !== "undefined" && window.CMS_MEDIA_ORDER_BY);
+
+  // "2026-05-14" for a day, "2026-05-01" for a month (render.py's
+  // parse_date(...).isoformat()).
+  function sortDate(d) {
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.year + "-" + pad(d.month) + "-" + pad(d.day === null ? 1 : d.day);
+  }
+
+  // Whether `content`'s front matter has a top-level `key:` line. `key` has
+  // passed ORDER_BY_KEY, so it is safe inside the pattern.
+  function hasFrontMatterKey(content, key) {
+    var m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(String(content || ""));
+    return !!m && new RegExp("^" + key + ":", "m").test(m[1]);
+  }
+
+  // The types a find can be added as. An event needs an exact day, so
+  // "Upcoming talk" is offered only for a find with a full date.
+  function kindOptions(f) {
+    var full = !!parseDate(f && f.date) && String(f.date).length === 10;
+    return Object.keys(KIND_LABELS).filter(function (k) {
+      return k !== "upcoming_talk" || full || (f && f.kind === k);
+    });
+  }
+
+  // Port of render.py slugify (NFKD, casefold, ASCII letters and digits,
+  // capped at a word boundary).
+  function slugify(s, maxLen) {
+    var cap = maxLen == null ? 60 : maxLen;
+    var folded = String(s == null ? "" : s).toLowerCase().replace(/\u00df/g, "ss")
+      .normalize("NFKD").replace(/\p{M}/gu, "");
+    var slug = folded.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (slug.length > cap) {
+      if (slug.charAt(cap) === "-") {
+        slug = slug.slice(0, cap);
+      } else {
+        var cut = slug.slice(0, cap);
+        slug = cut.indexOf("-") !== -1 ? cut.slice(0, cut.lastIndexOf("-")) : cut;
+      }
+      slug = slug.replace(/^-+|-+$/g, "");
+    }
+    return slug || "item";
+  }
+
+  // Port of render.py _event_display.
+  function eventDisplay(start, end) {
+    var m = function (d) { return MONTHS[d.month - 1]; };
+    var after = end && (end.year * 10000 + end.month * 100 + end.day) > (start.year * 10000 + start.month * 100 + start.day);
+    if (!after) return m(start) + " " + start.day + ", " + start.year;
+    if (end.year === start.year && end.month === start.month) {
+      return m(start) + " " + start.day + " \u2013 " + end.day + ", " + start.year;
+    }
+    if (end.year === start.year) return m(start) + " " + start.day + " \u2013 " + m(end) + " " + end.day + ", " + end.year;
+    return m(start) + " " + start.day + ", " + start.year + " \u2013 " + m(end) + " " + end.day + ", " + end.year;
+  }
+
+  // One front matter line. A string value is written by JSON.stringify,
+  // whose double-quoted output is a valid YAML double-quoted scalar (the
+  // values are already one line with no control characters), so the find's
+  // untrusted text cannot end the value or add a key.
+  function yamlLine(key, value) {
+    return key + ": " + (typeof value === "number" ? String(value) : JSON.stringify(value));
+  }
+
+  // Port of render.py render_entry, for a find whose type the editor changed
+  // to the other collection, or a media find the search wrote before the site
+  // ordered media by date. `orderBy` is the site's date key ("" for weight).
+  function renderEntry(f, kind, orderBy) {
+    var target = KIND_TARGET[kind];
+    var lines;
+    var collection = target[0];
+    var slug;
+    var folder;
+    if (collection === "events") {
+      var start = parseDate(f.date);
+      if (!start || String(f.date).length !== 10) return null;
+      var end = parseDate(f.end_date);
+      slug = f.date + "-" + slugify(f.title);
+      folder = "_events";
+      lines = [
+        yamlLine("title", cleanText(f.title, VALUE_MAX)),
+        yamlLine("org", cleanText(f.outlet, VALUE_MAX)),
+        yamlLine("start_date", cleanText(f.date, VALUE_MAX)),
+        yamlLine("date_display", cleanText(eventDisplay(start, end && end.day ? end : null), VALUE_MAX)),
+        yamlLine("location", ""),
+        yamlLine("session", ""),
+        yamlLine("event_url", cleanText(f.primary_url, URL_MAX)),
+        yamlLine("published", true),
+      ];
+    } else if (orderBy) {
+      var day = parseDate(f.date);
+      if (!day) return null;
+      slug = slugify(f.title);
+      folder = "_media";
+      lines = [
+        yamlLine("category", target[1]),
+        yamlLine("title", cleanText(f.title, VALUE_MAX)),
+        yamlLine("source", cleanText(f.outlet, VALUE_MAX)),
+        yamlLine(orderBy, sortDate(day)),
+        yamlLine("article_url", cleanText(f.primary_url, URL_MAX)),
+        yamlLine("published", true),
+      ];
+    } else {
+      var d = parseDate(f.date);
+      slug = MEDIA_SLUG_WEIGHT + "-" + slugify(f.title);
+      folder = "_media";
+      lines = [
+        yamlLine("category", target[1]),
+        yamlLine("title", cleanText(f.title, VALUE_MAX)),
+        yamlLine("source", cleanText(f.outlet, VALUE_MAX)),
+        yamlLine("date_display", d ? MONTHS[d.month - 1] + " " + d.year : ""),
+        yamlLine("article_url", cleanText(f.primary_url, URL_MAX)),
+        yamlLine("weight", MEDIA_SLUG_WEIGHT),
+        yamlLine("published", true),
+      ];
+    }
+    return {
+      collection: collection,
+      slug: slug,
+      path: folder + "/" + slug + ".md",
+      content: "---\n" + lines.join("\n") + "\n---\n",
+    };
+  }
+
+  // Set one top-level front matter key: replace its line, or add it last.
+  function setFrontMatter(content, key, value) {
+    var text = String(content);
+    var m = /^---\r?\n([\s\S]*?\r?\n)?---(\r?\n|$)/.exec(text);
+    if (!m) return text;
+    var body = m[1] || "";
+    var line = yamlLine(key, value);
+    var re = new RegExp("^" + key + ":[^\\r\\n]*$", "m");
+    body = re.test(body) ? body.replace(re, function () { return line; }) : body + line + "\n";
+    return "---\n" + body + "---" + m[2] + text.slice(m[0].length);
+  }
+
+  // The find as it will be added: its entry for the chosen type, with the
+  // site's "Show on site" switch (Jekyll's own `published` key) on or off.
+  // Within media only the category changes, so the slug, path and the
+  // search's own wording stay as they were. On a site that orders media by
+  // date (`orderBy`, default the injected setting), a media entry the search
+  // wrote with a weight is written again with the date instead, so a find
+  // from before the switch adds no weight. Null when it cannot be added.
+  function prepareEntry(f, kind, live, orderBy) {
+    if (!canAdd(f)) return null;
+    var by = orderBy === undefined ? MEDIA_ORDER_BY : mediaOrderBy(orderBy);
+    var want = KIND_TARGET[kind] ? kind : f.kind;
+    var target = KIND_TARGET[want];
+    var entry = f.entry;
+    var stale = !!by && !!target && target[0] === "media" && entry.collection === "media" &&
+      (!hasFrontMatterKey(entry.content, by) || hasFrontMatterKey(entry.content, "weight"));
+    if (stale) {
+      entry = renderEntry(f, want, by);
+      if (!entry) return null;
+    } else if (target && want !== f.kind) {
+      if (target[0] === "media" && entry.collection === "media") {
+        entry = {
+          collection: entry.collection, slug: entry.slug, path: entry.path,
+          content: setFrontMatter(entry.content, "category", target[1]),
+        };
+      } else {
+        entry = renderEntry(f, want, by);
+        if (!entry) return null;
+      }
+    }
+    return {
+      collection: entry.collection,
+      slug: entry.slug,
+      path: entry.path,
+      content: setFrontMatter(entry.content, "published", !!live),
+    };
+  }
+
   // ── Text for a pull request body (ports of render.py) ────────────────
   var WORD_JOINER = "⁠";
 
@@ -384,7 +590,7 @@
     return new TextDecoder().decode(bytes);
   }
 
-  function draftBody(finding, adminUrl) {
+  function draftBody(finding, adminUrl, live) {
     var lines = [
       prMarker(finding.primary_url),
       "",
@@ -392,7 +598,8 @@
       "",
       "Found by the weekly search for new mentions and added from the New mentions page: " + safeMd(finding.title, 300) +
         ", " + safeMd(finding.outlet, 300) + ", " + safeMd(finding.date, 300) +
-        ". Publish it in /admin to add it to the site, or delete it there to reject it.",
+        ". " + (live ? "It is added with Show on site on." : "It is added but kept hidden, with Show on site off.") +
+        " This pull request merges on its own once the checks pass.",
       "",
       "## Sources",
       "",
@@ -401,22 +608,21 @@
     (finding.other_urls || []).forEach(function (u) {
       if (safeUrl(u)) lines.push("- " + mdLink(u));
     });
-    lines.push("", "Review and publish: " + mdLink(adminUrl), "");
+    lines.push("", "Open it in the website editor: " + mdLink(adminUrl), "");
     return lines.join("\n");
   }
 
-  // The four writes that make the draft, as data. `baseSha` is the
-  // production branch's head commit.
-  function buildDraftRequests(finding, baseBranch, baseSha, adminUrl) {
-    var entry = finding.entry;
+  // The writes that add the find, as data. `entry` is prepareEntry's;
+  // `baseSha` is the production branch's head commit.
+  function buildDraftRequests(finding, entry, baseBranch, baseSha, adminUrl, live) {
     var branch = draftBranch(entry);
     var title = draftTitle(entry);
     return {
       branch: branch,
       ref: { ref: "refs/heads/" + branch, sha: baseSha },
       file: { message: title, branch: branch, content: toBase64(entry.content) },
-      pull: { title: title, body: draftBody(finding, adminUrl), head: branch, base: baseBranch },
-      labels: { labels: DRAFT_LABELS.slice() },
+      pull: { title: title, body: draftBody(finding, adminUrl, live), head: branch, base: baseBranch },
+      labels: { labels: ADD_LABELS.slice() },
     };
   }
 
@@ -632,9 +838,15 @@
       throw new ApiError(409, "save decisions");
     }
 
-    function recordDecision(finding, decision, by, now, draft) {
+    // `added` is { kind, live } for an add: the type it was added as and
+    // whether Show on site was on.
+    function recordDecision(finding, decision, by, now, draft, added) {
       var record = { decision: decision, at: now, by: by || "" };
       if (draft) record.draft = draft;
+      if (added) {
+        record.kind = added.kind;
+        record.live = !!added.live;
+      }
       return updateDecisions(function (doc) {
         return mergeDecision(doc, finding.id, record);
       }, (decision === "added" ? "Added: " : "Skipped: ") + finding.id);
@@ -656,20 +868,28 @@
       return prodBranch;
     }
 
-    // The draft for one find. Resolves { draft: {number, branch}, already }.
-    // The branch is created pointing at ONE commit that holds the entry and,
-    // for media, every item it moves down (see placeMedia), so a draft is
-    // never half made. A draft branch that already exists means an earlier
-    // run or the editor got there first: it is reported as already added,
-    // never overwritten.
-    async function openDraft(finding) {
-      var entry = finding.entry;
+    // Adds one find as `kind`, shown on the site (`live`) or as a hidden
+    // draft. Resolves { draft: {number, branch}, already, entry }: the pull
+    // request that merges it once the checks pass. The branch is created
+    // pointing at ONE commit that holds the entry and, for media, every item
+    // it moves down (see placeMedia), so an add is never half made. A branch
+    // that already exists means an earlier run or the editor got there
+    // first: it is reported as already added, never overwritten.
+    async function addEntry(finding, kind, live) {
+      var entry = prepareEntry(finding, kind, live);
+      if (!entry) throw new ApiError(0, "prepare entry");
+      var result = await openEntryPull(finding, entry, !!live);
+      result.entry = entry;
+      return result;
+    }
+
+    async function openEntryPull(finding, entry, live) {
       var branchName = await productionBranch();
       var headRes = await call("GET", base + "/git/ref/heads/" + pathOf(branchName));
       must(headRes, "read site", [200]);
       var head = await json(headRes);
       var headSha = head && head.object && head.object.sha;
-      var reqs = buildDraftRequests(finding, branchName, headSha, adminOrigin + editorEntryPath(entry));
+      var reqs = buildDraftRequests(finding, entry, branchName, headSha, adminOrigin + editorEntryPath(entry), live);
 
       var branchRes = await call("GET", base + "/git/ref/heads/" + pathOf(reqs.branch));
       must(branchRes, "read site", [200, 404]);
@@ -692,7 +912,9 @@
       }
 
       var placed = { content: entry.content, moves: [] };
-      if (entry.collection === "media") {
+      // An entry with no weight (a site that orders media by date) moves
+      // nothing, so the other items are not read.
+      if (entry.collection === "media" && typeof frontMatter(entry.content).weight === "number") {
         var files = listing.filter(function (f) {
           return f && f.type === "file" && /\.md$/.test(f.name || "") && f.sha;
         });
@@ -764,7 +986,7 @@
       readFindings: readFindings,
       readDecisions: readDecisions,
       currentUser: currentUser,
-      openDraft: openDraft,
+      addEntry: addEntry,
       recordDecision: recordDecision,
       undoDecision: undoDecision,
     };
@@ -772,7 +994,7 @@
 
   var api = {
     DATA_SOURCE: DATA_SOURCE,
-    DRAFT_LABELS: DRAFT_LABELS,
+    ADD_LABELS: ADD_LABELS,
     ApiError: ApiError,
     formatDate: formatDate,
     formatDateRange: formatDateRange,
@@ -788,6 +1010,11 @@
     removeDecision: removeDecision,
     groupFindings: groupFindings,
     kindLabel: kindLabel,
+    kindOptions: kindOptions,
+    slugify: slugify,
+    renderEntry: renderEntry,
+    setFrontMatter: setFrontMatter,
+    prepareEntry: prepareEntry,
     safeMd: safeMd,
     normalizeUrl: normalizeUrl,
     prMarker: prMarker,
@@ -799,6 +1026,7 @@
     frontMatter: frontMatter,
     dateKey: dateKey,
     placeMedia: placeMedia,
+    mediaOrderBy: mediaOrderBy,
     readToken: readToken,
     createApi: createApi,
   };
@@ -807,6 +1035,11 @@
   // ═══ The page ═══════════════════════════════════════════════════════
   // Below this line is DOM only. It runs just on /admin/media-search.html.
   if (typeof document === "undefined" || !document.getElementById("ms-app")) return;
+  // A site that does not run the search has nothing here: back to the editor.
+  if (window.CMS_MEDIA_SEARCH !== true) {
+    window.location.replace(EDITOR_PATH);
+    return;
+  }
 
   var root = document.getElementById("ms-app");
   var state = {
@@ -817,6 +1050,7 @@
     decisions: emptyDecisions(),
     tab: "new",
     busy: {},
+    kind: {},
     message: null,
   };
   // Decision writes go one at a time, so two quick taps cannot race.
@@ -888,11 +1122,25 @@
     return parts.join(" · ");
   }
 
-  function cardHead(f, badgeText, badgeClass) {
+  function cardHead(f, badgeText, badgeClass, kindNode) {
     return el("div", { class: "ms-card-head" }, [
-      el("p", { class: "ms-kind", text: kindLabel(f.kind) }),
+      kindNode || el("p", { class: "ms-kind", text: kindLabel(f.kind) }),
       el("span", { class: "ms-badge " + badgeClass, text: badgeText }),
     ]);
+  }
+
+  // The type, as a menu the editor can change before adding the find.
+  function kindPicker(f, disabled) {
+    var select = el("select", { class: "ms-kind-select", "aria-label": "Type" });
+    var chosen = state.kind[f.id] || f.kind;
+    kindOptions(f).forEach(function (k) {
+      var opt = el("option", { value: k, text: kindLabel(k) });
+      if (k === chosen) opt.selected = true;
+      select.appendChild(opt);
+    });
+    select.disabled = disabled;
+    select.addEventListener("change", function () { state.kind[f.id] = select.value; });
+    return select;
   }
 
   function reasonList(f) {
@@ -935,23 +1183,32 @@
     var sure = f.status === "confirmed";
     var busy = !!state.busy[f.id];
     var card = el("article", { class: "ms-card", "data-id": f.id });
-    card.appendChild(cardHead(f, sure ? "Ready to add" : "Worth a look", sure ? "ms-ok" : "ms-look"));
+    var addable = canAdd(f);
+    card.appendChild(cardHead(f, sure ? "Ready to add" : "Worth a look", sure ? "ms-ok" : "ms-look",
+      addable ? kindPicker(f, busy) : null));
     card.appendChild(el("h3", { class: "ms-title", text: f.title || "Untitled" }));
     card.appendChild(el("p", { class: "ms-when", text: whenLine(f) }));
     var open = extLink(f.primary_url, "Open the page");
     if (open) card.appendChild(el("p", { class: "ms-open" }, [open]));
     var notes = notesBlock(f);
     if (notes) card.appendChild(notes);
-    if (!sure) card.appendChild(reasonList(f));
+    // reasonList is null when a find carries no readable reason; appending
+    // null threw and the whole page said it could not load.
+    var why = sure ? null : reasonList(f);
+    if (why) card.appendChild(why);
     var skipBtn = button(sure ? "Not for the site" : "Not me / skip", "ms-secondary",
       function () { decide(f, "skipped", card); });
     skipBtn.disabled = busy;
     var buttons = [skipBtn];
-    if (canAdd(f)) {
-      var addBtn = button(busy ? "Adding…" : sure ? "Add to site" : "It's me — add it", "ms-primary",
-        function () { decide(f, "added", card); });
-      addBtn.disabled = busy;
-      buttons.unshift(addBtn);
+    if (addable) {
+      var how = state.busy[f.id];
+      var liveBtn = button(how === "live" ? "Adding…" : sure ? "Add and show on site" : "It's me — show it on the site",
+        "ms-primary", function () { decide(f, "added", card, true); });
+      var draftBtn = button(how === "draft" ? "Adding…" : sure ? "Add, but keep it hidden" : "It's me — add, but keep it hidden",
+        "ms-secondary", function () { decide(f, "added", card, false); });
+      liveBtn.disabled = busy;
+      draftBtn.disabled = busy;
+      buttons.unshift(liveBtn, draftBtn);
     } else {
       card.appendChild(el("p", { class: "ms-when", text: NO_ENTRY_NOTE }));
     }
@@ -959,9 +1216,20 @@
     return card;
   }
 
-  function editorLink(f) {
-    if (!f.entry) return null;
-    return el("a", { href: editorEntryPath(f.entry), class: "ms-link", text: "Open in the website editor" });
+  // The entry as it was added: the type it was added as decides where it is.
+  function addedEntry(f, record) {
+    if (!canAdd(f)) return null;
+    return (record && record.kind && prepareEntry(f, record.kind, record.live)) || f.entry;
+  }
+
+  function editorLink(entry) {
+    if (!entry) return null;
+    return el("a", { href: editorEntryPath(entry), class: "ms-link", text: "Open in the website editor" });
+  }
+
+  function addedText(record) {
+    if (!record || record.live === undefined) return "Added";
+    return record.live ? "Added and shown on the site" : "Added, kept hidden";
   }
 
   function doneCard(item, skipped) {
@@ -970,7 +1238,8 @@
     var card = el("article", { class: "ms-card ms-done", "data-id": f.id });
     card.appendChild(el("h3", { class: "ms-title", text: f.title || "Untitled" }));
     card.appendChild(el("p", { class: "ms-when", text: whenLine(f) }));
-    card.appendChild(el("p", { class: "ms-when", text: (skipped ? "Skipped" : "Added as a draft") + (when ? " on " + when : "") }));
+    if (!skipped && item.record.kind) card.appendChild(el("p", { class: "ms-kind", text: kindLabel(item.record.kind) }));
+    card.appendChild(el("p", { class: "ms-when", text: (skipped ? "Skipped" : addedText(item.record)) + (when ? " on " + when : "") }));
     if (skipped) {
       var busy = !!state.busy[f.id];
       var undo = button(busy ? "Putting back…" : "Undo", "ms-secondary", function () { undoSkip(f); },
@@ -978,7 +1247,7 @@
       undo.disabled = busy;
       card.appendChild(el("div", { class: "ms-actions" }, [undo]));
     } else {
-      var link = editorLink(f);
+      var link = editorLink(addedEntry(f, item.record));
       if (link) card.appendChild(el("p", { class: "ms-open" }, [link]));
     }
     return card;
@@ -1055,9 +1324,11 @@
     return run;
   }
 
-  function decide(f, decision, card) {
+  // `live` (adds only): true shows it on the site, false adds it kept hidden.
+  function decide(f, decision, card, live) {
     if (state.busy[f.id]) return;
-    state.busy[f.id] = true;
+    state.busy[f.id] = decision === "added" ? (live ? "live" : "draft") : "skip";
+    var kind = state.kind[f.id] || f.kind;
     say("");
     render();
     var cardNow = function () { return document.querySelector('[data-id="' + f.id + '"]'); };
@@ -1065,17 +1336,22 @@
       try {
         var draft = null;
         var already = false;
+        var entry = null;
         if (decision === "added") {
-          var opened = await state.api.openDraft(f);
+          var opened = await state.api.addEntry(f, kind, live);
           draft = opened.draft;
           already = opened.already;
+          entry = opened.entry;
         }
-        state.decisions = await state.api.recordDecision(f, decision, state.login, new Date().toISOString(), draft);
+        state.decisions = await state.api.recordDecision(f, decision, state.login, new Date().toISOString(), draft,
+          decision === "added" ? { kind: kind, live: live } : null);
         delete state.busy[f.id];
+        delete state.kind[f.id];
         if (decision === "added") {
-          say((already ? "That one was already added. " : "Added as a draft. ") +
-            "Review and publish it in the website editor.",
-          f.entry ? { href: editorEntryPath(f.entry), text: "Open it in the website editor" } : null);
+          say(already ? "That one was already added." : live
+            ? "Added. It shows on the site in about 5 minutes, once the automatic checks pass."
+            : "Added, kept hidden. Turn on \u201cShow on site\u201d in the website editor when you want it shown.",
+          entry ? { href: editorEntryPath(entry), text: "Open it in the website editor" } : null);
         } else {
           say("Skipped. You can undo this on the Skipped tab.");
         }

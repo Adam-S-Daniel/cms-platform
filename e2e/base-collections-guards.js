@@ -61,116 +61,42 @@ const cap = require("./site-capabilities");
 // All values are derived from a re-audit of every consumer-running spec
 // (target:local, NOT in playwright.config.js PLATFORM_META_SPECS) that drives
 // admin/index-local.html (config-local.yml → honours base_collections).
+const optOut = (collection, why) => ({
+  collections: [collection],
+  mode: "any",
+  reason: `consumer opts out of the "${collection}" collection via cms.base_collections — ${why}`,
+});
+const optOutAll = (collections, why) => ({
+  collections,
+  mode: "all",
+  reason: `consumer opts out of the base collections via cms.base_collections — ${why}`,
+});
+
 const ADMIN_WRITE_GUARDS = {
   // ── posts-only specs ─────────────────────────────────────────────────────
-  "cms-featured-image-lifecycle.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to drive the featured-image lifecycle (#33)',
-  },
-  "cms-html-embed.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to drive the HTML-embed round-trip (#33)',
-  },
-  "cms-image-upload.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to drive the image-upload round-trip (#33)',
-  },
-  "cms-inline-image.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to drive the inline-image round-trip (#33)',
-  },
-  "cms-link-crawler.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the crawler waits for the Posts sidebar link that never renders (#33)',
-  },
-  "cms-media-roundtrip.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor for the media round-trip (#33)',
-  },
-  "cms-publish-flow.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to drive the create→build→browse publish loop (#33)',
-  },
-  "cms-scheduled-post.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — no Posts editor to create a scheduled post (#33)',
-  },
-  "cms-posts-list-runtime.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the posts-list dashboard waits for the Posts sidebar link that never renders (#33)',
-  },
-  "manual-walkthrough-content-guide.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the content-guide walkthrough drives the Posts editor (#33)',
-  },
-  "manual-walkthrough-first-post.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the first-post walkthrough drives the Posts editor (#33)',
-  },
-  "draft-isolation.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the draft-isolation contract writes a `_posts/*.md` draft + asserts the `/blog/<slug>/` posts surface, machinery a base_collections:[] consumer ships none of (#33) (#21)',
-  },
+  "cms-featured-image-lifecycle.spec.js": optOut("posts", "no Posts editor to drive the featured-image lifecycle (#33)"),
+  "cms-html-embed.spec.js": optOut("posts", "no Posts editor to drive the HTML-embed round-trip (#33)"),
+  "cms-image-upload.spec.js": optOut("posts", "no Posts editor to drive the image-upload round-trip (#33)"),
+  "cms-inline-image.spec.js": optOut("posts", "no Posts editor to drive the inline-image round-trip (#33)"),
+  "cms-link-crawler.spec.js": optOut("posts", "the crawler waits for the Posts sidebar link that never renders (#33)"),
+  "cms-media-roundtrip.spec.js": optOut("posts", "no Posts editor for the media round-trip (#33)"),
+  "cms-publish-flow.spec.js": optOut("posts", "no Posts editor to drive the create→build→browse publish loop (#33)"),
+  "cms-scheduled-post.spec.js": optOut("posts", "no Posts editor to create a scheduled post (#33)"),
+  "cms-posts-list-runtime.spec.js": optOut("posts", "the posts-list dashboard waits for the Posts sidebar link that never renders (#33)"),
+  "manual-walkthrough-content-guide.spec.js": optOut("posts", "the content-guide walkthrough drives the Posts editor (#33)"),
+  "manual-walkthrough-first-post.spec.js": optOut("posts", "the first-post walkthrough drives the Posts editor (#33)"),
+  "draft-isolation.spec.js": optOut("posts", "the draft-isolation contract writes a `_posts/*.md` draft + asserts the `/blog/<slug>/` posts surface, machinery a base_collections:[] consumer ships none of (#33) (#21)"),
 
   // ── pages-only ───────────────────────────────────────────────────────────
-  "cms-page-crud.spec.js": {
-    collections: ["pages"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "pages" collection via cms.base_collections — no Pages editor to round-trip page CRUD (#33)',
-  },
+  "cms-page-crud.spec.js": optOut("pages", "no Pages editor to round-trip page CRUD (#33)"),
 
   // ── projects-only ────────────────────────────────────────────────────────
-  "cms-project-crud.spec.js": {
-    collections: ["projects"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "projects" collection via cms.base_collections — no Projects editor to round-trip project CRUD (#33)',
-  },
-  "cms-project-gallery.spec.js": {
-    collections: ["projects"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "projects" collection via cms.base_collections — no Projects editor to drive the gallery widget (#33)',
-  },
+  "cms-project-crud.spec.js": optOut("projects", "no Projects editor to round-trip project CRUD (#33)"),
+  "cms-project-gallery.spec.js": optOut("projects", "no Projects editor to drive the gallery widget (#33)"),
 
   // ── full-sidebar specs (skip unless ALL base collections kept) ───────────
-  "cms-smoke.spec.js": {
-    collections: ["posts", "tags", "projects", "pages"],
-    mode: "all",
-    reason:
-      "consumer opts out of the base collections via cms.base_collections — the smoke test hard-asserts the Posts/Tags/Projects/Pages sidebar links (#33)",
-  },
-  "manual-walkthrough-contributor.spec.js": {
-    collections: ["posts", "tags", "projects", "pages"],
-    mode: "all",
-    reason:
-      "consumer opts out of the base collections via cms.base_collections — the contributor walkthrough asserts the full Posts/Tags/Projects/Pages sidebar (#33)",
-  },
+  "cms-smoke.spec.js": optOutAll(["posts", "tags", "projects", "pages"], "the smoke test hard-asserts the Posts/Tags/Projects/Pages sidebar links (#33)"),
+  "manual-walkthrough-contributor.spec.js": optOutAll(["posts", "tags", "projects", "pages"], "the contributor walkthrough asserts the full Posts/Tags/Projects/Pages sidebar (#33)"),
 
   // ── prod host-loop specs (cms-publish-loop-host, RUN_HOST_REPO_PUBLISH_LOOP) ──
   // These drive the LIVE /admin/ (the consumer's RENDERED config, where opted-out
@@ -180,73 +106,23 @@ const ADMIN_WRITE_GUARDS = {
   // prod-host-loop class (E) was added; guarded so they SKIP green on a single-page
   // bio and RUN in full on a content consumer. (Root-caused: jodidaniel host loop
   // failed deterministically on `Load production admin` waiting for /^Posts$/.)
-  "cms-delete-published.spec.js": {
-    collections: ["posts", "e2e"],
-    mode: "all",
-    reason:
-      "consumer opts out of the base collections via cms.base_collections — the prod delete-published host-loop waits for the Posts sidebar link and drives the e2e canary (#/collections/e2e/new), neither of which a base_collections:[] bio renders (#33) (#21)",
-  },
-  "cms-unpublish-republish.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the prod unpublish/republish host-loop waits for the Posts sidebar link and round-trips a #/collections/posts/entries/ post (#33) (#21)',
-  },
-  "cms-tags-lifecycle.spec.js": {
-    collections: ["posts", "tags"],
-    mode: "all",
-    reason:
-      "consumer opts out of the base collections via cms.base_collections — the prod tags-lifecycle host-loop waits for the Posts sidebar link and drives the Tags editor (#/collections/tags/new), absent on a base_collections:[] bio (#33) (#21)",
-  },
+  "cms-delete-published.spec.js": optOutAll(["posts", "e2e"], "the prod delete-published host-loop waits for the Posts sidebar link and drives the e2e canary (#/collections/e2e/new), neither of which a base_collections:[] bio renders (#33) (#21)"),
+  "cms-unpublish-republish.spec.js": optOut("posts", "the prod unpublish/republish host-loop waits for the Posts sidebar link and round-trips a #/collections/posts/entries/ post (#33) (#21)"),
+  "cms-tags-lifecycle.spec.js": optOutAll(["posts", "tags"], "the prod tags-lifecycle host-loop waits for the Posts sidebar link and drives the Tags editor (#/collections/tags/new), absent on a base_collections:[] bio (#33) (#21)"),
   // The PREVIEW + prod-mutate variants of the same live-admin loops — surfaced by
   // the CLASS E (live-admin) detector. Same base-collection dependence; guarded so
   // they skip green on a single-page bio and run in full on a content consumer.
-  "cms-delete-published-preview.spec.js": {
-    collections: ["e2e"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "e2e" collection via cms.base_collections — the preview delete-published loop drives the e2e canary (#/collections/e2e), absent on a base_collections:[] bio (#33) (#21)',
-  },
-  "cms-unpublish-republish-preview.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the preview unpublish/republish loop waits for the Posts sidebar link and round-trips a posts entry (#33) (#21)',
-  },
-  "cms-tags-lifecycle-preview.spec.js": {
-    collections: ["posts", "tags"],
-    mode: "all",
-    reason:
-      "consumer opts out of the base collections via cms.base_collections — the preview tags-lifecycle loop waits for the Posts sidebar link and drives the Tags editor, absent on a base_collections:[] bio (#33) (#21)",
-  },
-  "cms-publish-loop-prod-mutate.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the prod-mutation playground loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)',
-  },
-  "cms-publish-loop-prod-mutate-preview.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the preview prod-mutation parity loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)',
-  },
+  "cms-delete-published-preview.spec.js": optOut("e2e", "the preview delete-published loop drives the e2e canary (#/collections/e2e), absent on a base_collections:[] bio (#33) (#21)"),
+  "cms-unpublish-republish-preview.spec.js": optOut("posts", "the preview unpublish/republish loop waits for the Posts sidebar link and round-trips a posts entry (#33) (#21)"),
+  "cms-tags-lifecycle-preview.spec.js": optOutAll(["posts", "tags"], "the preview tags-lifecycle loop waits for the Posts sidebar link and drives the Tags editor, absent on a base_collections:[] bio (#33) (#21)"),
+  "cms-publish-loop-prod-mutate.spec.js": optOut("posts", "the prod-mutation playground loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)"),
+  "cms-publish-loop-prod-mutate-preview.spec.js": optOut("posts", "the preview prod-mutation parity loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)"),
   // ── production-shell test in an otherwise index-test.html spec (CLASS F) ──
   // PER-TEST guard: only the preview-hostname test calls guard(); the file's
   // other tests drive index-test.html (fixed config-test.yml, NOT subject to the
   // keep-list) and keep running on an opted-out consumer.
-  "cms-editorial-workflow.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and waits for the Posts sidebar link that never renders; the index-test.html tests in this file still run (#33)',
-  },
-  "cms-scheduled-publish-loop.spec.js": {
-    collections: ["posts"],
-    mode: "any",
-    reason:
-      'consumer opts out of the "posts" collection via cms.base_collections — the scheduled-publish loop seeds a _posts/ draft and asserts the /blog/ surface, absent on a base_collections:[] bio (#33) (#21)',
-  },
+  "cms-editorial-workflow.spec.js": optOut("posts", "the preview-hostname test loads the PRODUCTION admin shell (/admin/index.html → rendered config.yml) and opens a Posts entry route that never renders; the index-test.html tests in this file still run (#33)"),
+  "cms-scheduled-publish-loop.spec.js": optOut("posts", "the scheduled-publish loop seeds a _posts/ draft and asserts the /blog/ surface, absent on a base_collections:[] bio (#33) (#21)"),
 };
 
 // ── CAPABILITY_GUARDS (#21, v0.1.13+) ────────────────────────────────────────
@@ -279,37 +155,15 @@ const ADMIN_WRITE_GUARDS = {
 // by base-collections-guard-registry.test.js. Both-directions predicate proof
 // holds against the two fixtures: isSinglePage ⇒ singlepage true / full false;
 // hasE2ECanaries ⇒ singlepage true (no canaries) / full false (canaries present).
+const needs = (predicate, reason) => ({ predicate, reason });
+
 const CAPABILITY_GUARDS = {
-  "preview-shell.spec.js": {
-    predicate: "isSinglePage",
-    reason:
-      "single-page consumer (cms.base_collections:[]) ships no preview.md and has no per-collection posts/pages/projects content for the /preview/ shell to stream — the shell 404s + the collection-variant assertions don't apply (#21)",
-  },
-  "admin-reviews-health.spec.js": {
-    predicate: "isSinglePage",
-    reason:
-      "single-page consumer (cms.base_collections:[]) runs no CMS publish-loop / canary / deploy review workflows for the /admin/reviews/health.html QA dashboard to surface — a static bio has no review subject matter (#21)",
-  },
-  "admin-reviews-stats.spec.js": {
-    predicate: "isSinglePage",
-    reason:
-      "single-page consumer (cms.base_collections:[]) has no posts/projects content + no visual-regression review for the /admin/reviews/ stats dashboard to summarise (#21)",
-  },
-  "cms-publish-loop.spec.js": {
-    predicate: "hasE2ECanaries",
-    reason:
-      "single-page consumer ships no `_e2e/canary-*.md`, so the rendered `/e2e/canary-*/` URLs the @canary-readonly probe GETs return 404, not the expected 200 + baseline (#21)",
-  },
-  "cms-publish-loop-preview.spec.js": {
-    predicate: "hasE2ECanaries",
-    reason:
-      "single-page consumer ships no `_e2e/canary-*.md` canary to drive the preview-env publish loop against (the spec edits + reflects a `/e2e/canary-*/` URL that never renders) (#21)",
-  },
-  "cms-preview-pr-self-contained.spec.js": {
-    predicate: "hasE2ECanaries",
-    reason:
-      "single-page consumer ships no `_e2e/canary-*.md` canary for the preview-PR-mimicry harness to round-trip through its cms/<slug> branch lifecycle (#21)",
-  },
+  "preview-shell.spec.js": needs("isSinglePage", "single-page consumer (cms.base_collections:[]) ships no preview.md and has no per-collection posts/pages/projects content for the /preview/ shell to stream — the shell 404s + the collection-variant assertions don't apply (#21)"),
+  "admin-reviews-health.spec.js": needs("isSinglePage", "single-page consumer (cms.base_collections:[]) runs no CMS publish-loop / canary / deploy review workflows for the /admin/reviews/health.html QA dashboard to surface — a static bio has no review subject matter (#21)"),
+  "admin-reviews-stats.spec.js": needs("isSinglePage", "single-page consumer (cms.base_collections:[]) has no posts/projects content + no visual-regression review for the /admin/reviews/ stats dashboard to summarise (#21)"),
+  "cms-publish-loop.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md`, so the rendered `/e2e/canary-*/` URLs the @canary-readonly probe GETs return 404, not the expected 200 + baseline (#21)"),
+  "cms-publish-loop-preview.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md` canary to drive the preview-env publish loop against (the spec edits + reflects a `/e2e/canary-*/` URL that never renders) (#21)"),
+  "cms-preview-pr-self-contained.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md` canary for the preview-PR-mimicry harness to round-trip through its cms/<slug> branch lifecycle (#21)"),
 };
 
 // The named capability predicates a CAPABILITY_GUARDS entry can reference. Each
@@ -333,33 +187,22 @@ function shouldSkip(siteRoot, specBasename) {
   if (capEntry) {
     const pred = CAPABILITY_PREDICATES[capEntry.predicate];
     if (!pred) {
-      throw new Error(
-        `base-collections-guards: "${specBasename}" references unknown capability predicate "${capEntry.predicate}".`,
-      );
+      throw new Error(`base-collections-guards: "${specBasename}" references unknown capability predicate "${capEntry.predicate}".`);
     }
     return pred(siteRoot);
   }
   const entry = ADMIN_WRITE_GUARDS[specBasename];
   if (!entry) {
-    throw new Error(
-      `base-collections-guards: no registry entry for "${specBasename}" — add one (and the inline guard) or it can't be guarded.`,
-    );
+    throw new Error(`base-collections-guards: no registry entry for "${specBasename}" — add one (and the inline guard) or it can't be guarded.`);
   }
-  const kept = entry.collections.map((name) => cap.keepsBaseCollection(siteRoot, name));
-  if (entry.mode === "all") {
-    // skip unless every listed collection is kept
-    return kept.some((k) => !k);
-  }
-  // mode "any" — skip unless the single collection is kept
-  return kept.some((k) => !k);
+  // Both modes skip unless every listed collection is kept ("any" lists one).
+  return entry.collections.some((name) => !cap.keepsBaseCollection(siteRoot, name));
 }
 
 // The skip message for a registered spec.
 function guardReason(specBasename) {
   const entry = CAPABILITY_GUARDS[specBasename] || ADMIN_WRITE_GUARDS[specBasename];
-  if (!entry) {
-    throw new Error(`base-collections-guards: no registry entry for "${specBasename}".`);
-  }
+  if (!entry) throw new Error(`base-collections-guards: no registry entry for "${specBasename}".`);
   return entry.reason;
 }
 

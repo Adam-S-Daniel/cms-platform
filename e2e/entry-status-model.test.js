@@ -22,19 +22,11 @@
  * oauth-app-restriction-detector.test.js uses. The module's only side effect
  * at load is the `window.CMSEntryStatus = api` assignment.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 const { test, expect } = require("./base");
-
-const SRC_PATH = path.resolve(__dirname, "../theme/admin/entry-status-model.js");
+const { loadEntryStatusModel } = require("./test-support");
 
 function loadModel() {
-  const src = fs.readFileSync(SRC_PATH, "utf8");
-  const sandbox = { window: {}, Date, isFinite, Math, JSON };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
-  const api = sandbox.window.CMSEntryStatus;
+  const api = loadEntryStatusModel();
   expect(
     api && typeof api,
     "theme/admin/entry-status-model.js must expose window.CMSEntryStatus",
@@ -81,9 +73,9 @@ test.describe("entry-status-model — the four badges", () => {
     expect(got.label).not.toMatch(/only you/i);
   });
 
-  // #625 item 1: on a gated (coming-soon) site "It then takes about 5 minutes
+  // #625 item 1: on a site in coming-soon mode "It then takes about 5 minutes
   // to appear" is a promise the visitors' page will not keep.
-  test("a Draft on a gated site says visitors keep seeing the coming-soon page", () => {
+  test("a Draft on a site in coming-soon mode says visitors keep seeing the coming-soon page", () => {
     const m = loadModel();
     const live = m.derive(facts({ hasOpenPr: true }), { now: NOW, canonicalHostname: "example.com" });
     const gated = m.derive(facts({ hasOpenPr: true }), {

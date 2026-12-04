@@ -3,7 +3,7 @@
  * is gated.
  *
  * ── The defect (docs/PUBLISHING-UX.md §2.6, row 6 of the nine) ──────────
- * A site can be gated: jodidaniel.com ships coming-soon behind a single
+ * A site can be in coming-soon mode: jodidaniel.com is, behind a single
  * boolean, `site_live` in `_data/settings.yml`, and `_layouts/home.html`
  * wraps every bio section in `{% if live %}`. While it is false, an editor
  * can write, save, publish, watch the deploy succeed, open the site — and
@@ -271,10 +271,10 @@
         // permanent chrome, and permanent chrome that overlays is occlusion.
         "box-sizing:border-box",
         "width:100%",
-        "padding:0.7rem 1.1rem",
-        "background:#3d2f05",
-        "color:#fdf3d8",
-        "font:600 0.85rem/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+        "padding:0.5rem 1rem",
+        "background:var(--cms-ui-warn-bg, #fdf3d8)",
+        "color:var(--cms-ui-warn-text, #5c4813);border-bottom:1px solid var(--cms-ui-warn-line)",
+        "font-family:var(--cms-ui-font);font-size:var(--cms-ui-text-sm);line-height:1.45;font-weight:600",
         "display:flex",
         "flex-wrap:wrap",
         "align-items:center",
@@ -284,7 +284,7 @@
     var label = gate.label || "coming-soon mode";
     var site = siteName(branch);
     var text = document.createElement("span");
-    text.style.cssText = "flex:1 1 20rem;min-width:14rem;font-weight:500;";
+    text.style.cssText = "flex:1 1 20rem;min-width:14rem;max-width:80ch;font-weight:500;";
     text.textContent =
       site + " is in " + label + " — its visitors see the coming-soon page, " +
       "not what has been published. Everything saved and published is kept, " +
@@ -296,7 +296,7 @@
       a.href = gate.entry;
       a.textContent = "Change this setting";
       a.style.cssText =
-        "color:#fdf3d8;font-weight:700;text-decoration:underline;white-space:nowrap;";
+        "color:inherit;font-weight:600;text-decoration:underline;white-space:nowrap;";
       a.addEventListener("click", onEntryLinkClick);
       b.appendChild(a);
     }

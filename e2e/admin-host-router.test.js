@@ -36,6 +36,7 @@ const APEX = "example.test";
 const ADMIN = "admin.example.test";
 const ADMIN_RESOURCES = [
   "AdminCertificate",
+  "AdminCachePolicy",
   "AdminSiteFunction",
   "ApexAdminRedirectFunction",
   "AdminDistribution",
@@ -433,7 +434,7 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
     expect(dist, "the function maps / itself; nothing else may pick an object").not.toHaveProperty("DefaultRootObject");
   });
 
-  test("(a) one behavior, guarded by AdminSiteFunction, GET/HEAD only, nothing cached, no query string to S3", () => {
+  test("(a) one behavior, guarded by AdminSiteFunction, GET/HEAD only, compressed, never stale, no query string to S3", () => {
     const dist = deployedAs(template, true).Resources.AdminDistribution.Properties.DistributionConfig;
     expect(dist, "a path behavior would be one the function does not guard").not.toHaveProperty("CacheBehaviors");
     const b = dist.DefaultCacheBehavior;
@@ -442,9 +443,25 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
       { EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["AdminSiteFunction", "FunctionARN"] } },
     ]);
     expect(b.AllowedMethods).toEqual(["GET", "HEAD"]);
-    expect(b.CachePolicyId, "CachingDisabled: the deploy invalidates only the production distribution").toBe(
-      "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
-    );
+    expect(b.CachePolicyId, "the stack's own policy: CachingDisabled never compresses").toEqual({
+      Ref: "AdminCachePolicy",
+    });
+    expect(b.Compress).toBe(true);
+    // The deploy invalidates only the production distribution, so nothing may
+    // stay cached past what the no-cache upload allows (MaxTTL 1 is the
+    // smallest value that still lets CloudFront compress).
+    const policy = deployedAs(template, true).Resources.AdminCachePolicy;
+    expect(policy.Condition).toBe("HasAdminDomain");
+    const config = policy.Properties.CachePolicyConfig;
+    expect(config.Name).toEqual({ "Fn::Sub": "${ResourcePrefix}-admin-cache" });
+    expect([config.MinTTL, config.DefaultTTL, config.MaxTTL]).toEqual([0, 0, 1]);
+    expect(config.ParametersInCacheKeyAndForwardedToOrigin).toEqual({
+      EnableAcceptEncodingGzip: true,
+      EnableAcceptEncodingBrotli: true,
+      CookiesConfig: { CookieBehavior: "none" },
+      HeadersConfig: { HeaderBehavior: "none" },
+      QueryStringsConfig: { QueryStringBehavior: "none" },
+    });
     expect(b).not.toHaveProperty("OriginRequestPolicyId");
     expect(b.ViewerProtocolPolicy).toBe("redirect-to-https");
   });

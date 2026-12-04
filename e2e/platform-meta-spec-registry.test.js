@@ -63,7 +63,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const walk = require("acorn-walk");
-const { parse, calleeName, calleeTail, stringValue } = require("./spec-ast");
+const { parse, calleeName, calleeTail, stringValue, stripComments } = require("./spec-ast");
 
 const E2E_DIR = __dirname;
 const CONFIG = path.join(E2E_DIR, "playwright.config.js");
@@ -118,13 +118,10 @@ function metaSpecs() {
   return metaSpecsFrom(CONFIG);
 }
 
-// Strip JS comments before scanning — a comment may legitimately MENTION
-// scripts/ or theme/admin (explaining why we DON'T read them, naming the
-// platform workflow in an error string, etc.). Block + line comments; the
-// `[^:]` guard on `//` spares URL schemes like `https://`.
-function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/.*$/gm, "$1");
-}
+// JS comments are stripped before scanning (spec-ast's stripComments
+// tokenizes, so a `//` inside a string or URL stays code) — a comment may
+// legitimately MENTION scripts/ or theme/admin (explaining why we DON'T read
+// them, naming the platform workflow in an error string, etc.).
 
 // ── #244 false-positive carve-out: SITE_ROOT-rooted workflows-dir reads ────
 //
@@ -157,11 +154,8 @@ function stripComments(src) {
 // `SITE_ROOT` reference. Per the repo's "AST always, never regex, for
 // code-shape lints" rule (AGENTS.md), this has to parse.
 //
-// Parses the RAW, un-comment-stripped source. acorn already discards
-// comments correctly as part of real JS parsing — that's the whole point of
-// using an AST here — and `stripComments()` is a lexical regex pass that can
-// mangle a string literal containing `//` (e.g. a URL), so its output must
-// never be fed back into a parser.
+// Parses the RAW, un-comment-stripped source: acorn already discards
+// comments as part of real JS parsing, so there is nothing to strip first.
 function walkAst(node, fn) {
   if (!node || typeof node.type !== "string") return;
   fn(node);
@@ -322,7 +316,8 @@ function platformSignals(code, rawSrc = code) {
   if (
     /["'`][^"'`]*\bscaffold\/[\w.-]+/.test(code) ||
     /\bscaffold["'`]\s*[,)]/.test(code) ||
-    /scaffold\/create-site/.test(code)
+    /scaffold\/create-site/.test(code) ||
+    /\bscaffoldSite\b/.test(code) // any mention: test-support.js runs scaffold/create-site.js
   ) {
     s.push("scaffold");
   }
@@ -350,7 +345,8 @@ function platformSignals(code, rawSrc = code) {
   if (
     /["'`][^"'`]*\btheme\/[\w.-]+/.test(code) ||
     /\btheme["'`]\s*,\s*["'`][\w.-]+["'`]/.test(code) ||
-    /\btheme["'`]\s*,\s*["'`]admin/.test(code)
+    /\btheme["'`]\s*,\s*["'`]admin/.test(code) ||
+    /\b(?:readAdmin|loadEntryStatusModel|mainCss)\b/.test(code) // any mention: test-support.js reads theme/
   ) {
     s.push("theme-src");
   }
@@ -368,8 +364,7 @@ function platformSignals(code, rawSrc = code) {
   }
 
   // PLUGIN-ROOT — reads either bundle manifest or the non-SITE_ROOT skills/
-  // tree. Fed the RAW source: acorn discards comments itself, and
-  // stripComments() is a lexical pass whose output must never reach a parser.
+  // tree. Fed the RAW source: acorn discards comments itself.
   if (readsPluginRootSurface(rawSrc)) {
     s.push("plugin-root");
   }
@@ -598,6 +593,15 @@ test.describe("#16 PLATFORM_META_SPECS recurrence guard", () => {
         "tree, and flagging it would push such a spec into PLATFORM_META_SPECS — which " +
         "testIgnores it on the exact consumer lane it exists for (the #244 lesson).",
     ).toBe(false);
+  });
+
+  test("comment stripping is tokenized, and a test-support admin read is platform-internal", () => {
+    // The old regex pass read `//` after a non-colon as a comment and blinded
+    // the rest of the line; a tokenizer knows it is inside a string.
+    const inString = 'const A = "x//y"; const F = path.join(__dirname, "..", "scripts", "a.js");';
+    expect(platformSignals(stripComments(inString))).toContain("scripts");
+    expect(isPlatformInternal(stripComments('// const F = "../scripts/a.js";\n'))).toBe(false);
+    expect(platformSignals(stripComments('const SRC = readAdmin("route-focus.js");'))).toContain("theme-src");
   });
 });
 

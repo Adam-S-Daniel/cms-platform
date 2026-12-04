@@ -1,0 +1,75 @@
+name: Prune ephemeral loop branches
+description: >-
+  Delete a prod loop's own EPHEMERAL `cms/*` branches that have no open pull
+  request (#22). A loop spec force-pushes per-run branches through Decap
+  (its runId is Date.now(), so the workflow cannot know the exact name); a
+  cycle that cancels or fails mid-flight orphans them (~35 piled up on
+  adamdaniel). A live cycle's branch always has its in-flight `cms/*` PR, so
+  "no open PR" is what makes a delete safe.
+
+  The caller runs this `if: always()` with `continue-on-error: true`, and every
+  delete here is `|| echo`-guarded, so a cleanup hiccup (API blip, missing PAT
+  on a fork) NEVER fails the loop. The token needs contents write (the loop
+  workflows only grant contents:read, hence CMS_E2E_PAT); an empty one skips
+  the cleanup with a notice. Locked by e2e/workflow-loop-branch-cleanup.test.js.
+
+inputs:
+  token:
+    description: Token with contents write on the site repo (CMS_E2E_PAT). Empty skips the cleanup.
+    required: true
+  prefixes:
+    description: >-
+      This loop's OWN branch prefixes, one per line. Each must start with
+      `cms/`; only branches starting with one of them are ever deleted.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Delete orphaned ephemeral branches
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        BRANCH_PREFIXES: ${{ inputs.prefixes }}
+      run: |
+        set -uo pipefail
+        if [ -z "${GH_TOKEN:-}" ]; then
+          echo "::notice::no CMS_E2E_PAT — skipping ephemeral branch cleanup (fail-open)"
+          exit 0
+        fi
+        PREFIXES=()
+        while IFS= read -r p; do
+          [ -z "$p" ] && continue
+          case "$p" in
+            cms/?*) PREFIXES+=("$p") ;;
+            *) echo "::error::refusing branch prefix '${p}': it must start with cms/"; exit 1 ;;
+          esac
+        done <<<"$BRANCH_PREFIXES"
+        if [ "${#PREFIXES[@]}" -eq 0 ]; then
+          echo "::error::no branch prefixes given; refusing to guess"
+          exit 1
+        fi
+        for prefix in "${PREFIXES[@]}"; do
+          echo "::notice::Cleanup — deleting orphaned ${prefix}* branches with no open PR"
+          gh api --paginate "repos/${GH_REPO}/branches?per_page=100" \
+            --jq ".[] | select(.name | startswith(\"${prefix}\")) | .name" \
+            2>/dev/null | while read -r branch; do
+            [ -z "$branch" ] && continue
+            # Belt-and-braces prefix re-verify: never touch a branch outside
+            # this loop's own ephemeral prefixes.
+            case "$branch" in
+              "${prefix}"*) : ;;
+              *) echo "skip ${branch} — prefix mismatch"; continue ;;
+            esac
+            open_count=$(gh pr list --state open --search "head:${branch}" --limit 1 --json number --jq 'length' 2>/dev/null || echo "1")
+            if [ "$open_count" != "0" ]; then
+              echo "skip ${branch} — has open PR(s) (in flight)"
+              continue
+            fi
+            echo "delete ${branch}"
+            gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${branch}" \
+              || echo "::warning::failed to delete ${branch} (already gone?) — ignoring (fail-open)"
+          done
+        done
+        echo "::notice::Cleanup complete (fail-open)"

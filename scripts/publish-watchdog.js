@@ -10,26 +10,23 @@
  * scheduled-run-health audit, which reports a PR left red for 24 hours.
  *
  * THE FIX: a sweep. It classifies each open `cms/` pull request as ignored /
- * in-flight / stuck and opens ONE GitHub issue per stuck PR (the issue
- * notification is the alert; the work label queues it for the fleet worker).
- * An issue stays open while its PR is open and armed (someone pressed Publish),
- * stuck or not, and closes when the PR went live, was closed, or is no longer
- * marked for publishing. The sweep runs on a `repository_dispatch` knock sent
- * by publish-watchdog-signal.yml (after a gating check fails or a production
- * deploy succeeds) and every 6 hours as a catch-all. There is no pull_request
- * trigger on purpose: a job there would be a check run on the pull request,
- * and the editor counts a cancelled or pending check run against the publish.
- * While an armed publish is still in flight after a pass, it looks again at the
- * follow-up minutes (default 5 and 16) so a green-but-unmerged pull request is
- * caught without the cron (a pass is also scheduled when the grace for the newest
- * finished check elapses, up to 25 minutes in); the 60-minute stall rule is not
- * covered by that.
- * Everything but `main` is pure or injected; the CLI talks to GitHub through
+ * in-flight / stuck and opens ONE issue per stuck PR (the notification is the
+ * alert; the work label queues it for the fleet worker). An issue stays open
+ * while its PR is open and armed (someone pressed Publish), stuck or not, and
+ * closes when the PR went live, was closed, or is no longer marked for
+ * publishing. The sweep runs on a `repository_dispatch` knock from
+ * publish-watchdog-signal.yml (a gating check failed or a production deploy
+ * succeeded) and every 6 hours. There is no pull_request trigger on purpose:
+ * the editor counts a cancelled or pending check run against the publish.
+ * While an armed publish is in flight after a pass, it looks again at the
+ * follow-up minutes (default 5 and 16), and when the grace for the newest
+ * finished check elapses (up to 25 minutes in), so a green-but-unmerged pull
+ * request is caught without the cron; the 60-minute stall rule is not covered
+ * by that. Everything but `main` is pure or injected; GitHub is reached through
  * the `gh` CLI with argv arrays (never a shell string).
  *
  * The issue deliberately omits the PR title and branch name: anyone who can
- * push a branch chooses them. Only the number, API-built URLs and check names
- * (ours) appear.
+ * push a branch chooses them.
  *
  * Usage: node scripts/publish-watchdog.js --repo <owner>/<name> [--dry-run]
  *   [--grace-minutes N] [--stall-minutes N] [--issue-label L] [--work-label L]
@@ -48,21 +45,18 @@ const { execFileSync } = require("node:child_process");
 const { hasE2eSlugSignature } = require("../e2e/public-content.js");
 
 // How long "every check finished" (or a cancelled run with no replacement)
-// must hold before it counts. Three minutes, the editor's own STALL_GRACE_MIN:
-// native auto-merge fires seconds after the last check, so three settled
-// minutes means the merge is not coming. It was 15 at first, and then the
-// follow-up passes (5 and 16 minutes after the first) usually ran BEFORE the
-// grace had elapsed and the publish waited for an unrelated later sweep.
+// must hold before it counts: the editor's own STALL_GRACE_MIN, since native
+// auto-merge fires seconds after the last check. It was 15 at first, and the
+// follow-up passes (5 and 16) then usually ran BEFORE the grace had elapsed.
 const DEFAULT_GRACE_MINUTES = 3;
 const DEFAULT_STALL_MINUTES = 60;
 const DEFAULT_FOLLOW_UPS = [5, 16];
 // The latest a follow-up pass may be scheduled, minutes after the first pass
-// (the same bound --follow-up-minutes enforces, inside the job's 30-minute budget).
+// (the bound --follow-up-minutes enforces, inside the job's 30-minute budget).
 const FOLLOW_UP_CAP_MINUTES = 25;
-// How long a required context with no check run at all counts as "GitHub has not
-// created it yet", aged from the pull request's last update. GitHub can take
-// several minutes to start a workflow run; after this the context is treated as
-// missing for good and the publish is stuck.
+// How long a required context with no check run counts as "GitHub has not
+// created it yet" (aged from the pull request's last update) before the
+// publish is stuck.
 const MISSING_CONTEXT_WAIT_MINUTES = 10;
 const GH_TIMEOUT_MS = 30000;
 const MAX_CHECK_RUN_PAGES = 10;
@@ -85,10 +79,7 @@ function isTestFixturePath(file) {
   const base = path.posix.basename(p);
   if (p.startsWith("_e2e/") || p.includes("/_e2e/")) return true;
   if (base.startsWith("e2e-")) return true;
-  if ((p.startsWith("_posts/") || p.includes("/_posts/")) && hasE2eSlugSignature({ filename: base })) {
-    return true;
-  }
-  return false;
+  return (p.startsWith("_posts/") || p.includes("/_posts/")) && hasE2eSlugSignature({ filename: base });
 }
 
 function isArmed(pr, labels) {
@@ -124,7 +115,9 @@ function classifyPublish({
   branchSha,
   incomplete,
 } = {}) {
-  const grace = graceMinutes === undefined || graceMinutes === null ? DEFAULT_GRACE_MINUTES : graceMinutes;
+  const grace = graceMinutes ?? DEFAULT_GRACE_MINUTES;
+  // Whether `minutes` have passed since `t` (an unknown time or clock never has).
+  const elapsed = (t, minutes) => t !== null && Number.isFinite(nowMs) && nowMs - t >= minutes * 60 * 1000;
   const ignored = (reason) => ({ state: "ignored", reason, failing: [] });
   const labels = labelNames(pr);
 
@@ -141,19 +134,18 @@ function classifyPublish({
   }
   if (!isArmed(pr, labels)) return ignored("Nobody has pressed Publish yet.");
 
-  const stall = stallMinutes === undefined || stallMinutes === null ? DEFAULT_STALL_MINUTES : stallMinutes;
+  const stall = stallMinutes ?? DEFAULT_STALL_MINUTES;
   const updatedAt = ts(pr.updated_at);
 
   // GitHub updates a pull request's head.sha a moment after its branch moves,
-  // so check runs read for the old head describe a commit that is already
-  // replaced; and a partial list of check runs must never read as "every check
-  // finished". Both are in flight while the pull request is young, stuck once
-  // GitHub has not caught up for the stall window. An unknown branch tip is
-  // not a mismatch.
+  // so check runs read for the old head describe a replaced commit; and a
+  // partial list of check runs must never read as "every check finished". Both
+  // are in flight while the pull request is young, stuck once GitHub has not
+  // caught up for the stall window. An unknown branch tip is not a mismatch.
   const lagging =
     (typeof branchSha === "string" && branchSha !== (pr.head && pr.head.sha)) || !!incomplete;
   if (lagging) {
-    if (updatedAt !== null && Number.isFinite(nowMs) && nowMs - updatedAt >= stall * 60 * 1000) {
+    if (elapsed(updatedAt, stall)) {
       return {
         state: "stuck",
         reason: `GitHub has not caught up with this pull request for more than ${stall} minutes.`,
@@ -168,15 +160,10 @@ function classifyPublish({
   // An empty list of required contexts is as unknown as a missing one.
   const required = Array.isArray(requiredContexts) && requiredContexts.length > 0 ? requiredContexts : null;
   // A `cancelled` run is usually a concurrency group replacing it with a newer
-  // run that has not registered yet (the editorial workflow does this on every
-  // label), so by itself it is not a failure until it has stayed the newest
-  // run of its name for the grace window. Every other bad conclusion is final
-  // the moment it lands.
-  const settled = (r) => {
-    if (r.conclusion !== "cancelled") return true;
-    const t = ts(r.completed_at);
-    return t !== null && Number.isFinite(nowMs) && nowMs - t >= grace * 60 * 1000;
-  };
+  // run not registered yet (the editorial workflow does this on every label),
+  // so it fails only once it has stayed the newest run of its name for the
+  // grace window. Every other bad conclusion is final the moment it lands.
+  const settled = (r) => r.conclusion !== "cancelled" || elapsed(ts(r.completed_at), grace);
   const failing = newest
     .filter(
       (r) =>
@@ -196,14 +183,13 @@ function classifyPublish({
   if (unfinished.length > 0) {
     // In flight, but not forever: a check unfinished for the stall window (a
     // hung job, or one parked on an approval) is stuck. A run with no usable
-    // start time is aged from the pull request's last update; with neither, no
-    // alert.
+    // start time is aged from the pull request's last update.
     let oldest = null;
     for (const r of unfinished) {
-      const t = ts(r.started_at) !== null ? ts(r.started_at) : updatedAt;
+      const t = ts(r.started_at) ?? updatedAt;
       if (t !== null && (oldest === null || t < oldest)) oldest = t;
     }
-    if (oldest !== null && Number.isFinite(nowMs) && nowMs - oldest >= stall * 60 * 1000) {
+    if (elapsed(oldest, stall)) {
       return {
         state: "stuck",
         reason: `A check has been waiting for more than ${stall} minutes.`,
@@ -214,11 +200,10 @@ function classifyPublish({
     }
     return { state: "in-flight", reason: "Checks are still running.", failing: [] };
   }
-  // A required context that has no check run at all is not "finished": GitHub
-  // may not have created its run yet. It is in flight for a bounded time aged
-  // from the pull request's last update; after that the issue names it.
-  // A context can also be reported as a commit status (the statuses API), not
-  // a check run; one that has a status is not missing.
+  // A required context with no check run is not "finished": GitHub may not have
+  // created its run yet. It is in flight for a bounded time aged from the pull
+  // request's last update; after that the issue names it. A context reported as
+  // a commit status (the statuses API) instead of a check run is not missing.
   const statuses = Array.isArray(statusContexts) ? statusContexts : [];
   const missing =
     required === null
@@ -226,31 +211,16 @@ function classifyPublish({
       : required.filter((c) => !newest.some((r) => r.name === c) && !statuses.includes(c));
   if (missing.length > 0 && updatedAt !== null && Number.isFinite(nowMs)) {
     const due = updatedAt + MISSING_CONTEXT_WAIT_MINUTES * 60 * 1000;
-    if (nowMs >= due) {
-      return { state: "stuck", reason: "A required check never started.", failing: [], missing };
-    }
-    return {
-      state: "in-flight",
-      reason: "A required check has not started yet.",
-      failing: [],
-      nextPassAtMs: due,
-    };
+    if (nowMs >= due) return { state: "stuck", reason: "A required check never started.", failing: [], missing };
+    return { state: "in-flight", reason: "A required check has not started yet.", failing: [], nextPassAtMs: due };
   }
-  let latest = null;
-  if (newest.length === 0) {
-    latest = updatedAt;
-  } else {
-    for (const r of newest) {
-      const t = ts(r.completed_at);
-      if (t !== null && (latest === null || t > latest)) latest = t;
-    }
+  let latest = newest.length === 0 ? updatedAt : null;
+  for (const r of newest) {
+    const t = ts(r.completed_at);
+    if (t !== null && (latest === null || t > latest)) latest = t;
   }
-  if (latest !== null && Number.isFinite(nowMs) && nowMs - latest >= grace * 60 * 1000) {
-    return {
-      state: "stuck",
-      reason: "Every check finished but the pull request has not merged.",
-      failing: [],
-    };
+  if (elapsed(latest, grace)) {
+    return { state: "stuck", reason: "Every check finished but the pull request has not merged.", failing: [] };
   }
   // The pass that will see the grace elapse, so a caller can schedule it.
   return {
@@ -273,10 +243,9 @@ function issueMarker(prNumber, sha) {
 const ISSUE_AUTHOR = "github-actions[bot]";
 const MARKER_RE = /<!-- publish-watchdog:pr=(\d+)(?: sha=([0-9a-f]{40}))? -->/;
 // When the SWEEP closes an issue it rewrites the marker to this form, which
-// MARKER_RE does not match. So only an issue a person closed (marker intact)
+// MARKER_RE does not match: only an issue a person closed (marker intact)
 // keeps suppressing a new alert for the same commit; one the watchdog closed
-// itself (the pull request was put on hold, say, then released still stuck)
-// does not.
+// (the pull request put on hold, say, then released still stuck) does not.
 const RESOLVED_MARKER_RE = /<!-- publish-watchdog-resolved:pr=(\d+)(?: sha=([0-9a-f]{40}))? -->/;
 // The inverse, for a person who reopened an issue the sweep had closed.
 function restoreMarker(body) {
@@ -294,7 +263,6 @@ function stallPhrase(w, stall) {
 }
 
 function renderIssue({ repo, pr, verdict }) {
-  const prUrl = `https://github.com/${repo}/pull/${pr.number}`;
   const failing = (verdict && verdict.failing) || [];
   const waiting = (verdict && verdict.waiting) || [];
   const stall = (verdict && verdict.stallMinutes) || DEFAULT_STALL_MINUTES;
@@ -305,54 +273,43 @@ function renderIssue({ repo, pr, verdict }) {
       "These checks have not finished:\n\n" +
       waiting.map((w) => `- [${w.name}](${w.url}): ${stallPhrase(w, stall)}`).join("\n");
     advice =
-      "What to do: open the pull request, then each check above, and approve or start it " +
-      "(or cancel and re-run it if it is hung). Nothing was lost; the content is still in the editor.";
+      "open the pull request, then each check above, and approve or start it " +
+      "(or cancel and re-run it if it is hung).";
   } else if (verdict && Array.isArray(verdict.missing) && verdict.missing.length > 0) {
     checks = "These required checks never started:\n\n" + verdict.missing.map((n) => `- ${n}`).join("\n");
     advice =
-      "What to do: open the pull request and check why those workflows did not run " +
-      "(push an empty commit or re-run them). Nothing was lost; the content is still in the editor.";
+      "open the pull request and check why those workflows did not run (push an empty commit or re-run them).";
   } else if (verdict && verdict.lagging) {
     checks = `GitHub has not caught up with this pull request for more than ${stall} minutes.`;
-    advice =
-      "What to do: open the pull request and check that its latest commit has started its checks. " +
-      "Nothing was lost; the content is still in the editor.";
+    advice = "open the pull request and check that its latest commit has started its checks.";
   } else {
     checks =
       failing.length > 0
         ? "These checks failed:\n\n" + failing.map((f) => `- [${f.name}](${f.url}): ${f.conclusion}`).join("\n")
         : "Every check finished, but the pull request did not merge.";
-    advice =
-      "What to do: open the pull request. A red check names the problem. " +
-      "Nothing was lost; the content is still in the editor.";
+    advice = "open the pull request. A red check names the problem.";
   }
   const body = [
     issueMarker(pr.number, pr.head && pr.head.sha),
     "",
     "A change that someone published from the editor has not gone live.",
     "",
-    `Pull request: ${prUrl}`,
+    `Pull request: https://github.com/${repo}/pull/${pr.number}`,
     "",
     checks,
     "",
-    advice,
+    `What to do: ${advice} Nothing was lost; the content is still in the editor.`,
     "",
     "This issue closes by itself when the change goes live.",
   ].join("\n");
   return { title: `Publish stuck: pull request #${pr.number} has not gone live`, body };
 }
 
-// Our own issues only: authored by the Actions bot and carrying a marker.
-function parseMarker(issue) {
+// Our own issues only: authored by the Actions bot and carrying the marker
+// `re` matches (MARKER_RE, or RESOLVED_MARKER_RE for one the sweep closed).
+function parseMarker(issue, re = MARKER_RE) {
   if (!issue || !issue.user || issue.user.login !== ISSUE_AUTHOR) return null;
-  const m = MARKER_RE.exec(issue.body || "");
-  return m ? { pr: Number(m[1]), sha: m[2] || null } : null;
-}
-
-// Our own issue the sweep closed (marker rewritten to the resolved form).
-function parseResolvedMarker(issue) {
-  if (!issue || !issue.user || issue.user.login !== ISSUE_AUTHOR) return null;
-  const m = RESOLVED_MARKER_RE.exec(issue.body || "");
+  const m = re.exec(issue.body || "");
   return m ? { pr: Number(m[1]), sha: m[2] || null } : null;
 }
 
@@ -372,18 +329,7 @@ function planSweep({ prs, issues, nowMs, graceMinutes, stallMinutes, skipped }) 
   let pending = 0;
   let retryAtMs = null;
   for (const entry of prs || []) {
-    const verdict = classifyPublish({
-      pr: entry.pr,
-      checkRuns: entry.checkRuns,
-      requiredContexts: entry.requiredContexts,
-      statusContexts: entry.statusContexts,
-      files: entry.files,
-      branchSha: entry.branchSha,
-      incomplete: entry.incomplete,
-      nowMs,
-      graceMinutes,
-      stallMinutes,
-    });
+    const verdict = classifyPublish({ ...entry, nowMs, graceMinutes, stallMinutes });
     if (verdict.state === "stuck") stuck.set(entry.pr.number, { pr: entry.pr, verdict });
     if (verdict.state !== "ignored") waiting.add(entry.pr.number);
     if (verdict.state === "in-flight") {
@@ -394,16 +340,15 @@ function planSweep({ prs, issues, nowMs, graceMinutes, stallMinutes, skipped }) 
     }
   }
   const parsed = [];
-  for (const issue of issues || []) {
-    const mk = parseMarker(issue);
-    if (mk) parsed.push({ ...mk, number: issue.number, open: !issue.state || issue.state === "open" });
-  }
   // An issue the sweep closed and a person reopened: its marker is in the
   // resolved form, so it is recognized only while open.
   const reopened = [];
   for (const issue of issues || []) {
-    const mk = parseResolvedMarker(issue);
-    if (mk && (!issue.state || issue.state === "open")) reopened.push({ ...mk, number: issue.number });
+    const open = !issue.state || issue.state === "open";
+    const mk = parseMarker(issue);
+    if (mk) parsed.push({ ...mk, number: issue.number, open });
+    const back = parseMarker(issue, RESOLVED_MARKER_RE);
+    if (back && open) reopened.push({ ...back, number: issue.number });
   }
   const open = [];
   const restore = [];
@@ -512,16 +457,20 @@ function flag(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+function usageError(message) {
+  const e = new Error(message);
+  e.usage = true;
+  return e;
+}
+
+const NUMBER_RE = /^\d+(\.\d+)?$/;
+
 // A numeric flag: absent gives the default; present but empty or non-numeric
 // is a usage error.
 function numberFlag(argv, name, fallback) {
   if (!argv.includes(name)) return fallback;
   const raw = flag(argv, name);
-  if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw)) {
-    const e = new Error(`${name} needs a non-negative number.`);
-    e.usage = true;
-    throw e;
-  }
+  if (raw === undefined || !NUMBER_RE.test(raw)) throw usageError(`${name} needs a non-negative number.`);
   return Number(raw);
 }
 
@@ -530,26 +479,16 @@ function numberFlag(argv, name, fallback) {
 function listFlag(argv, name, fallback) {
   if (!argv.includes(name)) return fallback;
   const raw = flag(argv, name);
-  if (raw === undefined) {
-    const e = new Error(`${name} needs a value (use "" to disable).`);
-    e.usage = true;
-    throw e;
-  }
+  if (raw === undefined) throw usageError(`${name} needs a value (use "" to disable).`);
   if (raw === "") return [];
   const parts = raw.split(",");
-  if (!parts.every((p) => /^\d+(\.\d+)?$/.test(p))) {
-    const e = new Error(`${name} needs comma-separated non-negative numbers.`);
-    e.usage = true;
-    throw e;
-  }
+  if (!parts.every((p) => NUMBER_RE.test(p))) throw usageError(`${name} needs comma-separated non-negative numbers.`);
   const values = parts.map(Number);
   // Bounded, so a caller's value cannot outlast the job's timeout (which
   // would end the run `cancelled`): at most four follow-ups, none later than
   // 25 minutes after the first pass.
   if (name === "--follow-up-minutes" && (values.length > 4 || values.some((v) => v > 25))) {
-    const e = new Error(`${name} takes at most four values, none above 25.`);
-    e.usage = true;
-    throw e;
+    throw usageError(`${name} takes at most four values, none above 25.`);
   }
   return values;
 }
@@ -645,14 +584,12 @@ function createIssue(repo, pr, verdict, issueLabel, workLabel, assignees) {
 //
 // The issue is the alert of record; this asks a second repository's
 // `send-self-alert.yml` workflow to email its owner about it. That repository
-// is PUBLIC, so the subject and body below are public too: they carry the
-// site repository's name, two numbers and two links, and nothing a pull
-// request author controls (no title, branch or check name).
+// is PUBLIC, so the subject and body are public too: the site repository's
+// name, two numbers and two links, nothing a pull request author controls.
 //
-// The credential is a GitHub App installed on that repository only. A token is
-// minted when the first email of a run is needed (most runs open no issue and
-// mint nothing), narrowed to that one repository and `actions: write`, which is
-// what starting a workflow needs.
+// The credential is a GitHub App installed on that repository only, minted
+// when a run's first email is needed (most runs mint nothing), narrowed to
+// that one repository and `actions: write`.
 const SELF_ALERT_WORKFLOW = "send-self-alert.yml";
 const SELF_ALERT_SUBJECT_MAX = 200;
 // An owner login and a repository name, as GitHub allows them (a managed
@@ -684,13 +621,11 @@ function renderSelfAlert({ repo, prNumber, issueNumber }) {
 }
 
 // Runs scripts/mint-app-token.js (the platform's one App-token minter) as a
-// child and returns the token. The child writes the token to the file named by
-// GITHUB_OUTPUT, so it gets a private file of its own here, removed afterwards;
-// its log is not forwarded (a failure reports the HTTP status only). The
-// outcome is kept on `selfAlert` for the rest of the run, success or failure:
-// a token lasts an hour and a job 30 minutes, and a mint that failed once is
-// not tried again for the next issue (each try can wait out a 30-second
-// timeout, inside a job with a fixed budget).
+// child, which writes the token to a private GITHUB_OUTPUT file of its own,
+// removed afterwards; its log is not forwarded (a failure reports the HTTP
+// status only). The outcome, success or failure, is kept on `selfAlert` for
+// the run: a token lasts an hour and a job 30 minutes, and a failed mint is
+// not retried (each try can wait out a 30-second timeout).
 function mintSelfAlertToken(selfAlert) {
   if (selfAlert.token) return selfAlert.token;
   if (selfAlert.mintError) throw new Error(selfAlert.mintError);
@@ -854,14 +789,8 @@ function sweepOnce({ repo, dryRun, issueLabel, workLabel, assignees, graceMinute
   const all = listPages("listing open pull requests", `repos/${repo}/pulls?state=open`);
   const candidates = all.filter(
     (pr) =>
-      pr &&
-      pr.head &&
-      typeof pr.head.ref === "string" &&
-      pr.head.ref.startsWith("cms/") &&
-      pr.head.repo &&
-      pr.base &&
-      pr.base.repo &&
-      pr.head.repo.full_name === pr.base.repo.full_name,
+      pr && pr.head && typeof pr.head.ref === "string" && pr.head.ref.startsWith("cms/") &&
+      pr.head.repo && pr.base && pr.base.repo && pr.head.repo.full_name === pr.base.repo.full_name,
   );
   // Drafts, held, test and unarmed pull requests cost no further API call.
   const armed = candidates.filter(
@@ -880,10 +809,7 @@ function sweepOnce({ repo, dryRun, issueLabel, workLabel, assignees, graceMinute
           : null;
       let files = null;
       try {
-        const list = ghApi(
-          `reading files for #${pr.number}`,
-          `repos/${repo}/pulls/${pr.number}/files?per_page=100`,
-        );
+        const list = ghApi(`reading files for #${pr.number}`, `repos/${repo}/pulls/${pr.number}/files?per_page=100`);
         // A full page may be truncated; unknown is safer than a wrong "all fixtures".
         files = Array.isArray(list) && list.length < 100 ? list.map((f) => f.filename) : null;
       } catch (err) {
@@ -990,17 +916,8 @@ async function main(argv) {
   const result = await sweepWithFollowUps({
     runOnce: async () => {
       try {
-        return sweepOnce({
-          repo,
-          dryRun,
-          issueLabel,
-          workLabel,
-          assignees,
-          graceMinutes,
-          stallMinutes,
-          nowMs: now(),
-          selfAlert,
-        });
+        const nowMs = now();
+        return sweepOnce({ repo, dryRun, issueLabel, workLabel, assignees, graceMinutes, stallMinutes, nowMs, selfAlert });
       } catch (err) {
         console.error(`::error::${err.message}`);
         throw err;

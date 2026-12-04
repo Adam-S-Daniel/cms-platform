@@ -4,6 +4,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
 const SRC = fs.readFileSync(path.join(__dirname, "../theme/admin/code-block-language.js"), "utf8");
+// The shells load admin-kit.js (window.CMSAdminKit) before this script.
+const KIT = fs.readFileSync(path.join(__dirname, "../theme/admin/admin-kit.js"), "utf8");
 let parseHTML;
 test.beforeAll(async () => { ({ parse: parseHTML } = await import("parse5")); });
 
@@ -54,7 +56,7 @@ function load(liveRegistry = true) {
   };
   const stock = Object.assign({}, widget);
   const registrations = [];
-  vm.runInNewContext(SRC, {
+  vm.runInNewContext(KIT + SRC, {
     // `liveRegistry: false` models a registry that hands out copies, where
     // the in-place swap cannot be seen and the shim must register instead.
     window: { CMS: { getWidget: () => (liveRegistry ? widget : Object.assign({}, stock)), registerWidget: w => {

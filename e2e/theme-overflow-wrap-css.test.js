@@ -10,13 +10,11 @@
 // inside a bare table alike. `break-word` leaves layout alone until a string
 // actually overflows. Parsed with postcss.
 
-const fs = require("node:fs");
-const path = require("node:path");
 const postcss = require("postcss");
 const { test, expect } = require("./base");
+const { mainCss } = require("./test-support");
 
-const MAIN_CSS = path.join(__dirname, "..", "theme", "assets", "css", "main.css");
-const root = postcss.parse(fs.readFileSync(MAIN_CSS, "utf8"));
+const root = mainCss();
 
 function rulesFor(selector) {
   const out = [];

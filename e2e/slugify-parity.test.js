@@ -14,7 +14,7 @@
 //                                          source tree).
 //   - admin/live-url-derive.js `slugify` — browser (the Decap admin "VIEW
 //                                          PAGE ON SITE" banner + the Posts-
-//                                          list "published ↗" link via
+//                                          list "View ↗" link via
 //                                          posts-list-enhance.js).
 //
 // If they drift, the admin UI links somewhere the crawl specs don't expect
@@ -26,10 +26,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const acorn = require("acorn");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { runInSandbox } = require("./test-support");
 const { slugify: nodeSlugify } = require("./public-content");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -44,8 +44,7 @@ const POSTS_LIST_ENHANCE_PATH = path.join(REPO_ROOT, "theme", "admin/posts-list-
 function loadBrowserSlugify() {
   const src = fs.readFileSync(LIVE_URL_DERIVE_PATH, "utf8");
   const sandbox = { window: {}, document: {} };
-  vm.createContext(sandbox);
-  vm.runInContext(src, sandbox);
+  runInSandbox(src, sandbox);
   expect(
     sandbox.window.LiveURL && typeof sandbox.window.LiveURL.slugify,
     "admin/live-url-derive.js must expose window.LiveURL.slugify",
@@ -108,7 +107,7 @@ test.describe("every JS slugify is Jekyll's, case for case (golden from the real
     // Locks the #1815 bug fix: urlSlug() must slugify, not just strip the
     // date prefix. If a future edit drops the LiveURL.slugify call and goes
     // back to a bare `.replace(/^\d{4}-\d{2}-\d{2}-/, "")` return, the
-    // "published ↗" link silently 404s for any punctuated-filename post.
+    // "View ↗" link silently 404s for any punctuated-filename post.
     const src = fs.readFileSync(POSTS_LIST_ENHANCE_PATH, "utf8");
     expect(src, "posts-list-enhance.js urlSlug must call LiveURL.slugify").toMatch(
       /L\.slugify\(|LiveURL\.slugify\(/,

@@ -38,6 +38,19 @@ def registrable_domain(host_or_url: str) -> str:
     return ".".join(labels[-2:])
 
 
+def site_host(host_or_url: str) -> str:
+    """The lowercase host without a leading "www."."""
+    return _host(host_or_url)
+
+
+def on_site(url: str, hosts) -> bool:
+    """The URL's host is one of `hosts` or a subdomain of one. Unlike
+    `is_blocked`, this never widens to the registrable domain, so trusting
+    insights.example.com does not trust events.example.com."""
+    host = _host(url)
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
 def is_blocked(url: str, blocked_domains) -> bool:
     return registrable_domain(url) in set(blocked_domains)
 

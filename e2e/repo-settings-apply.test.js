@@ -32,22 +32,12 @@
 const { test, expect } = require("./base");
 const fs = require("node:fs");
 const path = require("node:path");
-const {
-  readWorkflow,
-  parseYaml,
-  runScripts,
-} = require("./workflow-yaml-utils");
+const { readWorkflow, parseYaml, runScripts } = require("./workflow-yaml-utils");
 
 const WF = "repo-settings-apply.yml";
 const ROOT = path.resolve(__dirname, "..");
 const MINT = path.join(ROOT, "scripts", "mint-app-token.js");
-const CONVERGE = path.join(
-  ROOT,
-  ".github",
-  "actions",
-  "repo-settings-converge",
-  "action.yml",
-);
+const CONVERGE = path.join(ROOT, ".github", "actions", "repo-settings-converge", "action.yml");
 const GATE_ISSUE = path.join(ROOT, "scripts", "gate-approval-issue.js");
 const VERIFY_ENV = path.join(ROOT, "scripts", "verify-repo-settings-environment.js");
 const KEY_REF = "secrets.REPO_SETTINGS_APP_PRIVATE_KEY";
@@ -84,39 +74,25 @@ function verifierInvocation(run) {
   return null;
 }
 
-function wfText() {
-  return readWorkflow(WF);
-}
-function wfDoc() {
-  return parseYaml(wfText());
-}
-function convergeText() {
-  return fs.readFileSync(CONVERGE, "utf8");
-}
-function convergeDoc() {
-  return parseYaml(convergeText());
-}
+const wfText = () => readWorkflow(WF);
+const wfDoc = () => parseYaml(wfText());
+const convergeText = () => fs.readFileSync(CONVERGE, "utf8");
 // The credential-handling shell now lives in the composite action both apply
 // lanes call, so a check that reads only the workflow would be reading the
 // wrong file and passing vacuously.
 function shell() {
-  const blocks = [...runScripts(wfText()), ...runScripts(convergeText())].map(
-    (r) => r.script,
-  );
+  const blocks = [...runScripts(wfText()), ...runScripts(convergeText())].map((r) => r.script);
   // Guard against the "[object Object]" class of vacuous assertion: if the
   // extraction ever returns nothing, every content check below would pass by
   // matching an empty string.
-  expect(
-    blocks.length,
-    "runScripts extracted no shell from " + WF + " + the composite",
-  ).toBeGreaterThan(3);
+  expect(blocks.length, "runScripts extracted no shell from " + WF + " + the composite").toBeGreaterThan(
+    3,
+  );
   return blocks.join("\n");
 }
-function jobShell(job) {
-  return (wfDoc().jobs[job].steps || [])
-    .map((s) => s.run || "")
-    .join("\n");
-}
+const jobShell = (job) => (wfDoc().jobs[job].steps || []).map((s) => s.run || "").join("\n");
+// The step of `steps` that calls the converge composite.
+const isConverge = (s) => /repo-settings-converge/.test(String(s.uses || ""));
 
 test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", () => {
   test("the GATED apply sits behind the reviewer environment and the plan job does NOT", () => {
@@ -131,12 +107,9 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
         "plan would be invisible to the reviewer at approval time. Its environment is the " +
         "reviewer-less, main-only one (#870).",
     ).toBe(AUTO_ENV);
-    expect(jobs["apply-gated"].needs, "apply-gated must depend on plan").toContain(
-      "plan",
-    );
-    expect(jobs["apply-auto"].needs, "apply-auto must depend on plan").toContain(
-      "plan",
-    );
+    for (const lane of ["apply-gated", "apply-auto"]) {
+      expect(jobs[lane].needs, `${lane} must depend on plan`).toContain("plan");
+    }
   });
 
   test("exactly ONE job sits behind the REVIEWER environment", () => {
@@ -177,12 +150,8 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
     // refuses the whole plan if anything could reduce protection. A wrong `if:`
     // therefore costs a red job, never an unattended weakening write.
     const jobs = wfDoc().jobs;
-    const uses = (job) =>
-      (jobs[job].steps || []).find((s) =>
-        /repo-settings-converge/.test(String(s.uses || "")),
-      );
-    const auto = uses("apply-auto");
-    const gated = uses("apply-gated");
+    const auto = (jobs["apply-auto"].steps || []).find(isConverge);
+    const gated = (jobs["apply-gated"].steps || []).find(isConverge);
     expect(auto, "apply-auto must call the converge composite").toBeTruthy();
     expect(gated, "apply-gated must call the converge composite").toBeTruthy();
     expect(
@@ -238,9 +207,7 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
     ).toBe(true);
     // It must run BEFORE the converge step, or the write happens either way.
     const iVerify = steps.indexOf(verify);
-    const iApply = steps.findIndex((s) =>
-      /repo-settings-converge/.test(String(s.uses || "")),
-    );
+    const iApply = steps.findIndex(isConverge);
     expect(iVerify).toBeGreaterThanOrEqual(0);
     expect(iApply).toBeGreaterThan(iVerify);
   });
@@ -286,9 +253,7 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
       ).toBe(true);
     }
     // A group shared across owners would re-create the bug under a new name.
-    const groups = ["apply-auto", "apply-gated"].map((l) =>
-      String(doc.jobs[l].concurrency.group),
-    );
+    const groups = ["apply-auto", "apply-gated"].map((l) => String(doc.jobs[l].concurrency.group));
     expect(new Set(groups).size, "both lanes converge the same owners, so they share one group per owner").toBe(1);
   });
 
@@ -380,10 +345,7 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
     const doc = wfDoc();
     expect(doc.permissions).toEqual({ contents: "read" });
     for (const lane of ["apply-auto", "apply-gated"]) {
-      expect(
-        (doc.jobs[lane].permissions || {}).issues,
-        `${lane} has no issue to write`,
-      ).toBeUndefined();
+      expect((doc.jobs[lane].permissions || {}).issues, `${lane} has no issue to write`).toBeUndefined();
     }
     for (const j of ["plan", "close-approval-issue"]) {
       expect((doc.jobs[j].permissions || {}).issues).toBe("write");
@@ -408,10 +370,7 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
     // see the test above — but for a reason nobody would guess). Assert both
     // sides against the same literal.
     const EXAMPLE = "repo-settings-plan: writes=3 safe=2 gated=1 unfixable=0";
-    const audit = fs.readFileSync(
-      path.join(ROOT, "scripts", "audit-repo-settings.js"),
-      "utf8",
-    );
+    const audit = fs.readFileSync(path.join(ROOT, "scripts", "audit-repo-settings.js"), "utf8");
     expect(
       /repo-settings-plan: writes=\$\{[^}]+\} safe=\$\{[^}]+\} `\s*\+\s*`gated=\$\{[^}]+\} unfixable=\$\{[^}]+\}/.test(
         audit.replace(/\n\s*/g, " "),
@@ -436,15 +395,8 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
 
   test("it fails SOFT when un-onboarded, naming every required knob", () => {
     const src = shell() + fs.readFileSync(MINT, "utf8");
-    for (const knob of [
-      "REPO_SETTINGS_APP_CLIENT_ID",
-      "REPO_SETTINGS_APP_PRIVATE_KEY",
-      "repo-settings",
-    ]) {
-      expect(
-        src.includes(knob),
-        `the un-onboarded notice must name ${knob}`,
-      ).toBe(true);
+    for (const knob of ["REPO_SETTINGS_APP_CLIENT_ID", "REPO_SETTINGS_APP_PRIVATE_KEY", "repo-settings"]) {
+      expect(src.includes(knob), `the un-onboarded notice must name ${knob}`).toBe(true);
     }
     // The presence check must be a run-step output, not a step-level `if:` on
     // secrets.* — the expression evaluator forbids that and startup-fails.
@@ -460,8 +412,7 @@ test.describe("repo-settings-apply.yml — the apply-in-CI safety properties", (
   test("the converge composite is the ONLY place the write path is spelled out", () => {
     // Two lanes running near-identical credential shell in two places is how
     // "they drifted" becomes a question nobody remembers to ask.
-    const doc = convergeDoc();
-    expect(doc.runs.using).toBe("composite");
+    expect(parseYaml(convergeText()).runs.using).toBe("composite");
     const wf = wfText();
     expect(
       (wf.match(/audit-repo-settings\.js --fix --yes/g) || []).length,
@@ -747,8 +698,7 @@ test.describe("the App key is readable only from main-only environments (#870)",
     total_count: list.length,
     branch_policies: list.map(([type, name]) => ({ id: 1, name, type })),
   });
-  const check = (args) =>
-    verifier().checkEnvironment({ name: AUTO_ENV, ...args });
+  const check = (args) => verifier().checkEnvironment({ name: AUTO_ENV, ...args });
 
   test("checkEnvironment: the good config passes", () => {
     expect(check({ env: envBody(), policies: policies(["branch", "main"]) })).toEqual([]);

@@ -3,8 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
+const { HOST_PAIRS, readAdmin, runInSandbox, flush } = require("./test-support");
 
-const SRC = path.resolve(__dirname, "../theme/admin/site-hostname.js");
 
 function load({
   origin = "https://preview-pr0.example.com/admin/",
@@ -42,8 +42,7 @@ function load({
       }));
     };
   }
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   const names = window.CMSHostname;
   names.fetchCalls = fetchCalls;
   return names;
@@ -98,7 +97,7 @@ test("an empty origin falls through to a validated apex", () => {
 
 test("all admin shells load hostname identity before copy consumers", () => {
   for (const name of ["index.html", "index-local.html", "index-test.html"]) {
-    const html = fs.readFileSync(path.resolve(__dirname, "../theme/admin", name), "utf8");
+    const html = readAdmin(name);
     expect(html.indexOf('src="site-hostname.js"')).toBeGreaterThan(-1);
     expect(html.indexOf('src="site-hostname.js"')).toBeLessThan(html.indexOf('src="entry-status-model.js"'));
   }
@@ -191,15 +190,14 @@ test("runtime token replacement is limited to owned Decap field labels and hint 
         answerConfig = () => resolve({ ok: true, status: 200, text: () => Promise.resolve(servedConfig()) });
       }),
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   // Until the served config is read the token is held, not guessed.
   expect(hint.textNode.nodeValue).toBe("Show on {{CMS_CURRENT_HOST}}");
   observerCallback([{ type: "characterData", target: hint.textNode, addedNodes: [] }]);
   expect(hint.textNode.nodeValue).toBe("Show on {{CMS_CURRENT_HOST}}");
   answerConfig();
   await window.CMSHostname.binding();
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(hint.textNode.nodeValue).toBe("Show on example.com");
   expect(label.textNode.nodeValue).toBe("Publish on example.com");
   expect(authoredContent.textNode.nodeValue).toBe("Authored {{CMS_CURRENT_HOST}}");
@@ -251,10 +249,9 @@ test("live-url-derive.js builds live URLs on the public site from the admin orig
     CMS_ADMIN_ORIGIN: "https://admin.example.com",
   };
   const sandbox = { window, document, URL, MutationObserver: class {}, NodeFilter: { SHOW_TEXT: 4 } };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   vm.runInContext(
-    fs.readFileSync(path.resolve(__dirname, "../theme/admin/live-url-derive.js"), "utf8"),
+    readAdmin("live-url-derive.js"),
     sandbox,
   );
   expect(window.LiveURL.compute().url).toBe("https://example.com/blog/hello-world/");
@@ -350,18 +347,17 @@ test("a config read that never answers is abandoned after 10 s and treated as un
       return new Promise(() => {}); // a connection that stalls forever
     },
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
+  runInSandbox(readAdmin("site-hostname.js"), sandbox);
   const names = sandbox.window.CMSHostname;
   expect(pending.map((t) => t.ms), "one read timer, 10 s").toEqual([10000]);
   let settled = null;
   names.binding().then((r) => {
     settled = r;
   });
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(settled, "still waiting before the timer fires").toBeNull();
   pending[0].fn();
-  await new Promise((r) => setImmediate(r));
+  await flush();
   expect(settled).toEqual({ branch: null, destination: null, destinationOrigin: null });
   expect(names.destinationOrigin()).toBe("https://preview-pr7.example.com");
   expect(signal && signal.aborted, "the stalled request is aborted, not left running").toBe(true);
@@ -382,6 +378,48 @@ test("binding() reads the config file the shell names, once, past the HTTP cache
   const prod = load({ origin: "https://www.example.com/admin/", config: servedConfig() });
   await prod.binding();
   expect(prod.fetchCalls.map((c) => c.url)).toEqual(["https://www.example.com/admin/config.yml"]);
+});
+
+// An unreadable read is not kept for the page's life: the next call reads
+// again, and the first read that answers is then kept. Callers asking at the
+// same time still share one request.
+test("binding() reads again after a failed or timed-out read, then keeps the first good one", async () => {
+  for (const firstFails of ["error", "timeout"]) {
+    const pending = [];
+    const calls = [];
+    const location = new URL("https://preview-pr7.example.com/admin/");
+    const sandbox = {
+      window: { location, CMS_SITE_ORIGIN: "https://example.com", CMS_APEX: "example.com", CMS_ADMIN_ORIGIN: "" },
+      document: { readyState: "loading", body: null, baseURI: location.href, addEventListener() {} },
+      URL,
+      Promise,
+      AbortController,
+      MutationObserver: class {},
+      NodeFilter: { SHOW_TEXT: 4 },
+      setTimeout: (fn, ms) => pending.push({ fn, ms }),
+      clearTimeout: () => {},
+      fetch: () => {
+        calls.push(1);
+        if (calls.length === 1) {
+          return firstFails === "error" ? Promise.reject(new Error("offline")) : new Promise(() => {});
+        }
+        const body = servedConfig({ branch: "claude/x", siteURL: "https://preview-pr7.example.com" });
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(body) });
+      },
+    };
+    runInSandbox(readAdmin("site-hostname.js"), sandbox);
+    const names = sandbox.window.CMSHostname;
+    const a = names.binding();
+    const b = names.binding();
+    expect(a, `${firstFails}: concurrent callers share the in-flight read`).toBe(b);
+    if (firstFails === "timeout") pending[0].fn();
+    expect((await a).branch, `${firstFails}: the first read is unreadable`).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect((await names.binding()).branch, `${firstFails}: the next call reads again`).toBe("claude/x");
+    await names.binding();
+    expect(calls, `${firstFails}: a good read is kept`).toHaveLength(2);
+    expect(names.destination()).toBe("preview-pr7.example.com");
+  }
 });
 
 test("binding() reports the served branch, slashes kept, and null for anything that is not a plain ref", async () => {
@@ -415,16 +453,7 @@ test("parses the branch and site_url patch-preview-config.sh writes into the rea
   });
 });
 
-for (const [access, siteURL] of [
-  ["https://example.com", "https://example.com"],
-  ["https://www.example.com", "https://example.com"],
-  ["https://d1234abcd.example.net", "https://example.com"],
-  ["https://preview-pr7.example.com", "https://example.com"],
-  ["https://example.com", "https://preview-pr7.example.com"],
-  ["https://preview-pr7.example.com", "https://preview-pr7.example.com"],
-  ["http://localhost:4000", "https://example.com"],
-  ["http://localhost:4000", "http://localhost:4000"],
-]) {
+for (const [access, siteURL] of HOST_PAIRS) {
   test(`destinationOrigin follows served config: ${access} -> ${siteURL}`, async () => {
     const names = load({ origin: access + "/admin/", config: servedConfig({ siteURL }) });
     expect(names.destinationOrigin()).toBe(access);
