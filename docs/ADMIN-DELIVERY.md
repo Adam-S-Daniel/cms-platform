@@ -574,8 +574,18 @@ logic (pure functions on `window.MediaSearch`, tested by
 GitHub REST API with the editor's session token (`decap-cms-user`). The
 `DATA_SOURCE` block atop `media-search.js` says where: today `findings.json`
 and `decisions.json` on the `persistent/media-search` branch of `CMS_REPO`.
-"Add to site" opens the same draft as `scripts/media_discovery/github_api.py`
-`open_entry_pr` (branch `cms/<collection>/<slug>`, a `Create Media “slug”` pull
-request, labels `decap-cms/pending_review` + `media-discovery`, the dedupe
-marker first in the body), so it shows in the editor's Workflow list. Keep
-`normalizeUrl` and `safeMd` in step with `domains.py` and `render.py`.
+Each card's type is a menu: another media type rewrites only the entry's
+`category`, and switching to or from "Upcoming talk" re-renders the entry for
+the other collection (`renderEntry`, a port of `render.py` `render_entry`; an
+event needs a full date, so that option is offered only then). "Add and show
+on site" and "Add as a hidden draft" open the same pull request shape as
+`scripts/media_discovery/github_api.py` `open_entry_pr` (branch
+`cms/<collection>/<slug>`, a `Create Media “slug”` pull request, the dedupe
+marker first in the body), but labeled `decap-cms/pending_publish` +
+`cms/ready` + `media-discovery`, the labels the editor's own Publish leaves, so
+the site's `auto-merge-when-ready` job merges it once the checks pass. The two
+buttons differ only in the entry's `published` key, which a site shows as a
+"Show on site" switch; a site that uses the hidden-draft button needs that
+switch in its seam for each collection, or the editor cannot turn the item on.
+Keep `normalizeUrl`, `safeMd`, `slugify` and `renderEntry` in step with
+`domains.py` and `render.py`.

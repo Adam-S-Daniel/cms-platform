@@ -73,6 +73,21 @@
     .ms-notes li { margin: var(--cms-ui-space-2) 0 0; padding-left: var(--cms-ui-space-3); border-left: 3px solid var(--cms-ui-line); }
     .ms-excerpt { margin: 0; overflow-wrap: anywhere; }
     .ms-cite { margin: 0.2rem 0 0; color: var(--cms-ui-muted); font-size: 0.92em; overflow-wrap: anywhere; }
+    /* 16px or more, or iOS zooms the page when the menu is tapped. */
+    .ms-kind-select {
+      font: inherit;
+      font-size: 1rem;
+      color: var(--cms-ui-text);
+      background: var(--cms-ui-surface);
+      border: 1px solid var(--cms-ui-line);
+      border-radius: var(--cms-ui-radius);
+      padding: var(--cms-ui-space-1) var(--cms-ui-space-2);
+      min-height: var(--cms-ui-tap);
+      max-width: 100%;
+      transition: border-color 0.15s ease;
+    }
+    .ms-kind-select:hover:not(:disabled) { border-color: var(--cms-ui-accent); }
+    .ms-kind-select:disabled { opacity: 0.55; }
     .ms-actions { display: flex; gap: var(--cms-ui-space-3); flex-wrap: wrap; margin-top: var(--cms-ui-space-5); }
     /* Bigger than the dashboards' buttons: these are the page's whole job. */
     .ms-btn { font-size: 1rem; font-weight: 600; padding: var(--cms-ui-space-3) var(--cms-ui-space-5); min-height: 48px; }
