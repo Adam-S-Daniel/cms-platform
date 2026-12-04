@@ -124,6 +124,20 @@ test.describe("the pdf-archive job", () => {
     expect(step("Save PDF copies").env.SKIP_SLUGS).toBe("${{ steps.open.outputs.slugs }}");
   });
 
+  test("warns when a pdf-archive PR has sat open for days", () => {
+    expect(step("Read open CMS pull requests").with.script).toContain("core.warning(");
+  });
+
+  test("leaves no token in .git/config for the browser to find", () => {
+    for (const s of job().steps || []) {
+      if (!String(s.uses || "").startsWith("actions/checkout@")) continue;
+      expect((s.with || {})["persist-credentials"], `step "${s.name}"`).toBe(false);
+    }
+    const push = step("Commit the file names to a pdf-archive branch and push");
+    expect(push.env.PUSH_TOKEN).toBe("${{ secrets.CMS_E2E_PAT }}");
+    expect(push.run).toContain('echo "::add-mask::$auth"');
+  });
+
   test("lands the names on a Decap-shaped branch labeled for auto-merge", () => {
     expect(step("Commit the file names to a pdf-archive branch and push").run)
       .toContain('branch="cms/${COLLECTION}/pdf-archive-${RUN_ID}"');
