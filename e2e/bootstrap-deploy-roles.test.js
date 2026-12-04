@@ -85,9 +85,12 @@ const INVALIDATE = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation
 const READ = ["s3:GetObject", "s3:ListBucket"];
 
 const asList = (v) => (Array.isArray(v) ? v : [v]);
+// The media archive's create-only capture role has its own lint
+// (pdf-archive-capture.test.js); every other role is a deploy role.
+const OTHER_ROLES = ["MediaArchiveCaptureRole"];
 const roleNames = () =>
   Object.entries(template.Resources)
-    .filter(([, r]) => r.Type === "AWS::IAM::Role")
+    .filter(([name, r]) => r.Type === "AWS::IAM::Role" && !OTHER_ROLES.includes(name))
     .map(([name]) => name)
     .sort();
 
@@ -126,6 +129,9 @@ const LAUNCH_PREVIEW = [
 ];
 
 test("the template defines exactly the two deploy roles", () => {
+  expect(
+    Object.entries(template.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role").map(([n]) => n).sort(),
+  ).toEqual(["GitHubActionsPreviewRole", "GitHubActionsRole", ...OTHER_ROLES].sort());
   expect(roleNames()).toEqual(["GitHubActionsPreviewRole", "GitHubActionsRole"]);
   expect(template.Parameters.DeployRoleTrust.Default).toBe("split");
   expect(template.Parameters.DeployRoleTrust.AllowedValues.sort()).toEqual(["shared", "split"]);

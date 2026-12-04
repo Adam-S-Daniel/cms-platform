@@ -521,8 +521,8 @@ jobs:
       - name: Install test dependencies
         run: python3 -m pip install --user 'pytest==9.1.1' 'pyyaml==6.0.3' 'markdown-it-py==4.2.0' 'mdurl==0.1.2' 'pypdf==6.21.4'
 
-      - name: Run media_discovery, cross_post, skill_gates and oauth-proxy tests
-        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates oauth-proxy -q
+      - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture and oauth-proxy tests
+        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture oauth-proxy -q
 
       # The skill graduation and touch gates, ENFORCING since #946 (owner
       # decision 2026-11-17; warn-only from #945 until then): the rules are in

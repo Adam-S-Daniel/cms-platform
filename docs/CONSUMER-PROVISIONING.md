@@ -290,6 +290,13 @@ text or a pattern: both sites are public.
 `deploy-production` / `deploy-preview` / `visual-regression`: **stack outputs** of
 `infrastructure/bootstrap/deploy.sh` (the `aws-bootstrap` skill shows how to read them).
 
+`MEDIA_ARCHIVE_CAPTURE_ROLE_ARN` (optional, #1192) is the stack output
+`MediaArchiveCaptureRoleArn`, present only when the stack created the media archive
+bucket. `publish-scheduled-posts` passes it to the `pdf-archive` job, which saves
+private PDF copies of new media items only when this secret AND `cms.pdf_archive` in
+`_config.yml` are both set (`docs/MEDIA-ARCHIVE.md` § Automatic capture). Set:
+`gh secret set MEDIA_ARCHIVE_CAPTURE_ROLE_ARN -R <owner>/<repo> --body <arn>`.
+
 ### Deploy roles
 
 The bootstrap stack makes two OIDC roles (security pass, 2026-11-30):

@@ -141,7 +141,11 @@
  * automatic safety checks to start", never as a pass the editor then sees
  * undone. The stall timer (`settledSince`) ignores this: a publish whose
  * checks never start still turns into a stall after the grace period. With
- * `armedAt` unknown (the events read failed) both behave as before.
+ * `armedAt` unknown (the events read failed) both behave as before. After
+ * the merge `checksStartedAt` takes the same rule, from the merged PR's own
+ * events (read once per merge): the merged head's checks are the draft's old
+ * ones, since arming pushes no commit, so without it the bar flipped to
+ * "longer than usual" at the merge.
  *
  * The arm time is the latest `labeled` event for an arming label the PR
  * carries now (publish-button.js removes `cms/ready` before re-adding it, so
@@ -488,6 +492,13 @@
       var now = Date.now();
       var watching = Boolean(merge) && now - merge.mergedAt < MERGE_WATCH_MS;
       var checksStartedAt = watching ? await checksStartFor(token, merge.headSha) : null;
+      // The same press-not-save rule after the merge: a draft whose checks
+      // ran long before Publish must not flip to "longer than usual" the
+      // moment it merges (see "Publishing a draft whose checks already ran").
+      var mergeArmedAt = watching ? await mergeArmedAtFor(token, merge) : null;
+      if (mergeArmedAt !== null && (checksStartedAt === null || checksStartedAt < mergeArmedAt)) {
+        checksStartedAt = mergeArmedAt;
+      }
       // What that merge did (#636): a take-down in flight is "Taking down…",
       // not "Going live…". Only inside the watch window, where it is news.
       var mergedChange = watching ? await entryChange(token, merge.number, merge.sha) : NO_CHANGE;
@@ -524,6 +535,17 @@
       var dep = await latestProductionDeployment(token);
       var depState = dep ? dep.state : null;
       var deploying = depState === "in_progress" || depState === "queued" || depState === "pending";
+      // A deploy in flight is THIS entry's only when the entry's own merge is
+      // inside the watch, or when that could not be read (`undefined`). An
+      // entry with no recent merge is already on the site: another entry's
+      // deploy says nothing about it, and reading it as one put "Going live…
+      // about 1 minute left" on every entry an editor opened while anything
+      // else was deploying (jodidaniel.com, 2026-12-04: an event untouched
+      // since the day before, opened during two other entries' deletes).
+      if (deploying && merge !== undefined && !watching) {
+        deploying = false;
+        depState = null;
+      }
       var startedAt = dep && deploying ? dep.createdAt : null;
       var inFlight = Boolean(deploying);
       var fromMerge = false;
@@ -705,7 +727,8 @@
     };
   }
 
-  // The entry's most recent MERGED PR, or null. Head-filtered, so one small
+  // The entry's most recent MERGED PR, null when it has none, or undefined
+  // when the read failed. Head-filtered, so one small
   // request; newest first, so a slug reused after a delete finds its latest.
   async function recentMerge(token, entry) {
     var owner = String(REPO || "").split("/")[0];
@@ -714,7 +737,10 @@
       token,
       "closed pulls",
     );
-    if (!Array.isArray(prs)) return null;
+    // `undefined`, not null, when the read failed: gather() then keeps the
+    // old reading of a deploy in flight, rather than calling it not this
+    // entry's on no evidence.
+    if (!Array.isArray(prs)) return undefined;
     for (var i = 0; i < prs.length; i++) {
       var t = Date.parse(prs[i].merged_at || "");
       if (isNaN(t)) continue;
@@ -723,6 +749,10 @@
       var defaultBranch = (pr.base && pr.base.repo && pr.base.repo.default_branch) || null;
       return {
         number: pr.number || null,
+        labels: (pr.labels || []).map(function (l) {
+          return typeof l === "string" ? l : l.name;
+        }),
+        autoMerge: Boolean(pr.auto_merge),
         mergedAt: t,
         sha: pr.merge_commit_sha || null,
         headSha: (pr.head && pr.head.sha) || null,
@@ -759,6 +789,18 @@
     });
     checksStarts[sha] = startedAt;
     return startedAt;
+  }
+
+  // When the merged PR was armed, or null; read once per merge, as a merged
+  // PR's events no longer change. Not cached on a failed read.
+  var mergeArmedAts = {};
+  async function mergeArmedAtFor(token, merge) {
+    if (!merge.number) return null;
+    if (Object.prototype.hasOwnProperty.call(mergeArmedAts, merge.number)) return mergeArmedAts[merge.number];
+    var events = await getJson(API + "/issues/" + merge.number + "/events?per_page=100", token, "merged pull events");
+    if (!Array.isArray(events)) return null;
+    mergeArmedAts[merge.number] = readArmedAt(events, merge.labels || []);
+    return mergeArmedAts[merge.number];
   }
 
   // The newest deployment of a preview branch and its latest state, or null.

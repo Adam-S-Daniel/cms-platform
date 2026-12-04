@@ -78,12 +78,17 @@ on:
     secrets:
       CMS_E2E_PAT:
         required: false
+      # The bootstrap stack's `<prefix>-media-archive-capture` role, for the
+      # opt-in pdf-archive job below. Absent: that job does nothing.
+      MEDIA_ARCHIVE_CAPTURE_ROLE_ARN:
+        required: false
 
 # GITHUB_TOKEN needs nothing beyond reading the repo for the two
 # checkouts: the branch push rides the CMS_E2E_PAT the site checkout
 # persists, and the PR/label writes go through github-script with the
 # same PAT. (The retired push-to-main shape needed `contents: write`;
-# the PR flow deliberately does not.)
+# the PR flow deliberately does not.) The pdf-archive job alone adds
+# `id-token: write`, which the thin caller must grant.
 permissions:
   contents: read
 
@@ -280,3 +285,454 @@ jobs:
               `Opened auto-publish PR #${pr.number} (${count} post(s), head ${branch}); ` +
               'auto-merge lands it once the required checks pass.'
             );
+
+  # ── Finished events move to the talks list (opt-in per site) ──────────
+  # The other date-driven content change, so it rides this daily caller
+  # instead of a new one every consumer would have to carry. A site opts in
+  # with `cms.past_events` in its `_config.yml`
+  # (scripts/past_events/retire_past_events.py has the keys); without it the
+  # script changes nothing and every later step is skipped. Each event whose
+  # last day has passed becomes an item in the site's media collection and
+  # its event file is deleted, landed by the same PAT-authored `cms/` PR +
+  # `cms/ready` auto-merge as the scheduled posts above, for the same
+  # reasons. Before this, a finished event left the page (a consumer's own
+  # browser script hides it) but stayed under "Upcoming Events" in /admin
+  # and never reached the list of past talks.
+  past-events:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ secrets.CMS_E2E_PAT || github.token }}
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # PyYAML 6.0.3 (2025-09-25): the pin self-ci's python-unit-tests uses.
+      - name: Install PyYAML
+        run: python3 -m pip install --user 'pyyaml==6.0.3'
+
+      # An editor mid-change on an event owns it: its slug is left alone
+      # while any open `cms/` PR's branch ends in it. And at most ONE
+      # past-events PR is in flight, as with scheduled posts.
+      - name: Read open CMS pull requests
+        id: open
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT || github.token }}
+          script: |
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const refs = prs.map((pr) => (pr.head && pr.head.ref) || '').filter((r) => r.startsWith('cms/'));
+            const inFlight = refs.find((r) => /^cms\/[^/]+\/past-events-\d+$/.test(r));
+            if (inFlight) {
+              core.notice(`A past-events PR is already open (head ${inFlight}); not opening another.`);
+            }
+            core.setOutput('skip', inFlight ? 'true' : 'false');
+            core.setOutput('slugs', refs.map((r) => r.split('/').pop()).join('\n'));
+
+      - name: Move finished events
+        id: check
+        if: steps.open.outputs.skip != 'true'
+        env:
+          SKIP_SLUGS: ${{ steps.open.outputs.slugs }}
+        run: python3 .cms-platform/scripts/past_events/retire_past_events.py
+
+      - name: Fail loud when CMS_E2E_PAT is missing (no degraded mode)
+        if: steps.check.outputs.changed == 'true'
+        env:
+          HAS_CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT != '' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            if (process.env.HAS_CMS_E2E_PAT !== 'true') {
+              core.setFailed(
+                'Finished events are due to move but the CMS_E2E_PAT secret was not provided. ' +
+                'Wire `secrets: CMS_E2E_PAT:` in the thin caller ' +
+                '(see examples/site/.github/workflows/publish-scheduled-posts.yml) and re-run.'
+              );
+            }
+
+      # The branch's middle segment is the events collection's name (its
+      # folder without the leading underscore, from the script's `collection`
+      # output), so the branch is Decap-shaped (`cms/<collection>/<slug>`)
+      # like every other content PR.
+      - name: Commit the move to a past-events branch and push
+        id: push
+        if: steps.check.outputs.changed == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+          COUNT: ${{ steps.check.outputs.count }}
+          COLLECTION: ${{ steps.check.outputs.collection }}
+          EVENTS_DIR: ${{ steps.check.outputs.events_folder }}
+          MEDIA_DIR: ${{ steps.check.outputs.media_folder }}
+        run: |
+          branch="cms/${COLLECTION}/past-events-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          # Only the two content folders: `.cms-platform/` is a checkout too.
+          git add -A -- "$EVENTS_DIR" "$MEDIA_DIR"
+          git commit -m "chore: move ${COUNT} finished event(s) to the talks list"
+          git push origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open the past-events PR and label it for auto-merge
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          COUNT: ${{ steps.check.outputs.count }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT }}
+          script: |
+            const count = process.env.COUNT;
+            const branch = process.env.BRANCH;
+            const { data: pr } = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Move ${count} finished event(s) to the talks list`,
+              head: branch,
+              base: 'main',
+              body: [
+                `Moves ${count} event(s) whose last day has passed out of the events`,
+                'collection and into the media collection (or removes one already listed',
+                `there). Each file is named in this run's log (the "Move finished events" step).`,
+                '',
+                'This PR auto-merges via the `cms/ready` label once the required status',
+                'checks pass, like the scheduled-post PRs this workflow also opens.',
+              ].join('\n'),
+            });
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/draft',
+                color: '1a2a5e',
+                description: 'Content draft — not ready for publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/draft label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/ready',
+                color: '22c27a',
+                description: 'Content approved and ready to publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/ready label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['cms/draft', 'cms/ready', 'decap-cms/pending_publish'],
+            });
+            core.notice(`Opened past-events PR #${pr.number} (${count} event(s), head ${branch}).`);
+
+  # ── Private PDF copies of new media items (opt-in per site) ───────────
+  # scripts/media_archive_capture/ (docs/MEDIA-ARCHIVE.md, "Automatic
+  # capture"; cms-platform#1192). Each media item with a link and no
+  # `pdf_archive_file` gets a PDF saved into the site's PRIVATE archive
+  # bucket, and the item gains `pdf_archive_file` plus `pdf_public: false`
+  # through the same PAT-authored `cms/` PR + `cms/ready` auto-merge as the
+  # two jobs above. Nothing becomes public: the download switch stays off.
+  #
+  # Inert unless BOTH the site's `_config.yml` has a `cms.pdf_archive` block
+  # AND the caller passes MEDIA_ARCHIVE_CAPTURE_ROLE_ARN (the bootstrap stack's
+  # `<prefix>-media-archive-capture` role: PutObject on media-pdfs/* only, and
+  # only with If-None-Match, trusted only for runs on refs/heads/main).
+  # `id-token: write` is granted to this job alone, for that role's OIDC
+  # exchange. The job group keeps a dispatched run from racing the cron run
+  # into two uploads of one item; nothing here is a required check.
+  pdf-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    concurrency:
+      group: pdf-archive-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # No token is left in .git/config: the headless browser renders pages
+      # from the open web in this workspace, so the push below passes the PAT
+      # for that one command instead.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # PyYAML 6.0.3 (2025-09-25): the pin self-ci's python-unit-tests uses.
+      - name: Install PyYAML
+        run: python3 -m pip install --user 'pyyaml==6.0.3'
+
+      - name: Read the PDF copy settings
+        id: settings
+        env:
+          HAS_ROLE: ${{ secrets.MEDIA_ARCHIVE_CAPTURE_ROLE_ARN != '' }}
+          PYTHONPATH: ${{ github.workspace }}/.cms-platform/scripts
+        run: |
+          python3 -m media_archive_capture settings --site .
+          if [ "$HAS_ROLE" != "true" ]; then
+            echo "No MEDIA_ARCHIVE_CAPTURE_ROLE_ARN secret was passed; PDF copies are off."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # As past-events: an editor mid-change owns an item, so its slug is
+      # skipped while any open `cms/` PR's branch ends in it, and at most ONE
+      # pdf-archive PR is in flight.
+      - name: Read open CMS pull requests
+        id: open
+        if: steps.settings.outputs.enabled == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT || github.token }}
+          script: |
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const refs = prs.map((pr) => (pr.head && pr.head.ref) || '').filter((r) => r.startsWith('cms/'));
+            const isCopyPr = (pr) => /^cms\/[^/]+\/pdf-archive-\d+$/.test((pr.head && pr.head.ref) || '');
+            const open = prs.find(isCopyPr);
+            const inFlight = open ? open.head.ref : '';
+            if (inFlight) {
+              core.notice(`A pdf-archive PR is already open (head ${inFlight}); not opening another.`);
+              // A copy PR that never merges stops every later copy, silently.
+              const days = (Date.now() - Date.parse(open.created_at)) / 86400000;
+              if (days > 3) {
+                core.warning(`The pdf-archive PR #${open.number} has been open ${Math.floor(days)} days; no new copies are saved until it merges or is closed.`);
+              }
+            }
+            core.setOutput('skip', inFlight ? 'true' : 'false');
+            core.setOutput('slugs', refs.map((r) => r.split('/').pop()).join('\n'));
+
+      # The PAT pushes the branch, opens the PR and writes the status file on
+      # persistent/media-archive, so without it nothing may be uploaded: a
+      # copy with no PR to name it would only be found again tomorrow.
+      - name: Fail loud when CMS_E2E_PAT is missing (no degraded mode)
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        env:
+          HAS_CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT != '' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            if (process.env.HAS_CMS_E2E_PAT !== 'true') {
+              core.setFailed(
+                'PDF copies are on for this site but the CMS_E2E_PAT secret was not provided. ' +
+                'Wire `secrets: CMS_E2E_PAT:` in the thin caller ' +
+                '(see examples/site/.github/workflows/publish-scheduled-posts.yml) and re-run.'
+              );
+            }
+
+      # Pins: pypdf 6.21.4 (2026-10-28) and playwright 1.64.1 (2026-10-22),
+      # the same as media-discovery.yml; boto3 1.44.12 (2026-11-25), the newest
+      # release at least 7 days old as of 2026-12-04.
+      - name: Install capture dependencies
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        run: python3 -m pip install --user 'pypdf==6.21.4' 'playwright==1.64.1' 'boto3==1.44.12'
+
+      # Pinned: the browser install below runs under node, and ubuntu-latest's
+      # default Node moves from 22 to 24 with Ubuntu 26.04.
+      - name: Set up Node
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "20"
+          package-manager-cache: false
+
+      # e2e/package-lock.json pins @playwright/test 1.64.1, the same release
+      # as the Python package above, so both resolve the same Chromium build.
+      - name: Install the browser installer
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        working-directory: .cms-platform/e2e
+        run: npm ci
+
+      # Bounded and retried, so a slow mirror cannot hold the job
+      # (e2e/playwright-install-bounded.test.js).
+      - name: Install the headless browser
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        uses: ./.cms-platform/.github/actions/install-playwright-browsers
+        with:
+          browser: chromium
+          attempts: '2'
+          timeout-seconds: '180'
+          final-timeout-seconds: '420'
+
+      - name: Configure AWS credentials (capture role)
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: ${{ secrets.MEDIA_ARCHIVE_CAPTURE_ROLE_ARN }}
+          aws-region: ${{ steps.settings.outputs.region }}
+
+      # The log carries counts and fixed messages only: the repository is
+      # public, and an item's title or link is not this log's to print.
+      - name: Save PDF copies
+        id: check
+        if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
+        env:
+          SKIP_SLUGS: ${{ steps.open.outputs.slugs }}
+          MEDIA_ARCHIVE_GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT }}
+          PYTHONPATH: ${{ github.workspace }}/.cms-platform/scripts
+        run: python3 -m media_archive_capture run --site . --repo "$GITHUB_REPOSITORY"
+
+      - name: Commit the file names to a pdf-archive branch and push
+        id: push
+        if: steps.check.outputs.changed == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+          COUNT: ${{ steps.check.outputs.count }}
+          COLLECTION: ${{ steps.check.outputs.collection }}
+          MEDIA_DIR: ${{ steps.check.outputs.media_folder }}
+          PUSH_TOKEN: ${{ secrets.CMS_E2E_PAT }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          branch="cms/${COLLECTION}/pdf-archive-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          # Only the media folder: `.cms-platform/` is a checkout too.
+          git add -- "$MEDIA_DIR"
+          git commit -m "chore: name private PDF copies for ${COUNT} media item(s)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pdf-archive PR and label it for auto-merge
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          COUNT: ${{ steps.check.outputs.count }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT }}
+          script: |
+            const count = process.env.COUNT;
+            const branch = process.env.BRANCH;
+            const { data: pr } = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Name private PDF copies for ${count} media item(s)`,
+              head: branch,
+              base: 'main',
+              body: [
+                `Sets \`pdf_archive_file\` and \`pdf_public: false\` on ${count} media item(s)`,
+                'whose PDF copy was just saved in the private archive. Nothing becomes',
+                'public: the download switch stays off until an editor turns it on.',
+                '',
+                'This PR auto-merges via the `cms/ready` label once the required status',
+                'checks pass, like the scheduled-post PRs this workflow also opens.',
+              ].join('\n'),
+            });
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/draft',
+                color: '1a2a5e',
+                description: 'Content draft — not ready for publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/draft label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/ready',
+                color: '22c27a',
+                description: 'Content approved and ready to publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/ready label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['cms/draft', 'cms/ready', 'decap-cms/pending_publish'],
+            });
+            core.notice(`Opened pdf-archive PR #${pr.number} (${count} item(s), head ${branch}).`);
+
+      # After the PR, so a status-file, issue or upload problem never strands
+      # copies that were saved: the run still goes red, where the scheduled-run
+      # health audit sees it.
+      - name: Fail when a follow-up step did not finish
+        if: steps.check.outcome == 'success' && steps.check.outputs.followup_ok == 'false'
+        run: |
+          echo "::error::The PDF copy run finished with a problem; its log above names which."
+          exit 1
