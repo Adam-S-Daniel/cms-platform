@@ -204,6 +204,8 @@ const PLATFORM_META_SPECS = [
   "editor-component-image.test.js",
   // #732 — platform-only code widget registration and initialization regression.
   "code-block-language.test.js",
+  // #1179 — vm-sandboxes theme/admin/position-widget.js SOURCE (the position math and save gate).
+  "position-widget.test.js",
   // #516 row 11 — vm-sandboxes theme/admin/sign-in-renewal.js and the fetch
   // wrap that calls it, and reads the production shell's script order.
   "sign-in-renewal.test.js",

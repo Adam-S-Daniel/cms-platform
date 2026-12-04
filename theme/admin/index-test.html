@@ -197,6 +197,13 @@
        comma — cms-platform#638. Standalone: touches only the tags-field input. -->
   <script src="tags-input.js" defer></script>
 
+  <!-- "Position in the list" widget (cms-platform#1179): a collection the site
+       orders by `weight` shows its items in site order with Move up / Move
+       down, and never saves a number another item has. Registers the
+       `position` widget; a seam without one is unaffected. Deferred, after
+       decap-cms.js (it reads window.CMS, window.h and window.createClass). -->
+  <script src="position-widget.js" defer></script>
+
   <!-- Focus management and a "Skip to content" link (UX round 3, ad-kbd K8 and
        jd-kbd F5): after a route change, Save or Delete Decap unmounts the
        focused element and focus drops to <body>. This puts it back on the new
