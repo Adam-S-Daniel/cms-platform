@@ -25,6 +25,10 @@ block's `timezone`, else the site's `timezone:`, else UTC, so an event ending
 on the 18th moves on the 19th where the site's people are. The block's own key
 exists because a site-wide `timezone:` also changes how Jekyll builds dates.
 
+The new item is shown when the event was shown and has a session (her talk
+or panel); an event with a blank session (listed as attending) arrives hidden,
+for an editor to turn on once she confirms she spoke.
+
 An event that is already listed (a media item dated inside the event's dates
 whose link is the event's link, or whose title or source names the event) is
 not added twice: only the event file is removed.
@@ -159,7 +163,10 @@ def media_item(event: dict, cfg: dict) -> dict:
     url = text_of(event.get("event_url"))
     source = ", ".join(p for p in (text_of(event.get("org")), text_of(event.get("location"))) if p)
     item: dict = {
-        "published": event.get("published") is not False,
+        # Shown only when the event was shown AND names her session. A blank
+        # session means she was listed as attending, which is no talk to
+        # claim; the item arrives hidden for an editor to confirm she spoke.
+        "published": event.get("published") is not False and bool(text_of(event.get("session"))),
         "category": cfg["category"],
         "title": text_of(event.get("title")),
         "sort_date": as_iso(event.get("start_date")),

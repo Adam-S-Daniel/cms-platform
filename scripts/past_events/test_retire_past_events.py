@@ -56,7 +56,7 @@ def run(root: Path, today: str, skip=()):
 
 def test_a_finished_event_becomes_a_talk_and_leaves_events(tmp_path):
     root = site(tmp_path)
-    write(root / "_events" / "2026-11-15-hlth-usa.md", HLTH)
+    write(root / "_events" / "2026-11-15-hlth-usa.md", HLTH.replace('session: ""', 'session: "Panel: AI rules"'))
     done = run(root, "2026-12-04")
     assert done == ["2026-11-15-hlth-usa.md: moved to _media/hlth-usa-2026.md"]
     assert not (root / "_events" / "2026-11-15-hlth-usa.md").exists()
@@ -95,7 +95,15 @@ def test_an_unquoted_yaml_date_is_read_as_a_date(tmp_path):
 
 def test_a_hidden_event_stays_hidden(tmp_path):
     root = site(tmp_path)
-    write(root / "_events" / "2026-11-15-hlth-usa.md", HLTH.replace("published: true", "published: false"))
+    shown_talk = HLTH.replace('session: ""', 'session: "Panel"')
+    write(root / "_events" / "2026-11-15-hlth-usa.md", shown_talk.replace("published: true", "published: false"))
+    run(root, "2026-12-04")
+    assert front(root / "_media" / "hlth-usa-2026.md")["published"] is False
+
+
+def test_an_event_with_no_session_arrives_hidden_for_an_editor_to_confirm(tmp_path):
+    root = site(tmp_path)
+    write(root / "_events" / "2026-11-15-hlth-usa.md", HLTH)
     run(root, "2026-12-04")
     assert front(root / "_media" / "hlth-usa-2026.md")["published"] is False
 
