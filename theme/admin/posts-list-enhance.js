@@ -213,30 +213,38 @@
   }
 
   // The summary template is
-  //   "{{title}}{{… — DRAFT}}{{… — Scheduled}}"
+  //   "{{title}}{{… — Hidden}}{{… — Scheduled}}"
   // (no date — see config.base.yml's summary comment) so the rendered
-  // card text still encodes the DRAFT/Scheduled state; the date comes
+  // card text still encodes the Hidden/Scheduled state; the date comes
   // from the slug prefix instead (collectCards's postDate).
+  //
+  // "Hidden" (it was "DRAFT" until #1177) is the `published: false` state,
+  // the word docs/PUBLISHING-UX.md §3.1 gives it; "Draft" means only saved
+  // changes that are not published yet. Because "Hidden" is an ordinary
+  // word a title can contain ("Hidden gems"), the suffix is matched only at
+  // the END of the summary text, before the carried front matter, never
+  // anywhere in the title. "DRAFT" is still read, so a config rendered
+  // before #1177 keeps working beside this script.
+  var SUMMARY_SUFFIX_RE = /\s*—\s*(?:(?:Hidden|DRAFT)(?:\s*—\s*Scheduled)?|Scheduled)\s*$/;
+  var HIDDEN_SUFFIX_RE = /—\s*(?:Hidden|DRAFT)(?:\s*—\s*Scheduled)?\s*$/;
+  var SCHEDULED_SUFFIX_RE = /—\s*Scheduled\s*$/;
+
   function stateFromSummary(text) {
-    var t = String(text || "");
-    var scheduled = /—\s*Scheduled\b/.test(t);
-    var draft = /—\s*DRAFT\b/.test(t);
-    if (scheduled) return { label: "Scheduled", color: "var(--cms-ui-warning, #9a6700)", live: false };
-    if (draft) return { label: "Draft", color: "var(--cms-ui-muted, #57606a)", live: false };
+    var t = splitSummary(text).text;
+    if (SCHEDULED_SUFFIX_RE.test(t)) return { label: "Scheduled", color: "var(--cms-ui-warning, #9a6700)", live: false };
+    if (HIDDEN_SUFFIX_RE.test(t)) return { label: "Hidden", color: "var(--cms-ui-muted, #57606a)", live: false };
     return { label: "Published", color: "var(--cms-ui-success, #1a7f37)", live: true };
   }
 
-  // The summary template's " — DRAFT" / " — Scheduled" clauses are a DATA
+  // The summary template's " — Hidden" / " — Scheduled" clauses are a DATA
   // carrier for stateFromSummary() (Decap exposes no front-matter path to
   // this list), not copy for the editor: the status chip says it once.
-  var SUMMARY_SUFFIX_RE = /\s*—\s*(DRAFT|Scheduled)\b.*$/;
-
   // The same template also carries the post's front-matter `slug:` and
   // `permalink:` — the only way the list can know the post's real address
   // (a card's href is the file name; Decap exposes no front-matter path to
   // this list, and the GitHub reads below need a token the local backend
   // does not have). Each rides after an INVISIBLE SEPARATOR (U+2063), which
-  // no title contains: `<title>[ — DRAFT][ — Scheduled]<SEP><slug><SEP><permalink>`.
+  // no title contains: `<title>[ — Hidden][ — Scheduled]<SEP><slug><SEP><permalink>`.
   // config*.yml's `summary:` writes it as `{{fields.slug}}`/`{{fields.permalink}}`.
   var CARRIER = "\u2063";
 
@@ -291,7 +299,7 @@
 
   // Every other route that lists posts — Decap's global search
   // (`#/search/<q>`) renders the same cards — gets no dashboard, so there
-  // the status suffix stays (nothing else says DRAFT) and only the carried
+  // the status suffix stays (nothing else says Hidden) and only the carried
   // front matter, which is data and not copy, comes off.
   function hideCarrierOutsideList() {
     var anchors = document.querySelectorAll('a[href*="#/collections/posts/entries/"]');
@@ -1080,13 +1088,17 @@
     // no supported path to it (see this file's header).
     var modifiers = [];
     var badge = derived.badge;
-    // `published: false` with nothing in flight is a Draft, full stop. The
+    // `published: false` with nothing in flight is Hidden, full stop. The
     // derived badge reads "Live" for an entry that merged long ago and was
-    // later unpublished, which beside a "Hidden" chip said two things about
-    // one card (#650). Say "Draft" once and drop the redundant chip.
-    if (card.state.label === "Draft") {
-      if (badge === model.BADGE.LIVE) badge = model.BADGE.DRAFT;
-      if (badge !== model.BADGE.DRAFT) modifiers.push(model.MODIFIER_LABELS.hidden);
+    // later hidden, which beside a "Hidden" chip said two things about one
+    // card (#650), so the pill itself says "Hidden" and there is no chip.
+    // With changes in flight the pill keeps the pipeline word ("Draft" is
+    // saved changes not yet published, #1177) and the chip adds "Hidden".
+    if (card.state.label === "Hidden") {
+      if (badge === model.BADGE.LIVE) {
+        return { label: model.MODIFIER_LABELS.hidden, color: card.state.color, modifiers: [] };
+      }
+      modifiers.push(model.MODIFIER_LABELS.hidden);
     }
     if (card.state.label === "Scheduled") modifiers.push(model.MODIFIER_LABELS.scheduled);
     return {
@@ -1521,6 +1533,7 @@
     metaHTML: metaHTML,
     emptyStateText: emptyStateText,
     stripSummarySuffix: stripSummarySuffix,
+    stateFromSummary: stateFromSummary,
     splitSummary: splitSummary,
     collectCards: collectCards,
     urlPath: urlPath,

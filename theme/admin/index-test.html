@@ -182,6 +182,11 @@
        same URL as the banner. -->
   <script src="live-url-derive.js" defer></script>
 
+  <!-- "Show on site" and the PDF switch say their state in words beside the
+       switch, and the bar's "Show on site" link focuses it — cms-platform#1177.
+       Standalone: appends one line to each switch's own wrapper. -->
+  <script src="switch-state-line.js" defer></script>
+
   <!-- Pins an empty URL Slug on Save (Decap preSave) so a later title edit
        cannot move a post's address — adamdaniel.ai#3857. Reads
        window.LiveURL.slugify at save time. -->

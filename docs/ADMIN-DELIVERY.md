@@ -636,7 +636,7 @@ Each card's type is a menu: another media type rewrites only the entry's
 `category`, and switching to or from "Upcoming talk" re-renders the entry for
 the other collection (`renderEntry`, a port of `render.py` `render_entry`; an
 event needs a full date, so that option is offered only then). "Add and show
-on site" and "Add as a hidden draft" open the same pull request shape as
+on site" and "Add, but keep it hidden" open the same pull request shape as
 `scripts/media_discovery/github_api.py` `open_entry_pr` (branch
 `cms/<collection>/<slug>`, a `Create Media “slug”` pull request, the dedupe
 marker first in the body), but labeled `decap-cms/pending_publish` +

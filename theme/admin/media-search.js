@@ -4,7 +4,7 @@
  * The weekly search for new mentions writes its finds to a data file on a results
  * branch. This page lets the site owner decide, find by find, whether it
  * belongs on the site. The type menu changes what the find is added as.
- * "Add and show on site" and "Add as a hidden draft" open the same kind of
+ * "Add and show on site" and "Add, but keep it hidden" open the same kind of
  * pull request the website editor's own "new entry" flow opens, already
  * marked for publishing, so it merges once the checks pass; the two differ
  * only in the entry's `published` key (the site's "Show on site" switch).
@@ -598,7 +598,7 @@
       "",
       "Found by the weekly search for new mentions and added from the New mentions page: " + safeMd(finding.title, 300) +
         ", " + safeMd(finding.outlet, 300) + ", " + safeMd(finding.date, 300) +
-        ". " + (live ? "It is added with Show on site on." : "It is added as a hidden draft, with Show on site off.") +
+        ". " + (live ? "It is added with Show on site on." : "It is added but kept hidden, with Show on site off.") +
         " This pull request merges on its own once the checks pass.",
       "",
       "## Sources",
@@ -1192,7 +1192,10 @@
     if (open) card.appendChild(el("p", { class: "ms-open" }, [open]));
     var notes = notesBlock(f);
     if (notes) card.appendChild(notes);
-    if (!sure) card.appendChild(reasonList(f));
+    // reasonList is null when a find carries no readable reason; appending
+    // null threw and the whole page said it could not load.
+    var why = sure ? null : reasonList(f);
+    if (why) card.appendChild(why);
     var skipBtn = button(sure ? "Not for the site" : "Not me / skip", "ms-secondary",
       function () { decide(f, "skipped", card); });
     skipBtn.disabled = busy;
@@ -1201,7 +1204,7 @@
       var how = state.busy[f.id];
       var liveBtn = button(how === "live" ? "Adding…" : sure ? "Add and show on site" : "It's me — show it on the site",
         "ms-primary", function () { decide(f, "added", card, true); });
-      var draftBtn = button(how === "draft" ? "Adding…" : sure ? "Add as a hidden draft" : "It's me — add as a hidden draft",
+      var draftBtn = button(how === "draft" ? "Adding…" : sure ? "Add, but keep it hidden" : "It's me — add, but keep it hidden",
         "ms-secondary", function () { decide(f, "added", card, false); });
       liveBtn.disabled = busy;
       draftBtn.disabled = busy;
@@ -1225,8 +1228,8 @@
   }
 
   function addedText(record) {
-    if (!record || record.live === undefined) return "Added as a draft";
-    return record.live ? "Added and shown on the site" : "Added as a hidden draft";
+    if (!record || record.live === undefined) return "Added";
+    return record.live ? "Added and shown on the site" : "Added, kept hidden";
   }
 
   function doneCard(item, skipped) {
@@ -1321,7 +1324,7 @@
     return run;
   }
 
-  // `live` (adds only): true shows it on the site, false adds a hidden draft.
+  // `live` (adds only): true shows it on the site, false adds it kept hidden.
   function decide(f, decision, card, live) {
     if (state.busy[f.id]) return;
     state.busy[f.id] = decision === "added" ? (live ? "live" : "draft") : "skip";
@@ -1347,7 +1350,7 @@
         if (decision === "added") {
           say(already ? "That one was already added." : live
             ? "Added. It shows on the site in about 5 minutes, once the automatic checks pass."
-            : "Added as a hidden draft. Turn on \u201cShow on site\u201d in the website editor when you want it shown.",
+            : "Added, kept hidden. Turn on \u201cShow on site\u201d in the website editor when you want it shown.",
           entry ? { href: editorEntryPath(entry), text: "Open it in the website editor" } : null);
         } else {
           say("Skipped. You can undo this on the Skipped tab.");

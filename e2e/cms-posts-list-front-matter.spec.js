@@ -112,13 +112,13 @@ test.describe(
       expect(await hrefOf("2026-03-01-no-slug")).toMatch(/\/blog\/no-slug\/$/);
     });
 
-    test("global search results show no slug either, and keep the DRAFT mark", async ({ page }) => {
+    test("global search results show no slug either, and keep the Hidden mark", async ({ page }) => {
       await loadTestAdmin(page, { seed: SEED, route: "#/search/slug" });
 
       const titles = await visibleTitles(page);
       expectNoCarriedFrontMatter(titles);
-      // Search has no status chip, so the suffix is the only place DRAFT shows.
-      expect(titles).toContain("Draft with slug — DRAFT");
+      // Search has no status chip, so the suffix is the only place Hidden shows.
+      expect(titles).toContain("Draft with slug — Hidden");
     });
   },
 );

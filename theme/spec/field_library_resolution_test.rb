@@ -148,11 +148,11 @@ class FieldLibraryResolutionTest < Minitest::Test
     assert_equal "boolean", publish["widget"]
     assert_equal false, publish["required"]
     assert_equal false, publish["default"]
-    assert_includes publish["label"], "{{CMS_CURRENT_HOST}}"
+    assert_equal "Let visitors download this PDF", publish["label"]
     assert_includes publish["hint"], "{{CMS_CURRENT_HOST}}"
 
     assert_equal "string", label["widget"]
     assert_equal false, label["required"]
-    assert_includes label["hint"], "{{CMS_CURRENT_HOST}}"
+    assert_includes label["hint"], "\"Let visitors download this PDF\" is on"
   end
 end
