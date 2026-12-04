@@ -147,6 +147,14 @@
   // wording is still true of a takedown ("it will not show"), whereas
   // take-down wording on a never-shown entry would be false.
   var TOGGLE_LABEL = "Show on site";
+  // In the hidden and takedown intents the bar's mention of the switch is a
+  // link that scrolls to it and focuses it (#1177): an in-page ACTION, not
+  // an address, which publish-step-hint.js's setDetail() renders as a link
+  // calling window.CMSSwitchState.focusPublished().
+  var FOCUS_TOGGLE = "focus-published";
+  function toggleLink() {
+    return { text: TOGGLE_LABEL, action: FOCUS_TOGGLE };
+  }
   var INTENT = { SHOW: "show", TAKEDOWN: "takedown", HIDDEN: "hidden" };
   var INTENT_WORDS = {
     show: {
@@ -655,7 +663,7 @@
           : "This is saved, but it is not on " + dest.noun + " yet. Click Publish to " +
             "put it on " + dest.noun + "." + later;
       }
-      var draftLink = null;
+      var draftLink = intent === INTENT.SHOW ? null : toggleLink();
       if (f.checksFailed) {
         draftDetail =
           "This draft is saved. One of the automatic safety checks did not pass on it, so it " +
@@ -677,16 +685,19 @@
     // The pipeline is done. For the two hidden intents "Live" would be the
     // lie this block exists to stop: the page is not on the site.
     var doneLabel = "Live";
+    var doneLink = null;
     var doneDetail = opts.gated
       ? "This is saved on " + dest.noun + ", but " + GATED_NOTE + "."
       : "This is on " + dest.noun + " now." + later;
     if (intent === INTENT.TAKEDOWN) {
       doneLabel = "Off the site";
+      doneLink = toggleLink();
       doneDetail =
         "This is no longer on " + dest.noun + ". Turn on “" + TOGGLE_LABEL + "”, Save and " +
         "publish to show it again." + later;
     } else if (intent === INTENT.HIDDEN) {
       doneLabel = "Hidden — not on the site";
+      doneLink = toggleLink();
       doneDetail =
         "This is saved, but it is not shown on " + dest.noun + " " + toggleOff + ". Turn on “" +
         TOGGLE_LABEL + "”, Save and publish to show it." + later;
@@ -695,7 +706,7 @@
       badge: BADGE.LIVE,
       label: doneLabel,
       detail: doneDetail,
-      detailLink: null,
+      detailLink: doneLink,
       waitingOn: null,
       minutesLeft: null,
       modifiers: modifiers,
@@ -714,6 +725,7 @@
     STALL_GRACE_MIN: STALL_GRACE_MIN,
     derive: derive,
     TOGGLE_LABEL: TOGGLE_LABEL,
+    FOCUS_TOGGLE: FOCUS_TOGGLE,
     INTENT: INTENT,
     intentFor: intentFor,
     withSavedToggle: withSavedToggle,

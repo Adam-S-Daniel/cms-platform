@@ -199,7 +199,7 @@ test.describe("media-search: draft payloads mirror open_entry_pr and render_pr",
     expect(r.pull.body).toContain("<https://example.net/b>");
     expect(r.pull.body).toContain("with Show on site on");
     const hidden = MS.buildDraftRequests(FINDING, FINDING.entry, "main", "abc123", "https://site.test/admin/#/x", false);
-    expect(hidden.pull.body).toContain("hidden draft, with Show on site off");
+    expect(hidden.pull.body).toContain("added but kept hidden, with Show on site off");
   });
 
   test("events get the Events title and editor path", () => {

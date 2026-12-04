@@ -395,6 +395,7 @@
         state: "draft",
         label: hidden ? FALLBACK.draft.hiddenLabel : FALLBACK.draft.label,
         detail: FALLBACK.draft.detail(hidden),
+        detailLink: hidden ? { text: "Show on site", action: "focus-published" } : null,
         modifiers: [],
       };
     }
@@ -488,10 +489,21 @@
   // built from text nodes, never markup — the phrase can hold a check name.
   var DETAIL_SIG_ATTR = "data-detail-sig";
 
+  // A link is either an address ({text, href}, opened in a new tab) or an
+  // in-page action ({text, action: "focus-published"}, #1177): the bar's
+  // mention of "Show on site" scrolls to that switch and focuses it.
+  function linkTarget(link) {
+    if (!link || !link.text) return "";
+    if (link.href) return link.href;
+    if (link.action === "focus-published") return "#" + link.action;
+    return "";
+  }
+
   function setDetail(el, text, link) {
     if (!el) return;
-    var at = link && link.text && link.href ? text.indexOf(link.text) : -1;
-    var sig = at === -1 ? text : text + "\n" + link.href;
+    var target = linkTarget(link);
+    var at = target ? text.indexOf(link.text) : -1;
+    var sig = at === -1 ? text : text + "\n" + target;
     if (el.getAttribute(DETAIL_SIG_ATTR) === sig) return;
     el.setAttribute(DETAIL_SIG_ATTR, sig);
     if (at === -1) {
@@ -501,10 +513,20 @@
     }
     while (el.firstChild) el.removeChild(el.firstChild);
     var a = document.createElement("a");
-    a.setAttribute("href", link.href);
-    // A new tab: following it must not unload the editor.
-    a.setAttribute("target", "_blank");
-    a.setAttribute("rel", "noopener noreferrer");
+    a.setAttribute("href", target);
+    if (link.href) {
+      // A new tab: following it must not unload the editor.
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+    } else {
+      // The href is a placeholder; a click must not change Decap's hash route.
+      a.setAttribute("data-cms-focus-switch", "");
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        var api = window.CMSSwitchState;
+        if (api && typeof api.focusPublished === "function") api.focusPublished();
+      });
+    }
     a.style.cssText = "color:inherit;font-weight:600;text-decoration:underline;";
     a.textContent = link.text;
     if (at > 0) el.appendChild(document.createTextNode(text.slice(0, at)));

@@ -135,6 +135,34 @@ because its front matter says `published: false` (the toggle is now labeled
 `site_live: false` hides every section, discoverable only inside one
 collection.
 
+**One meaning per word (#1177).** Even after the rename, the owner read the
+Publish button and the "Show on site" switch as the same action, because
+"Draft" and "Publish" each named more than one thing. Every surface now keeps
+to this table, and `e2e/publish-words-lint.test.js` (platform YAML) and
+jodidaniel.com's `scripts/verify-build-artifacts.rb` (its seam) fail a field
+label that says "publish" (other than Publish Date) or a `published` label,
+hint, filter or summary that says "draft":
+
+| Word | Means only | Never used for |
+|---|---|---|
+| **Publish** | The button. It sends saved changes to the site. | A field label, a list filter, the PDF switch ("Let visitors download this PDF") |
+| **Draft** | Saved changes that have not been published. | An item with the switch off |
+| **Hidden** / **shown** | The state of the "Show on site" switch. | Unpublished changes |
+
+So the posts summary marks a switched-off post " — Hidden" (it said
+" — DRAFT"), the posts filters are "Shown on site" / "Hidden", the posts-list
+pill reads "Hidden" for a switched-off post with nothing in flight (and
+"Draft" plus a Hidden chip when it also has unpublished changes), and the New
+mentions page offers "Add and show on site" / "Add, but keep it hidden".
+
+The switch also says its own state in words. `switch-state-line.js` appends
+one line inside each `published` and `pdf_public` switch's wrapper ("On:
+visitors see this item once you publish." / "Off: hidden. Visitors never see
+this item, even after you publish."; "On: visitors can download this PDF
+once you publish." / "Off: the PDF stays private."), as the switch's
+`aria-describedby` and a polite live region, set with `textContent` only. The
+noun is "post" or "page" on those collections and "item" elsewhere.
+
 ### 2.7 A publish can park on a gate no editor can even see
 
 `visual-regression / approve-regression` is a **required** context on
@@ -473,10 +501,18 @@ Decap's datetime widget stores local time with its offset (`format:
 "YYYY-MM-DD HH:mm:ss ZZ"`), which `scripts/publish_scheduled_posts.py` parses
 with `%z`.
 
-Unchanged: Decap's toolbar "Published ▾" control (React-owned), the
-collection list chip (its facts carry no `publishedBefore`), and the posts
-list's "Published" / "Drafts" filters. `e2e/entry-status-model-intent.test.js`
-locks the rest.
+In the hidden and takedown intents (draft and done states), the bar's
+mention of "Show on site" is a link that scrolls to the switch and focuses it
+(#1177): the model returns `detailLink: { text: "Show on site", action:
+"focus-published" }`, and `publish-step-hint.js` renders it as an in-page
+link calling `window.CMSSwitchState.focusPublished()`. A failed check still
+links its run instead. "Draft" in the bar's labels means saved changes not yet
+published, the §2.6 meaning, in every intent.
+
+Unchanged: Decap's toolbar "Published ▾" control (React-owned) and the
+collection list chip (its facts carry no `publishedBefore`). The posts list's
+filters are now "Shown on site" / "Hidden" (§2.6).
+`e2e/entry-status-model-intent.test.js` locks the rest.
 
 ## 4. Staged plan
 
