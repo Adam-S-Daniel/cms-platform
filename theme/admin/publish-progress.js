@@ -72,6 +72,10 @@
  *                     (#636). See "What the PR changes" below.
  *   entryIsNew        true when the PR only ADDS the entry's text file, false
  *                     when it modifies one that already exists, else null.
+ *   armedAt           ms epoch at which the PR was armed (its arming label
+ *                     added, or native auto-merge enabled), or null. Read from
+ *                     the PR's issue events, once per change of the PR. See
+ *                     "Publishing a draft whose checks already ran" below.
  *   checksStartedAt   after a merge, the oldest `started_at` among the check
  *                     runs on the merged PR's head, or null: the start of the
  *                     whole trip, so the model's countdown never goes back
@@ -120,9 +124,40 @@
  * reload mid-flight does not restart the estimate, and not the label's own
  * timestamp, which would cost an extra timeline request per tick.
  *
+ * ── Publishing a draft whose checks already ran ──────────────────────
+ * A draft saved a while ago has a full set of finished checks on its tip
+ * before anyone presses Publish. Measured on jodidaniel.com#651
+ * (2026-12-04): saved 16:53, every check green by 17:00, Publish pressed
+ * 17:29:53. The first read after the press saw an armed PR whose checks
+ * started 36 minutes earlier, so the bar read "Going live… (taking a little
+ * longer than usual)" at once, and "All N automatic safety checks passed"
+ * before the checks the arming label itself starts (17:30:00) turned up and
+ * read "1 of N checks to finish".
+ *
+ * Both now key on `armedAt`. The clock starts at the LATER of the arm and the
+ * first check, so the estimate starts at the press, not at the save. And while
+ * no check run has started since the arm, the publish's own checks have not
+ * started: `checks.total` is reported as 0, which words as "waiting for the
+ * automatic safety checks to start", never as a pass the editor then sees
+ * undone. The stall timer (`settledSince`) ignores this: a publish whose
+ * checks never start still turns into a stall after the grace period. With
+ * `armedAt` unknown (the events read failed) both behave as before.
+ *
+ * The arm time is the latest `labeled` event for an arming label the PR
+ * carries now (publish-button.js removes `cms/ready` before re-adding it, so
+ * the latest is this publish's), else, for a PR armed only by native
+ * auto-merge, the latest `auto_*_enabled` event. Never the auto-merge event
+ * when a label is present: auto-merge-when-ready enables it AFTER its own
+ * checks start (jodidaniel.com#651: label 17:29:53, checks 17:30:00, auto-merge
+ * 17:30:06), so it would hide the checks the arm started. The read is cached
+ * per PR and `updated_at`, which a label change moves, so it costs one
+ * request per arm, not one per tick. Events come oldest first, 100 per page;
+ * a CMS PR has a couple of dozen, so the first page is read and no more.
+ *
  * ── Budget ─────────────────────────────────────────────────────────────
  * At most five GitHub requests per 30 s tick (open PR: pulls, branch ref,
- * check-runs, pull, workflow runs; no open PR: pulls, merged pulls,
+ * check-runs, pull, workflow runs, plus the issue events once per change of
+ * an armed PR; no open PR: pulls, merged pulls,
  * deployments, deployment statuses), and only while the tab is VISIBLE and
  * the route is an entry route. That is ~600/hour against an authenticated
  * 5000/hour budget, alongside deploy-status-pill.js's own ~480. Inside the
@@ -399,6 +434,39 @@
     return facts;
   }
 
+  // ── When the PR was armed ─────────────────────────────────────────────
+  // See "Publishing a draft whose checks already ran" in the header. Pure
+  // over GitHub's `/issues/<n>/events` list, so a test can feed it events.
+  var AUTO_MERGE_EVENTS = ["auto_merge_enabled", "auto_squash_enabled", "auto_rebase_enabled"];
+
+  function readArmedAt(events, labels) {
+    var armingLabels = ARMED_LABELS.filter(function (name) {
+      return labels.indexOf(name) !== -1;
+    });
+    var latest = null;
+    (Array.isArray(events) ? events : []).forEach(function (e) {
+      if (!e) return;
+      var hit = armingLabels.length
+        ? e.event === "labeled" && e.label && armingLabels.indexOf(e.label.name) !== -1
+        : AUTO_MERGE_EVENTS.indexOf(e.event) !== -1;
+      if (!hit) return;
+      var t = Date.parse(e.created_at || "");
+      if (!isNaN(t) && (latest === null || t > latest)) latest = t;
+    });
+    return latest;
+  }
+
+  var armedAtCache = { key: null, value: null };
+
+  async function armedAtFor(token, pr, labels) {
+    var key = pr.number + ":" + (pr.updated_at || "");
+    if (armedAtCache.key === key) return armedAtCache.value;
+    var events = await getJson(API + "/issues/" + pr.number + "/events?per_page=100", token, "pull events");
+    if (!Array.isArray(events)) return null; // not cached: the next tick retries
+    armedAtCache = { key: key, value: readArmedAt(events, labels) };
+    return armedAtCache.value;
+  }
+
   // ── Fact gathering ────────────────────────────────────────────────────
   async function gather(token, entry) {
     var prs = await getJson(API + "/pulls?state=open&per_page=100", token, "open pulls");
@@ -543,10 +611,21 @@
     // included: that is when this commit's run of checks began, and it does
     // not jump later each time an early check finishes.
     var startedAt = null;
+    var latestStart = null;
     runs.forEach(function (r) {
       var t = Date.parse(r.started_at || "");
       if (!isNaN(t) && (startedAt === null || t < startedAt)) startedAt = t;
+      if (!isNaN(t) && (latestStart === null || t > latestStart)) latestStart = t;
     });
+
+    // See "Publishing a draft whose checks already ran" in the header.
+    var armedAt = armed ? await armedAtFor(token, pr, labels) : null;
+    var checksBeforeArm = false;
+    if (armedAt !== null) {
+      if (startedAt === null || startedAt < armedAt) startedAt = armedAt;
+      checksBeforeArm =
+        runs.length > 0 && incomplete.length === 0 && (latestStart === null || latestStart < armedAt);
+    }
 
     // One entry per WORKFLOW, not per job: "e2e / project (chromium-laptop)"
     // and its thirteen siblings are one check to an editor. The key is the caller job
@@ -612,8 +691,9 @@
         awaitingReviewGate: awaitingReviewGate,
         deployState: null,
         waitingOn: null,
-        checks: { total: groups.length, pending: pendingGroups },
+        checks: checksBeforeArm ? { total: 0, pending: [] } : { total: groups.length, pending: pendingGroups },
         startedAt: startedAt,
+        armedAt: armedAt,
         previewOnly: previewOnly,
         baseRef: baseRef,
         settledSince: settledSince,
@@ -816,6 +896,8 @@
     getToken: getToken,
     // Pure; exported for e2e/publish-takedown-wording.test.js.
     readEntryChange: readEntryChange,
+    // Pure; exported for e2e/publish-progress-armed-draft.test.js.
+    readArmedAt: readArmedAt,
   };
 
   function start() {
