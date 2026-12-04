@@ -524,6 +524,17 @@
       var dep = await latestProductionDeployment(token);
       var depState = dep ? dep.state : null;
       var deploying = depState === "in_progress" || depState === "queued" || depState === "pending";
+      // A deploy in flight is THIS entry's only when the entry's own merge is
+      // inside the watch, or when that could not be read (`undefined`). An
+      // entry with no recent merge is already on the site: another entry's
+      // deploy says nothing about it, and reading it as one put "Going live…
+      // about 1 minute left" on every entry an editor opened while anything
+      // else was deploying (jodidaniel.com, 2026-12-04: an event untouched
+      // since the day before, opened during two other entries' deletes).
+      if (deploying && merge !== undefined && !watching) {
+        deploying = false;
+        depState = null;
+      }
       var startedAt = dep && deploying ? dep.createdAt : null;
       var inFlight = Boolean(deploying);
       var fromMerge = false;
@@ -705,7 +716,8 @@
     };
   }
 
-  // The entry's most recent MERGED PR, or null. Head-filtered, so one small
+  // The entry's most recent MERGED PR, null when it has none, or undefined
+  // when the read failed. Head-filtered, so one small
   // request; newest first, so a slug reused after a delete finds its latest.
   async function recentMerge(token, entry) {
     var owner = String(REPO || "").split("/")[0];
@@ -714,7 +726,10 @@
       token,
       "closed pulls",
     );
-    if (!Array.isArray(prs)) return null;
+    // `undefined`, not null, when the read failed: gather() then keeps the
+    // old reading of a deploy in flight, rather than calling it not this
+    // entry's on no evidence.
+    if (!Array.isArray(prs)) return undefined;
     for (var i = 0; i < prs.length; i++) {
       var t = Date.parse(prs[i].merged_at || "");
       if (isNaN(t)) continue;

@@ -131,6 +131,45 @@ test.describe("publish-progress.js holds 'going live' from merge until productio
   });
 });
 
+// jodidaniel.com, 2026-12-04: an event untouched since the day before read
+// "Going live… about 1 minute left" because production was deploying two
+// OTHER entries' deletes. With no merge of its own inside the watch, a
+// deploy in flight is not the entry's.
+const OTHER_DEPLOY_RUNNING = { sha: PREV_SHA, createdAt: "2026-09-28T13:40:00Z", state: "in_progress" };
+
+test.describe("publish-progress.js: another entry's deploy is not this entry going live", () => {
+  test("no merged PR for the entry, production deploying something else → not in flight", async () => {
+    const r = routes({ deploy: OTHER_DEPLOY_RUNNING });
+    r[CLOSED] = [];
+    const { facts } = await factsFor(r);
+    expect(facts.merged).toBe(false);
+    expect(facts.deployState).toBe(null);
+    expect(facts.startedAt).toBe(null);
+  });
+
+  test("the entry's merge is past the watch, production deploying something else → not in flight", async () => {
+    const { facts } = await factsFor(routes({ mergedAt: "2026-09-28T10:00:00Z", deploy: OTHER_DEPLOY_RUNNING }));
+    expect(facts.merged).toBe(false);
+    expect(facts.deployState).toBe(null);
+  });
+
+  test("the merged-PR read failing keeps the old reading of a deploy in flight", async () => {
+    const r = routes({ deploy: OTHER_DEPLOY_RUNNING });
+    delete r[CLOSED];
+    const { facts } = await factsFor(r);
+    expect(facts.merged).toBe(true);
+    expect(facts.deployState).toBe("in_progress");
+  });
+
+  test("the entry's own merge inside the watch still reads a running deploy as going live", async () => {
+    const { facts } = await factsFor(
+      routes({ deploy: { sha: MERGE_SHA, createdAt: "2026-09-28T13:40:16Z", state: "in_progress" } }),
+    );
+    expect(facts.merged).toBe(true);
+    expect(facts.deployState).toBe("in_progress");
+  });
+});
+
 // #532: only a merge into the default branch goes to production. A
 // preview-only PR merges into its feature branch, and the bar used to read
 // "Going live… on its way to example.com" for it, with production's deploy

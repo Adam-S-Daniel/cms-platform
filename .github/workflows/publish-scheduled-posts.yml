@@ -280,3 +280,184 @@ jobs:
               `Opened auto-publish PR #${pr.number} (${count} post(s), head ${branch}); ` +
               'auto-merge lands it once the required checks pass.'
             );
+
+  # ── Finished events move to the talks list (opt-in per site) ──────────
+  # The other date-driven content change, so it rides this daily caller
+  # instead of a new one every consumer would have to carry. A site opts in
+  # with `cms.past_events` in its `_config.yml`
+  # (scripts/past_events/retire_past_events.py has the keys); without it the
+  # script changes nothing and every later step is skipped. Each event whose
+  # last day has passed becomes an item in the site's media collection and
+  # its event file is deleted, landed by the same PAT-authored `cms/` PR +
+  # `cms/ready` auto-merge as the scheduled posts above, for the same
+  # reasons. Before this, a finished event left the page (a consumer's own
+  # browser script hides it) but stayed under "Upcoming Events" in /admin
+  # and never reached the list of past talks.
+  past-events:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ secrets.CMS_E2E_PAT || github.token }}
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # PyYAML 6.0.3 (2025-09-25): the pin self-ci's python-unit-tests uses.
+      - name: Install PyYAML
+        run: python3 -m pip install --user 'pyyaml==6.0.3'
+
+      # An editor mid-change on an event owns it: its slug is left alone
+      # while any open `cms/` PR's branch ends in it. And at most ONE
+      # past-events PR is in flight, as with scheduled posts.
+      - name: Read open CMS pull requests
+        id: open
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT || github.token }}
+          script: |
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const refs = prs.map((pr) => (pr.head && pr.head.ref) || '').filter((r) => r.startsWith('cms/'));
+            const inFlight = refs.find((r) => /^cms\/[^/]+\/past-events-\d+$/.test(r));
+            if (inFlight) {
+              core.notice(`A past-events PR is already open (head ${inFlight}); not opening another.`);
+            }
+            core.setOutput('skip', inFlight ? 'true' : 'false');
+            core.setOutput('slugs', refs.map((r) => r.split('/').pop()).join('\n'));
+
+      - name: Move finished events
+        id: check
+        if: steps.open.outputs.skip != 'true'
+        env:
+          SKIP_SLUGS: ${{ steps.open.outputs.slugs }}
+        run: python3 .cms-platform/scripts/past_events/retire_past_events.py
+
+      - name: Fail loud when CMS_E2E_PAT is missing (no degraded mode)
+        if: steps.check.outputs.changed == 'true'
+        env:
+          HAS_CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT != '' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            if (process.env.HAS_CMS_E2E_PAT !== 'true') {
+              core.setFailed(
+                'Finished events are due to move but the CMS_E2E_PAT secret was not provided. ' +
+                'Wire `secrets: CMS_E2E_PAT:` in the thin caller ' +
+                '(see examples/site/.github/workflows/publish-scheduled-posts.yml) and re-run.'
+              );
+            }
+
+      # The branch's middle segment is the events collection's name (its
+      # folder without the leading underscore, from the script's `collection`
+      # output), so the branch is Decap-shaped (`cms/<collection>/<slug>`)
+      # like every other content PR.
+      - name: Commit the move to a past-events branch and push
+        id: push
+        if: steps.check.outputs.changed == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+          COUNT: ${{ steps.check.outputs.count }}
+          COLLECTION: ${{ steps.check.outputs.collection }}
+          EVENTS_DIR: ${{ steps.check.outputs.events_folder }}
+          MEDIA_DIR: ${{ steps.check.outputs.media_folder }}
+        run: |
+          branch="cms/${COLLECTION}/past-events-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          # Only the two content folders: `.cms-platform/` is a checkout too.
+          git add -A -- "$EVENTS_DIR" "$MEDIA_DIR"
+          git commit -m "chore: move ${COUNT} finished event(s) to the talks list"
+          git push origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open the past-events PR and label it for auto-merge
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          COUNT: ${{ steps.check.outputs.count }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+        with:
+          github-token: ${{ secrets.CMS_E2E_PAT }}
+          script: |
+            const count = process.env.COUNT;
+            const branch = process.env.BRANCH;
+            const { data: pr } = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Move ${count} finished event(s) to the talks list`,
+              head: branch,
+              base: 'main',
+              body: [
+                `Moves ${count} event(s) whose last day has passed out of the events`,
+                'collection and into the media collection (or removes one already listed',
+                `there). Each file is named in this run's log (the "Move finished events" step).`,
+                '',
+                'This PR auto-merges via the `cms/ready` label once the required status',
+                'checks pass, like the scheduled-post PRs this workflow also opens.',
+              ].join('\n'),
+            });
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/draft',
+                color: '1a2a5e',
+                description: 'Content draft — not ready for publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/draft label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                name:  'cms/ready',
+                color: '22c27a',
+                description: 'Content approved and ready to publish',
+              });
+            } catch (e) {
+              // Ignore only a confirmed existing label; API error details stay private.
+              const errors = e && e.response && e.response.data && e.response.data.errors;
+              const exists = e && e.status === 422 && Array.isArray(errors) && errors.some((x) => x && x.code === 'already_exists');
+              if (!exists) {
+                // Bound the type: an arbitrary error name can contain private data.
+                const type = e && e.name === 'HttpError' ? 'HttpError' : 'Error';
+                core.warning(
+                  `Could not create the cms/ready label (HTTP ${Number(e && e.status) || 'unknown'}; ${type}); ` +
+                    'addLabels will add it without its description and color.',
+                );
+              }
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['cms/draft', 'cms/ready', 'decap-cms/pending_publish'],
+            });
+            core.notice(`Opened past-events PR #${pr.number} (${count} event(s), head ${branch}).`);
