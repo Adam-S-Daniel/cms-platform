@@ -335,30 +335,44 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     prior_items = [] if results is None else [
         (finding_item(f), f) for f in results.prior_findings()]
     run_items = []
+    run_status = {}  # finding id -> "confirmed" | "unconfirmed", for this run's finds
 
     def compare(cand):
-        """(None, possible_duplicates), or (SAME, the prior finding's id or None)."""
+        """(SAME, the prior finding's id or None) when the candidate repeats an
+        item that is decided or confirmed: drop it. Otherwise (weak, possible):
+        `weak` is the description of an undecided, unconfirmed find it is the
+        same as (verify it anyway: this one may confirm the mention), or None;
+        `possible` is its possible_duplicates."""
         item, cid = candidate_item(cand), finding_id(cand.primary_url)
         possible = [describe_site(i) for s, i in site_items if match(item, s) == POSSIBLE]
+        weak = None
         for other, f in prior_items:
             if f["id"] == cid:
                 continue  # the same find again: merge_results refreshes it
             verdict = match(item, other)
+            decision = results.decision_of(f["id"])
             if verdict == SAME:
-                return SAME, f["id"]
-            if verdict == POSSIBLE:
-                possible.append(describe_finding(f, results.decision_of(f["id"])))
+                if decision or f.get("status") == "confirmed":
+                    return SAME, f["id"]
+                weak = weak or (describe_finding(f, None), f["id"])
+            elif verdict == POSSIBLE:
+                possible.append(describe_finding(f, decision))
         for other, f in run_items:
             if f["id"] == cid:
                 continue
             verdict = match(item, other)
             if verdict == SAME:
-                return SAME, None
-            if verdict == POSSIBLE:
+                if run_status.get(f["id"]) == "confirmed":
+                    return SAME, None
+                weak = weak or (describe_finding(f, None), None)
+            elif verdict == POSSIBLE:
                 possible.append(describe_finding(f, None))
-        return None, possible[:POSSIBLE_MAX]
+        if weak is not None:
+            possible.insert(0, weak[0])
+        return weak, possible[:POSSIBLE_MAX]
 
     def record(cand, kind, status, problems, entry, pages, verdict=None):
+        run_status[finding_id(cand.primary_url)] = status
         try:
             found = source_notes(verdict, pages)
         except Exception:  # noqa: BLE001 - a find without notes is still listed
@@ -377,7 +391,17 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
             finding["possible_duplicates"] = possibles[finding["id"]]
         results.run_findings.append(finding)
 
+    twin = {}  # the weak match of the candidate being checked (see compare)
+
     def reject(cand, kind, problems, entry, pages, verdict):
+        if twin:
+            # The same as a find already waiting to be double-checked, and this
+            # one did not confirm it either: nothing new to list.
+            counts["duplicates"] += 1
+            run_status[finding_id(cand.primary_url)] = "unconfirmed"
+            if twin["id"] is not None:
+                results.touched.add(twin["id"])
+            return
         unconfirmed.append((cand, problems))
         record(cand, kind, "unconfirmed", problems, entry, pages, verdict)
 
@@ -396,12 +420,15 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
             if is_duplicate(cand, existing, seen):
                 counts["duplicates"] += 1
                 continue
-            verdict, detail = compare(cand)
-            if verdict == SAME:
+            weak, detail = compare(cand)
+            if weak == SAME:
                 counts["duplicates"] += 1
                 if detail is not None:
                     results.touched.add(detail)
                 continue
+            twin.clear()
+            if weak is not None:
+                twin["id"] = weak[1]
             possibles[finding_id(cand.primary_url)] = detail
             run_items.append((candidate_item(cand), {
                 "id": finding_id(cand.primary_url), "title": cand.title, "date": cand.date,
@@ -441,6 +468,7 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
                 reject(cand, kind, [Problem("internal-error")], None, final_pages, verdict)
                 continue
             seen |= _urls(cand)
+            twin.clear()  # confirmed: listed (with the twin in possible_duplicates)
             counts["confirmed"] += 1
             if mode != "live":
                 would_open.append(cand)

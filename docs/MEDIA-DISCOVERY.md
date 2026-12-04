@@ -88,24 +88,31 @@ returns.
 Everything else goes through ONE match rule, `dedupe.match` (ported to the
 New mentions page as `MediaSearch.matchItems`; both test suites run
 `scripts/media_discovery/tests/match_cases.json`). Each side is its normalized
-URLs, primary URL, title, date (a full `YYYY-MM-DD`, else none) and outlet.
+URLs, primary URL, title, date (`YYYY-MM-DD`, `YYYY-MM` or none) and outlet.
+Two dates *agree* when either is missing or one starts with the other
+(`2026-03` agrees with `2026-03-12`, not with `2025-10-01`); they are the *same
+day* only when both are full and equal. Text is folded (NFKC, lowercase, "ß"
+as "ss") before it is compared.
 
 - **same**: the candidate's primary URL is any URL of the other item; or they
-  share a URL and have the same date; or their titles are equal (letters and
-  digits only, case-insensitive) with the same date or a date missing on
-  either side.
-- **possible**: not same, but they share a URL (on other dates); or they have
-  the same date and the same outlet (same comparison as titles) or similar
-  titles (at least two shared words, at least 60% of the shorter title's words,
-  not counting a few small words such as "the" and "of").
+  share a URL and are the same day; or their titles are equal (letters and
+  digits only) and the dates agree.
+- **possible**: not same, but they share a URL; or they are the same day and
+  have the same outlet (same comparison as titles) or similar titles (at least
+  two shared words, at least 60% of the shorter title's words, not counting a
+  few small words such as "the" and "of").
 
 A candidate is compared with every item in the media and events folders,
 hidden ones (`published: false`) included (media: the
 `collections.media.order_by` key as the date, `source` as the outlet; events:
 `start_date`, `org`), every finding in `findings.json` (decided or not, except
 its own id) and every earlier candidate of the same run (confirmed or not).
-**same** → not verified, recorded or emailed, counted in `duplicates`; when the
-match is an earlier finding, its `last_seen` moves. **possible** → handled as
+**same** as a site item, a decided or confirmed finding, or a confirmed find of
+this run → not verified, recorded or emailed, counted in `duplicates`; when the
+match is an earlier finding, its `last_seen` moves. **same** only as an
+undecided, unconfirmed find → verified anyway, since this copy may confirm the
+mention: confirmed, it is listed with that find first in its
+`possible_duplicates`; not confirmed, it is dropped like the above. **possible** → handled as
 usual, and the finding carries `possible_duplicates` (up to three); the email
 says "Possibly already on the site: <title>" under it ("Possibly the same as
 another find" when the match is a find not added). Before the file is written,
@@ -114,8 +121,9 @@ every undecided finding is compared with the site items again: **same** sets
 `possible_duplicates`.
 
 The New mentions page moves an undecided find out of New when it carries
-`duplicate_of` or is **same** as a find already added or skipped; the Skipped
-tab lists it as "Already on the site" or "Same as a find you added/skipped",
+`duplicate_of`, is **same** as a find already added, or is **same** as a find
+skipped before it was first seen (`first_seen`; skipping one of two twins
+listed together leaves the other in New); the Skipped tab lists it as "Already on the site" or "Same as a find you added/skipped",
 linked, with no Undo. An undecided find with a **possible** match (another
 find, compared on the page, or `possible_duplicates`) shows "Possible duplicate
 of <title>", linked to the item in the website editor (a site item or an added

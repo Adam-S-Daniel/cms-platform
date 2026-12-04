@@ -283,8 +283,9 @@
   var SMALL_WORDS = { a: 1, an: 1, and: 1, at: 1, "for": 1, "in": 1, of: 1, on: 1, the: 1, to: 1, "with": 1 };
   var NOTES_MAX = 3;
 
+  // dedupe.py _fold: NFKC, lowercased, "ß" as "ss".
   function foldText(s) {
-    return String(s == null ? "" : s).toLowerCase().replace(/\u00df/g, "ss");
+    return String(s == null ? "" : s).normalize("NFKC").toLowerCase().replace(/\u00df/g, "ss");
   }
 
   // dedupe.py _title_key: casefolded letters and digits only.
@@ -295,24 +296,22 @@
   function titleWords(s) {
     var out = {};
     (foldText(s).match(/[\p{L}\p{N}]+/gu) || []).forEach(function (w) {
-      if (!SMALL_WORDS[w]) out[w] = true;
+      if (!Object.prototype.hasOwnProperty.call(SMALL_WORDS, w)) out["w:" + w] = true;
     });
-    return Object.keys(out);
+    return Object.keys(out).map(function (k) { return k.slice(2); });
   }
 
   function similarTitles(a, b) {
     var wa = titleWords(a);
     var wb = titleWords(b);
-    var inB = {};
-    wb.forEach(function (w) { inB[w] = true; });
-    var shared = wa.filter(function (w) { return inB[w]; }).length;
+    var shared = wa.filter(function (w) { return wb.indexOf(w) !== -1; }).length;
     return shared >= 2 && 5 * shared >= 3 * Math.min(wa.length, wb.length);
   }
 
-  // A full YYYY-MM-DD, else "" (a month alone is no day).
-  function dayOf(v) {
+  // dedupe.py period: YYYY-MM-DD, YYYY-MM or YYYY, else "".
+  function periodOf(v) {
     var text = typeof v === "string" ? v.trim() : "";
-    return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+    return /^\d{4}(-\d{2}(-\d{2})?)?$/.test(text) ? text : "";
   }
 
   function normOrNull(u) {
@@ -334,19 +333,28 @@
       urls: urls,
       primary: primary ? normOrNull(primary) : null,
       title: String(title == null ? "" : title),
-      date: dayOf(date),
+      date: periodOf(date),
       outlet: String(outlet == null ? "" : outlet),
     };
   }
 
+  // Each finding's item is built once: the page compares every find with
+  // every other on each redraw.
+  var ITEM_CACHE = typeof WeakMap === "function" ? new WeakMap() : null;
   function findingItem(f) {
-    return matchItem(f && f.primary_url, f && f.other_urls, f && f.title, f && f.date, f && f.outlet);
+    var hit = ITEM_CACHE && f && typeof f === "object" ? ITEM_CACHE.get(f) : undefined;
+    if (hit) return hit;
+    var item = matchItem(f && f.primary_url, f && f.other_urls, f && f.title, f && f.date, f && f.outlet);
+    if (ITEM_CACHE && f && typeof f === "object") ITEM_CACHE.set(f, item);
+    return item;
   }
 
   // "same", "possible" or null for `cand` (a find) against `other`.
   function matchItems(cand, other) {
-    var datesAgree = !cand.date || !other.date || cand.date === other.date;
-    var sameDay = !!cand.date && cand.date === other.date;
+    var a = cand.date;
+    var b = other.date;
+    var datesAgree = !a || !b || a.indexOf(b) === 0 || b.indexOf(a) === 0;
+    var sameDay = a.length === 10 && a === b;
     var shared = Object.keys(cand.urls).some(function (u) { return other.urls[u]; });
     if (cand.primary && other.urls[cand.primary]) return "same";
     if (shared && sameDay) return "same";
@@ -374,7 +382,10 @@
 
   // Why an undecided find is not New, or null: { why, title, href, external }.
   // `why` is "site" (the search found it on the site: `duplicate_of`),
-  // "added" or "skipped" (the same as a find already decided).
+  // "added" (the same as a find already added) or "skipped" (the same as a
+  // find skipped BEFORE this one was first seen). A skip made while both
+  // were listed does not hide the other: skipping the weaker of two twins
+  // must leave the one meant to be added in New.
   function alreadyHave(f, findings, decisions) {
     var dup = f && f.duplicate_of;
     if (dup && typeof dup === "object") {
@@ -390,7 +401,10 @@
     var found = null;
     findings.some(function (g) {
       var rec = g && g.id !== f.id && decisions[g.id];
-      if (!rec || matchItems(item, findingItem(g)) !== "same") return false;
+      if (!rec) return false;
+      if (rec.decision === "skipped" &&
+          !(typeof rec.at === "string" && typeof f.first_seen === "string" && rec.at < f.first_seen)) return false;
+      if (matchItems(item, findingItem(g)) !== "same") return false;
       found = { finding: g, record: rec };
       return true;
     });
@@ -423,7 +437,7 @@
       if (!g || typeof g.id !== "string" || g.id === f.id || seen[g.id]) return;
       var rec = decisions[g.id];
       var verdict = matchItems(item, findingItem(g));
-      if (verdict === "possible" || (verdict === "same" && !rec)) {
+      if (verdict === "possible" || (verdict === "same" && (!rec || rec.decision === "skipped"))) {
         seen[g.id] = true;
         notes.push(findingLink(g, rec));
       }

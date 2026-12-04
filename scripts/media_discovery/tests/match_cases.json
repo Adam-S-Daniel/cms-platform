@@ -74,9 +74,51 @@
       "expect": null
     },
     {
-      "name": "a month-only date counts as missing",
+      "name": "a month-only date that conflicts is no match (an annual event)",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "HLTH USA", "date": "2025-10", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "HLTH USA", "date": "2026-11-15", "outlet": "B"},
+      "expect": null
+    },
+    {
+      "name": "a month-only date agrees with a day in that month",
       "a": {"primary": "https://events.example.com/x", "others": [], "title": "Open Data in Practice", "date": "2026-03", "outlet": "A"},
-      "b": {"primary": null, "others": [], "title": "Open Data in Practice", "date": "2025-01-01", "outlet": "B"},
+      "b": {"primary": null, "others": [], "title": "Open Data in Practice", "date": "2026-03-12", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "a month-only date is never the same day, even with a shared link",
+      "a": {"primary": "https://events.example.com/x", "others": ["https://example.org/recap"], "title": "One", "date": "2026-03", "outlet": "A"},
+      "b": {"primary": "https://news.example.net/y", "others": ["https://example.org/recap"], "title": "Two", "date": "2026-03", "outlet": "A"},
+      "expect": "possible"
+    },
+    {
+      "name": "a ligature folds to its letters",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Con\ufb01dential Computing", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "Confidential Computing", "date": "2026-03-12", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "sharp s folds to ss and capitals to lowercase",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Gro\u00dfe DATEN", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "grosse daten", "date": "", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "Greek capitals fold like the page folds them",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "\u039f\u0394\u039f\u03a3", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "\u03bf\u03b4\u03bf\u03c2", "date": "", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "constructor is an ordinary word",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Constructor Summit Keynote", "date": "2026-05-01", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "constructor summit panel", "date": "2026-05-01", "outlet": "B"},
+      "expect": "possible"
+    },
+    {
+      "name": "non-ASCII digits are not a date",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Same Title", "date": "\u0662\u0660\u0662\u0666-03-12", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "Same Title", "date": "2025-01-01", "outlet": "B"},
       "expect": "same"
     },
     {

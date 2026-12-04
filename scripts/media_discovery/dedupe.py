@@ -6,23 +6,27 @@ theme/admin/media-search.js ports it as `MediaSearch.matchItems`, and both
 test suites pin it to the same cases (test_md_dedupe.py, media-search.test.js).
 
 Each side is an `Item`: its normalized URLs, its primary URL (None for a site
-item, which has only one URL), title, date (YYYY-MM-DD, or "" when unknown or
-only a month) and outlet.
+item, which has only one URL), title, date (YYYY-MM-DD, YYYY-MM, YYYY, or ""
+when unknown) and outlet. Two dates AGREE when either is missing or one is a
+prefix of the other ("2026-03" agrees with "2026-03-12", not with
+"2025-01-01"); they are the SAME DAY only when both are full and equal. Text
+is compared folded: NFKC, lowercased, "ß" as "ss" (the page does the same).
 
 "same" when any of:
   - the candidate's primary URL is one of the other item's URLs;
-  - they share a URL and have the same date;
-  - their title keys (casefolded letters and digits) are equal and the dates
-    are equal or missing on either side.
+  - they share a URL and are the same day;
+  - their title keys (folded letters and digits) are equal and the dates
+    agree.
 "possible" when not "same" and any of:
   - they share a URL (the dates differ or one is missing);
   - they have the same date and the same outlet key, or similar titles
     (at least two shared words, and shared words are at least 60% of the
-    shorter title's words; a few small words do not count).
+    shorter title's words; a few small words do not count); same day only.
 None otherwise.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date as _date
 from pathlib import Path
@@ -34,7 +38,8 @@ from .config import Config
 from .domains import normalize_url
 
 PR_MARKER_RE = re.compile(r"<!-- media-discovery:v1 url=(\S+) -->")
-_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+_PERIOD_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$", re.ASCII)
 _WORD_RE = re.compile(r"[^\W_]+")
 SMALL_WORDS = frozenset({"a", "an", "and", "at", "for", "in", "of", "on", "the", "to", "with"})
 SAME, POSSIBLE = "same", "possible"
@@ -76,12 +81,18 @@ def urls_from_pr_bodies(bodies) -> set[str]:
     return found
 
 
+def _fold(text) -> str:
+    """NFKC, lowercased, "ß" as "ss": what the page's foldText does too
+    (str.casefold has no JavaScript twin)."""
+    return unicodedata.normalize("NFKC", str(text or "")).lower().replace("ß", "ss")
+
+
 def _title_key(title: str) -> str:
-    return "".join(ch for ch in str(title or "").casefold() if ch.isalnum())
+    return "".join(ch for ch in _fold(title) if ch.isalnum())
 
 
 def _words(title: str) -> set[str]:
-    return set(_WORD_RE.findall(str(title or "").casefold())) - SMALL_WORDS
+    return set(_WORD_RE.findall(_fold(title))) - SMALL_WORDS
 
 
 def similar_titles(a: str, b: str) -> bool:
@@ -105,10 +116,18 @@ def day(value) -> str:
     return text if _DAY_RE.match(text) else ""
 
 
+def period(value) -> str:
+    """YYYY-MM-DD, YYYY-MM or YYYY from a string or a YAML date, else ""."""
+    if isinstance(value, _date):
+        return value.isoformat()[:10]
+    text = value.strip() if isinstance(value, str) else ""
+    return text if _PERIOD_RE.match(text) else ""
+
+
 def make_item(primary, others, title, date, outlet) -> Item:
     p = _norm_or_none(primary) if primary else None
     urls = {u for u in map(_norm_or_none, [primary, *(others or [])]) if u}
-    return Item(frozenset(urls), p, str(title or ""), day(date), str(outlet or ""))
+    return Item(frozenset(urls), p, str(title or ""), period(date), str(outlet or ""))
 
 
 def candidate_item(c: Candidate) -> Item:
@@ -126,8 +145,9 @@ def site_item(i: ExistingItem) -> Item:
 
 def match(cand: Item, other: Item) -> str | None:
     """SAME, POSSIBLE or None for `cand` (a new find) against `other`."""
-    dates_agree = not cand.date or not other.date or cand.date == other.date
-    same_day = bool(cand.date) and cand.date == other.date
+    a, b = cand.date, other.date
+    dates_agree = not a or not b or a.startswith(b) or b.startswith(a)
+    same_day = len(a) == 10 and a == b
     shared = cand.urls & other.urls
     if cand.primary and cand.primary in other.urls:
         return SAME

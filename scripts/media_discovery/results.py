@@ -163,6 +163,8 @@ def merge_results(prior, decisions_doc, run_findings, *, now: str, person: str,
             have.update(reasons=f["reasons"], entry=f["entry"], sources=f["sources"])
         if f.get("possible_duplicates"):
             have["possible_duplicates"] = f["possible_duplicates"]
+        else:
+            have.pop("possible_duplicates", None)
 
     doc = {"version": VERSION, "searched_at": now, "person": person, "findings": findings}
     return doc, new

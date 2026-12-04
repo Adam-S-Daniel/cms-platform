@@ -201,10 +201,24 @@ test.describe("media-search: the same mention twice", () => {
     expect(have.external).toBe(false);
   });
 
-  test("a find the same as a skipped one links to that find's page", () => {
-    const doc = { version: 1, decisions: { "3be489d57e1cf61f": { decision: "skipped", at: "t", by: "j" } } };
-    const g = MS.groupFindings(AUA_FINDINGS.slice(1), doc);
+  test("a find first seen after a skipped twin is not New and links that find's page", () => {
+    const doc = { version: 1, decisions: { "3be489d57e1cf61f": { decision: "skipped", at: "2026-12-01T10:00:00Z", by: "j" } } };
+    const later = { ...AUA_FINDINGS[2], first_seen: "2026-12-07T00:00:00Z" };
+    const g = MS.groupFindings([AUA_FINDINGS[1], later], doc);
     expect(g.already[0].already).toEqual(expect.objectContaining({ why: "skipped", href: AUA.speaker, external: true }));
+  });
+
+  test("skipping one of two twins listed together keeps the other in New, with its note", () => {
+    const a = { ...AUA_FINDINGS[1], first_seen: "2026-12-01T00:00:00Z" };
+    const b = { ...AUA_FINDINGS[2], first_seen: "2026-12-01T00:00:00Z" };
+    expect(MS.groupFindings([a, b], null).fresh.length).toBe(2);
+    const doc = { version: 1, decisions: { [a.id]: { decision: "skipped", at: "2026-12-04T17:00:00Z", by: "j" } } };
+    const g = MS.groupFindings([a, b], doc);
+    expect(g.fresh.map((f) => f.id)).toEqual([b.id]);
+    expect(g.already).toEqual([]);
+    expect(MS.duplicateNotes(b, [a, b], doc).map((n) => n.title)).toEqual([a.title]);
+    // No first_seen (an older file): a skip never hides a twin.
+    expect(MS.groupFindings([AUA_FINDINGS[1], AUA_FINDINGS[2]], doc).fresh.length).toBe(1);
   });
 
   test("duplicate_of (on the site) takes it out of New and links the website editor entry", () => {

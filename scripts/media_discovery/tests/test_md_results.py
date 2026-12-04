@@ -611,7 +611,8 @@ def test_a_find_matching_an_earlier_finding_with_another_id_is_not_recorded(site
     assert only["primary_url"] == TWIN_A["primary_url"]
     assert only["last_seen"] == NOW2  # touched
     assert "duplicates=1" in h.stdout and h.sent == []
-    assert TWIN_B["primary_url"] not in h.fetched
+    # Checked anyway (it might have confirmed the mention), then dropped.
+    assert TWIN_B["primary_url"] in h.fetched
 
 
 def test_a_find_matching_a_skipped_finding_is_not_recorded(site):
@@ -705,3 +706,31 @@ def test_merge_refreshes_possible_duplicates_of_an_undecided_find():
     again = {**finding(A, "unconfirmed"), "possible_duplicates": [{"where": "site", "title": "X"}]}
     doc2, new = merge_results(doc, None, [again], now=NOW2, person=PERSON)
     assert new == [] and doc2["findings"][0]["possible_duplicates"][0]["title"] == "X"
+
+
+def test_a_twin_that_confirms_an_unconfirmed_finding_is_listed_with_a_note(site):
+    paywalled = {**CONFIRMED, "primary_url": "https://paywall.example.com/talk",
+                 "supporting_urls": []}
+    first = ResultsHarness(site, candidates=[paywalled]).run()
+    old = first.doc["findings"][0]
+    assert old["status"] == "unconfirmed"
+    h = ResultsHarness(site, candidates=[CONFIRMED],
+                       files={"findings.json": first.results.files["findings.json"]})
+    h.run(now=NOW2)
+    found = h.by_url()[CONFIRMED["primary_url"]]
+    assert found["status"] == "confirmed"
+    assert found["possible_duplicates"][0]["id"] == old["id"]
+    [(subject, body, _)] = h.sent
+    assert "1 to add" in subject
+    assert "Possibly the same as another find: Open Data in Practice" in body
+
+
+def test_a_twin_of_a_confirmed_finding_is_dropped_before_fetching(site):
+    first = ResultsHarness(site, candidates=[CONFIRMED]).run()
+    twin = {**CONFIRMED, "primary_url": "https://mirror.example.net/talk",
+            "supporting_urls": []}
+    h = ResultsHarness(site, candidates=[twin],
+                       files={"findings.json": first.results.files["findings.json"]})
+    h.run(now=NOW2)
+    assert twin["primary_url"] not in h.fetched
+    assert len(h.doc["findings"]) == 1 and h.sent == []
