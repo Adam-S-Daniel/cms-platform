@@ -56,6 +56,9 @@ const PLATFORM_META_SPECS = [
   // scripts/publish-opted-in-pdfs.sh — none of which a consumer site has, so
   // it must be testIgnored on the CONSUMER lane. See docs/MEDIA-ARCHIVE.md.
   "media-archive-publish-gate.test.js",
+  // Reads publish-scheduled-posts.yml, the examples/site caller and the
+  // bootstrap template's capture role (automatic PDF capture, #1192).
+  "pdf-archive-capture.test.js",
   // Executes repository-controlled log text in the platform's workflow steps.
   "workflow-command-log.test.js",
   // Runs the platform's scripts/check-dependabot-manifest-paths.sh against temp
@@ -199,6 +202,9 @@ const PLATFORM_META_SPECS = [
   // lints the theme/admin YAML for "publish"/"draft"; platform-internal likewise.
   "switch-state-line.test.js",
   "publish-words-lint.test.js",
+  // cms-platform#1192 — vm-sandboxes theme/admin/pdf-archive-status.js SOURCE
+  // and reads scripts/media_archive_capture/report.py; platform-internal.
+  "pdf-archive-status.test.js",
   // cms-platform#730 — vm-sandboxes theme/admin/validation-feedback.js SOURCE.
   "validation-feedback.test.js",
   // vm-sandboxes theme/admin/list-row-affordance.js SOURCE (the control names).

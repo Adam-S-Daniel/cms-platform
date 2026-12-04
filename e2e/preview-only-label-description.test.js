@@ -1670,7 +1670,7 @@ const CASES = [
 
 test.describe("all createLabel handlers report sanitized failures", () => {
   const handlers = labelCreationHandlers();
-  test("all nine label creation handlers are exercised", () => {
+  test("all eleven label creation handlers are exercised", () => {
     expect(handlers.map((h) => h.id)).toEqual([
       "cms-editorial-workflow.yml content-guard/override",
       "cms-editorial-workflow.yml cms/draft",
@@ -1681,6 +1681,8 @@ test.describe("all createLabel handlers report sanitized failures", () => {
       "publish-scheduled-posts.yml cms/ready",
       "publish-scheduled-posts.yml cms/draft #2",
       "publish-scheduled-posts.yml cms/ready #2",
+      "publish-scheduled-posts.yml cms/draft #3",
+      "publish-scheduled-posts.yml cms/ready #3",
     ]);
   });
   for (const handler of handlers) {
