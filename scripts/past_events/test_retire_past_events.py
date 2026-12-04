@@ -207,3 +207,11 @@ def test_today_is_the_date_in_the_site_time_zone():
     assert rpe.site_today("America/New_York", now) == "2026-12-04"
     assert rpe.site_today("UTC", now) == "2026-12-05"
     assert rpe.site_today("Not/AZone", now) == "2026-12-05"
+
+
+def test_the_setting_s_own_time_zone_wins_over_the_site_s(tmp_path):
+    root = site(tmp_path, config=CONFIG + "    timezone: America/Los_Angeles\n")
+    assert rpe.load_config(root)["timezone"] == "America/Los_Angeles"
+    (tmp_path / "b").mkdir()
+    root2 = site(tmp_path / "b", config=CONFIG.replace("timezone: America/New_York\n", ""))
+    assert rpe.load_config(root2)["timezone"] == "UTC"

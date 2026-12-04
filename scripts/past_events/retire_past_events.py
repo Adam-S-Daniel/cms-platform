@@ -18,10 +18,12 @@ Opt-in per site, in `_config.yml`:
         media_folder: _media
         category: "Talks & Panels"
         link_label: "About the event"
+        timezone: America/New_York
 
 No `cms.past_events` block: nothing happens. "Today" is the date in the
-site's `timezone:` (UTC when unset), so an event ending on the 18th moves on
-the 19th wherever the site's people are.
+block's `timezone`, else the site's `timezone:`, else UTC, so an event ending
+on the 18th moves on the 19th where the site's people are. The block's own key
+exists because a site-wide `timezone:` also changes how Jekyll builds dates.
 
 An event that is already listed (a media item dated inside the event's dates
 whose link is the event's link, or whose title or source names the event) is
@@ -102,7 +104,7 @@ def load_config(site: Path) -> dict | None:
     out = {k: text_of(block.get(k)).strip("/") for k in ("events_folder", "media_folder")}
     out["category"] = text_of(block["category"])
     out["link_label"] = text_of(block.get("link_label"))
-    out["timezone"] = text_of(cfg.get("timezone")) or "UTC"
+    out["timezone"] = text_of(block.get("timezone")) or text_of(cfg.get("timezone")) or "UTC"
     return out
 
 
