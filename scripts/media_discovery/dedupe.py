@@ -223,6 +223,6 @@ def load_existing(repo_root: Path, cfg: Config) -> list[ExistingItem]:
             url = _str(data.get(url_key))
             items.append(ExistingItem(
                 url or None, _str(data.get("title")),
-                day(data.get(date_key)) if date_key else "", _str(data.get(outlet_key)),
+                period(data.get(date_key)) if date_key else "", _str(data.get(outlet_key)),
                 f"{folder}/{path.name}", collection))
     return items

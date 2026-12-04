@@ -88,7 +88,8 @@ returns.
 Everything else goes through ONE match rule, `dedupe.match` (ported to the
 New mentions page as `MediaSearch.matchItems`; both test suites run
 `scripts/media_discovery/tests/match_cases.json`). Each side is its normalized
-URLs, primary URL, title, date (`YYYY-MM-DD`, `YYYY-MM` or none) and outlet.
+URLs, primary URL, title, date (`YYYY-MM-DD`, `YYYY-MM`, `YYYY` or none) and
+outlet.
 Two dates *agree* when either is missing or one starts with the other
 (`2026-03` agrees with `2026-03-12`, not with `2025-10-01`); they are the *same
 day* only when both are full and equal. Text is folded (NFKC, lowercase, "ß"

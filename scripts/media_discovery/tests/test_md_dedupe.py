@@ -104,8 +104,9 @@ def test_load_existing_reads_the_media_date_key_the_site_orders_by(tmp_path):
     (tmp_path / "_media").mkdir()
     (tmp_path / "_media" / "a.md").write_text(
         '---\ntitle: "A"\nsort_date: "2026-05-14"\narticle_url: "https://example.com/a"\n---\n')
-    (item,) = load_existing(tmp_path, cfg)
-    assert item.date == "2026-05-14"
+    (tmp_path / "_media" / "b.md").write_text(
+        '---\ntitle: "B"\nsort_date: "2025-10"\narticle_url: "https://example.com/b"\n---\n')
+    assert [i.date for i in load_existing(tmp_path, cfg)] == ["2026-05-14", "2025-10"]
 
 
 def test_load_existing_missing_folders(tmp_path):
@@ -123,3 +124,9 @@ def test_describe_shapes():
     assert describe_finding(f, "skipped") == {
         "where": "finding", "title": "T", "date": "", "outlet": "O",
         "url": "https://example.com/t", "id": "abc", "decision": "skipped"}
+
+
+def test_a_site_item_with_last_years_month_is_not_this_years_event():
+    c = make_candidate(title="HLTH USA", date="2026-11-15")
+    assert is_duplicate(c, [ExistingItem(None, "HLTH USA", "2025-10")], set()) is None
+    assert is_duplicate(c, [ExistingItem(None, "HLTH USA", "2026-11")], set())

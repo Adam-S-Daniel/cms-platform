@@ -396,7 +396,8 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
     def reject(cand, kind, problems, entry, pages, verdict):
         if twin:
             # The same as a find already waiting to be double-checked, and this
-            # one did not confirm it either: nothing new to list.
+            # one did not confirm it either (or confirmed but could not become
+            # an entry): nothing new to list, the twin already is.
             counts["duplicates"] += 1
             run_status[finding_id(cand.primary_url)] = "unconfirmed"
             if twin["id"] is not None:
@@ -484,6 +485,7 @@ def main(argv=None, *, env=None, client_factory=llm.default_client, fetcher=fetc
                 continue
             if opened is None:
                 counts["duplicates"] += 1
+                run_status[finding_id(cand.primary_url)] = "confirmed"  # its PR exists
                 continue
             counts["prs_opened"] += 1
             reviewer_misses += not opened.reviewers_requested
