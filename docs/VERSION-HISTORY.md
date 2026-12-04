@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.202)
+## Version history (v0.1.0 → v0.1.203)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.203 — The publish bar keeps timing a publish from the press after the merge.**
+[#1188](https://github.com/Adam-S-Daniel/cms-platform/pull/1188). Finishes v0.1.201's [#1185](https://github.com/Adam-S-Daniel/cms-platform/pull/1185): after the merge, `checksStartedAt` came from the merged head's check runs, which for a draft published long after its save are the save's (arming pushes no commit), so the bar flipped from "about 5 minutes left" to "taking a little longer than usual" at the merge. `publish-progress.js` now reads the merged PR's arm time once per merge and starts the trip at the later of it and the first check. **Consumer effect:** ships in the theme gem; no caller or pin other than the version changes.
 
 **v0.1.202 — A finished event moves itself to the talks list; the publish bar stops calling another entry's deploy this one going live.**
 [#1189](https://github.com/Adam-S-Daniel/cms-platform/pull/1189). `publish-scheduled-posts.yml` gains a `past-events` job: a site that sets `cms.past_events` in `_config.yml` has each event whose last day has passed (in the setting's time zone) turned into a media item and its event file deleted, through the same PAT-authored `cms/` PR and `cms/ready` auto-merge as scheduled posts (`scripts/past_events/retire_past_events.py`). Shown only when the event was shown and names a session; a blank session arrives hidden for an editor to confirm. An appearance already listed (same link or name, dated inside the event) is not added twice, and an event with an open `cms/` PR is left alone. Before, a finished event left the page but stayed under "Upcoming Events" in /admin (jodidaniel.com's HLTH USA, 2026-12-04). `publish-progress.js`: with no merge of the entry's own inside the 30-minute watch, a production deploy in flight is no longer read as that entry going live; the same day an event untouched since the day before read "Going live… about 1 minute left" while two other entries' deletes deployed.
