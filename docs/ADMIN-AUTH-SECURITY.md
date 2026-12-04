@@ -1117,9 +1117,11 @@ Checked in the owner's Chrome the same evening:
   and deleting the draft closed it unmerged. Publish, the deploy-approval
   gate and the review dashboards were not exercised on the new tokens.
 
-Rollback for either site is a proxy redeploy with the old OAuth App's client
-ID and secret. The old OAuth Apps ("adamdaniel.ai CMS", "jodidaniel.com CMS")
-are kept until the owner deletes them.
+The old OAuth Apps ("adamdaniel.ai CMS", "jodidaniel.com CMS") were deleted
+by the owner on 2026-12-04, after four days on the Apps with no problems
+reported. That also invalidated every token they had issued, and retired the
+adamdaniel.ai client secret exposed on 2026-11-19. Rolling back is no longer a
+redeploy with the old credentials: it would need a new OAuth App.
 
 ### Every GitHub call made with the editor's token
 
