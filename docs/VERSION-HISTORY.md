@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.199)
+## Version history (v0.1.0 → v0.1.200)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.200 — New mentions: pick a find's type, then add it shown on the site or as a hidden draft.**
+[#1176](https://github.com/Adam-S-Daniel/cms-platform/pull/1176), [#1175](https://github.com/Adam-S-Daniel/cms-platform/pull/1175). [#1176](https://github.com/Adam-S-Daniel/cms-platform/pull/1176): on `/admin/media-search.html` each card's type is a menu (another media type changes the entry's `category`; to or from "Upcoming talk" re-renders it for the other collection), and "Add to site" becomes "Add and show on site" and "Add as a hidden draft". Both open the pull request already labeled `decap-cms/pending_publish` + `cms/ready`, so it merges once the checks pass; they differ only in the entry's `published` key. The weekly search's own entries now state `published: true`. [#1175](https://github.com/Adam-S-Daniel/cms-platform/pull/1175): dompurify bump in `e2e/`. **Consumer effect:** ships in the theme gem. A site that uses the hidden-draft button needs a `published` ("Show on site") boolean in its seam for each collection it adds to (jodidaniel.com#636 adds it to events); no caller or pin other than the version changes.
 
 **v0.1.199 — A daily check that the launch preview is current, and hosts whose own page confirms a media find.**
 [#1172](https://github.com/Adam-S-Daniel/cms-platform/pull/1172), [#1173](https://github.com/Adam-S-Daniel/cms-platform/pull/1173). [#1173](https://github.com/Adam-S-Daniel/cms-platform/pull/1173): `page-frame-live.yml` gains a job that, on its daily and manual runs, checks that a site's launch preview shows the commit production deployed; no caller change. [#1172](https://github.com/Adam-S-Daniel/cms-platform/pull/1172): `media-discovery.yml` reads an optional `sources.authoritative_domains` list, so a page on a site the person publishes on confirms a find without a second website; a site's config may use the key only once it is bumped to this release.
