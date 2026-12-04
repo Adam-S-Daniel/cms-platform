@@ -5,7 +5,8 @@ import json
 import urllib.error
 from email.message import Message
 
-from mac_fixtures import PERSON, FakeFetch, FakePage, FakePrinter, article, make_pdf
+from mac_fixtures import (PERSON, Clock, FakeFetch, FakePage, FakePrinter, article, fake_gate,
+                          make_pdf)
 
 from media_archive_capture import capture as cap
 from media_archive_capture.capture import Raw
@@ -14,23 +15,33 @@ URL = "https://news.example.com/story"
 TITLE = "How Hospitals Share Records With Patient Apps"
 TODAY = "2026-12-05"
 STAMP = "20240102030405"
+OLDER = "20200102030405"
 CDX_PREFIX = cap.CDX + "?*"
 
 
-def cdx(stamp=STAMP):
-    body = json.dumps([["timestamp", "statuscode"], [stamp, "200"]]).encode()
-    return Raw(200, "application/json", body)
+def cdx(*stamps):
+    rows = [["timestamp", "statuscode"]] + [[s, "200"] for s in (stamps or (STAMP,))]
+    return Raw(200, "application/json", json.dumps(rows).encode())
 
 
-def run(fetch, printer):
-    return cap.capture(URL, TITLE, "Example News", TODAY, PERSON, fetch, printer)
+def raw_url(stamp=STAMP):
+    return f"{cap.WAYBACK}{stamp}id_/{URL}"
+
+
+def page_url(stamp=STAMP):
+    return f"{cap.WAYBACK}{stamp}if_/{URL}"
+
+
+def run(fetch, printer, person=PERSON, gate=None):
+    return cap.capture(URL, TITLE, "Example News", TODAY, person, fetch, printer,
+                       gate or fake_gate())
 
 
 def test_a_pdf_link_is_kept_byte_for_byte():
     pdf = make_pdf(article("Pat Rivera"))
     printer = FakePrinter({})
     got = run(FakeFetch({URL: Raw(200, "application/pdf", pdf)}), printer)
-    assert got.pdf == pdf and got.failure is None and not got.from_archive
+    assert got.pdf == pdf and got.failure is None and not got.from_archive and got.named
     assert printer.opened == []
 
 
@@ -53,18 +64,69 @@ def test_an_oversized_pdf_is_refused(monkeypatch):
     assert got.pdf is None and got.failure == "error"
 
 
-def test_a_web_page_is_printed_with_provenance():
+def test_a_cut_off_pdf_is_refused():
+    whole = make_pdf(article("Pat Rivera"))
+    assert cap.whole_pdf(whole)
+    assert not cap.whole_pdf(whole[: len(whole) - 7])  # no %%EOF
+    assert not cap.whole_pdf(b"%PDF-1.4\n%%EOF\n")  # no pages
+    got = run(FakeFetch({URL: Raw(200, "application/pdf", whole[:-7]),
+                         CDX_PREFIX: Raw(200, "application/json", b"[]")}), FakePrinter({}))
+    assert (got.pdf, got.failure) == (None, "error")
+
+
+def test_a_cut_off_archive_download_moves_on_to_the_next_capture():
+    whole = make_pdf(article("Pat Rivera"))
+    fetch = FakeFetch({URL: Raw(404), CDX_PREFIX: cdx(OLDER, STAMP),
+                       raw_url(STAMP): Raw(200, "application/pdf", whole[: len(whole) // 2]),
+                       raw_url(OLDER): Raw(200, "application/pdf", whole)})
+    got = run(fetch, FakePrinter({}))
+    assert got.pdf == whole and got.from_archive
+    assert fetch.calls.index(raw_url(STAMP)) < fetch.calls.index(raw_url(OLDER))
+
+
+def test_a_web_page_is_printed_with_provenance_inside_the_content():
     page = FakePage(200, article("Pat Rivera of Northwind"))
     printer = FakePrinter({URL: page})
     got = run(FakeFetch({URL: Raw(200, "text/html")}), printer)
-    assert got.failure is None and got.pdf.startswith(b"%PDF-")
+    assert got.failure is None and got.pdf.startswith(b"%PDF-") and got.named
     assert page.printed_with == [
         "Archived copy for reference.",
         "Source: Example News",
         f"Original URL: {URL}",
         f"Retrieved: {TODAY}",
     ]
+    assert page.placements == ["content"]
     assert page.closed
+
+
+def test_a_print_that_lost_the_block_is_printed_again_with_it_on_top():
+    page = FakePage(200, article("Pat Rivera"), lose_block_in={"content"})
+    got = run(FakeFetch({URL: Raw(200, "text/html")}), FakePrinter({URL: page}))
+    assert got.failure is None and page.placements == ["content", "body"]
+
+
+def test_a_print_that_never_shows_the_block_is_refused():
+    page = FakePage(200, article("Pat Rivera"), lose_block_in={"content", "body"})
+    got = run(FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: Raw(0)}),
+              FakePrinter({URL: page}))
+    assert (got.pdf, got.failure) == (None, "error")
+
+
+def test_the_block_is_found_however_the_print_wraps_it():
+    lines = cap.provenance("Example News", URL, TODAY)
+    wrapped = "Archived copy for\nreference. Source: Example News Original URL: https://news.ex\nample.com/story Retrieved: 2026-12-05 Body text."
+    assert cap.squash(cap.without_block(wrapped, lines)) == "Body text."
+    assert cap.without_block("Body text only.", lines) is None
+
+
+def test_the_blocks_url_never_satisfies_the_title_check():
+    # A 404 page at a URL spelling out the title: the block's words do not count.
+    url = "https://news.example.com/how-hospitals-share-records-with-patient-apps"
+    lines = cap.provenance("Example News", url, TODAY)
+    error_page = "Sorry, we could not find that page. Try the search box or the home page. " * 14
+    pdf = make_pdf(" ".join(lines) + " " + error_page)
+    assert cap.check_pdf(pdf, TITLE, PERSON, lines) == "name_not_found"
+    assert cap.check_pdf(pdf, TITLE, PERSON) is None  # without stripping it would pass
 
 
 def test_source_falls_back_to_the_host():
@@ -80,9 +142,9 @@ def test_a_urllib_refusal_still_tries_the_browser():
 def test_a_paywall_stub_is_not_printed_and_the_archive_is_tried():
     stub = FakePage(200, "Subscribe to continue reading. " + article("Pat Rivera"))
     archived = FakePage(200, article("Pat Rivera"))
-    printer = FakePrinter({URL: stub, cap.WAYBACK + STAMP + "if_/" + URL: archived})
+    printer = FakePrinter({URL: stub, page_url(): archived})
     fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(),
-                       cap.WAYBACK + STAMP + "id_/" + URL: Raw(200, "text/html")})
+                       raw_url(): Raw(200, "text/html")})
     got = run(fetch, printer)
     assert stub.printed_with is None and stub.closed
     assert got.from_archive and got.failure is None
@@ -90,10 +152,38 @@ def test_a_paywall_stub_is_not_printed_and_the_archive_is_tried():
         f"Copied from the Internet Archive capture of 2024-01-02: {cap.WAYBACK}{STAMP}/{URL}")
 
 
+def test_a_live_page_without_the_name_prefers_an_archive_capture_with_it():
+    # The firm's blog now credits only the firm; an older capture shows the byline.
+    live = FakePage(200, article(TITLE))
+    newer = FakePage(200, article(TITLE))
+    older = FakePage(200, article(TITLE + " By Pat Rivera"))
+    printer = FakePrinter({URL: live, page_url(STAMP): newer, page_url(OLDER): older})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(STAMP, OLDER),
+                       raw_url(STAMP): Raw(200, "text/html"),
+                       raw_url(OLDER): Raw(200, "text/html")})
+    got = run(fetch, printer)
+    assert got.from_archive and got.named
+    assert older.printed_with[-1].startswith("Copied from the Internet Archive capture of 2020")
+
+
+def test_a_live_page_without_the_name_is_kept_when_no_capture_names_the_person():
+    live = FakePage(200, article(TITLE))
+    printer = FakePrinter({URL: live, page_url(): FakePage(200, article(TITLE))})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(),
+                       raw_url(): Raw(200, "text/html")})
+    got = run(fetch, printer)
+    assert got.pdf is not None and not got.from_archive and not got.named
+
+
+def test_without_a_person_the_live_copy_needs_no_archive():
+    fetch = FakeFetch({URL: Raw(200, "text/html")})
+    got = run(fetch, FakePrinter({URL: FakePage(200, article(TITLE))}), person=None)
+    assert got.pdf is not None and fetch.calls == [URL]
+
+
 def test_a_gone_page_comes_from_an_archived_pdf():
     pdf = make_pdf(article("Pat Rivera"))
-    fetch = FakeFetch({URL: Raw(404), CDX_PREFIX: cdx(),
-                       cap.WAYBACK + STAMP + "id_/" + URL: Raw(200, "application/pdf", pdf)})
+    fetch = FakeFetch({URL: Raw(404), CDX_PREFIX: cdx(), raw_url(): Raw(200, "application/pdf", pdf)})
     printer = FakePrinter({})
     got = run(fetch, printer)
     assert got.pdf == pdf and got.from_archive and printer.opened == []
@@ -112,9 +202,53 @@ def test_the_archive_is_only_read_never_asked_to_save():
     assert all(u.startswith((URL, cap.CDX, cap.WAYBACK)) for u in fetch.calls)
 
 
-def test_a_bad_cdx_answer_means_no_capture():
+def test_captures_are_distinct_newest_first_and_capped():
+    stamps = ["20190101000000", "20230101000000", "20210101000000", "20230101000000"]
+    got = cap.archive_captures(URL, fake_gate(), FakeFetch({CDX_PREFIX: cdx(*stamps)}))
+    assert got == ["20230101000000", "20210101000000", "20190101000000"]
     for body in (b"not json", json.dumps([["timestamp"], ["2024"]]).encode(), b"{}"):
-        assert cap.newest_capture(URL, FakeFetch({CDX_PREFIX: Raw(200, "", body)})) is None
+        assert cap.archive_captures(URL, fake_gate(), FakeFetch({CDX_PREFIX: Raw(200, "", body)})) == []
+
+
+def test_archive_requests_are_spaced_twelve_seconds_apart():
+    clock = Clock()
+    gate = fake_gate(clock)
+    times = []
+
+    def fetch(url, **kw):
+        times.append(clock.now)
+        return Raw(200)
+
+    for _ in range(3):
+        gate.fetch(fetch, cap.CDX)
+    assert times == [0, 12, 24] and clock.slept == [12, 12]
+
+
+def test_a_rate_limited_archive_backs_off_then_counts_as_down():
+    clock = Clock()
+    gate = fake_gate(clock)
+    answers = iter([Raw(429), Raw(503), Raw(200)])
+    assert gate.fetch(lambda url, **kw: next(answers), cap.CDX).status == 200
+    assert clock.slept[:1] == [60] and 120 in clock.slept and not gate.down
+
+    calls = []
+    gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX)
+    assert len(calls) == 4 and gate.down
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 0
+    assert len(calls) == 4  # no more requests once it is down
+
+
+def test_a_rate_limited_archive_page_is_retried_in_the_browser_too():
+    clock = Clock()
+    gate = fake_gate(clock)
+    busy, ok = FakePage(429, ""), FakePage(200, article("Pat Rivera"))
+    pages = iter([busy, ok])
+
+    class Printer:
+        def open(self, url):
+            return next(pages)
+
+    assert gate.open(Printer(), page_url()) is ok and busy.closed and 60 in clock.slept
 
 
 def test_no_browser_reports_the_download_status():
@@ -256,3 +390,91 @@ def test_no_playwright_means_no_browser(monkeypatch):
 def test_provenance_is_set_with_text_content_never_html():
     assert ".textContent = line" in cap.PROVENANCE_JS
     assert "innerHTML" not in cap.PROVENANCE_JS and "insertAdjacentHTML" not in cap.PROVENANCE_JS
+
+
+class Trickle:
+    """A response that hands out one byte per read while the clock runs."""
+
+    def __init__(self, clock, seconds_per_read):
+        self.status = 200
+        self.headers = headers("application/pdf")
+        self._clock = clock
+        self._step = seconds_per_read
+
+    def read(self, n=-1):
+        self._clock.now += self._step
+        return b"x"
+
+    def getcode(self):
+        return 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_fetch_raw_gives_up_on_a_server_that_trickles_bytes():
+    clock = Clock()
+    op = Opener({URL: Trickle(clock, 29)})
+    raw = cap.fetch_raw(URL, opener=op, resolver=public, clock=clock)
+    assert raw.status == 0 and clock.now <= cap.FETCH_DEADLINE_SECONDS + 29
+
+
+class Response:
+    def __init__(self, status, location=None):
+        self.status = status
+        self.headers = {"location": location} if location else {}
+
+
+class Route:
+    """Shaped like Playwright's Route: request, fetch, fulfill, abort."""
+
+    def __init__(self, url, resource_type="document", response=None):
+        self.request = type("Req", (), {"url": url, "resource_type": resource_type})()
+        self._response = response
+        self.did = []
+
+    def fetch(self, **kw):
+        self.did.append(("fetch", kw.get("max_redirects")))
+        return self._response
+
+    def fulfill(self, response):
+        self.did.append(("fulfill", response.status))
+
+    def abort(self):
+        self.did.append(("abort",))
+
+
+def browser_resolver(host, port):
+    return ["10.0.0.5"] if host == "internal.example.com" else ["93.184.215.14"]
+
+
+def test_the_browser_fetches_one_hop_and_checks_where_a_redirect_goes():
+    printer = cap.Printer(resolver=browser_resolver)
+    ok = Route(URL, response=Response(200))
+    printer._route(ok)
+    assert ok.did == [("fetch", 0), ("fulfill", 200)]
+
+    public_hop = Route(URL, response=Response(302, "/next"))
+    printer._route(public_hop)
+    assert public_hop.did == [("fetch", 0), ("fulfill", 302)]
+
+    private_hop = Route(URL, response=Response(302, "http://internal.example.com/admin"))
+    printer._route(private_hop)
+    assert private_hop.did == [("fetch", 0), ("abort",)]
+
+    nowhere = Route(URL, response=Response(301))
+    printer._route(nowhere)
+    assert nowhere.did == [("fetch", 0), ("abort",)]
+
+    private = Route("http://internal.example.com/", response=Response(200))
+    printer._route(private)
+    assert private.did == [("abort",)]
+
+
+def test_the_browser_runs_without_the_jobs_secrets():
+    env = {"PATH": "/usr/bin", "HOME": "/home/runner", "MEDIA_ARCHIVE_GITHUB_TOKEN": "t",
+           "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "s", "GITHUB_TOKEN": "t"}
+    assert cap.browser_env(env) == {"PATH": "/usr/bin", "HOME": "/home/runner"}

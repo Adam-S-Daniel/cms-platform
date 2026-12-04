@@ -65,6 +65,15 @@ def test_bad_text_at_the_top(top, failure):
     assert text_failure(top + " " + article("Pat Rivera"), TITLE, PERSON) == failure
 
 
-def test_the_same_words_far_down_the_page_are_fine():
-    text = article("Pat Rivera") + " Subscribe to continue reading our newsletter."
+def test_the_same_words_far_down_a_long_page_are_fine():
+    text = article("Pat Rivera", repeat=25) + " Subscribe to continue reading our newsletter."
     assert text_failure(text, TITLE, PERSON) is None
+
+
+def test_a_paywall_stub_long_enough_to_pass_on_length_is_still_a_paywall():
+    # The Law360 shape: headline, first paragraph, then the offer, past TOP_CHARS.
+    stub = article("Pat Rivera", repeat=8) + " Already a subscriber? Click here to view full article."
+    assert len(stub) > 800
+    assert text_failure(stub, TITLE, PERSON) == "paywall_or_sign_in"
+    trial = article("Pat Rivera", repeat=8) + " Start your free trial to read the full article."
+    assert text_failure(trial, TITLE, PERSON) == "paywall_or_sign_in"

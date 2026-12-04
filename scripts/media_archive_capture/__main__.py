@@ -59,6 +59,7 @@ class Deps:
     printer: object
     fetch: object = capture_mod.fetch_raw
     clock: object = time.monotonic
+    gate: object = field(default_factory=capture_mod.ArchiveGate)
 
 
 @dataclass
@@ -170,7 +171,7 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
         tried += 1
         try:
             got = capture_mod.capture(item.url, item.title, item.source, today.isoformat(),
-                                      person, deps.fetch, deps.printer)
+                                      person, deps.fetch, deps.printer, deps.gate)
         except Exception:  # noqa: BLE001 - one item's failure never stops the run
             got = capture_mod.Capture(None, "error")
         if got.pdf is None:
@@ -180,7 +181,12 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             if state == "stopped":
                 out.counts["stopped_now"] += 1
             continue
-        name = upload(deps.s3, settings.bucket, object_base(item.slug), today, got.pdf)
+        outcome, name = upload(deps.s3, settings.bucket, object_base(item.slug), today, got.pdf)
+        if outcome == "taken":
+            status.note_failed(doc, item.slug, "error", today)
+            doc_changed = True
+            out.counts["failed_name_taken"] += 1
+            continue
         if name is None:
             # The archive itself refused: a setup problem, not this item's.
             # Nothing is recorded against the item; the rest wait for a fix.
@@ -225,6 +231,7 @@ MESSAGES = (
     ("failed_too_short", "Not saved: too little text"),
     ("failed_name_not_found", "Not saved: neither the name nor the title found"),
     ("failed_error", "Not saved: error"),
+    ("failed_name_taken", "Not saved: every file name for it is already in the archive"),
     ("stopped_now", "Stopped trying after the last attempt"),
     ("waiting", "Waiting for the next try"),
     ("stopped", "Stopped earlier"),

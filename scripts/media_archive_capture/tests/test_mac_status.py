@@ -72,3 +72,14 @@ def test_a_missing_file_is_empty():
 def test_a_bad_next_try_date_never_retries():
     doc = {"version": 1, "items": {"a": {"state": "retrying", "next_try": "soon"}}}
     assert not status.may_try(doc, "a", D1)
+
+
+def test_a_hand_edited_attempt_count_that_is_not_a_number_counts_as_zero():
+    for bad in ("two", None, True, [1], -3):
+        doc = status.empty()
+        doc["items"]["a"] = {"state": "retrying", "attempts": bad, "next_try": "2026-12-01"}
+        assert status.note_failed(doc, "a", "blocked", date(2026, 12, 5)) == "retrying"
+        assert doc["items"]["a"]["attempts"] == 1
+    doc = status.empty()
+    doc["items"]["a"] = {"state": "retrying", "attempts": "2"}
+    assert status.note_failed(doc, "a", "blocked", date(2026, 12, 5)) == "stopped"

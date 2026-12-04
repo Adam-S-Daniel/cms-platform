@@ -166,30 +166,61 @@ copies nobody can see.
    30-minute budget.
 2. **Gets a PDF of the page.** A link that is already a PDF is kept as it is.
    Anything else is opened in Chromium and printed with `page.pdf()`, with a
-   short provenance block on top (source, link, date saved, and the Internet
-   Archive capture when one was used), built with DOM `textContent`. Every
-   request, redirect and browser sub-request goes through the same
-   private-address guard as media discovery.
-3. **Checks the PDF before keeping it:** at least 800 characters of body text
-   outside the provenance block; the page names the person (the name forms in
-   `.github/media-discovery.yml`) or carries 60% of the item's title words; no
-   "not found", sign-in or bot-challenge wording near the top; and the bytes
-   start with `%PDF-`.
-4. **Falls back to the Internet Archive** when the live page fails: the newest
-   existing capture, through the same checks. It only reads; it never asks the
-   Internet Archive to save a page.
-5. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
+   short provenance block (source, link, date saved, and the Internet Archive
+   capture when one was used), built with DOM `textContent`. The block goes
+   inside the page's `main` or `article` when it has one, because some print
+   stylesheets (PubMed Central's) hide everything else; if the printed PDF
+   still lacks it, the page is printed again with the block at the top of
+   `body`, and a PDF without it is refused.
+3. **Keeps the browser on public addresses.** The plain download checks every
+   redirect hop. In Chromium, every request (page, image, script, worker) is
+   fetched one hop at a time, so a redirect's target is checked before
+   Chromium follows it; WebSockets never connect; service workers and
+   downloads are off. Chromium runs with only `PATH`, `HOME`, `LANG` and `TZ`
+   in its environment, and the checkout keeps no token in `.git/config`, so a
+   hostile page has no credential in reach. (The address is resolved again
+   when the request is made, so DNS rebinding is narrowed, not closed.)
+4. **Checks the PDF before keeping it:** it starts with `%PDF-`, ends with
+   `%%EOF` and has at least one page (an archive download can be cut off); at
+   least 800 characters of body text outside the provenance block; the page
+   names the person (the name forms in `.github/media-discovery.yml`, read
+   from the whole rendered page, bylines included) or carries 60% of the
+   item's title words, never counting the block's own URL; no "not found",
+   sign-in or bot-challenge wording near the top; and no paywall offer
+   ("already a subscriber", "start your free trial", ...) anywhere in a page
+   under 3,000 characters, since a stub such as Law360's passes on length.
+5. **Falls back to the Internet Archive** when the live page fails, or passes
+   without naming the person (a firm blog that now credits only the firm): up
+   to three distinct existing captures, newest first, through the same checks,
+   preferring one that names the person; a capture that fails moves on to the
+   next. It only reads; it never asks the Internet Archive to save a page.
+   Requests to web.archive.org are spaced at least 12 seconds apart and retried
+   after 60, 120 and 240 seconds; after that the archive counts as down for the
+   rest of the run.
+6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
    existing object is never overwritten; when the name is taken it uses
-   `<slug>-<yyyymmdd>.pdf`.
-6. **Writes two lines** into the item's front matter, `pdf_archive_file` (a
+   `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
+   the item fails (and is retried); an archive that refuses the upload stops
+   the run instead.
+7. **Writes two lines** into the item's front matter, `pdf_archive_file` (a
    quoted string from the YAML emitter) and `pdf_public: false`, then re-parses
-   the file and refuses the edit unless the data is the same plus those keys.
-7. **Opens one pull request** on a `cms/<collection>/pdf-archive-<run>` branch,
+   the file (refusing a key that appears twice) and refuses the edit unless the
+   data is the same plus those keys.
+8. **Opens one pull request** on a `cms/<collection>/pdf-archive-<run>` branch,
    labeled `cms/ready` so it merges on its own once the required checks pass.
-   At most one is open at a time.
+   At most one is open at a time; one open longer than three days gets a
+   warning in the run, because no new copies are saved until it merges.
 
 The run log prints counts and fixed sentences only: never a title, a link or a
 file name, because the site repo and its logs are public.
+
+What it leaves to a person: a page behind a bot wall (Cloudflare turned away
+both a plain download and a browser for DirectTrust's pages) ends as
+`blocked`, and a paywalled article ends as `paywall_or_sign_in`, even when a
+copy exists elsewhere, such as a firm's hosted reprint of a Law360 piece. Both
+show up in the stopped-items issue, where a person can find the other copy and
+add it by hand (`scripts/media-archive.sh put`). These cases come from
+archiving jodidaniel.com's existing items by hand (jodidaniel.com#686).
 
 ### The status file, and when it gives up
 

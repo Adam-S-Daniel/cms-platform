@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from mac_fixtures import (Clock, FakeFetch, FakeGitHub, FakePage, FakePrinter, FakeS3, article,
-                          make_pdf)
+                          fake_gate, make_pdf)
 
 from media_archive_capture import __main__ as cli
 from media_archive_capture import capture as cap
@@ -65,9 +65,10 @@ GOOD = article("Pat Rivera of Northwind")
 def deps(gh=None, s3=None, pages=None, fetch_routes=None, clock=None):
     routes = {cap.CDX + "?*": Raw(200, "application/json", b"[]")}
     routes.update(fetch_routes or {})
+    clock = clock or Clock()
     return cli.Deps(github=gh or FakeGitHub(), s3=s3 or FakeS3(),
                     printer=FakePrinter(pages if pages is not None else {}),
-                    fetch=FakeFetch(routes), clock=clock or Clock())
+                    fetch=FakeFetch(routes), clock=clock, gate=fake_gate(Clock()))
 
 
 def run(root, d, skip=(), today=TODAY, budget=1800):
@@ -107,15 +108,30 @@ def test_a_taken_name_gets_the_dated_name(tmp_path):
     assert front(path)["pdf_archive_file"] == "talk-20261205.pdf"
 
 
-def test_both_names_taken_records_nothing_against_the_item(tmp_path):
+def test_a_second_run_the_same_day_gets_a_numbered_name(tmp_path):
     root = make_site(tmp_path)
-    add_item(root, "talk", url_for("talk"))
+    path = add_item(root, "talk", url_for("talk"))
     s3 = FakeS3(taken=["media-pdfs/talk.pdf", "media-pdfs/talk-20261205.pdf"])
-    gh = FakeGitHub()
-    d = deps(gh, s3, pages={url_for("talk"): FakePage(200, GOOD)},
+    d = deps(s3=s3, pages={url_for("talk"): FakePage(200, GOOD)},
              fetch_routes={url_for("talk"): Raw(200, "text/html")})
+    run(root, d)
+    assert front(path)["pdf_archive_file"] == "talk-20261205-2.pdf"
+
+
+def test_every_name_taken_is_this_items_failure_and_the_run_goes_on(tmp_path):
+    from media_archive_capture.upload import names
+    root = make_site(tmp_path)
+    add_item(root, "talk", url_for("talk"), sort_date="2026-12-02")
+    other = add_item(root, "other", url_for("other"), sort_date="2026-12-01")
+    s3 = FakeS3(taken=["media-pdfs/" + n for n in names("talk", TODAY)])
+    gh = FakeGitHub()
+    pages = {url_for(s): FakePage(200, GOOD) for s in ("talk", "other")}
+    d = deps(gh, s3, pages=pages,
+             fetch_routes={url_for(s): Raw(200, "text/html") for s in ("talk", "other")})
     out = run(root, d)
-    assert out.problems == ["upload"] and out.edited == [] and gh.writes == []
+    assert out.counts["failed_name_taken"] == 1 and not out.problems
+    assert out.edited == [other]
+    assert gh.writes[0]["data"]["items"]["talk"]["state"] == "retrying"
 
 
 def test_an_archive_refusal_stops_the_run_without_burning_retries(tmp_path):

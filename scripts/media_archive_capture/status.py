@@ -93,11 +93,23 @@ def note_landed(doc: dict, slug: str, file_name: str) -> bool:
     return False
 
 
+def _attempts(rec: dict) -> int:
+    """The record's attempt count; a hand-edited value that is not a whole
+    number counts as 0 rather than stopping a run after its uploads."""
+    value = rec.get("attempts")
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def note_saved(doc: dict, slug: str, file_name: str, today: date) -> None:
     rec = record(doc, slug) or {}
     doc["items"][slug] = {
         "state": "saved",
-        "attempts": int(rec.get("attempts") or 0) + 1,
+        "attempts": _attempts(rec) + 1,
         "last_try": today.isoformat(),
         "file": file_name,
         "landed": False,
@@ -109,7 +121,7 @@ def note_failed(doc: dict, slug: str, failure: str, today: date) -> str:
     if failure not in FAILURES:
         failure = "error"
     rec = record(doc, slug) or {}
-    attempts = int(rec.get("attempts") or 0) + 1
+    attempts = _attempts(rec) + 1
     new = {"attempts": attempts, "last_try": today.isoformat(), "failure": failure}
     if attempts >= MAX_ATTEMPTS:
         new["state"] = "stopped"

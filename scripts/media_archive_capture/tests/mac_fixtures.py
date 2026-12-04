@@ -55,20 +55,29 @@ class FakeFetch:
 
 
 class FakePage:
-    def __init__(self, status: int, text: str, pdf_text: str | None = None, pdf_bytes=None):
+    """`lose_block_in`: placements whose print loses the provenance block, the
+    way a print stylesheet that shows only the article hides one put at the
+    top of body."""
+
+    def __init__(self, status: int, text: str, pdf_text: str | None = None, pdf_bytes=None,
+                 lose_block_in=()):
         self.status = status
         self.text = text
         self._pdf_text = pdf_text
         self._pdf_bytes = pdf_bytes
+        self._lose = set(lose_block_in)
         self.printed_with = None
+        self.placements: list[str] = []
         self.closed = False
 
-    def pdf(self, lines):
+    def pdf(self, lines, where="content"):
         self.printed_with = list(lines)
+        self.placements.append(where)
         if self._pdf_bytes is not None:
             return self._pdf_bytes
-        return make_pdf(" ".join(lines) + " " + (self._pdf_text if self._pdf_text is not None
-                                                  else self.text))
+        body = self._pdf_text if self._pdf_text is not None else self.text
+        head = "" if where in self._lose else " ".join(lines) + " "
+        return make_pdf(head + body)
 
     def close(self):
         self.closed = True
@@ -171,10 +180,25 @@ class FakeGitHub:
 
 
 class Clock:
+    """A fake monotonic clock; `sleep` only moves it forward."""
+
     def __init__(self, step: float = 0.0):
         self.now = 0.0
         self.step = step
+        self.slept: list[float] = []
 
     def __call__(self):
         self.now += self.step
         return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def fake_gate(clock: Clock | None = None):
+    """A real ArchiveGate on a fake clock: it spaces and backs off without
+    sleeping."""
+    from media_archive_capture.capture import ArchiveGate
+    clock = clock or Clock()
+    return ArchiveGate(clock=clock, sleep=clock.sleep)

@@ -131,3 +131,11 @@ def test_a_multi_line_value_is_refused_not_mangled():
 def test_no_front_matter_is_refused():
     with pytest.raises(EditError):
         add_archive_fields("Just a body\n", "a.pdf")
+
+
+def test_a_quoted_key_the_line_match_missed_is_refused_not_doubled():
+    # `"pdf_archive_file":` is not matched lexically, so the edit would add a
+    # second key; PyYAML would keep the last one and read back fine.
+    text = '---\ntitle: Talk\n"pdf_archive_file": ""\n---\nBody.\n'
+    with pytest.raises(EditError):
+        add_archive_fields(text, "talk.pdf")

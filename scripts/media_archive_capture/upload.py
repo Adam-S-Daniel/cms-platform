@@ -4,7 +4,8 @@ The capture role may only create objects: its policy denies any PutObject
 without `If-None-Match` (infrastructure/bootstrap/template.yaml), and every put
 here sends `If-None-Match: *`, so S3 answers 412 when the name is taken
 instead of overwriting the only copy of an earlier capture. On a 412 the copy
-goes in under `<slug>-<yyyymmdd>.pdf` instead.
+goes in under `<slug>-<yyyymmdd>.pdf`, then `<slug>-<yyyymmdd>-2.pdf` up to
+`-4` (a second run the same day whose status write was lost).
 """
 
 from __future__ import annotations
@@ -40,15 +41,22 @@ def put_new(client, bucket: str, name: str, body: bytes) -> str:
         return "error"
 
 
-def upload(client, bucket: str, base: str, today: date, body: bytes) -> str | None:
-    """The file name the copy was saved under, or None."""
-    for name in (f"{base}.pdf", f"{base}-{today:%Y%m%d}.pdf"):
+def names(base: str, today: date) -> list[str]:
+    day = f"{base}-{today:%Y%m%d}"
+    return [f"{base}.pdf", f"{day}.pdf"] + [f"{day}-{n}.pdf" for n in range(2, 5)]
+
+
+def upload(client, bucket: str, base: str, today: date, body: bytes) -> tuple[str, str | None]:
+    """("saved", file name), ("taken", None) when every name is taken (this
+    item's problem), or ("error", None) when the archive refused the put (a
+    setup problem, not the item's)."""
+    for name in names(base, today):
         outcome = put_new(client, bucket, name, body)
         if outcome == "saved":
-            return name
+            return "saved", name
         if outcome == "error":
-            return None
-    return None
+            return "error", None
+    return "taken", None
 
 
 def s3_client(region: str):

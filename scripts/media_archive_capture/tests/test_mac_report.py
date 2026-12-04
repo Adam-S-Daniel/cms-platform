@@ -41,10 +41,18 @@ def test_an_issue_without_the_marker_is_not_ours():
 
 def test_upload_sends_if_none_match_and_never_overwrites():
     s3 = FakeS3()
-    assert upload.upload(s3, "b", "x", date(2026, 12, 5), b"%PDF-") == "x.pdf"
-    assert upload.upload(s3, "b", "x", date(2026, 12, 5), b"%PDF-") == "x-20261205.pdf"
-    assert upload.upload(s3, "b", "x", date(2026, 12, 5), b"%PDF-") is None
+    day = date(2026, 12, 5)
+    got = [upload.upload(s3, "b", "x", day, b"%PDF-") for _ in range(6)]
+    assert got == [("saved", "x.pdf"), ("saved", "x-20261205.pdf"), ("saved", "x-20261205-2.pdf"),
+                   ("saved", "x-20261205-3.pdf"), ("saved", "x-20261205-4.pdf"), ("taken", None)]
     assert all(c["IfNoneMatch"] == "*" for c in s3.calls)
+    assert all(upload.PREFIX + n in s3.objects for n in upload.names("x", day))
+
+
+def test_an_archive_refusal_is_an_error_not_a_taken_name():
+    s3 = FakeS3(fail=ClientError("AccessDenied", 403))
+    assert upload.upload(s3, "b", "x", date(2026, 12, 5), b"%PDF-") == ("error", None)
+    assert len(s3.calls) == 1
 
 
 def test_a_412_by_status_alone_is_taken():

@@ -165,6 +165,25 @@ def _set_line(lines: list[str], key: str, line: str, insert_at: int) -> None:
         lines.insert(insert_at, line)
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a mapping with the same key twice: PyYAML keeps
+    the last one silently, so a quoted `"pdf_archive_file":` the lexical match
+    missed would otherwise read back fine with two keys in the file."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            try:
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, "duplicate key", key_node.start_mark)
+                seen.add(key)
+            except TypeError:
+                pass
+        return super().construct_mapping(node, deep=deep)
+
+
 def add_archive_fields(text: str, name: str) -> str:
     """`text` with `pdf_archive_file: "<name>"` and `pdf_public: false` set in
     its front matter, every other byte unchanged. Raises EditError when the
@@ -183,6 +202,7 @@ def add_archive_fields(text: str, name: str) -> str:
 
     try:
         after = read_front_matter(result)
+        yaml.load("".join(ln + "\n" for ln in front), Loader=_UniqueKeyLoader)
     except yaml.YAMLError:
         raise EditError("the edited front matter does not parse") from None
     want = dict(before)

@@ -7,7 +7,9 @@ yields a few hundred characters of boilerplate, so a copy must have:
   (so the block's own URL cannot pass the check);
 - the person's name (one of the site's `.github/media-discovery.yml` name
   forms) or at least TITLE_SHARE of the item's title words;
-- no "not found", sign-in or bot-check text near the top.
+- no "not found", sign-in or bot-check text near the top;
+- no paywall wording anywhere in a short page: a paywall stub (Law360 sends
+  the headline and first paragraph) can pass the length check.
 
 Each check that fails gives one fixed failure class, recorded in the status
 file and shown to an editor in plain words.
@@ -33,6 +35,14 @@ SIGN_IN = ("sign in to continue", "log in to continue", "subscribe to continue",
            "subscribe to read", "subscribers only", "to continue reading", "create a free account",
            "already a subscriber", "this content is for subscribers", "sign in to read",
            "log in to read", "register to continue")
+# Matched anywhere in a page shorter than STUB_CHARS: a stub's offer to
+# subscribe often sits below the first paragraph, past TOP_CHARS.
+PAYWALL = SIGN_IN + ("to read the full article", "to read the full story", "view full article",
+                     "read the full article", "start your free trial", "start a free trial",
+                     "become a subscriber", "subscription required", "unlock this article",
+                     "get full access", "purchase a subscription", "for subscribers only",
+                     "this article is for subscribers")
+STUB_CHARS = 3000
 NOT_FOUND = ("page not found", "404 not found", "error 404", "404 error", "404 page",
              "page cannot be found", "page could not be found", "page you requested",
              "no longer available", "this page doesn't exist", "this page does not exist")
@@ -98,7 +108,7 @@ def text_failure(body: str, title: str, person: PersonConfig | None) -> str | No
     top = text[:TOP_CHARS].lower()
     if _has(CHALLENGE, top):
         return "blocked"
-    if _has(SIGN_IN, top):
+    if _has(SIGN_IN, top) or (len(text) < STUB_CHARS and _has(PAYWALL, text.lower())):
         return "paywall_or_sign_in"
     if _has(NOT_FOUND, top):
         return "not_found"
