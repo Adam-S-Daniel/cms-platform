@@ -1075,8 +1075,10 @@ updated, and the first update only reports.
 
 ## GitHub App sign-in (#516)
 
-Status: **evaluated from source, not yet measured.** Nothing below has run
-with a real `ghu_` token; the spike at the end is what decides it.
+Status: **live on both consumers since 2026-11-30.** The spike (below)
+passed on adamdaniel.ai in November, and the owner switched both sites that
+evening; see [Rollout record](#rollout-record-2026-11-30). The sections below
+keep the source evaluation that led to it.
 
 **Sources.** `decap-cms@3.15.1` (the version all three shells pinned when this was
 written; they moved to 3.17.3 later) was published
@@ -1086,6 +1088,38 @@ its caret range and the newest release before that date, and the strings cited
 below were cross-checked in `dist/decap-cms.js`. `backend-github/` below means
 that package's `src/`. Permissions come from GitHub's *Permissions required for
 GitHub Apps* table (its user-access-token column), read 2026-10-02.
+
+### Rollout record (2026-11-30)
+
+| Site | App | Owner of the App | Installed on |
+|---|---|---|---|
+| adamdaniel.ai | `adamdaniel-ai-cms-signin` | the `Adam-S-Daniel` user account | `Adam-S-Daniel/adamdaniel.ai` only |
+| jodidaniel.com | `jodidaniel-ai-cms-signin` | the `jodidaniel` organization | `jodidaniel/jodidaniel.com` only |
+
+Each App has the permission set in `oauth-proxy/github-app-manifest.json`,
+token expiry on, no private key, no webhook, and its callback set to that
+site's proxy `/prod/callback`. The owner created both, then redeployed each
+production proxy (`adamdaniel-ai-oauth-proxy`, `jodidaniel-com-oauth-proxy`)
+from BOXY with the App's client ID and secret, typed at a silent prompt.
+
+Checked in the owner's Chrome the same evening:
+
+- Sign-in returns a `ghu_` token with no `refresh_token` key (the OAuth token
+  before it was `gho_`).
+- `GET /user/installations` with that token lists one installation per site
+  and one repository in it. (The "404 on another private repo" check in row 3
+  does not work when the other repo is public, as both site repos are.)
+- Decap's write check passes on both sites, and the org-owned site shows no
+  *OAuth App access restrictions* banner.
+- A throwaway draft Save opened a `cms/` pull request on each site
+  ([adamdaniel.ai#5238](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5238),
+  [jodidaniel.com#609](https://github.com/jodidaniel/jodidaniel.com/pull/609)),
+  and deleting the draft closed it unmerged. Publish, the deploy-approval
+  gate and the review dashboards were not exercised on the new tokens.
+
+Rollback for either site is a proxy redeploy with the old OAuth App's client
+ID and secret. The old OAuth Apps ("adamdaniel.ai CMS", "jodidaniel.com CMS")
+are kept until the owner deletes them.
 
 ### Every GitHub call made with the editor's token
 
