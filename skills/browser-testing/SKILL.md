@@ -12,7 +12,7 @@ All e2e tests run across 10 Playwright projects in two lanes: 8 public-page proj
 
 The platform ships ONE reusable e2e workflow, `.github/workflows/e2e-tests.yml`, called by a thin per-site wrapper. Its shape:
 
-- **One job per Playwright project, plus an aggregating gate — not a single job.** `e2e-tests.yml` fans a `project` matrix out to 14 jobs (one per project in `playwright.config.js`, the two admin projects as three `--shard` jobs each, derived by `e2e/ci-matrix.js`), each `runs-on: ubuntu-latest`, each installing only its own browser engine, each at `150%` workers. An `e2e` gate job (`needs: project`, `if: always()`) fails if any matrix result is non-success. The single REQUIRED status context stays `e2e / e2e`; the 14 per-job contexts are informational and named by no ruleset. There is no separate `parity` / `finalize` job on THIS workflow (parity has its own reusable, `parity-preview.yml` — see below) and no per-test-video assembly job (see "Per-test screenshot videos" further down).
+- **One job per Playwright project, plus an aggregating gate — not a single job.** `e2e-tests.yml` fans a `project` matrix out to 14 jobs (one per project in `e2e/playwright.config.js`, the two admin projects as three `--shard` jobs each, derived by `e2e/ci-matrix.js`), each `runs-on: ubuntu-latest`, each installing only its own browser engine, each at `150%` workers. An `e2e` gate job (`needs: project`, `if: always()`) fails if any matrix result is non-success. The single REQUIRED status context stays `e2e / e2e`; the 14 per-job contexts are informational and named by no ruleset. There is no separate `parity` / `finalize` job on THIS workflow (parity has its own reusable, `parity-preview.yml` — see below) and no per-test-video assembly job (see "Per-test screenshot videos" further down).
 - **No container image; browsers install through a two-phase, retried composite — never a raw `npx playwright install`.** Each project job's install step calls `./.cms-platform/.github/actions/install-playwright-browsers`; why, and why its apt phase is never time-bounded, is in "CI: browser install" below.
 - **`e2e-tests.yml` has no diff-aware spec selection, and shards only the two admin projects** — it runs the full 10-project matrix on every call (bar a content-only `cms/` PR, which the content route passes without running a test: `docs/CONTENT-PUBLISH-LATENCY.md`), deliberately: the goal is to run the *same* coverage faster, not less of it. `--shard` splits only `chromium-desktop-3k` and `webkit-iphone16`, three ways each; the public-lane projects run unsharded (`e2e/ci-matrix.js`'s header has the measurements). `e2e/select-specs.js` is wired into CI only in `parity-preview.yml` (its `--parity-preview` flag / `selectParityPreviewSpecs()`, reusing this module's `SPEC_RULES`); `preview-media.yml` runs an analogous inline salient-path check for the same always-run-plus-early-skip purpose, but does not call this module. Neither adamdaniel.ai's own e2e lane nor the platform's `e2e-tests.yml` uses the selector — see "Diff-aware spec selection" below.
 - **Parameterized on env, not site identity.** The suite reads `TARGET`, `CMS_PROD_URL`, `CMS_APEX`, `CMS_REPO` (= `${{ github.repository }}`), and `PR_NUMBER` from the workflow inputs/env, so a new site passes its URLs as inputs rather than editing the harness.
@@ -24,7 +24,7 @@ The sections below cover *writing specs and using the Playwright matrix locally*
 
 | File | Purpose |
 |---|---|
-| `playwright.config.js` | Matrix definition, webServer config, parallelism |
+| `e2e/playwright.config.js` | Matrix definition, webServer config, parallelism |
 | `e2e/base.js` | Custom fixture — extends `test` with `rootFontSize` option, plus the per-test screenshot capture hook (`attachPerTestCapture`) |
 | `e2e/*.spec.js` | Test files — import `{ test, expect }` from `./base` |
 | `e2e/ci-matrix.js` | Derives the CI matrix entries (one per project, three `--shard` entries per admin project), each job's browser engine, and each job's worker count FROM `playwright.config.js` — the single source of truth for `e2e-tests.yml`'s matrix. `e2e/ci-matrix.test.js` parses the workflow and fails self-CI if its static `matrix.include` drifts from `matrixEntries()` (the one way this design can silently stop running a project or shard) |
@@ -92,7 +92,7 @@ For a spec that drives `/admin` (e.g. loading the real CMS), don't hand-roll a p
 
 ## Custom fixture: rootFontSize
 
-The `e2e/base.js` fixture adds a `rootFontSize` option that injects `document.documentElement.style.fontSize` before navigation. Projects set this in `playwright.config.js`:
+The `e2e/base.js` fixture adds a `rootFontSize` option that injects `document.documentElement.style.fontSize` before navigation. Projects set this in `e2e/playwright.config.js`:
 
 ```js
 { name: "chromium-large-text", use: { rootFontSize: "20px" } }
@@ -102,12 +102,14 @@ Tests don't need to handle this — it happens automatically via the fixture.
 
 ## Adding a new matrix dimension
 
-1. Add a new project in `playwright.config.js` → `projects[]`
+1. Add a new project in `e2e/playwright.config.js` → `projects[]`
 2. If the dimension needs custom setup (like `rootFontSize`), add it to `e2e/base.js` as a new option
 3. Paste `cd e2e && node ci-matrix.js --matrix`'s output into `.github/workflows/e2e-tests.yml`'s static `matrix.include` — `e2e/ci-matrix.test.js` fails self-CI until the two agree. The new project's browser engine and worker count come from `e2e/ci-matrix.js`, so nothing else in the workflow changes
 4. Update the project tables in "Matrix projects" above
 
 ## Running tests
+
+Run these from `e2e/` (the config and the spec paths resolve there).
 
 ```bash
 # Full matrix (all 10 projects, parallel)
@@ -117,7 +119,7 @@ npx playwright test
 npx playwright test --project chromium-desktop-1080
 
 # Single file, single project
-npx playwright test e2e/glow-banding.spec.js --project chromium-mobile
+npx playwright test glow-banding.spec.js --project chromium-mobile
 
 # With visible browser
 npx playwright test --headed --project chromium-desktop-1080
