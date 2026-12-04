@@ -336,7 +336,7 @@ test.describe("#371 — a publish that stops must stop SAYING it is in flight", 
   });
 });
 
-test.describe("publishing UX phase 5 — the site gate", () => {
+test.describe("publishing UX phase 5 — coming-soon mode", () => {
   // The platform must never hardcode one site's identity, and "which boolean
   // gates this site" is identity. A site with no gate — adamdaniel.ai, every
   // scaffolded site — must get a completely inert shim, not a banner about a

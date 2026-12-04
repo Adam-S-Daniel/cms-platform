@@ -106,9 +106,9 @@ bash scripts/media-archive.sh link 1-fda-amicus.pdf 900   # presigned URL, 15 mi
 ```
 
 Objects live under `media-pdfs/`. Set the entry's **Archived PDF** field in
-`/admin` to the file name, and leave **Publish this PDF on `<current host>`**
-unticked unless it may lawfully be republished. (The label names the routed
-admin host at runtime; the reusable field stays site-neutral.)
+`/admin` to the file name, and leave **Let visitors download this PDF** off
+unless it may lawfully be republished. (The hint names the routed admin host
+at runtime; the reusable field stays site-neutral.)
 
 ## What happens at deploy time
 

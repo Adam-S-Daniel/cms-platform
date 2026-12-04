@@ -519,3 +519,35 @@ test.describe("the editor — bar and confirmation follow the saved toggle", () 
     expect(ed.text()).not.toMatch(/not published|only you|not on the site/i);
   });
 });
+
+test.describe("#1177 — the bar's mention of Show on site is a link to the switch", () => {
+  const LINK = { text: "Show on site", action: "focus-published" };
+
+  test("hidden and take-down sentences link the switch; an ordinary publish does not", () => {
+    const m = loadEntryStatusModel();
+    const hiddenDraft = m.derive(facts({ hasOpenPr: true, published: false }), HOST);
+    expect(hiddenDraft.detailLink).toEqual(LINK);
+    expect(hiddenDraft.detail).toContain("“Show on site”");
+    expect(m.derive(facts({ hasOpenPr: true, ...TAKEDOWN }), HOST).detailLink).toEqual(LINK);
+    expect(m.derive(facts({ published: false }), HOST).detailLink).toEqual(LINK);
+    expect(m.derive(facts(TAKEDOWN), HOST).detailLink).toEqual(LINK);
+    expect(m.derive(facts({ hasOpenPr: true, published: true }), HOST).detailLink).toBeNull();
+  });
+
+  test("a failed check still links the run, not the switch", () => {
+    const m = loadEntryStatusModel();
+    const d = m.derive(
+      facts({ hasOpenPr: true, published: false, checksFailed: true, checksUrl: "https://github.com/o/r/actions/runs/1" }),
+      HOST,
+    );
+    expect(d.detailLink && d.detailLink.href).toBe("https://github.com/o/r/actions/runs/1");
+  });
+
+  test("the bar renders it as an in-page link that focuses the switch", () => {
+    const ed = loadEditor(facts({ hasOpenPr: true }), { toggle: false });
+    const link = findAll(ed.doc.getElementById("cms-publish-state"), (n) => n.getAttribute && n.getAttribute("data-cms-focus-switch") !== null)[0];
+    expect(link).toBeTruthy();
+    expect(link.textContent).toBe("Show on site");
+    expect(link.getAttribute("target")).toBeNull();
+  });
+});

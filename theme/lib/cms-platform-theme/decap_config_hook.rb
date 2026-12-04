@@ -28,6 +28,7 @@ require "fileutils"
 # $refs byte-identically (parity-locked by e2e/decap-config-render-parity.test.js).
 require_relative "field_library"
 require_relative "script_safe"
+require_relative "media_order"
 
 module CmsPlatformTheme
   module DecapConfig
@@ -134,7 +135,7 @@ module CmsPlatformTheme
       lb = File.join(src, "config-local.base.yml")
       render.call(lb, File.join(out, "config-local.yml")) if File.exist?(lb)
 
-      # `cms.site_gate` (OPTIONAL) — the site-level publish gate, if the site
+      # `cms.site_gate` (OPTIONAL) — the site-level coming-soon mode, if the site
       # has one. jodidaniel.com ships coming-soon behind `site_live` in
       # `_data/settings.yml`, and while that is false an editor can save,
       # publish, watch the deploy succeed and see nothing on the site. The
@@ -162,6 +163,12 @@ module CmsPlatformTheme
       # only when this is true.
       media_search = File.exist?(File.join(site.source, ".github", "media-discovery.yml"))
 
+      # The front matter key the site orders media by, newest first, instead
+      # of a hand-typed weight (`collections.media.order_by` in that file);
+      # "" when unset. admin/media-search.js then writes a find with that
+      # date, no weight, and touches no other item (#1178).
+      media_order_by = MediaOrder.order_by(site.source)
+
       # The branch the config was RENDERED with — `backend.branch` of the
       # config.yml written above, read back with a real YAML parse so the
       # global and the file cannot disagree. deploy-preview.yml later patches
@@ -176,7 +183,7 @@ module CmsPlatformTheme
       # into BOTH the Decap shells (index*.html) AND the review dashboards
       # (reviews/*.html). Kept in lockstep with the script by
       # e2e/decap-config-render-parity.test.js — update both or the lint fails.
-      js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};</script>}
+      js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};</script>}
       # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
       shells = Dir.glob(File.join(out, "index*.html")) + Dir.glob(File.join(out, "reviews", "*.html")) +
                Dir.glob(File.join(out, "media-search.html"))

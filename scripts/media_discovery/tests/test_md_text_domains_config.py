@@ -71,7 +71,21 @@ def test_config_normalizes_blocked_domains():
     assert cfg.sources.blocked_domains == ("example.net",)
 
 
+def test_config_normalizes_authoritative_domains():
+    cfg = load_config("person: {names: [A B], identity_markers: [X]}\n"
+                      "sources: {authoritative_domains: ['https://www.blog.example.com/x']}")
+    assert cfg.sources.authoritative_domains == ("blog.example.com",)
+    assert load_config("person: {names: [A B], identity_markers: [X]}"
+                       ).sources.authoritative_domains == ()
+
+
 @pytest.mark.parametrize("text,fragment", [
+    (("person: {names: [A B], identity_markers: [X]}\n"
+      "sources: {authoritative_domains: [example.com], blocked_domains: [www.example.com]}"),
+     "both list: example.com"),
+    (("person: {names: [A B], identity_markers: [X]}\n"
+      "sources: {authoritative_domains: [blog.example.com], blocked_domains: [example.com]}"),
+     "both list: blog.example.com"),
     ("[]", "mapping"),
     ("a: [", "YAML"),
     ("sources: {}", "person is required"),
@@ -87,7 +101,22 @@ def test_config_normalizes_blocked_domains():
     ("person: {names: [A B], identity_markers: [X]}\ncollections: {media: {weight: -1}}",
      "weight"),
     ("person: {names: [A, 3], identity_markers: [X]}", "non-empty strings"),
+    ("person: {names: [A B], identity_markers: [X]}\ncollections: {media: {order_by: Sort-Date}}",
+     "front matter key"),
+    ("person: {names: [A B], identity_markers: [X]}\ncollections: {media: {order_by: 3}}",
+     "front matter key"),
+    ("person: {names: [A B], identity_markers: [X]}\ncollections: {media: {order_by: date}}",
+     "already uses"),
+    ("person: {names: [A B], identity_markers: [X]}\n"
+     "collections: {media: {order_by: sort_date, weight: 1}}", "both"),
 ])
 def test_config_errors(text, fragment):
     with pytest.raises(ConfigError, match=fragment):
         load_config(text)
+
+
+def test_media_order_by_defaults_to_none_and_reads_the_key():
+    base = "person: {names: [A B], identity_markers: [X]}\n"
+    assert load_config(base).collections.media.order_by is None
+    cfg = load_config(base + "collections: {media: {order_by: sort_date}}")
+    assert cfg.collections.media.order_by == "sort_date"

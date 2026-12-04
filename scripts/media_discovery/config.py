@@ -1,12 +1,13 @@
 """Parse and validate a site's .github/media-discovery.yml."""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 import yaml
 
-from .domains import registrable_domain
+from .domains import registrable_domain, site_host
 
 
 class ConfigError(ValueError):
@@ -25,12 +26,29 @@ class PersonConfig:
 class SourcesConfig:
     blocked_domains: tuple[str, ...] = ()
     seed_urls: tuple[str, ...] = ()
+    # Sites (hosts, "www." dropped; subdomains included) where the person
+    # publishes in their own name, such as their firm's blog. A page there
+    # that names the person and the item confirms it without a second site.
+    authoritative_domains: tuple[str, ...] = ()
+
+
+# A media collection the site orders by a date key instead of `weight`. Not
+# `date`: Jekyll gives that key its own meaning on a document. Not `url`:
+# Jekyll's DocumentDrop shadows it.
+ORDER_BY_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
+RESERVED_KEYS = frozenset({"date", "url", "weight", "slug", "title", "category", "published",
+                           "date_display", "content", "path", "id", "collection"})
 
 
 @dataclass(frozen=True)
 class MediaCollection:
     folder: str = "_media"
     weight: int = 1
+    # The front matter key holding the date the site orders the collection by
+    # (newest first), or None when it orders by a hand-typed `weight`. When
+    # set, a new entry carries that key, no weight, and a slug with no number
+    # prefix, and no other item is touched.
+    order_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,28 +123,50 @@ def load_config(text: str) -> Config:
         near_chars=near,
     )
 
-    s = _mapping(root.get("sources") or {}, "sources", {"blocked_domains", "seed_urls"})
+    s = _mapping(root.get("sources") or {}, "sources",
+                 {"blocked_domains", "seed_urls", "authoritative_domains"})
     try:
         blocked = tuple(registrable_domain(d)
                         for d in _strings(s.get("blocked_domains"), "sources.blocked_domains"))
     except ValueError as exc:
         raise ConfigError(f"sources.blocked_domains: {exc}") from exc
+    try:
+        authoritative = tuple(site_host(d) for d in _strings(
+            s.get("authoritative_domains"), "sources.authoritative_domains"))
+    except ValueError as exc:
+        raise ConfigError(f"sources.authoritative_domains: {exc}") from exc
+    both = sorted(d for d in authoritative if registrable_domain(d) in blocked)
+    if both:
+        raise ConfigError("sources.authoritative_domains and sources.blocked_domains "
+                          f"both list: {', '.join(both)}")
     seeds = _strings(s.get("seed_urls"), "sources.seed_urls")
     for url in seeds:
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
             raise ConfigError(f"sources.seed_urls must be https URLs: {url!r}")
-    sources = SourcesConfig(blocked_domains=blocked, seed_urls=seeds)
+    sources = SourcesConfig(blocked_domains=blocked, seed_urls=seeds,
+                            authoritative_domains=authoritative)
 
     c = _mapping(root.get("collections") or {}, "collections", {"media", "events"})
-    m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight"})
+    m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight", "order_by"})
     weight = m.get("weight", 1)
     if isinstance(weight, bool) or not isinstance(weight, int) or weight < 0:
         raise ConfigError("collections.media.weight must be a non-negative integer")
+    order_by = m.get("order_by")
+    if order_by is not None:
+        if not isinstance(order_by, str) or not ORDER_BY_KEY.fullmatch(order_by):
+            raise ConfigError("collections.media.order_by must be a front matter key: lowercase "
+                              "letters, digits and underscores, starting with a letter")
+        if order_by in RESERVED_KEYS:
+            raise ConfigError(f"collections.media.order_by cannot be {order_by!r}: "
+                              "the site or Jekyll already uses that key")
+        if "weight" in m:
+            raise ConfigError("collections.media.weight and collections.media.order_by "
+                              "cannot both be set")
     e = _mapping(c.get("events") or {}, "collections.events", {"folder"})
     collections = CollectionsConfig(
         media=MediaCollection(_folder(m.get("folder", "_media"), "collections.media.folder"),
-                              weight),
+                              weight, order_by),
         events=EventsCollection(_folder(e.get("folder", "_events"),
                                         "collections.events.folder")),
     )

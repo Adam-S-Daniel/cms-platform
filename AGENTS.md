@@ -55,7 +55,7 @@ same Jekyll + Decap + AWS stack and improvements sync **both ways**. Design:
 (consumer 1) and **jodidaniel.com** (consumer 2, a single-page
 bio).
 
-**Current release: `v0.1.198`** (`v0.1.0`–`v0.1.198` are tagged; cut one with
+**Current release: `v0.1.200`** (`v0.1.0`–`v0.1.200` are tagged; cut one with
 `gh workflow run release.yml -f version=vX.Y.Z`). The bump is ONE atomic edit in
 the release PR, before the dispatch: this line, both plugin manifests
 (`plugin.json` + `.claude-plugin/plugin.json`), the `docs/VERSION-HISTORY.md`
@@ -202,7 +202,7 @@ A post is gated by checks about the post. On a same-repository `cms/` pull
 request whose every changed path is CMS content, `e2e / e2e` succeeds without
 running a test, `site-verify` skips only the verifier's self-tests, and a CMS
 edit to a seam file collection skips visual review. **Every doubt routes
-`full`**; the site's publish gate (`cms.site_gate.path`) and `_tools/` always
+`full`**; the site's coming-soon mode file (`cms.site_gate.path`) and `_tools/` always
 do. A spec that reads served content must not judge an author's value: it fails
 the next bump or candidate, not the publish. **A classifier that can skip
 tests or a review never does `require("<name>")`**: it runs inside the pull
@@ -436,7 +436,7 @@ before blaming the deploy chain. → `docs/CI-INVARIANTS.md` (and the
 - **jodidaniel.com** — consumer 2, org-owned, a SINGLE-PAGE bio: 10 per-section
   collections (6 folder ones, all `output:false` except `media`; 4 file ones
   reading `_data/*.yml`), `cms.base_collections: []`, and `_data/settings.yml`
-  `site_live` (default `false`) keeping prod coming-soon; go-live is jodidaniel
+  `site_live` (default `false`) keeping prod in coming-soon mode; go-live is jodidaniel
   #26. Its CMS automation runs on a **`CMS_E2E_PAT` repo secret**.
 
 ## Operations: the short rules (→ `docs/OPERATIONS.md` for each how-to)

@@ -22,7 +22,7 @@ const cap = require("./site-capabilities");
 // The two ternary clauses cover the two non-overlapping draft-shaped
 // states:
 //
-//   1. `published: false` AND no `publish_date` → " — DRAFT"
+//   1. `published: false` AND no `publish_date` → " — Hidden" (" — DRAFT" before #1177)
 //      (this unit's contribution; surfaces the unpublished state).
 //   2. `publish_date` set (regardless of `published`)  → " — Scheduled"
 //      (pre-existing; flags posts the scheduled-publish workflow will
@@ -63,13 +63,13 @@ const CONFIGS = [RENDERED_CONFIG];
 // `YYYY-MM-DD-` prefix.
 const EXPECTED_SUMMARY =
   "{{title}}" +
-  "{{published | ternary('', ' — DRAFT')}}" +
+  "{{published | ternary('', ' — Hidden')}}" +
   "{{publish_date | ternary(' — Scheduled', '')}}" +
   // The post's front-matter `slug:` / `permalink:` ride after U+2063 so the
   // list can link the post at its real address (posts-list-enhance.js).
   "\u2063{{fields.slug}}\u2063{{fields.permalink}}";
 
-const DRAFT_CLAUSE = "{{published | ternary('', ' — DRAFT')}}";
+const DRAFT_CLAUSE = "{{published | ternary('', ' — Hidden')}}";
 const SCHEDULED_CLAUSE = "{{publish_date | ternary(' — Scheduled', '')}}";
 
 function parseConfig(file) {
@@ -135,11 +135,11 @@ test.describe(
         expect(summary).not.toMatch(/\{\{\s*(year|month|day)\s*\}\}|\|\s*date\(/);
       });
 
-      test(`${label}: posts.summary surfaces both DRAFT and Scheduled states`, () => {
+      test(`${label}: posts.summary surfaces both Hidden and Scheduled states`, () => {
         const posts = findCollection(parseConfig(configPath), "posts");
         const summary = summaryOf(posts);
-        // The DRAFT clause is the new contribution (D3) — `published: false`
-        // appends " — DRAFT" so editors see the state at a glance in the
+        // The Hidden clause (DRAFT until #1177) is the D3 contribution — `published: false`
+        // appends " — Hidden" so editors see the state at a glance in the
         // Posts list. The Scheduled clause was already there; locking both
         // together prevents a future edit from regressing one in passing
         // while landing the other.

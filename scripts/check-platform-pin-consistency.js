@@ -580,10 +580,13 @@ const differs = (a, b) => stableStringify(a) !== stableStringify(b);
 // a drift here means the reusable is called WRONG (the sweep startup_failure:
 // the caller dropped the now-required `secrets: CMS_E2E_PAT:` map). Comments +
 // formatting drop out via the YAML parse.
-// Two `with:` inputs are DELIBERATELY OPT-IN per site, and the canonical
+// These `with:` inputs are DELIBERATELY OPT-IN per site, and the canonical
 // examples/site template ships them commented out:
 //   deploy-preview.yml    → media_archive_bucket
-//   deploy-production.yml → media_archive_bucket, platform_ref
+//   deploy-production.yml → media_archive_bucket, platform_ref,
+//                           launch_preview_slug, preview_bucket
+// (the last two opt a site in coming-soon mode into the fixed launch preview; a site with
+// no gate, or that wants none, leaves them out and deploys exactly as before)
 // Adopting the private media archive is a PER-SITE decision
 // (docs/MEDIA-ARCHIVE.md) — a site with no archive bucket must deploy EXACTLY
 // as before, which is why the template comments the lines out rather than
@@ -606,7 +609,7 @@ const differs = (a, b) => stableStringify(a) !== stableStringify(b);
 // the example.
 const OPTIONAL_WITH_KEYS = {
   "deploy-preview.yml": ["media_archive_bucket"],
-  "deploy-production.yml": ["media_archive_bucket", "platform_ref"],
+  "deploy-production.yml": ["media_archive_bucket", "platform_ref", "launch_preview_slug", "preview_bucket"],
 };
 
 function structuralShape(text, basename = null) {
@@ -746,6 +749,20 @@ function checkOptionalInputPairing() {
   for (const [jobName, job] of Object.entries(doc.jobs)) {
     const w = job && typeof job === "object" ? job.with : null;
     if (!w || typeof w !== "object") continue;
+    // The launch preview checks the platform out at platform_ref
+    // too (for scripts/preview-robots.txt), so it needs the same pairing.
+    if (set(w.launch_preview_slug) && !set(w.platform_ref)) {
+      violations.push({
+        file: ".github/workflows/deploy-production.yml",
+        kind: "workflow-content: launch_preview_slug without platform_ref",
+        found: `job \`${jobName}\` sets launch_preview_slug: ${JSON.stringify(w.launch_preview_slug)} with no platform_ref`,
+        expected: "platform_ref: <same ref as the uses:@ pin> alongside launch_preview_slug",
+        detail:
+          `the reusable's platform_ref input DEFAULTS TO 'main', and the launch-preview job checks the ` +
+          `platform out at platform_ref for scripts/preview-robots.txt -- so as configured it would serve ` +
+          `a robots.txt from an UNPINNED main checkout. Fix: add platform_ref: set to this job's uses:@ ref.`,
+      });
+    }
     const bucket = w.media_archive_bucket;
     // An unset bucket has not adopted the opt-in; a set platform_ref is paired.
     if (!set(bucket) || set(w.platform_ref)) continue;

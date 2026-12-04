@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   deploy:
-    uses: Adam-S-Daniel/cms-platform/.github/workflows/deploy-production.yml@v0.1.198
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/deploy-production.yml@v0.1.200
     with:
       apex_domain: example.com
       prod_bucket: example-com-production
@@ -54,7 +54,15 @@ jobs:
       # publish PDFs from an unpinned checkout). That is why both lines
       # must come uncommented together, not just documented as such.
       # media_archive_bucket: example-com-media-archive
-      # platform_ref: v0.1.198
+      # platform_ref: v0.1.200
+      # Fixed launch preview (opt-in; a site in coming-soon mode, `cms.site_gate`, only).
+      # Rebuilds each production deploy with coming-soon mode OFF and publishes it to
+      # https://preview-cms-<slug>.<apex>/ (noindex, AI crawlers turned away
+      # in robots.txt, no /admin). Uncomment BOTH lines together, plus
+      # platform_ref above (pin consistency requires it); the slug must be one
+      # no Decap entry can produce (see the reusable's input description).
+      # launch_preview_slug: launch
+      # preview_bucket: example-com-previews
     secrets:
       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
       PRODUCTION_CLOUDFRONT_ID: ${{ secrets.PRODUCTION_CLOUDFRONT_ID }}

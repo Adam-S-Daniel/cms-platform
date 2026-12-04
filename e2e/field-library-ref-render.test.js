@@ -159,13 +159,13 @@ test.describe("field_library $ref render (issue #5 GOAL 2)", () => {
     expect(pdfPublic.widget).toBe("boolean");
     expect(pdfPublic.required).toBe(false);
     expect(pdfPublic.default).toBe(false);
-    expect(pdfPublic.label).toContain("{{CMS_CURRENT_HOST}}");
+    expect(pdfPublic.label).toBe("Let visitors download this PDF");
     expect(pdfPublic.hint).toContain("{{CMS_CURRENT_HOST}}");
 
     const pdfLabel = articles.fields.find((f) => f.name === "pdf_label");
     expect(pdfLabel.widget).toBe("string");
     expect(pdfLabel.required).toBe(false);
-    expect(pdfLabel.hint).toContain("{{CMS_CURRENT_HOST}}");
+    expect(pdfLabel.hint).toContain("\"Let visitors download this PDF\" is on");
   });
 
   test("the platform base collections + verbatim-locked base lines are unchanged by $ref expansion", () => {
@@ -186,7 +186,7 @@ test.describe("field_library $ref render (issue #5 GOAL 2)", () => {
     // cms-config / cms-permalink-contract specs) must appear byte-for-byte.
     expect(rendered).toContain(
       'summary: "{{title}}' +
-        "{{published | ternary('', ' — DRAFT')}}" +
+        "{{published | ternary('', ' — Hidden')}}" +
         "{{publish_date | ternary(' — Scheduled', '')}}" +
         '\\u2063{{fields.slug}}\\u2063{{fields.permalink}}"',
     );

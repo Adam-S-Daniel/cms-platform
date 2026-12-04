@@ -582,3 +582,155 @@ def test_a_run_records_the_passage_only_where_the_name_is_tied_to_the_person(sit
     body = h.sent[0][1]
     assert "baker" not in body and "baker" not in json.dumps(h.doc)
     h.assert_counts_only()
+
+
+# ── The same mention found twice (dedupe.match) ──────────────────────────
+
+TWIN_A = {**CONFIRMED, "title": "Annual Meeting 2026", "kind": "past_talk",
+          "primary_url": "https://twin.example.com/agenda.pdf",
+          "supporting_urls": ["https://twin.example.org/speaker.pdf"]}
+TWIN_B = {**TWIN_A, "primary_url": "https://twin.example.org/speaker.pdf",
+          "supporting_urls": ["https://twin.example.com/agenda.pdf"]}
+
+
+def test_twins_in_one_run_are_recorded_once_even_unconfirmed(site):
+    h = ResultsHarness(site, candidates=[TWIN_A, TWIN_B]).run()
+    assert [f["primary_url"] for f in h.doc["findings"]] == [TWIN_A["primary_url"]]
+    assert "duplicates=1" in h.stdout
+    [(subject, _, _)] = h.sent
+    assert "1 to double-check" in subject
+    h.assert_counts_only()
+
+
+def test_a_find_matching_an_earlier_finding_with_another_id_is_not_recorded(site):
+    first = ResultsHarness(site, candidates=[TWIN_A]).run()
+    h = ResultsHarness(site, candidates=[TWIN_B],
+                       files={"findings.json": first.results.files["findings.json"]})
+    h.run(now=NOW2)
+    [only] = h.doc["findings"]
+    assert only["primary_url"] == TWIN_A["primary_url"]
+    assert only["last_seen"] == NOW2  # touched
+    assert "duplicates=1" in h.stdout and h.sent == []
+    # Checked anyway (it might have confirmed the mention), then dropped.
+    assert TWIN_B["primary_url"] in h.fetched
+
+
+def test_a_find_matching_a_skipped_finding_is_not_recorded(site):
+    first = ResultsHarness(site, candidates=[TWIN_A]).run()
+    fid = first.doc["findings"][0]["id"]
+    h = ResultsHarness(site, candidates=[TWIN_B], files={
+        "findings.json": first.results.files["findings.json"],
+        "decisions.json": ({"version": 1, "decisions": {fid: {"decision": "skipped"}}}, "d")})
+    h.run(now=NOW2)
+    assert len(h.doc["findings"]) == 1 and h.sent == []
+
+
+def test_a_possible_duplicate_of_a_site_item_is_kept_noted_and_emailed(site):
+    (site / "_media" / "2-hidden.md").write_text(
+        '---\ntitle: "Summit Recap"\nsource: "Example Summit"\npublished: false\n'
+        'article_url: "https://news.example.org/summit-recap"\n---\n', encoding="utf-8")
+    h = ResultsHarness(site, candidates=[CONFIRMED]).run()
+    found = h.by_url()[CONFIRMED["primary_url"]]
+    assert found["status"] == "confirmed"
+    assert found["possible_duplicates"] == [{
+        "where": "site", "title": "Summit Recap", "date": "", "outlet": "Example Summit",
+        "url": "https://news.example.org/summit-recap", "path": "_media/2-hidden.md",
+        "collection": "media", "slug": "2-hidden"}]
+    assert "duplicate_of" not in found
+    [(_, body, _)] = h.sent
+    assert "\nPossibly already on the site: Summit Recap\n" in body
+    h.assert_counts_only()
+
+
+def test_a_possible_duplicate_of_an_earlier_finding_names_it_and_its_decision(site):
+    similar = {**TWIN_A, "primary_url": "https://elsewhere.example.net/a",
+               "supporting_urls": [], "title": "Annual Meeting 2026 Keynote"}
+    first = ResultsHarness(site, candidates=[TWIN_A]).run()
+    fid = first.doc["findings"][0]["id"]
+    h = ResultsHarness(site, candidates=[similar], files={
+        "findings.json": first.results.files["findings.json"],
+        "decisions.json": ({"version": 1, "decisions": {fid: {"decision": "added"}}}, "d")})
+    h.run(now=NOW2)
+    found = h.by_url()[similar["primary_url"]]
+    assert found["possible_duplicates"] == [{
+        "where": "finding", "title": "Annual Meeting 2026", "date": "2026-03-12",
+        "outlet": "Example Summit", "url": TWIN_A["primary_url"], "id": fid,
+        "decision": "added"}]
+    [(_, body, _)] = h.sent
+    assert "Possibly already on the site: Annual Meeting 2026\n" in body
+
+
+def test_an_undecided_finding_now_on_the_site_gets_duplicate_of_and_loses_it_again(site):
+    first = ResultsHarness(site, candidates=[UNCONFIRMED]).run()
+    item = site / "_media" / "3-claim.md"
+    item.write_text('---\ntitle: "Lonely Claim"\narticle_url: "https://x.example.net/c"\n---\n',
+                    encoding="utf-8")
+    second = ResultsHarness(site, candidates=[],
+                            files={"findings.json": first.results.files["findings.json"]})
+    second.run(now=NOW2)
+    found = second.by_url()[UNCONFIRMED["primary_url"]]
+    assert found["duplicate_of"]["path"] == "_media/3-claim.md"
+    assert found["duplicate_of"]["where"] == "site"
+    item.unlink()
+    third = ResultsHarness(site, candidates=[],
+                           files={"findings.json": second.results.files["findings.json"]})
+    third.run(now=NOW2)
+    assert "duplicate_of" not in third.by_url()[UNCONFIRMED["primary_url"]]
+
+
+def test_recheck_against_site_skips_decided_and_keeps_finding_entries():
+    from media_discovery.dedupe import ExistingItem
+    from media_discovery.results import recheck_against_site
+    mine = {"where": "finding", "title": "Other", "id": "zz"}
+    doc = {"findings": [
+        {"id": "u", "title": "Talk", "date": "2026-01-02", "outlet": "Org",
+         "primary_url": "https://a.example.com/1", "other_urls": [],
+         "possible_duplicates": [{"where": "site", "title": "Stale"}, mine]},
+        {"id": "d", "title": "Talk", "date": "2026-01-02", "outlet": "Org",
+         "primary_url": "https://a.example.com/2", "other_urls": []},
+    ]}
+    site = [ExistingItem("https://b.example.com/x", "Something", "2026-01-02", "Org",
+                         "_events/x.md", "events"),
+            ExistingItem("https://b.example.com/y", "Talk", "2026-01-02", "Org",
+                         "_media/talk.md", "media")]
+    recheck_against_site(doc, {"decisions": {"d": {"decision": "added"}}}, site)
+    undecided, decided = doc["findings"]
+    assert undecided["duplicate_of"]["path"] == "_media/talk.md"
+    assert [p["title"] for p in undecided["possible_duplicates"]] == ["Something", "Other"]
+    assert "duplicate_of" not in decided and "possible_duplicates" not in decided
+
+
+def test_merge_refreshes_possible_duplicates_of_an_undecided_find():
+    before = finding(A, "unconfirmed")
+    doc, _ = merge_results(None, None, [before], now=NOW1, person=PERSON)
+    again = {**finding(A, "unconfirmed"), "possible_duplicates": [{"where": "site", "title": "X"}]}
+    doc2, new = merge_results(doc, None, [again], now=NOW2, person=PERSON)
+    assert new == [] and doc2["findings"][0]["possible_duplicates"][0]["title"] == "X"
+
+
+def test_a_twin_that_confirms_an_unconfirmed_finding_is_listed_with_a_note(site):
+    paywalled = {**CONFIRMED, "primary_url": "https://paywall.example.com/talk",
+                 "supporting_urls": []}
+    first = ResultsHarness(site, candidates=[paywalled]).run()
+    old = first.doc["findings"][0]
+    assert old["status"] == "unconfirmed"
+    h = ResultsHarness(site, candidates=[CONFIRMED],
+                       files={"findings.json": first.results.files["findings.json"]})
+    h.run(now=NOW2)
+    found = h.by_url()[CONFIRMED["primary_url"]]
+    assert found["status"] == "confirmed"
+    assert found["possible_duplicates"][0]["id"] == old["id"]
+    [(subject, body, _)] = h.sent
+    assert "1 to add" in subject
+    assert "Possibly the same as another find: Open Data in Practice" in body
+
+
+def test_a_twin_of_a_confirmed_finding_is_dropped_before_fetching(site):
+    first = ResultsHarness(site, candidates=[CONFIRMED]).run()
+    twin = {**CONFIRMED, "primary_url": "https://mirror.example.net/talk",
+            "supporting_urls": []}
+    h = ResultsHarness(site, candidates=[twin],
+                       files={"findings.json": first.results.files["findings.json"]})
+    h.run(now=NOW2)
+    assert twin["primary_url"] not in h.fetched
+    assert len(h.doc["findings"]) == 1 and h.sent == []

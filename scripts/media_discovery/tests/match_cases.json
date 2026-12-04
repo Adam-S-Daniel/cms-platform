@@ -1,0 +1,143 @@
+{
+  "_comment": "dedupe.match cases, shared by test_md_dedupe.py and e2e/media-search.test.js (MediaSearch.matchItems). Each side is {primary, others, title, date, outlet}; primary null is a site item. The aua-* and second-opinion-* cases mirror the 2026-12 jodidaniel.com findings with example hosts.",
+  "cases": [
+    {
+      "name": "aua: the WSGR-primary find is the same as the 0850-primary find",
+      "a": {"primary": "https://www.example.com/en/events/aua-annual-meeting-2026.html", "others": ["https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "b": {"primary": "https://example.org/uploads/2026/07/0850_speaker.pdf", "others": ["https://www.example.com/en/events/aua-annual-meeting-2026.html"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "expect": "same"
+    },
+    {
+      "name": "aua: the 0850-primary find is the same as the agenda-primary find",
+      "a": {"primary": "https://example.org/uploads/2026/07/0850_speaker.pdf", "others": ["https://www.example.com/en/events/aua-annual-meeting-2026.html"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "b": {"primary": "https://example.org/uploads/2026/03/sau-aua-agenda.pdf", "others": ["https://www.example.com/en/events/aua-annual-meeting-2026.html", "https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "2026 SAU at AUA", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "expect": "same"
+    },
+    {
+      "name": "aua: the WSGR-primary find is the same as the agenda-primary find",
+      "a": {"primary": "https://www.example.com/en/events/aua-annual-meeting-2026.html", "others": ["https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "b": {"primary": "https://example.org/uploads/2026/03/sau-aua-agenda.pdf", "others": ["https://www.example.com/en/events/aua-annual-meeting-2026.html", "https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "2026 SAU at AUA", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "expect": "same"
+    },
+    {
+      "name": "aua: the WSGR-primary find is the same as the site item with its title",
+      "a": {"primary": "https://www.example.com/en/events/aua-annual-meeting-2026.html", "others": ["https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "b": {"primary": null, "others": ["https://example.org/uploads/2026/07/0850_speaker.pdf"], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "expect": "same"
+    },
+    {
+      "name": "aua: a differently titled site item on the same day from the same outlet is possible",
+      "a": {"primary": "https://www.example.com/en/events/aua-annual-meeting-2026.html", "others": [], "title": "American Urological Association Annual Meeting 2026", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "b": {"primary": null, "others": ["https://example.org/uploads/2026/03/sau-aua-agenda.pdf"], "title": "2026 SAU at AUA", "date": "2026-05-14", "outlet": "Society of Academic Urologists"},
+      "expect": "possible"
+    },
+    {
+      "name": "second opinion: the two site items, different links and titles, same day and outlet",
+      "a": {"primary": "https://www.example.net/privacy-ai-and-the-future-of-hipaa/", "others": [], "title": "Privacy AI and the Future of HIPAA", "date": "2026-06-03", "outlet": "Second Opinion Media"},
+      "b": {"primary": null, "others": ["https://stream.example.com/watch/abc123"], "title": "Privacy, AI & the future of HIPAA with the former founding director of ONC", "date": "2026-06-03", "outlet": "Second Opinion Media"},
+      "expect": "possible"
+    },
+    {
+      "name": "second opinion: similar titles on the same day count even with another outlet name",
+      "a": {"primary": "https://www.example.net/privacy-ai-and-the-future-of-hipaa/", "others": [], "title": "Privacy AI and the Future of HIPAA", "date": "2026-06-03", "outlet": "Second Opinion"},
+      "b": {"primary": null, "others": ["https://stream.example.com/watch/abc123"], "title": "Privacy, AI & the future of HIPAA with the former founding director of ONC", "date": "2026-06-03", "outlet": "StreamYard"},
+      "expect": "possible"
+    },
+    {
+      "name": "a shared link on another date is possible, not same",
+      "a": {"primary": "https://events.example.com/talk", "others": ["https://example.org/speaker-profile"], "title": "Data Rules 2026", "date": "2026-03-01", "outlet": "Summit A"},
+      "b": {"primary": "https://news.example.net/story", "others": ["https://example.org/speaker-profile/"], "title": "Something else", "date": "2026-09-09", "outlet": "Paper B"},
+      "expect": "possible"
+    },
+    {
+      "name": "a shared link on the same day is same",
+      "a": {"primary": "https://events.example.com/talk", "others": ["https://example.org/recap?utm_source=x"], "title": "Data Rules 2026", "date": "2026-03-01", "outlet": "Summit A"},
+      "b": {"primary": "https://news.example.net/story", "others": ["https://example.org/recap"], "title": "Something else", "date": "2026-03-01", "outlet": "Paper B"},
+      "expect": "same"
+    },
+    {
+      "name": "the primary link anywhere in the other is same, whatever the dates",
+      "a": {"primary": "https://WWW.example.com/a/?utm_source=x", "others": [], "title": "One", "date": "2026-03-01", "outlet": "X"},
+      "b": {"primary": "https://example.net/b", "others": ["https://example.com/a"], "title": "Two", "date": "2025-01-01", "outlet": "Y"},
+      "expect": "same"
+    },
+    {
+      "name": "equal title keys with a date missing on one side are same",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Open Data: In Practice!", "date": "2026-03-12", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "open data in practice", "date": "", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "equal titles a year apart (an annual event) are not a match",
+      "a": {"primary": "https://events.example.com/2026", "others": [], "title": "HLTH USA", "date": "2026-11-15", "outlet": "HLTH"},
+      "b": {"primary": null, "others": ["https://events.example.com/2025"], "title": "HLTH USA", "date": "2025-10-19", "outlet": "HLTH"},
+      "expect": null
+    },
+    {
+      "name": "a month-only date that conflicts is no match (an annual event)",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "HLTH USA", "date": "2025-10", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "HLTH USA", "date": "2026-11-15", "outlet": "B"},
+      "expect": null
+    },
+    {
+      "name": "a month-only date agrees with a day in that month",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Open Data in Practice", "date": "2026-03", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "Open Data in Practice", "date": "2026-03-12", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "a month-only date is never the same day, even with a shared link",
+      "a": {"primary": "https://events.example.com/x", "others": ["https://example.org/recap"], "title": "One", "date": "2026-03", "outlet": "A"},
+      "b": {"primary": "https://news.example.net/y", "others": ["https://example.org/recap"], "title": "Two", "date": "2026-03", "outlet": "A"},
+      "expect": "possible"
+    },
+    {
+      "name": "a ligature folds to its letters",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Con\ufb01dential Computing", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "Confidential Computing", "date": "2026-03-12", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "sharp s folds to ss and capitals to lowercase",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Gro\u00dfe DATEN", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "grosse daten", "date": "", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "Greek capitals fold like the page folds them",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "\u039f\u0394\u039f\u03a3", "date": "", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "\u03bf\u03b4\u03bf\u03c2", "date": "", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "constructor is an ordinary word",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Constructor Summit Keynote", "date": "2026-05-01", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "constructor summit panel", "date": "2026-05-01", "outlet": "B"},
+      "expect": "possible"
+    },
+    {
+      "name": "non-ASCII digits are not a date",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Same Title", "date": "\u0662\u0660\u0662\u0666-03-12", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "Same Title", "date": "2025-01-01", "outlet": "B"},
+      "expect": "same"
+    },
+    {
+      "name": "same day, different outlet and unrelated titles is no match",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "Health Tech Day 2026", "date": "2026-11-05", "outlet": "Endpoints"},
+      "b": {"primary": null, "others": ["https://example.net/y"], "title": "AI governance has to follow the work", "date": "2026-11-05", "outlet": "Health Data Management"},
+      "expect": null
+    },
+    {
+      "name": "one shared word is not similar",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "The Future of HIPAA", "date": "2026-11-05", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "The Future of Work", "date": "2026-11-05", "outlet": "B"},
+      "expect": null
+    },
+    {
+      "name": "nothing in common is no match",
+      "a": {"primary": "https://events.example.com/x", "others": [], "title": "One", "date": "2026-01-01", "outlet": "A"},
+      "b": {"primary": null, "others": [], "title": "", "date": "", "outlet": ""},
+      "expect": null
+    }
+  ]
+}

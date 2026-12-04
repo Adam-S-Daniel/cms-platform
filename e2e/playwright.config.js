@@ -172,6 +172,7 @@ const PLATFORM_META_SPECS = [
   // does not have; same reason as the two entries above.
   "publish-progress-branch-tip.test.js",
   "publish-progress-post-merge.test.js",
+  "publish-progress-armed-draft.test.js",
   "live-url-banner-follows-poller.test.js",
   "entry-status-model-progress.test.js",
   // #644 — vm-sandboxes theme/admin SOURCE (the poller, the button and the
@@ -194,6 +195,10 @@ const PLATFORM_META_SPECS = [
   "slug-pin.test.js",
   // cms-platform#735 — vm-sandboxes theme/admin/tags-input.js SOURCE; platform-internal likewise.
   "tags-suggest.test.js",
+  // cms-platform#1177 — vm-sandboxes theme/admin/switch-state-line.js SOURCE, and
+  // lints the theme/admin YAML for "publish"/"draft"; platform-internal likewise.
+  "switch-state-line.test.js",
+  "publish-words-lint.test.js",
   // cms-platform#730 — vm-sandboxes theme/admin/validation-feedback.js SOURCE.
   "validation-feedback.test.js",
   // vm-sandboxes theme/admin/list-row-affordance.js SOURCE (the control names).
@@ -204,6 +209,8 @@ const PLATFORM_META_SPECS = [
   "editor-component-image.test.js",
   // #732 — platform-only code widget registration and initialization regression.
   "code-block-language.test.js",
+  // #1179 — vm-sandboxes theme/admin/position-widget.js SOURCE (the position math and save gate).
+  "position-widget.test.js",
   // #516 row 11 — vm-sandboxes theme/admin/sign-in-renewal.js and the fetch
   // wrap that calls it, and reads the production shell's script order.
   "sign-in-renewal.test.js",
@@ -829,6 +836,15 @@ const PLATFORM_META_SPECS = [
   "deploy-production-document-cache.test.js",
   // The production admin prefix is uploaded no-cache (#663): same reason.
   "deploy-production-admin-cache.test.js",
+  // Every preview upload serves scripts/preview-robots.txt, and production's
+  // is left alone: parses the platform's deploy-preview.yml and
+  // deploy-production.yml DEFINITIONS.
+  "preview-robots.test.js",
+  // The launch preview job's shape: same reason.
+  "deploy-production-launch-preview.test.js",
+  // The launch preview freshness check: parses the platform's
+  // page-frame-live.yml DEFINITION and runs a platform script.
+  "launch-preview-freshness.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.

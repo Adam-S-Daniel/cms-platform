@@ -343,14 +343,14 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
   }
 
   test("collectCards splits the title, the state and the carried slug/permalink", () => {
-    const a = anchor(`Quoting Simon — DRAFT${SEP}${FM_SLUG}${SEP}/essays/x/`);
+    const a = anchor(`Quoting Simon — Hidden${SEP}${FM_SLUG}${SEP}/essays/x/`);
     const { hook } = load({ anchors: [a] });
     const [c] = hook.collectCards();
     expect(c.slug).toBe(FILE_SLUG);
     expect(c.fmSlug).toBe(FM_SLUG);
     expect(c.fmPermalink).toBe("/essays/x/");
     expect(c.title).toBe("Quoting Simon");
-    expect(c.state.label).toBe("Draft");
+    expect(c.state.label).toBe("Hidden");
     // The carrier never reaches the visible title.
     expect(a.text.nodeValue).toBe("Quoting Simon");
   });
@@ -374,8 +374,8 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     expect(c.state.label).toBe("Scheduled");
   });
 
-  test("the visible title loses the tail and the DRAFT suffix with the 2-child heading too", () => {
-    const a = anchor(`Quoting Simon — DRAFT${SEP}${FM_SLUG}${SEP}`);
+  test("the visible title loses the tail and the Hidden suffix with the 2-child heading too", () => {
+    const a = anchor(`Quoting Simon — Hidden${SEP}${FM_SLUG}${SEP}`);
     const { hook } = load({ anchors: [a] });
     hook.collectCards();
     expect(a.text.nodeValue).toBe("Quoting Simon");
@@ -383,7 +383,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     expect(a.h2.textContent).not.toContain(FM_SLUG);
     // A second pass (Decap has not re-rendered) keeps the state it read.
     const [c] = hook.collectCards();
-    expect(c.state.label).toBe("Draft");
+    expect(c.state.label).toBe("Hidden");
     expect(c.fmSlug).toBe(FM_SLUG);
   });
 
@@ -395,12 +395,12 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     expect(c.fmSlug).toBe(FM_SLUG);
   });
 
-  test("outside the posts list (global search) the tail comes off and the DRAFT suffix stays", () => {
-    const a = anchor(`Quoting Simon — DRAFT${SEP}${FM_SLUG}${SEP}/x/`, FILE_SLUG, { search: true });
+  test("outside the posts list (global search) the tail comes off and the Hidden suffix stays", () => {
+    const a = anchor(`Quoting Simon — Hidden${SEP}${FM_SLUG}${SEP}/x/`, FILE_SLUG, { search: true });
     const b = anchor("Plain title", FILE_SLUG, { search: true });
     const { hook } = load({ anchors: [a, b] });
     hook.hideCarrierOutsideList();
-    expect(a.text.nodeValue).toBe("Quoting Simon — DRAFT");
+    expect(a.text.nodeValue).toBe("Quoting Simon — Hidden");
     expect(a.label.childNodes[0].nodeValue).toBe("Posts");
     expect(b.text.nodeValue).toBe("Plain title");
   });

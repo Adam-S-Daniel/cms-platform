@@ -37,6 +37,7 @@ require 'fileutils'
 # e2e/decap-config-render-parity.test.js).
 require_relative '../theme/lib/cms-platform-theme/field_library'
 require_relative '../theme/lib/cms-platform-theme/script_safe'
+require_relative '../theme/lib/cms-platform-theme/media_order'
 
 # Ruby takes Encoding.default_external from the ambient locale, so a shell with
 # no LANG resolves it to US-ASCII and File.read tags these files as ASCII —
@@ -150,7 +151,7 @@ lb = File.join(admin_src, 'config-local.base.yml')
 render.call(lb, File.join(admin_out, 'config-local.yml')) if File.exist?(lb)
 
 # `cms.site_gate` (OPTIONAL) — see decap_config_hook.rb's matching block: the
-# site-level publish gate a site may declare, read by admin/site-gate-banner.js.
+# site-level coming-soon mode a site may declare, read by admin/site-gate-banner.js.
 # JSON (ScriptSafe), NOT inspect — Hash#inspect is not valid JavaScript.
 gate = cms['site_gate']
 gate_js = CmsPlatformTheme::ScriptSafe.js(gate)
@@ -165,6 +166,10 @@ cross_post_js = CmsPlatformTheme::ScriptSafe.js(profiles.is_a?(Hash) ? profiles.
 # Whether the site uses the weekly search for new mentions (it has
 # `.github/media-discovery.yml`) — see decap_config_hook.rb's matching block.
 media_search = File.exist?(File.join(site_root, '.github', 'media-discovery.yml'))
+
+# The key the site orders media by instead of a weight — see
+# decap_config_hook.rb's matching block. "" when unset.
+media_order_by = CmsPlatformTheme::MediaOrder.order_by(site_root)
 
 # The branch the config was RENDERED with (`backend.branch` of the config.yml
 # written above, read back with a real YAML parse) — see decap_config_hook.rb's
@@ -192,7 +197,7 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    instead of hardcoding it, so the platform stays site-agnostic.
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
-js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};</script>}
+js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};</script>}
 # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
 shells = Dir.glob(File.join(admin_out, 'index*.html')) +
          Dir.glob(File.join(admin_out, 'reviews', '*.html')) +

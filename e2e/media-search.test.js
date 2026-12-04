@@ -1,11 +1,13 @@
 // @lane: local — pure-Node unit test for theme/admin/media-search.js (vm sandbox, fake fetch, no network).
 const { test, expect } = require("./base");
 const { readAdmin, runInSandbox } = require("./test-support");
+const fs = require("node:fs");
+const path = require("node:path");
 
 
-function load() {
+function load(extraWindow = {}) {
   const sandbox = {
-    window: { CMS_REPO: "owner/site", CMS_PRODUCTION_BRANCH: "main" },
+    window: { CMS_REPO: "owner/site", CMS_PRODUCTION_BRANCH: "main", ...extraWindow },
     URL,
     TextEncoder,
     TextDecoder,
@@ -137,7 +139,7 @@ test.describe("media-search: grouping and decisions", () => {
   });
 
   test("handles missing data", () => {
-    expect(plain(MS.groupFindings(undefined, null))).toEqual({ fresh: [], added: [], skipped: [] });
+    expect(plain(MS.groupFindings(undefined, null))).toEqual({ fresh: [], added: [], skipped: [], already: [] });
   });
 
   test("merging and undoing never mutate the input", () => {
@@ -154,6 +156,116 @@ test.describe("media-search: grouping and decisions", () => {
       version: 1,
       decisions: { x: { decision: "added" } },
     });
+  });
+});
+
+test.describe("media-search: the match rule matches dedupe.py match", () => {
+  const cases = JSON.parse(fs.readFileSync(
+    path.join(__dirname, "..", "scripts", "media_discovery", "tests", "match_cases.json"), "utf8")).cases;
+  const item = (x) => MS.matchItem(x.primary, x.others, x.title, x.date, x.outlet);
+  test("the shared cases file is there", () => expect(cases.length).toBeGreaterThan(10));
+  for (const c of cases) {
+    test(c.name, () => expect(MS.matchItems(item(c.a), item(c.b))).toBe(c.expect));
+  }
+});
+
+// The three findings one keynote became in 2026-12 (example hosts), and the
+// two finds of one Second Opinion talk.
+const AUA = {
+  agenda: "https://example.org/uploads/2026/03/sau-aua-agenda.pdf",
+  speaker: "https://example.org/uploads/2026/07/0850_speaker.pdf",
+  events: "https://www.example.com/en/events/aua-annual-meeting-2026.html",
+};
+const aua = (id, title, primary, others) => ({
+  id, status: "unconfirmed", kind: "past_talk", title, outlet: "Society of Academic Urologists",
+  date: "2026-05-14", primary_url: primary, other_urls: others, reasons: [],
+  entry: { collection: "media", slug: id, path: "_media/" + id + ".md", content: "---\ntitle: \"x\"\n---\n" },
+});
+const AUA_FINDINGS = [
+  aua("8c22bf569a5d32e3", "2026 SAU at AUA", AUA.agenda, [AUA.events, AUA.speaker]),
+  aua("3be489d57e1cf61f", "American Urological Association Annual Meeting 2026", AUA.speaker, [AUA.events]),
+  aua("1b25fedd3fe117b9", "American Urological Association Annual Meeting 2026", AUA.events, [AUA.speaker]),
+];
+const ADDED = (at) => ({ decision: "added", at, by: "jodi", kind: "past_talk", live: true });
+
+test.describe("media-search: the same mention twice", () => {
+  test("with two of the keynote's finds added, the third is not New but Same as a find you added", () => {
+    const doc = { version: 1, decisions: { "8c22bf569a5d32e3": ADDED("2026-12-04T17:16:50Z"), "3be489d57e1cf61f": ADDED("2026-12-04T17:17:16Z") } };
+    const g = MS.groupFindings(AUA_FINDINGS, doc);
+    expect(g.fresh.map((f) => f.id)).toEqual([]);
+    expect(g.already.map((i) => i.finding.id)).toEqual(["1b25fedd3fe117b9"]);
+    const have = g.already[0].already;
+    expect(have.why).toBe("added");
+    expect(have.title).toBe("2026 SAU at AUA");
+    expect(have.href).toBe("/admin/#/collections/media/entries/8c22bf569a5d32e3");
+    expect(have.external).toBe(false);
+  });
+
+  test("a find first seen after a skipped twin is not New and links that find's page", () => {
+    const doc = { version: 1, decisions: { "3be489d57e1cf61f": { decision: "skipped", at: "2026-12-01T10:00:00Z", by: "j" } } };
+    const later = { ...AUA_FINDINGS[2], first_seen: "2026-12-07T00:00:00Z" };
+    const g = MS.groupFindings([AUA_FINDINGS[1], later], doc);
+    expect(g.already[0].already).toEqual(expect.objectContaining({ why: "skipped", href: AUA.speaker, external: true }));
+  });
+
+  test("skipping one of two twins listed together keeps the other in New, with its note", () => {
+    const a = { ...AUA_FINDINGS[1], first_seen: "2026-12-01T00:00:00Z" };
+    const b = { ...AUA_FINDINGS[2], first_seen: "2026-12-01T00:00:00Z" };
+    expect(MS.groupFindings([a, b], null).fresh.length).toBe(2);
+    const doc = { version: 1, decisions: { [a.id]: { decision: "skipped", at: "2026-12-04T17:00:00Z", by: "j" } } };
+    const g = MS.groupFindings([a, b], doc);
+    expect(g.fresh.map((f) => f.id)).toEqual([b.id]);
+    expect(g.already).toEqual([]);
+    expect(MS.duplicateNotes(b, [a, b], doc).map((n) => n.title)).toEqual([a.title]);
+    // No first_seen (an older file): a skip never hides a twin.
+    expect(MS.groupFindings([AUA_FINDINGS[1], AUA_FINDINGS[2]], doc).fresh.length).toBe(1);
+  });
+
+  test("duplicate_of (on the site) takes it out of New and links the website editor entry", () => {
+    const f = { ...AUA_FINDINGS[2], duplicate_of: { where: "site", title: "On the site", url: AUA.speaker, path: "_media/aua.md", collection: "media", slug: "aua" } };
+    const g = MS.groupFindings([f], null);
+    expect(g.fresh).toEqual([]);
+    expect(plain(g.already[0].already)).toEqual({ why: "site", title: "On the site", href: "/admin/#/collections/media/entries/aua", external: false });
+    const bad = { ...f, duplicate_of: { where: "site", title: "x", url: "javascript:alert(1)" } };
+    expect(MS.groupFindings([bad], null).already[0].already.href).toBeNull();
+  });
+
+  test("two undecided finds of one keynote stay New, each noting the other", () => {
+    const g = MS.groupFindings(AUA_FINDINGS.slice(1), null);
+    expect(g.fresh.length).toBe(2);
+    const notes = MS.duplicateNotes(AUA_FINDINGS[2], AUA_FINDINGS.slice(1), null);
+    expect(plain(notes)).toEqual([{ title: "American Urological Association Annual Meeting 2026", href: AUA.speaker, external: true }]);
+  });
+
+  test("a possible match with an added find links its added entry; the search's notes follow", () => {
+    const talk = {
+      id: "so1", status: "confirmed", kind: "past_talk", title: "Privacy AI and the Future of HIPAA",
+      outlet: "Second Opinion Media", date: "2026-06-03", primary_url: "https://www.example.net/privacy", other_urls: [],
+      entry: { collection: "media", slug: "privacy", path: "_media/privacy.md", content: "---\ntitle: \"x\"\n---\n" },
+    };
+    const pod = {
+      id: "so2", status: "unconfirmed", kind: "podcast", title: "Privacy, AI & the future of HIPAA with the former founding director of ONC",
+      outlet: "Second Opinion Media", date: "2026-06-03", primary_url: "https://stream.example.com/watch/abc", other_urls: [],
+      possible_duplicates: [
+        { where: "site", title: "Site item", url: "https://example.com/s", path: "_media/site-item.md", collection: "media", slug: "site-item" },
+        { where: "finding", title: "Gone", url: "javascript:alert(1)", id: "zz", decision: null },
+        { where: "site", title: "Hidden one", url: "https://example.com/h" },
+        { where: "site", title: "A fourth" },
+      ],
+    };
+    const doc = { version: 1, decisions: { so1: ADDED("t") } };
+    const g = MS.groupFindings([talk, pod], doc);
+    expect(g.fresh.map((f) => f.id)).toEqual(["so2"]);
+    expect(plain(MS.duplicateNotes(pod, [talk, pod], doc))).toEqual([
+      { title: "Privacy AI and the Future of HIPAA", href: "/admin/#/collections/media/entries/privacy", external: false },
+      { title: "Site item", href: "/admin/#/collections/media/entries/site-item", external: false },
+      { title: "Gone", href: null, external: true },
+    ]);
+  });
+
+  test("no match, no note; junk possible_duplicates are ignored", () => {
+    const f = { ...AUA_FINDINGS[0], possible_duplicates: [null, "x", 3] };
+    expect(plain(MS.duplicateNotes(f, [f], null))).toEqual([]);
   });
 });
 
@@ -177,7 +289,7 @@ test.describe("media-search: URL normalization matches normalize_url in domains.
 });
 
 test.describe("media-search: draft payloads mirror open_entry_pr and render_pr", () => {
-  const r = MS.buildDraftRequests(FINDING, "main", "abc123", "https://site.test/admin/#/x");
+  const r = MS.buildDraftRequests(FINDING, FINDING.entry, "main", "abc123", "https://site.test/admin/#/x", true);
 
   test("branch, ref and file", () => {
     expect(r.branch).toBe("cms/media/1-health-policy-academy");
@@ -191,12 +303,15 @@ test.describe("media-search: draft payloads mirror open_entry_pr and render_pr",
     expect(r.pull.title).toBe("Create Media “1-health-policy-academy”");
     expect(r.pull.head).toBe(r.branch);
     expect(r.pull.base).toBe("main");
-    expect(plain(r.labels)).toEqual({ labels: ["decap-cms/pending_review", "media-discovery"] });
+    expect(plain(r.labels)).toEqual({ labels: ["decap-cms/pending_publish", "cms/ready", "media-discovery"] });
     expect(r.pull.body.split("\n")[0]).toBe("<!-- media-discovery:v1 url=https://example.com/a -->");
     expect(r.pull.body.startsWith("<!-- media-discovery:v1 url=")).toBe(true);
     expect(r.pull.body).toContain("## TLDR");
     expect(r.pull.body).not.toContain("javascript:");
     expect(r.pull.body).toContain("<https://example.net/b>");
+    expect(r.pull.body).toContain("with Show on site on");
+    const hidden = MS.buildDraftRequests(FINDING, FINDING.entry, "main", "abc123", "https://site.test/admin/#/x", false);
+    expect(hidden.pull.body).toContain("added but kept hidden, with Show on site off");
   });
 
   test("events get the Events title and editor path", () => {
@@ -295,8 +410,8 @@ function fakeGitHub(opts = {}) {
   return { fetch, calls, files, shas };
 }
 
-const apiFor = (gh) =>
-  MS.createApi({ fetch: gh.fetch, token: "T", adminOrigin: "https://site.test", productionBranch: "main" });
+const apiFor = (gh, ms = MS) =>
+  ms.createApi({ fetch: gh.fetch, token: "T", adminOrigin: "https://site.test", productionBranch: "main" });
 const keys = (gh) => gh.calls.map((c) => c.key);
 
 test.describe("media-search: GitHub flow with a fake fetch", () => {
@@ -354,9 +469,9 @@ test.describe("media-search: GitHub flow with a fake fetch", () => {
     expect(plain(out)).toEqual({ version: 1, decisions: {} });
   });
 
-  test("Add to site makes one commit, then the branch, pull request and labels, in order", async () => {
+  test("Add makes one commit, then the branch, pull request and labels, in order", async () => {
     const gh = fakeGitHub();
-    const got = await apiFor(gh).openDraft(FINDING);
+    const got = await apiFor(gh).addEntry(FINDING, "past_talk", true);
     expect(got.already).toBe(false);
     expect(got.draft.branch).toBe("cms/media/1-health-policy-academy");
     expect(keys(gh)).toEqual([
@@ -373,7 +488,7 @@ test.describe("media-search: GitHub flow with a fake fetch", () => {
     const tree = JSON.parse(gh.calls[4].init.body);
     expect(tree.base_tree).toBe("basetree");
     expect(tree.tree).toEqual([
-      { path: "_media/1-health-policy-academy.md", mode: "100644", type: "blob", content: FINDING.entry.content },
+      { path: "_media/1-health-policy-academy.md", mode: "100644", type: "blob", content: '---\ntitle: "Café"\npublished: true\n---\n' },
     ]);
     const commit = JSON.parse(gh.calls[5].init.body);
     expect(commit).toEqual({ message: "Create Media “1-health-policy-academy”", tree: "newtree", parents: ["headsha"] });
@@ -383,20 +498,22 @@ test.describe("media-search: GitHub flow with a fake fetch", () => {
     });
     const pull = JSON.parse(gh.calls[7].init.body);
     expect(pull.title).toBe("Create Media “1-health-policy-academy”");
-    expect(JSON.parse(gh.calls[8].init.body).labels).toEqual(["decap-cms/pending_review", "media-discovery"]);
+    expect(JSON.parse(gh.calls[8].init.body).labels).toEqual(["decap-cms/pending_publish", "cms/ready", "media-discovery"]);
   });
 
   test("an existing draft branch counts as already added and is not touched", async () => {
     const gh = fakeGitHub({ refs: ["refs/heads/cms/media/1-health-policy-academy"], existingPull: true });
-    const got = await apiFor(gh).openDraft(FINDING);
-    expect(got).toEqual({ draft: { number: 9, branch: "cms/media/1-health-policy-academy" }, already: true });
+    const got = await apiFor(gh).addEntry(FINDING, "past_talk", false);
+    expect(got.draft).toEqual({ number: 9, branch: "cms/media/1-health-policy-academy" });
+    expect(got.already).toBe(true);
     expect(keys(gh).some((k) => k.startsWith("PUT") || k.startsWith("POST"))).toBe(false);
   });
 
   test("an entry already on the live site makes nothing", async () => {
     const gh = fakeGitHub({ site: { "_media/1-health-policy-academy.md": "---\ntitle: x\n---\n" } });
-    const got = await apiFor(gh).openDraft(FINDING);
-    expect(got).toEqual({ draft: null, already: true });
+    const got = await apiFor(gh).addEntry(FINDING, "past_talk", true);
+    expect(got.draft).toBe(null);
+    expect(got.already).toBe(true);
     expect(keys(gh).some((k) => k.startsWith("POST") || k.startsWith("PUT"))).toBe(false);
   });
 
@@ -417,11 +534,12 @@ test.describe("media-search: GitHub flow with a fake fetch", () => {
       entry: { ...FINDING.entry, content: md("Talks & Panels", 1, "May 2026") },
     };
     const gh = fakeGitHub({ site });
-    await apiFor(gh).openDraft(finding);
+    await apiFor(gh).addEntry(finding, "past_talk", true);
     const tree = JSON.parse(gh.calls.find((c) => c.key === "POST /git/trees").init.body).tree;
     const byPath = Object.fromEntries(tree.map((t) => [t.path, t.content]));
     expect(Object.keys(byPath).sort()).toEqual(["_media/1-health-policy-academy.md", "_media/c.md", "_media/d.md"]);
-    expect(byPath["_media/1-health-policy-academy.md"]).toBe(md("Talks & Panels", 3, "May 2026"));
+    expect(byPath["_media/1-health-policy-academy.md"]).toBe(
+      md("Talks & Panels", 3, "May 2026").replace(/---\n$/, "published: true\n---\n"));
     expect(byPath["_media/c.md"]).toBe(md("Talks & Panels", 4, "December 2025"));
     expect(byPath["_media/d.md"]).toBe(md("Talks & Panels", 5, "2016"));
   });
@@ -618,5 +736,197 @@ test.describe("media-search: shown only on a site that runs the search", () => {
     };
     runInSandbox(readAdmin("media-search.js"), { window, document, URL, Promise, JSON });
     expect(replaced).toEqual(["/admin/"]);
+  });
+});
+
+// Adam (2026-12-04): the type is a menu, and a find is added either shown on
+// the site or as a hidden draft (the site's "Show on site" switch,
+// Jekyll's `published` key).
+test.describe("media-search: type menu and Show on site", () => {
+  const talk = {
+    ...FINDING,
+    entry: {
+      ...FINDING.entry,
+      content: '---\ncategory: "Talks & Panels"\ntitle: "Café"\nweight: 1\n---\n',
+    },
+  };
+
+  test("slugify matches render.py", () => {
+    // Values render.py slugify produced.
+    expect(MS.slugify("Privacy, AI & the Future of HIPAA")).toBe("privacy-ai-the-future-of-hipaa");
+    expect(MS.slugify("Straße café — Naïve résumé")).toBe("strasse-cafe-naive-resume");
+    expect(MS.slugify("A".repeat(70))).toBe("a".repeat(60));
+    expect(MS.slugify("word ".repeat(20))).toBe(Array(12).fill("word").join("-"));
+    expect(MS.slugify("---")).toBe("item");
+    expect(MS.slugify("Ünïcödé Ωmega")).toBe("unicode-mega");
+  });
+
+  test("an event needs a full date to be offered", () => {
+    expect(plain(MS.kindOptions(talk))).toEqual([
+      "upcoming_talk", "past_talk", "podcast", "press", "authored_article", "brief_testimony",
+    ]);
+    expect(MS.kindOptions({ ...talk, date: "2026-03" })).not.toContain("upcoming_talk");
+  });
+
+  test("the same type adds the entry as it came, with the switch set", () => {
+    expect(MS.prepareEntry(talk, "past_talk", true).content).toBe(
+      '---\ncategory: "Talks & Panels"\ntitle: "Café"\nweight: 1\npublished: true\n---\n');
+    expect(MS.prepareEntry(talk, "past_talk", false).content).toContain("\npublished: false\n");
+  });
+
+  test("another media type changes only the category", () => {
+    const e = MS.prepareEntry(talk, "press", false);
+    expect(e.path).toBe(talk.entry.path);
+    expect(e.content).toBe('---\ncategory: "Press Coverage"\ntitle: "Café"\nweight: 1\npublished: false\n---\n');
+    expect(MS.frontMatter(e.content).category).toBe("Press Coverage");
+  });
+
+  test("an existing published line is replaced, not repeated", () => {
+    const f = { ...talk, entry: { ...talk.entry, content: "---\ntitle: x\npublished: true\n---\nbody\n" } };
+    expect(MS.prepareEntry(f, "past_talk", false).content).toBe("---\ntitle: x\npublished: false\n---\nbody\n");
+  });
+
+  // Expected text is what render.py render_entry produced for the same find.
+  const odd = {
+    ...talk,
+    title: 'Privacy, AI & "the" Future: 1,000 Café',
+    outlet: "HIMSS \\ NorCal",
+    date: "2026-10-30",
+    end_date: "2026-11-02",
+    primary_url: "https://example.com/x?a=1",
+  };
+
+  test("a media find turned into an upcoming talk matches render.py's event", () => {
+    const e = MS.prepareEntry(odd, "upcoming_talk", true);
+    expect(e.collection).toBe("events");
+    expect(e.slug).toBe("2026-10-30-privacy-ai-the-future-1-000-cafe");
+    expect(e.path).toBe("_events/2026-10-30-privacy-ai-the-future-1-000-cafe.md");
+    expect(e.content).toBe(
+      '---\ntitle: "Privacy, AI & \\"the\\" Future: 1,000 Café"\norg: "HIMSS \\\\ NorCal"\n' +
+        'start_date: "2026-10-30"\ndate_display: "October 30 – November 2, 2026"\nlocation: ""\n' +
+        'session: ""\nevent_url: "https://example.com/x?a=1"\npublished: true\n---\n');
+  });
+
+  test("an upcoming talk turned into media matches render.py's media item", () => {
+    const ev = { ...odd, kind: "upcoming_talk", entry: { collection: "events", slug: "s", path: "_events/s.md", content: "---\n---\n" } };
+    const e = MS.prepareEntry(ev, "press", false);
+    expect(e.collection).toBe("media");
+    expect(e.path).toBe("_media/1-privacy-ai-the-future-1-000-cafe.md");
+    expect(e.content).toBe(
+      '---\ncategory: "Press Coverage"\ntitle: "Privacy, AI & \\"the\\" Future: 1,000 Café"\n' +
+        'source: "HIMSS \\\\ NorCal"\ndate_display: "October 2026"\narticle_url: "https://example.com/x?a=1"\n' +
+        "weight: 1\npublished: false\n---\n");
+  });
+
+  test("untrusted text cannot end its value or add a key", () => {
+    const e = MS.prepareEntry({ ...odd, title: 'x"\npublished: true\nevil: "1' }, "upcoming_talk", false);
+    const lines = e.content.split("\n");
+    expect(lines.filter((l) => l.startsWith("published:"))).toEqual(["published: false"]);
+    expect(lines.some((l) => l.startsWith("evil:"))).toBe(false);
+  });
+
+  test("a find with no entry, or an event with no exact day, cannot be prepared", () => {
+    expect(MS.prepareEntry({ ...talk, entry: null }, "past_talk", true)).toBe(null);
+    expect(MS.prepareEntry({ ...talk, date: "2026-10" }, "upcoming_talk", true)).toBe(null);
+  });
+
+  test("the decision records the type and the switch", async () => {
+    const gh = fakeGitHub();
+    const doc = await apiFor(gh).recordDecision(talk, "added", "jodi", "2026-12-04T00:00:00Z", null,
+      { kind: "press", live: false });
+    expect(plain(doc.decisions.f1)).toEqual({
+      decision: "added", at: "2026-12-04T00:00:00Z", by: "jodi", kind: "press", live: false,
+    });
+  });
+
+  test("a retyped add commits the new type's file", async () => {
+    const gh = fakeGitHub();
+    const got = await apiFor(gh).addEntry(odd, "upcoming_talk", false);
+    expect(got.draft.branch).toBe("cms/events/2026-10-30-privacy-ai-the-future-1-000-cafe");
+    const tree = JSON.parse(gh.calls.find((c) => c.key === "POST /git/trees").init.body).tree;
+    expect(tree.map((t) => t.path)).toEqual(["_events/2026-10-30-privacy-ai-the-future-1-000-cafe.md"]);
+    expect(tree[0].content).toContain("\npublished: false\n");
+    expect(JSON.parse(gh.calls.find((c) => c.key === "POST /pulls").init.body).title).toBe(
+      "Create Events “2026-10-30-privacy-ai-the-future-1-000-cafe”");
+  });
+});
+
+// A site that orders media by date (`collections.media.order_by` in
+// .github/media-discovery.yml, injected as window.CMS_MEDIA_ORDER_BY):
+// the entry carries the date, no weight, a slug with no number prefix, and
+// adding it changes one file (#1178).
+test.describe("media-search: a site that orders media by date", () => {
+  const odd = {
+    ...FINDING,
+    kind: "press",
+    title: 'Privacy, AI & "the" Future: 1,000 Café',
+    outlet: "HIMSS \\ NorCal",
+    date: "2026-10-30",
+    primary_url: "https://example.com/x?a=1",
+  };
+  // What render.py render_entry wrote for the same find with order_by: sort_date.
+  const DATED =
+    '---\ncategory: "Press Coverage"\ntitle: "Privacy, AI & \\"the\\" Future: 1,000 Café"\n' +
+    'source: "HIMSS \\\\ NorCal"\nsort_date: "2026-10-30"\narticle_url: "https://example.com/x?a=1"\n' +
+    "published: true\n---\n";
+
+  test("only a plain front matter key is taken as the setting", () => {
+    expect(MS.mediaOrderBy("sort_date")).toBe("sort_date");
+    for (const bad of ["", "Sort", "1x", "a-b", "a:b", "a\nb", null, 3, {}]) {
+      expect(MS.mediaOrderBy(bad), String(bad)).toBe("");
+    }
+  });
+
+  test("a find the search wrote with a weight is written again with the date, matching render.py", () => {
+    const f = { ...odd, entry: { collection: "media", slug: "1-x", path: "_media/1-x.md", content: '---\ncategory: "Press Coverage"\nweight: 1\n---\n' } };
+    const e = MS.prepareEntry(f, "press", true, "sort_date");
+    expect(e.slug).toBe("privacy-ai-the-future-1-000-cafe");
+    expect(e.path).toBe("_media/privacy-ai-the-future-1-000-cafe.md");
+    expect(e.content).toBe(DATED);
+    expect(e.content).not.toContain("weight");
+  });
+
+  test("a find already written with the date keeps its entry; another type changes only the category", () => {
+    const f = { ...odd, entry: { collection: "media", slug: "privacy-ai-the-future-1-000-cafe", path: "_media/privacy-ai-the-future-1-000-cafe.md", content: DATED } };
+    expect(MS.prepareEntry(f, "press", true, "sort_date").content).toBe(DATED);
+    const talk = MS.prepareEntry(f, "past_talk", false, "sort_date");
+    expect(talk.path).toBe(f.entry.path);
+    expect(talk.content).toBe(DATED.replace("Press Coverage", "Talks & Panels").replace("published: true", "published: false"));
+  });
+
+  test("a month-only find takes the first of the month; an event turned into media gets the date", () => {
+    const month = { ...odd, date: "2026-03", entry: { collection: "media", slug: "1-x", path: "_media/1-x.md", content: "---\nweight: 1\n---\n" } };
+    expect(MS.prepareEntry(month, "press", true, "sort_date").content).toContain('\nsort_date: "2026-03-01"\n');
+    const ev = { ...odd, kind: "upcoming_talk", entry: { collection: "events", slug: "s", path: "_events/s.md", content: "---\n---\n" } };
+    expect(MS.prepareEntry(ev, "press", true, "sort_date").content).toBe(DATED);
+  });
+
+  test("events are not touched by the setting", () => {
+    const ev = { ...odd, kind: "upcoming_talk", entry: { collection: "events", slug: "s", path: "_events/s.md", content: "---\ntitle: x\n---\n" } };
+    expect(MS.prepareEntry(ev, "upcoming_talk", true, "sort_date").content).toBe("---\ntitle: x\npublished: true\n---\n");
+  });
+
+  test("untrusted text cannot end its value or add a key", () => {
+    const f = { ...odd, title: 'x"\npublished: true\nevil: "1', entry: { collection: "media", slug: "1-x", path: "_media/1-x.md", content: "---\nweight: 1\n---\n" } };
+    const lines = MS.prepareEntry(f, "press", false, "sort_date").content.split("\n");
+    expect(lines.filter((l) => l.startsWith("published:"))).toEqual(["published: false"]);
+    expect(lines.some((l) => l.startsWith("evil:"))).toBe(false);
+  });
+
+  test("adding a find commits one file and reads no other item", async () => {
+    const dated = load({ CMS_MEDIA_ORDER_BY: "sort_date" });
+    const gh = fakeGitHub({
+      site: {
+        "_media/1-new.md": '---\ncategory: "Press Coverage"\ndate_display: "October 2026"\nweight: 1\n---\n',
+        "_media/2-old.md": '---\ncategory: "Press Coverage"\ndate_display: "May 2025"\nweight: 2\n---\n',
+      },
+    });
+    const f = { ...odd, entry: { collection: "media", slug: "1-x", path: "_media/1-x.md", content: "---\nweight: 1\n---\n" } };
+    const got = await apiFor(gh, dated).addEntry(f, "press", true);
+    expect(got.draft.branch).toBe("cms/media/privacy-ai-the-future-1-000-cafe");
+    const tree = JSON.parse(gh.calls.find((c) => c.key === "POST /git/trees").init.body).tree;
+    expect(tree.map((t) => t.path)).toEqual(["_media/privacy-ai-the-future-1-000-cafe.md"]);
+    expect(tree[0].content).toBe(DATED);
+    expect(keys(gh).some((k) => k.startsWith("GET /git/blobs/"))).toBe(false);
   });
 });

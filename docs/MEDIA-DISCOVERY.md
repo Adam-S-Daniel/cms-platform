@@ -37,7 +37,8 @@ Publish.
    candidates and a `::warning::`, not a failure.
 2. **Validate** every candidate in code (`candidate.parse_candidates`); the
    strict schema is a convenience, not the check.
-3. **Skip duplicates** (`dedupe.is_duplicate`).
+3. **Skip duplicates** (`dedupe.is_duplicate`, then `dedupe.match` against the
+   results file and the run's earlier finds; see [Duplicates](#the-verification-rules-phase-1-precisely)).
 4. **Re-fetch and corroborate** every cited URL (`fetch.fetch`,
    `corroborate.verify`). For an unconfirmed candidate, sources that failed in a
    way a browser can fix (HTTP 403, 406, 429, 503, an identity check that found
@@ -80,16 +81,54 @@ reasoning. An invalid candidate is dropped and counted, never repaired.
 **Duplicates** (`dedupe.py`). URLs are normalized: scheme lowercased, leading
 `www.` and default port dropped, `utm_*`/`fbclid`/`gclid` removed, query
 sorted, fragment and trailing slash dropped. A candidate is skipped when any
-URL:
+URL is named in an earlier `media-discovery`-labeled PR, open or closed (each
+body starts `<!-- media-discovery:v1 url=... -->`), so a rejected find never
+returns.
 
-- is named in an earlier `media-discovery`-labeled PR, open or closed (each body
-  starts `<!-- media-discovery:v1 url=... -->`), so a rejected find never
-  returns;
-- is already on the site (`article_url` in the media folder, `event_url` in
-  the events folder);
+Everything else goes through ONE match rule, `dedupe.match` (ported to the
+New mentions page as `MediaSearch.matchItems`; both test suites run
+`scripts/media_discovery/tests/match_cases.json`). Each side is its normalized
+URLs, primary URL, title, date (`YYYY-MM-DD`, `YYYY-MM`, `YYYY` or none) and
+outlet.
+Two dates *agree* when either is missing or one starts with the other
+(`2026-03` agrees with `2026-03-12`, not with `2025-10-01`); they are the *same
+day* only when both are full and equal. Text is folded (NFKC, lowercase, "ß"
+as "ss") before it is compared.
 
-or when its title matches an existing item's (letters and digits only,
-case-insensitive).
+- **same**: the candidate's primary URL is any URL of the other item; or they
+  share a URL and are the same day; or their titles are equal (letters and
+  digits only) and the dates agree.
+- **possible**: not same, but they share a URL; or they are the same day and
+  have the same outlet (same comparison as titles) or similar titles (at least
+  two shared words, at least 60% of the shorter title's words, not counting a
+  few small words such as "the" and "of").
+
+A candidate is compared with every item in the media and events folders,
+hidden ones (`published: false`) included (media: the
+`collections.media.order_by` key as the date, `source` as the outlet; events:
+`start_date`, `org`), every finding in `findings.json` (decided or not, except
+its own id) and every earlier candidate of the same run (confirmed or not).
+**same** as a site item, a decided or confirmed finding, or a confirmed find of
+this run → not verified, recorded or emailed, counted in `duplicates`; when the
+match is an earlier finding, its `last_seen` moves. **same** only as an
+undecided, unconfirmed find → verified anyway, since this copy may confirm the
+mention: confirmed, it is listed with that find first in its
+`possible_duplicates`; not confirmed, it is dropped like the above. **possible** → handled as
+usual, and the finding carries `possible_duplicates` (up to three); the email
+says "Possibly already on the site: <title>" under it ("Possibly the same as
+another find" when the match is a find not added). Before the file is written,
+every undecided finding is compared with the site items again: **same** sets
+`duplicate_of`, **possible** refreshes the site entries of
+`possible_duplicates`.
+
+The New mentions page moves an undecided find out of New when it carries
+`duplicate_of`, is **same** as a find already added, or is **same** as a find
+skipped before it was first seen (`first_seen`; skipping one of two twins
+listed together leaves the other in New); the Skipped tab lists it as "Already on the site" or "Same as a find you added/skipped",
+linked, with no Undo. An undecided find with a **possible** match (another
+find, compared on the page, or `possible_duplicates`) shows "Possible duplicate
+of <title>", linked to the item in the website editor (a site item or an added
+find) or to the other find's page.
 
 **Talk timing** (`corroborate.effective_kind`). The model's label is ignored: a
 talk is `upcoming_talk` when its end date (or only date; a bare month counts as
@@ -122,13 +161,30 @@ domain (last two labels, or three under short multi-part suffixes such as
 release). **Confirmed** = the primary source qualifies and another qualifying
 source sits in a different cluster.
 
+**Authoritative sites.** A site can list hosts where the person publishes in
+their own name (`sources.authoritative_domains`, such as a firm blog that
+carries their author feed). A primary page there needs no second source, and
+its identity check accepts the name without a marker nearby, because the site
+publishes only this person among those who share the name. Everything else
+still applies: the name must appear, no exclusion marker may sit near it, and
+the page must name the item and its year. Trust matches the host and its
+subdomains, never the wider registrable domain, and holds only when both the
+cited URL and the post-redirect URL are on it. The model is told it may leave
+`supporting_urls` empty for such an item. A host on both this list and
+`blocked_domains` is a config error.
+
 **Rendering** (`render.py`). Upcoming talks go to the events folder (slug
 `<YYYY-MM-DD>-<title-slug>`; no full date → reported unconfirmed); everything
 else to the media folder (slug `<weight>-<title-slug>`, categories Talks &
 Panels, Podcasts & Interviews, Press Coverage, Articles & Commentary, Briefs,
 Testimony & Reports). In live mode a new media item is placed newest-first in
 its category and the items after it move down one weight (`placement.py`, kept
-in step with `placeMedia` in `theme/admin/media-search.js`). Every value is one
+in step with `placeMedia` in `theme/admin/media-search.js`). A site that orders
+media by date instead (`collections.media.order_by`, below) gets no weight and
+no number prefix: the slug is `<title-slug>`, the entry carries the find's date
+under that key as a quoted `"YYYY-MM-DD"` (the first of the month when only the
+month is known), leaves `date_display` out for the site to derive, and no other
+item is read or changed, so an add is one file. Every value is one
 line, stripped of control and Unicode format characters (bidi overrides,
 zero-width), capped at 300 characters. PyYAML writes the front matter and does
 the quoting; values are raw web text, **not HTML-escaped**, so a consuming site
@@ -151,8 +207,11 @@ person:
 sources:
   # Left out of search results and never counted as a source (registrable domains).
   blocked_domains: ["content-farm.example.net"]
-  # https pages the model checks first (a bio page, a speaking page).
+  # https pages the model checks first (a bio page, a speaking page, an RSS feed).
   seed_urls: ["https://www.example.com/people/pat-rivera"]
+  # Hosts where the person publishes in their own name; a page there confirms
+  # an item without a second site ("www." dropped, subdomains included).
+  authoritative_domains: ["insights.example.com"]
 # Extra search phrasing for the model.
 search_hints: ["Pat Rivera data policy panel", "Rivera Northwind Legal webinar"]
 # Optional; these are the defaults.
@@ -160,6 +219,17 @@ collections:
   media: {folder: _media, weight: 1}
   events: {folder: _events}
 ```
+
+`collections.media.order_by` (optional) names the front matter key a site
+orders its media by, newest first, instead of a hand-typed `weight`, for
+example `order_by: sort_date`. It must be a plain key (lowercase letters,
+digits and underscores, starting with a letter), cannot be one Jekyll or the
+site already uses (`date`, `url`, `weight`, ...), and cannot be set together
+with `weight`. The admin build reads the same setting and injects it as
+`window.CMS_MEDIA_ORDER_BY` (`theme/lib/cms-platform-theme/media_order.rb`, both
+render paths), so the New mentions page writes a find the same way, including
+a find the search saved before the site switched (its weighted entry is
+written again with the date). Without it, nothing changes.
 
 Unknown keys are an error: a typo fails the run with an `::error::`.
 

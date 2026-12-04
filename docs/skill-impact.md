@@ -110,6 +110,12 @@ no backfill is planned; the file adds the fields git does not capture.
 - Change: the required-secrets list names `AWS_PREVIEW_ROLE_ARN` (PR #1162)
 - Eval: wording-only: one secret name updated to match the caller; no procedure, command or trigger changed
 
+## 2026-11-29 — cms-platform/browser-testing — edit
+- Change: `playwright.config.js` now names its real path `e2e/playwright.config.js` (four places), and "Running tests" says to run from `e2e/` with spec paths unprefixed (prompt-audit sweep findings on issue #989)
+- Eval: wording-only: corrects a broken path and a command that did not resolve; no rule or trigger changed
+
+---
+
 ## 2026-11-30 — cms-platform/platform-release-and-bump — edit
 
 - Change: the "wait for the real e2e run, not just the docs-stub" sentence named only adamdaniel.ai; jodidaniel.com ships the same `e2e-stub.yml` and requires `e2e / e2e`, so it now says either site (follow-up to PR #1144's review)

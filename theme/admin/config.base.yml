@@ -162,7 +162,7 @@ collections:
     # `slug:` differs from its file name was linked at a 404. `{{fields.<name>}}`
     # reads the entry's data (decap-cms-lib-widgets stringTemplate), so it works
     # for `permalink`, which has no field widget, and it renders '' when absent.
-    summary: "{{title}}{{published | ternary('', ' — DRAFT')}}{{publish_date | ternary(' — Scheduled', '')}}\u2063{{fields.slug}}\u2063{{fields.permalink}}"
+    summary: "{{title}}{{published | ternary('', ' — Hidden')}}{{publish_date | ternary(' — Scheduled', '')}}\u2063{{fields.slug}}\u2063{{fields.permalink}}"
     # Newest first by default (#650): without a default, Decap lists in
     # repository order, so a just-saved post jumped to the top until a reload
     # dropped it to the bottom. Decap 3.15.1's schema wants `sortable_fields`
@@ -184,10 +184,10 @@ collections:
     # by DEFAULT (issue #1042: "default to not checked, pre-existing
     # options checked") and renders a toggle to reveal them.
     view_filters:
-      - label: Published
+      - label: Shown on site
         field: published
         pattern: true
-      - label: Drafts
+      - label: Hidden
         field: published
         pattern: false
       - label: Automated tests
@@ -248,7 +248,7 @@ collections:
         label: Show on site
         widget: boolean
         default: false
-        hint: "Turn on to show this post on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the post but keeps it hidden — or set a Publish Date below to show it automatically later."
+        hint: "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below."
 
       - name: publish_date
         label: Publish Date
@@ -402,7 +402,7 @@ collections:
         label: Show on site
         widget: boolean
         default: false
-        hint: "Turn on to show this page on {{CMS_CURRENT_HOST}} when you select Publish. While it is off, Publish saves the page but keeps it hidden."
+        hint: "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the page without deleting it."
 
       - name: body
         label: Content
