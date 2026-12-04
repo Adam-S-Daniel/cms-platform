@@ -25,6 +25,10 @@ side effect of uploading a file. Three rules are the whole design:
 | Reusable editor fields | `theme/admin/field_library.yml` → `archived_pdf_fields` | cms-platform |
 | Production wiring | `.github/workflows/deploy-production.yml` → *Publish opted-in archived PDFs* | cms-platform |
 | Preview wiring | `.github/workflows/deploy-preview.yml` → same step | cms-platform |
+| Automatic capture (daily) | `scripts/media_archive_capture/` + `publish-scheduled-posts.yml` → `pdf-archive` | cms-platform |
+| Capture role (CloudFormation) | `infrastructure/bootstrap/template.yaml` → `MediaArchiveCaptureRole` | cms-platform |
+| Copy status line in `/admin` | `theme/admin/pdf-archive-status.js` | cms-platform |
+| Capture status file | `capture-status.json` on `persistent/media-archive` | **the site repo** |
 | Upload / list / presign helper | `scripts/media-archive.sh` | **the site repo** |
 | Render a PDF from an article | `scripts/archive-article-pdf.py` | **the site repo** |
 | Content model + collection opt-in | `docs/CONTENT-MODEL.md` + `admin/collections.site.yml` `$ref` | **the site repo** |
@@ -110,6 +114,146 @@ Objects live under `media-pdfs/`. Set the entry's **Archived PDF** field in
 unless it may lawfully be republished. (The hint names the routed admin host
 at runtime; the reusable field stays site-neutral.)
 
+## Automatic capture (#1192)
+
+A site can have the archive filled for it. Once a day, the `pdf-archive` job in
+`publish-scheduled-posts.yml` saves a private copy of each new media item's
+linked page and opens one pull request that writes the file names back. An
+editor only adds the item and its link; the copy is there the next morning.
+
+### Turning it on (per site)
+
+It is off unless BOTH of these are present, so a site that skips it runs as
+before:
+
+1. **A `cms.pdf_archive` block in `_config.yml`:**
+
+   ```yaml
+   cms:
+     pdf_archive:
+       bucket: jodidaniel-com-media-archive   # required: the archive bucket
+       region: us-east-1                      # optional, default us-east-1
+       media_folder: _media                   # optional, default _media
+       limit: 25                              # optional, 1-25 per day, default 25
+       timezone: America/New_York             # optional, default the site's `timezone`, else UTC
+   ```
+
+   A block that does not parse fails the job with a message naming the key.
+   Both render paths then inject `window.CMS_PDF_ARCHIVE=true` into `/admin`,
+   which turns on the status line below.
+
+2. **The capture role, passed as a secret.** The bootstrap stack creates
+   `<prefix>-media-archive-capture` alongside the archive bucket (only when the
+   bucket is created) and outputs its ARN as `MediaArchiveCaptureRoleArn`. Store
+   it as the site repo secret `MEDIA_ARCHIVE_CAPTURE_ROLE_ARN`. The thin caller
+   (`examples/site/.github/workflows/publish-scheduled-posts.yml`) passes it and
+   grants `id-token: write`; `platform-bump` reconciles both into a consumer's
+   caller.
+
+The job also needs `CMS_E2E_PAT` (it opens the pull request), as the other
+content-writing jobs do; without it the job fails loudly rather than saving
+copies nobody can see.
+
+### What one run does
+
+`python3 -m media_archive_capture run` (in `scripts/`):
+
+1. **Lists the items** in `media_folder` that have an `article_url` and no
+   `pdf_archive_file`, reading front matter with a YAML parser. It skips items
+   with `pdf_public: true` (an editor already decided about that file), items
+   already in an open `cms/*/pdf-archive-<run>` pull request, and items the
+   status file says to leave alone. Newest first, at most `limit`, within a
+   30-minute budget.
+2. **Gets a PDF of the page.** A link that is already a PDF is kept as it is.
+   Anything else is opened in Chromium and printed with `page.pdf()`, with a
+   short provenance block (source, link, date saved, and the Internet Archive
+   capture when one was used), built with DOM `textContent`. The block goes
+   inside the page's `main` or `article` when it has one, because some print
+   stylesheets (PubMed Central's) hide everything else; if the printed PDF
+   still lacks it, the page is printed again with the block at the top of
+   `body`, and a PDF without it is refused.
+3. **Keeps the browser on public addresses.** The plain download checks every
+   redirect hop. In Chromium, every request (page, image, script, worker) is
+   fetched one hop at a time, so a redirect's target is checked before
+   Chromium follows it; WebSockets never connect; service workers and
+   downloads are off. Chromium runs with only `PATH`, `HOME`, `LANG` and `TZ`
+   in its environment, and the checkout keeps no token in `.git/config`, so a
+   hostile page has no credential in reach. (The address is resolved again
+   when the request is made, so DNS rebinding is narrowed, not closed.)
+4. **Checks the PDF before keeping it:** it starts with `%PDF-`, ends with
+   `%%EOF` and has at least one page (an archive download can be cut off); at
+   least 800 characters of body text outside the provenance block; the page
+   names the person (the name forms in `.github/media-discovery.yml`, read
+   from the whole rendered page, bylines included) or carries 60% of the
+   item's title words, never counting the block's own URL; no "not found",
+   sign-in or bot-challenge wording near the top; and no paywall offer
+   ("already a subscriber", "start your free trial", ...) anywhere in a page
+   under 3,000 characters, since a stub such as Law360's passes on length.
+5. **Falls back to the Internet Archive** when the live page fails, or passes
+   without naming the person (a firm blog that now credits only the firm): up
+   to three distinct existing captures, newest first, through the same checks,
+   preferring one that names the person; a capture that fails moves on to the
+   next. It only reads; it never asks the Internet Archive to save a page.
+   Requests to web.archive.org are spaced at least 12 seconds apart and retried
+   after 60, 120 and 240 seconds; after that the archive counts as down for the
+   rest of the run.
+6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
+   existing object is never overwritten; when the name is taken it uses
+   `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
+   the item fails (and is retried); an archive that refuses the upload stops
+   the run instead.
+7. **Writes two lines** into the item's front matter, `pdf_archive_file` (a
+   quoted string from the YAML emitter) and `pdf_public: false`, then re-parses
+   the file (refusing a key that appears twice) and refuses the edit unless the
+   data is the same plus those keys.
+8. **Opens one pull request** on a `cms/<collection>/pdf-archive-<run>` branch,
+   labeled `cms/ready` so it merges on its own once the required checks pass.
+   At most one is open at a time; one open longer than three days gets a
+   warning in the run, because no new copies are saved until it merges.
+
+The run log prints counts and fixed sentences only: never a title, a link or a
+file name, because the site repo and its logs are public.
+
+What it leaves to a person: a page behind a bot wall (Cloudflare turned away
+both a plain download and a browser for DirectTrust's pages) ends as
+`blocked`, and a paywalled article ends as `paywall_or_sign_in`, even when a
+copy exists elsewhere, such as a firm's hosted reprint of a Law360 piece. Both
+show up in the stopped-items issue, where a person can find the other copy and
+add it by hand (`scripts/media-archive.sh put`). These cases come from
+archiving jodidaniel.com's existing items by hand (jodidaniel.com#686).
+
+### The status file, and when it gives up
+
+Each attempt is recorded in `capture-status.json` on the site repo's
+`persistent/media-archive` branch (created by the job; give it a
+deletion-only ruleset in repo-settings' `fleet.yml`). Per item: `state`
+(`saved`, `retrying` or `stopped`), `attempts`, `last_try`, `next_try`,
+`failure`, and for a saved copy its `file` and whether that name has `landed`
+on the default branch.
+
+A failed item is tried again the next day, then 7 days later, then no more.
+The failure classes are `blocked`, `paywall_or_sign_in`, `not_found`,
+`too_short`, `name_not_found` and `error`. A copy that was uploaded but whose
+pull request did not merge is reused, not captured again. An upload error
+stops the run without counting against any item.
+
+### What the editor sees
+
+- **In `/admin`**, under the **Archived PDF** field
+  (`theme/admin/pdf-archive-status.js`), one line read from the status file:
+  a copy saved on a date; waiting for the morning after publish; trying again
+  on a date, with the reason; or stopped, with the reason and that a copy has
+  to be added by hand. An item with no link says no copy is made
+  automatically. A file name typed by hand gets no line.
+- **One GitHub issue**, labeled `pdf-archive` and found by a marker comment,
+  lists every stopped item as its `/admin` edit link plus the plain reason.
+  The job opens it when the first item stops, updates it, and closes it when
+  the list is empty. Titles go through `render.safe_md`.
+
+To retry a stopped item, delete its entry from `capture-status.json`; to keep
+one from ever being tried, give it `{"state": "stopped"}` in the status file, or put a
+file name in by hand.
+
 ## What happens at deploy time
 
 `scripts/publish-opted-in-pdfs.sh` runs after AWS credentials are configured
@@ -145,6 +289,21 @@ The GitHub Actions role gets `s3:GetObject` + `s3:ListBucket` on the archive
 and nothing else, in its own statement: the deploy copies a PDF *out* and must
 never overwrite or delete the only copy of a rendered capture. Versioning is on
 for the same reason.
+
+The capture role is the one writer, and it can only add. It is trusted only by
+runs on the site repo's `main` branch (`sub`
+`repo:<owner>/<repo>:ref:refs/heads/main`, `aud` `sts.amazonaws.com`), may only
+`s3:PutObject` under `media-pdfs/`, and an explicit Deny refuses any put
+without `If-None-Match`, so it cannot replace an object even by mistake. It
+has no read, list or delete.
+
+| Role | Archive bucket actions | Who assumes it |
+|---|---|---|
+| GitHub Actions deploy role | `s3:GetObject`, `s3:ListBucket` | deploy workflows |
+| `<prefix>-media-archive-capture` | `s3:PutObject` on `media-pdfs/*`, only with `If-None-Match` | the `pdf-archive` job on `main` |
+
+If the organization customizes its OIDC `sub` claim, the trust condition must
+be changed to match.
 
 ## What this does not solve
 

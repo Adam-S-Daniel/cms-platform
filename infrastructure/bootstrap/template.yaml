@@ -13,6 +13,8 @@ Description: >
     4. Route53 DNS records for preview wildcard and production domains
     5. GitHub OIDC identity provider in AWS IAM
     6. IAM role for GitHub Actions (assumed via OIDC — no long-lived keys)
+    7. Optionally, a private media archive bucket and a create-only role
+       for the daily PDF capture job
 
   Prerequisites: S3 buckets for previews and production (see parameter defaults)
   must already exist with static website hosting enabled.
@@ -1532,6 +1534,62 @@ Resources:
                 Resource:
                   - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-*"
 
+  # ── Write-only role for automatic PDF capture (cms-platform#1192) ──────────
+  #
+  # The deploy role above may only READ the archive, and stays that way. The
+  # daily pdf-archive job (publish-scheduled-posts.yml) needs to ADD a PDF, so
+  # it assumes this separate role, which can do exactly one thing: create a
+  # new object under media-pdfs/. It cannot read, list, overwrite or delete:
+  # the Deny refuses any PutObject sent without If-None-Match, so S3 answers
+  # 412 instead of replacing an existing capture (the job then picks another
+  # name). Versioning on the bucket stays the second line of defense.
+  #
+  # Trust is narrower than the deploy role's `repo:<owner>/<repo>:*`: only a
+  # run on the default branch `main` (the daily cron and a dispatch from
+  # main) gets a token whose `sub` matches. A pull_request run's subject is
+  # `repo:<owner>/<repo>:pull_request` for every branch, and a dispatch from
+  # any other branch carries that branch's ref, so neither can assume it.
+  # Created only with the archive bucket; its ARN goes into the site's
+  # MEDIA_ARCHIVE_CAPTURE_ROLE_ARN secret. See docs/MEDIA-ARCHIVE.md.
+  MediaArchiveCaptureRole:
+    Type: AWS::IAM::Role
+    Condition: ShouldCreateMediaArchive
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-media-archive-capture"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - ShouldCreateOIDCProvider
+                - !GetAtt GitHubOIDCProvider.Arn
+                - !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: MediaArchiveCreateOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/media-pdfs/*"
+              # No If-None-Match, no write: never an overwrite.
+              - Effect: Deny
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
+                Condition:
+                  "Null":
+                    "s3:if-none-match": "true"
+
 Outputs:
 
   RoleArn:
@@ -1583,6 +1641,11 @@ Outputs:
       workflows as `media_archive_bucket` to enable publishing opted-in PDFs.
     Condition: ShouldCreateMediaArchive
     Value: !Ref MediaArchiveBucket
+
+  MediaArchiveCaptureRoleArn:
+    Description: "Secret MEDIA_ARCHIVE_CAPTURE_ROLE_ARN for the pdf-archive job"
+    Condition: ShouldCreateMediaArchive
+    Value: !GetAtt MediaArchiveCaptureRole.Arn
 
   OIDCProviderArn:
     Description: "GitHub OIDC identity provider ARN"

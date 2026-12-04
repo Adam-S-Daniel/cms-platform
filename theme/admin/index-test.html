@@ -187,6 +187,11 @@
        Standalone: appends one line to each switch's own wrapper. -->
   <script src="switch-state-line.js" defer></script>
 
+  <!-- One line under the Archived PDF field says whether the daily job saved
+       a private copy, and if not why — cms-platform#1192. Inert unless the
+       site injected window.CMS_PDF_ARCHIVE=true. -->
+  <script src="pdf-archive-status.js" defer></script>
+
   <!-- Pins an empty URL Slug on Save (Decap preSave) so a later title edit
        cannot move a post's address — adamdaniel.ai#3857. Reads
        window.LiveURL.slugify at save time. -->

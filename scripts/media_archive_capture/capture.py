@@ -1,0 +1,524 @@
+"""Make one item's PDF: the linked PDF as it is, or the page printed by Chromium.
+
+Every request goes through media_discovery's public-address check
+(fetch._allowed). The plain download follows redirects by hand and checks each
+hop. In the browser, every request is fetched one hop at a time
+(`route.fetch(max_redirects=0)`), so a redirect's target is checked before
+Chromium follows it, and WebSockets never connect. A link to a PDF is
+kept as it is. A web page is printed by headless Chromium (`page.pdf()`), which
+handles pages built with JavaScript, with a provenance block built through DOM
+`textContent` (data, never HTML). The browser adds no stealth or bot-check
+workaround, and it runs with an almost empty environment so the job's tokens
+are not in its reach.
+
+When the live page fails the checks, or passes them without naming the person
+(a site that now credits only the firm), up to MAX_ARCHIVE_CAPTURES existing
+Internet Archive captures of the URL are tried, newest first, and one that names
+the person is preferred. This only reads the archive, never asks it to save a
+page, and spaces its requests (ArchiveGate), because archive.org refuses bursts.
+
+Lessons from archiving jodidaniel.com's items by hand (jodidaniel.com#686),
+each checked here:
+
+- an archive `id_` download can be cut off: a PDF needs a trailing `%%EOF` and
+  at least one page, else the next capture is tried;
+- print stylesheets can hide a block added at the top of `body`: the block goes
+  inside `main` or `article` when the page has one, and the printed PDF must
+  contain it, else the print is retried with the block at the top of `body`;
+- the block's own text (its URL repeats the title's words) never counts toward
+  the body or the title check.
+
+Nothing here prints a URL, a title or page text, and nothing raises: a failure
+is a fixed failure class.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from urllib.parse import urlencode, urljoin, urlsplit
+
+from media_discovery import fetch as md_fetch
+from media_discovery.config import PersonConfig
+
+from .checks import MIN_BODY_CHARS, names_person, squash, status_failure, text_failure
+
+USER_AGENT = "cms-platform-media-archive/1"
+TIMEOUT_SECONDS = 30
+FETCH_DEADLINE_SECONDS = 90
+READ_CHUNK = 64 * 1024
+MAX_PDF_BYTES = 25 * 1024 * 1024
+MAX_JSON_BYTES = 256 * 1024
+MAX_REDIRECTS = 5
+NAV_TIMEOUT_MS = 30_000
+IDLE_TIMEOUT_MS = 5_000
+EOF_WINDOW = 2048
+SKIPPED_RESOURCES = frozenset({"media"})
+PDF_TYPES = ("application/pdf", "application/x-pdf")
+CDX = "https://web.archive.org/cdx/search/cdx"
+WAYBACK = "https://web.archive.org/web/"
+TIMESTAMP = re.compile(r"^\d{14}$")
+MAX_ARCHIVE_CAPTURES = 3
+ARCHIVE_SPACING_SECONDS = 12
+ARCHIVE_RETRY_WAITS = (60, 120, 240)
+ARCHIVE_BUSY = frozenset({0, 429, 503})
+BROWSER_ENV_KEYS = ("PATH", "HOME", "LANG", "TZ")
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+# Builds the provenance block from a list of lines with textContent only, and
+# puts it inside the page's main content when asked (`where` is "content") or
+# at the top of body. Important styles keep print stylesheets from hiding it.
+PROVENANCE_JS = """([lines, where]) => {
+  for (const old of document.querySelectorAll('[data-archive-provenance]')) old.remove();
+  const box = document.createElement('div');
+  box.setAttribute('data-archive-provenance', '');
+  const style = {
+    display: 'block', visibility: 'visible', position: 'static', margin: '0 0 22px 0',
+    padding: '0 0 10px 0', 'border-bottom': '2px solid #333', background: '#fff',
+    color: '#333', font: '9pt/1.5 sans-serif', 'word-break': 'break-all',
+  };
+  for (const [k, v] of Object.entries(style)) box.style.setProperty(k, v, 'important');
+  lines.forEach((line, i) => {
+    const row = document.createElement('div');
+    if (i === 0) row.style.setProperty('font-weight', 'bold', 'important');
+    row.textContent = line;
+    box.appendChild(row);
+  });
+  const host = where === 'content'
+    ? document.querySelector('main article, article, main, [role="main"]') || document.body
+    : document.body;
+  host.insertBefore(box, host.firstChild);
+}"""
+PLACEMENTS = ("content", "body")
+
+
+@dataclass(frozen=True)
+class Raw:
+    status: int
+    content_type: str = ""
+    body: bytes = b""
+
+
+@dataclass(frozen=True)
+class Capture:
+    pdf: bytes | None
+    failure: str | None
+    from_archive: bool = False
+    named: bool = False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _read_capped(resp, max_bytes: int, clock, deadline: float) -> bytes | None:
+    """At most max_bytes + 1 bytes, or None once the deadline passes: the
+    socket timeout bounds one read, not a server that trickles bytes."""
+    chunks, total = [], 0
+    while total <= max_bytes:
+        if clock() > deadline:
+            return None
+        chunk = resp.read(min(READ_CHUNK, max_bytes + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
+def fetch_raw(url: str, *, opener=None, resolver=None, max_bytes: int = MAX_PDF_BYTES,
+              clock=time.monotonic, deadline_seconds: float = FETCH_DEADLINE_SECONDS) -> Raw:
+    """GET `url`, every hop checked for a public address, within
+    deadline_seconds in all. Reads at most max_bytes + 1 bytes, so an oversized
+    body is detectable. Never raises; status 0 means refused, too slow or a
+    network failure."""
+    opener = opener or urllib.request.build_opener(_NoRedirect)
+    resolver = resolver or md_fetch._default_resolver
+    deadline = clock() + deadline_seconds
+    current = url
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            if clock() > deadline or not md_fetch._allowed(current, resolver):
+                return Raw(0)
+            req = urllib.request.Request(current, headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/pdf,text/html;q=0.9,*/*;q=0.5",
+            })
+            try:
+                resp = opener.open(req, timeout=TIMEOUT_SECONDS)
+            except urllib.error.HTTPError as err:
+                location = err.headers.get("Location") if err.headers is not None else None
+                err.close()
+                if err.code in _REDIRECT_CODES and location:
+                    current = urljoin(current, location)
+                    continue
+                return Raw(err.code)
+            with resp:
+                headers = resp.headers
+                content_type = headers.get_content_type() if headers is not None else ""
+                status = getattr(resp, "status", None) or resp.getcode()
+                body = _read_capped(resp, max_bytes, clock, deadline)
+                return Raw(0) if body is None else Raw(status, content_type, body)
+        return Raw(0)
+    except Exception:  # noqa: BLE001 - a fetch failure is data, not a crash
+        return Raw(0)
+
+
+class ArchiveGate:
+    """Spaces requests to web.archive.org at least ARCHIVE_SPACING_SECONDS
+    apart and retries a refused or rate-limited one after 60, 120 and 240
+    seconds. After one request exhausts its retries the archive counts as
+    unavailable for the rest of the run, so a bad hour cannot eat the run's
+    time budget. The clock and the sleeper are injected: tests never sleep."""
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep,
+                 spacing: float = ARCHIVE_SPACING_SECONDS, waits=ARCHIVE_RETRY_WAITS):
+        self._clock = clock
+        self._sleep = sleep
+        self._spacing = spacing
+        self._waits = tuple(waits)
+        self._last: float | None = None
+        self.down = False
+
+    def _space(self) -> None:
+        if self._last is not None:
+            gap = self._spacing - (self._clock() - self._last)
+            if gap > 0:
+                self._sleep(gap)
+        self._last = self._clock()
+
+    def _attempts(self):
+        yield 0
+        yield from self._waits
+
+    def fetch(self, fetch, url: str, **kw) -> Raw:
+        if self.down:
+            return Raw(0)
+        raw = Raw(0)
+        for wait in self._attempts():
+            if wait:
+                self._sleep(wait)
+            self._space()
+            raw = fetch(url, **kw)
+            if raw.status not in ARCHIVE_BUSY:
+                return raw
+        self.down = True
+        return raw
+
+    def open(self, printer, url: str):
+        """printer.open(url), spaced and retried like fetch; None when the
+        archive is unavailable or there is no browser."""
+        if self.down:
+            return None
+        page = None
+        for wait in self._attempts():
+            if wait:
+                self._sleep(wait)
+            self._space()
+            page = printer.open(url)
+            if page is None or page.status not in ARCHIVE_BUSY:
+                return page
+            page.close()
+        self.down = True
+        return None
+
+
+def is_pdf(raw: Raw) -> bool:
+    return raw.content_type in PDF_TYPES or raw.body.startswith(b"%PDF-")
+
+
+def pdf_text(data: bytes) -> str | None:
+    return md_fetch.pdf_to_text(data)
+
+
+def pdf_pages(data: bytes) -> int:
+    """The PDF's page count, 0 when it cannot be read."""
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(io.BytesIO(data)).pages)
+    except Exception:  # noqa: BLE001 - an unreadable PDF has no pages
+        return 0
+
+
+def whole_pdf(data: bytes) -> bool:
+    """Starts with %PDF-, ends with %%EOF (a cut-off download does not), and
+    has at least one page."""
+    return (data.startswith(b"%PDF-") and b"%%EOF" in data[-EOF_WINDOW:]
+            and pdf_pages(data) > 0)
+
+
+def archive_captures(url: str, gate: ArchiveGate, fetch=fetch_raw) -> list[str]:
+    """Timestamps of up to MAX_ARCHIVE_CAPTURES distinct Internet Archive
+    captures of `url` that answered 200, newest first. Read only."""
+    query = urlencode({"url": url, "output": "json", "fl": "timestamp,statuscode",
+                       "filter": "statuscode:200", "collapse": "digest",
+                       "limit": f"-{MAX_ARCHIVE_CAPTURES}"})
+    raw = gate.fetch(fetch, f"{CDX}?{query}", max_bytes=MAX_JSON_BYTES)
+    if raw.status != 200 or len(raw.body) > MAX_JSON_BYTES:
+        return []
+    try:
+        rows = json.loads(raw.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    stamps = []
+    for row in rows[1:]:
+        stamp = str(row[0]) if isinstance(row, list) and row else ""
+        if TIMESTAMP.match(stamp) and stamp not in stamps:
+            stamps.append(stamp)
+    return sorted(stamps, reverse=True)[:MAX_ARCHIVE_CAPTURES]
+
+
+def provenance(source: str, url: str, today: str, capture: str | None = None) -> list[str]:
+    """The provenance block's lines (plain text; the browser sets them with
+    textContent). `capture` is an Internet Archive timestamp."""
+    host = urlsplit(url).hostname or ""
+    lines = [
+        "Archived copy for reference.",
+        f"Source: {source or host}",
+        f"Original URL: {url}",
+        f"Retrieved: {today}",
+    ]
+    if capture:
+        day = f"{capture[0:4]}-{capture[4:6]}-{capture[6:8]}"
+        lines.append(f"Copied from the Internet Archive capture of {day}: {WAYBACK}{capture}/{url}")
+    return lines
+
+
+def without_block(text: str, lines: list[str]) -> str | None:
+    """`text` with each provenance line taken out once, matched ignoring
+    whitespace (a printed URL wraps wherever the line ends), or None when a
+    line is not in the text: the print lost the block."""
+    for line in lines:
+        needle = "".join(line.split())
+        if not needle:
+            continue
+        positions = [i for i, ch in enumerate(text) if not ch.isspace()]
+        hay = "".join(text[i] for i in positions)
+        at = hay.find(needle)
+        if at < 0:
+            return None
+        start, end = positions[at], positions[at + len(needle) - 1] + 1
+        text = text[:start] + " " + text[end:]
+    return text
+
+
+def check_pdf(data: bytes, title: str, person: PersonConfig | None,
+              lines: list[str] | None = None) -> str | None:
+    """Why a finished PDF is not a real copy, or None. `lines` is the
+    provenance block printed into it: it must be there, and it does not count
+    toward the body or the title."""
+    if len(data) > MAX_PDF_BYTES or not whole_pdf(data):
+        return "error"
+    text = pdf_text(data)
+    if text is None:
+        return "too_short"
+    if lines:
+        text = without_block(text, lines)
+        if text is None:
+            return "error"
+    body = squash(text)
+    if len(body) < MIN_BODY_CHARS:
+        return "too_short"
+    return text_failure(body, title, person)
+
+
+def _try(raw_url: str, page_url: str, lines: list[str], title: str,
+         person: PersonConfig | None, fetch, printer, gate: ArchiveGate | None) -> Capture:
+    raw = gate.fetch(fetch, raw_url) if gate else fetch(raw_url)
+    if raw.status and 200 <= raw.status < 300 and is_pdf(raw):
+        failure = check_pdf(raw.body, title, person)
+        if failure:
+            return Capture(None, failure)
+        return Capture(raw.body, None, named=names_person(pdf_text(raw.body) or "", person))
+    if raw.status in (404, 410):
+        return Capture(None, "not_found")
+    page = gate.open(printer, page_url) if gate else printer.open(page_url)
+    if page is None:
+        return Capture(None, (status_failure(raw.status) if raw.status else None) or "error")
+    try:
+        failure = status_failure(page.status) if page.status else "error"
+        if failure is None:
+            failure = text_failure(page.text, title, person)
+        if failure:
+            return Capture(None, failure)
+        named = names_person(page.text, person)
+        failure = "error"
+        for where in PLACEMENTS:
+            data = page.pdf(lines, where)
+            if data is None:
+                return Capture(None, "error")
+            failure = check_pdf(data, title, person, lines)
+            if failure is None:
+                return Capture(data, None, named=named)
+            if failure != "error" or not whole_pdf(data):
+                return Capture(None, failure)
+        return Capture(None, failure)
+    finally:
+        page.close()
+
+
+def capture(url: str, title: str, source: str, today: str, person: PersonConfig | None,
+            fetch, printer, gate: ArchiveGate) -> Capture:
+    """The item's copy: the live page, or an archive capture when the live page
+    fails or does not name the person. A copy that names the person is
+    preferred; a failure reports the live page's failure class."""
+    live = _try(url, url, provenance(source, url, today), title, person, fetch, printer, None)
+    if live.pdf is not None and (live.named or person is None):
+        return live
+    best = live if live.pdf is not None else None
+    for stamp in archive_captures(url, gate, fetch):
+        if gate.down:
+            break
+        got = _try(f"{WAYBACK}{stamp}id_/{url}", f"{WAYBACK}{stamp}if_/{url}",
+                   provenance(source, url, today, stamp), title, person, fetch, printer, gate)
+        if got.pdf is None:
+            continue
+        got = Capture(got.pdf, None, from_archive=True, named=got.named)
+        if got.named or person is None:
+            return got
+        best = best or got
+    return best or live
+
+
+class OpenPage:
+    """A rendered page: its status and text, and printing with provenance."""
+
+    def __init__(self, context, page, status: int, text: str):
+        self._context = context
+        self._page = page
+        self.status = status
+        self.text = text
+
+    def pdf(self, lines: list[str], where: str = "content") -> bytes | None:
+        try:
+            self._page.evaluate(PROVENANCE_JS, [lines, where])
+            return self._page.pdf(format="Letter", print_background=True,
+                                  margin={"top": "0.5in", "bottom": "0.5in",
+                                          "left": "0.5in", "right": "0.5in"})
+        except Exception:  # noqa: BLE001 - a print failure is data, not a crash
+            return None
+
+    def close(self) -> None:
+        try:
+            if self._context is not None:
+                self._context.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def browser_env(environ=None) -> dict[str, str]:
+    """The browser's whole environment: no token, no AWS credentials."""
+    environ = os.environ if environ is None else environ
+    return {k: environ[k] for k in BROWSER_ENV_KEYS if k in environ}
+
+
+class Printer:
+    """Context manager owning one lazily launched headless Chromium."""
+
+    def __init__(self, resolver=None):
+        self._resolver = resolver or md_fetch._default_resolver
+        self._playwright = None
+        self._browser = None
+        self._failed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def close(self) -> None:
+        for closer in (getattr(self._browser, "close", None),
+                       getattr(self._playwright, "stop", None)):
+            try:
+                if closer:
+                    closer()
+            except Exception:  # noqa: BLE001 - shutdown problems are not findings
+                pass
+        self._browser = self._playwright = None
+
+    def _launch(self) -> bool:
+        if self._browser is not None:
+            return True
+        if self._failed:
+            return False
+        try:
+            from playwright.sync_api import sync_playwright
+            self._playwright = sync_playwright().start()
+            self._browser = self._playwright.chromium.launch(headless=True, env=browser_env())
+            return True
+        except Exception:  # noqa: BLE001 - Playwright or Chromium missing
+            self._failed = True
+            self.close()
+            return False
+
+    def allowed(self, url: str, resource_type: str) -> bool:
+        if resource_type in SKIPPED_RESOURCES:
+            return False
+        return md_fetch._allowed(url, self._resolver)
+
+    def _route(self, route) -> None:
+        """Fetch one hop for Chromium. A redirect comes back to Chromium as a
+        redirect, so its target is a new request that passes through here
+        again; one aimed at a private address is refused before it is made."""
+        try:
+            request = route.request
+            if not self.allowed(request.url, request.resource_type):
+                route.abort()
+                return
+            response = route.fetch(max_redirects=0, timeout=NAV_TIMEOUT_MS)
+            if response.status in _REDIRECT_CODES:
+                location = response.headers.get("location", "")
+                if not location or not self.allowed(urljoin(request.url, location),
+                                                    request.resource_type):
+                    route.abort()
+                    return
+            route.fulfill(response=response)
+        except Exception:  # noqa: BLE001 - a route that cannot answer is dropped
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001
+                pass
+
+    @staticmethod
+    def _refuse_socket(ws) -> None:
+        """A WebSocket route that never calls connect_to_server() stays a
+        stub: the page's socket opens to nothing and no connection is made.
+        (Calling ws.close() from this handler deadlocks the sync API.)"""
+
+    def open(self, url: str) -> OpenPage | None:
+        """Render `url`. None when the browser is unavailable; a status-0 page
+        with no text on any navigation failure. Never raises."""
+        if not self._launch():
+            return None
+        context = None
+        try:
+            context = self._browser.new_context(service_workers="block", accept_downloads=False)
+            context.route("**/*", self._route)
+            context.route_web_socket(re.compile(".*"), self._refuse_socket)
+            page = context.new_page()
+            response = page.goto(url, timeout=NAV_TIMEOUT_MS, wait_until="domcontentloaded")
+            try:
+                page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
+            except Exception:  # noqa: BLE001 - a page that never idles is still read
+                pass
+            text = page.inner_text("body")[:md_fetch.MAX_BYTES]
+            status = response.status if response is not None else 0
+            return OpenPage(context, page, status, text)
+        except Exception:  # noqa: BLE001 - a browser failure is data, not a crash
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            return OpenPage(None, None, 0, "")

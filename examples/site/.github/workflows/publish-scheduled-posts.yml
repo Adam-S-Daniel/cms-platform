@@ -9,6 +9,12 @@
 # against direct pushes, and a GITHUB_TOKEN-created PR cannot trigger the
 # required status checks), and it fails loud rather than degrade when the
 # secret is missing. See the reusable's header for the full rationale.
+#
+# `MEDIA_ARCHIVE_CAPTURE_ROLE_ARN` and `id-token: write` serve the opt-in
+# pdf-archive job (private PDF copies of new media items,
+# docs/MEDIA-ARCHIVE.md "Automatic capture"). A site without a
+# `cms.pdf_archive` block in `_config.yml`, or without that secret, runs
+# exactly as before: the job does nothing.
 name: Publish Scheduled Posts
 run-name: >-
   ${{ github.event_name == 'schedule'
@@ -21,8 +27,11 @@ on:
 # The reusable only reads the repo with GITHUB_TOKEN — every write (the
 # branch push, the PR, the labels) goes through CMS_E2E_PAT. The old
 # `contents: write` grant belonged to the retired push-to-main shape.
+# `id-token: write` lets the pdf-archive job (and only it) exchange an OIDC
+# token for the capture role.
 permissions:
   contents: read
+  id-token: write
 jobs:
   publish:
     uses: Adam-S-Daniel/cms-platform/.github/workflows/publish-scheduled-posts.yml@v0.1.202
@@ -30,3 +39,4 @@ jobs:
       platform_ref: v0.1.202
     secrets:
       CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT }}
+      MEDIA_ARCHIVE_CAPTURE_ROLE_ARN: ${{ secrets.MEDIA_ARCHIVE_CAPTURE_ROLE_ARN }}
