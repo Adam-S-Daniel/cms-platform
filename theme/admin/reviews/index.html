@@ -221,9 +221,43 @@
 
     let refreshTimer = null;
 
-    function getToken() { return localStorage.getItem(TOKEN_KEY); }
-    function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
-    function clearToken() { localStorage.removeItem(TOKEN_KEY); }
+    // The token (#1196): Decap's own session (localStorage `decap-cms-user`)
+    // is read first, so a signed-in editor has no second copy; only a visitor
+    // with no Decap session gets one, in sessionStorage (gone with the tab),
+    // never localStorage, which Decap's sign-out does not clear for this key.
+    const DECAP_USER_KEY = 'decap-cms-user';
+    function decapToken() {
+      try {
+        const user = JSON.parse(localStorage.getItem(DECAP_USER_KEY) || 'null');
+        return user && typeof user.token === 'string' && user.token ? user.token : '';
+      } catch { return ''; }
+    }
+    function sessionToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+    }
+    function getToken() { return decapToken() || sessionToken() || null; }
+    function setToken(t) {
+      if (decapToken()) return; // the Decap session already carries it
+      try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* private mode: sign in again */ }
+    }
+    // Drops whichever copy getToken() used: a rejected token must not be
+    // offered again from the other store.
+    function clearToken() {
+      if (decapToken()) {
+        try { localStorage.removeItem(DECAP_USER_KEY); } catch { /* ignore */ }
+      }
+      try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+    }
+    // Pages before #1196 left a copy in localStorage that Decap's sign-out never
+    // cleared: move it into sessionStorage (if none is there) and delete it.
+    (function migrateLegacyToken() {
+      try {
+        const legacy = localStorage.getItem(TOKEN_KEY);
+        if (legacy === null) return;
+        if (legacy && !sessionToken()) sessionStorage.setItem(TOKEN_KEY, legacy);
+        localStorage.removeItem(TOKEN_KEY);
+      } catch { /* storage blocked: nothing to migrate */ }
+    })();
 
     async function ghFetch(path, opts = {}) {
       const token = getToken();

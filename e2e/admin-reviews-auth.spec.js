@@ -79,7 +79,7 @@ async function installPopupStub(page) {
     window.__snapshot = function () {
       return {
         replies: window.__popupMessages.length,
-        token: localStorage.getItem("gh_reviews_token"),
+        token: sessionStorage.getItem("gh_reviews_token"),
         closed: window.__popupClosed,
       };
     };
@@ -90,7 +90,10 @@ async function installPopupStub(page) {
 async function openLoginPopup(page, dashboardPath) {
   // Make sure no leftover token hides the auth screen.
   await page.goto(dashboardPath);
-  await page.evaluate((key) => localStorage.removeItem(key), TOKEN_KEY);
+  await page.evaluate((key) => {
+    localStorage.removeItem(key);
+    sessionStorage.removeItem(key);
+  }, TOKEN_KEY);
   await page.reload();
 
   // Auth screen should be visible (no token in localStorage).
@@ -140,11 +143,81 @@ test.describe(
         await page.evaluate((data) => window.__simulatePopupMessage(data), SUCCESS_MESSAGE);
 
         await expect
-          .poll(() => page.evaluate((key) => localStorage.getItem(key), TOKEN_KEY))
+          .poll(() => page.evaluate((key) => sessionStorage.getItem(key), TOKEN_KEY))
           .toBe(FAKE_TOKEN);
+        // #1196: never a copy Decap's sign-out cannot clear.
+        expect(await page.evaluate((key) => localStorage.getItem(key), TOKEN_KEY)).toBeNull();
 
         // The dashboard should also close the popup once it has the token.
         await expect.poll(() => page.evaluate(() => window.__popupClosed)).toBe(true);
+      });
+
+      // #1196: a second copy of the token must never sit in localStorage, where
+      // Decap's sign-out does not clear it.
+      async function firstGithubAuth(page, status = 200) {
+        const seen = [];
+        await page.route("https://api.github.com/**", async (route) => {
+          seen.push(route.request().headers().authorization || "");
+          await route.fulfill({
+            status,
+            contentType: "application/json",
+            body: JSON.stringify({ login: "token-storage-spec", workflow_runs: [] }),
+          });
+        });
+        return seen;
+      }
+
+      test(`${dashboardPath} moves a legacy localStorage token into sessionStorage and deletes the key`, async ({
+        page,
+      }) => {
+        const seen = await firstGithubAuth(page);
+        await page.addInitScript(
+          ([key, token]) => {
+            if (!sessionStorage.getItem("__seeded")) {
+              sessionStorage.setItem("__seeded", "1");
+              localStorage.setItem(key, token);
+            }
+          },
+          [TOKEN_KEY, FAKE_TOKEN],
+        );
+        await page.goto(dashboardPath);
+        await expect.poll(() => seen.length).toBeGreaterThan(0);
+        expect(seen[0]).toContain(FAKE_TOKEN);
+        expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+        expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBe(FAKE_TOKEN);
+      });
+
+      test(`${dashboardPath} uses the Decap session token without keeping any copy`, async ({
+        page,
+      }) => {
+        const seen = await firstGithubAuth(page);
+        await page.addInitScript((token) => {
+          localStorage.setItem("decap-cms-user", JSON.stringify({ token }));
+        }, FAKE_TOKEN);
+        await page.goto(dashboardPath);
+        await expect.poll(() => seen.length).toBeGreaterThan(0);
+        expect(seen[0]).toContain(FAKE_TOKEN);
+        expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+        expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
+      });
+
+      test(`${dashboardPath} clears the copy it used when GitHub answers 401`, async ({ page }) => {
+        const seen = await firstGithubAuth(page, 401);
+        await page.addInitScript(
+          ([key, token]) => {
+            if (!sessionStorage.getItem("__seeded")) {
+              sessionStorage.setItem("__seeded", "1");
+              sessionStorage.setItem(key, token);
+            }
+          },
+          [TOKEN_KEY, FAKE_TOKEN],
+        );
+        await page.goto(dashboardPath);
+        await expect.poll(() => seen.length).toBeGreaterThan(0);
+        await expect
+          .poll(() => page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY))
+          .toBeNull();
+        await expect(page.locator("#auth-screen")).toBeVisible();
       });
 
       // The two cases below share a shape: an impostor posts both the handshake

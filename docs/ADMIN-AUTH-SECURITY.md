@@ -18,8 +18,10 @@ handler in `theme/admin/reviews/*.html`, or the Decap `<script>` tag in
 4. The page and its opener trade `postMessage`s: the page announces
    `authorizing:github`, the opener echoes it, the page replies with
    `authorization:github:success:{"token":…}`.
-5. The opener keeps the token in `localStorage` — `decap-cms-user` (Decap's own
-   key) or `gh_reviews_token` (the dashboards).
+5. The opener keeps the token: in `localStorage` as `decap-cms-user` (Decap's
+   own key), or, for the dashboards with no Decap session, in `sessionStorage`
+   as `gh_reviews_token` (#1196). The dashboards read the Decap session first
+   and never write the token to `localStorage`.
 
 Two trust boundaries are crossed by messages anyone can forge: the redirect
 back from GitHub (step 3) and the `postMessage` exchange (step 4). Every check
@@ -493,7 +495,7 @@ is therefore expensive. What was weighed:
 | Security headers | **Deployed and enforced on both consumer sites** — [#515](https://github.com/Adam-S-Daniel/cms-platform/issues/515). Measured 2026-10-06 over HTTPS with TLS verification on: `/`, `/admin/` and `/admin/reviews/` on adamdaniel.ai and jodidaniel.com answer HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options` and `frame-ancestors 'self'`; the `/admin/` pages carry the full policy in the enforcing `Content-Security-Policy` header and no `Content-Security-Policy-Report-Only` header. The template default for a NEW site is still `AdminCspMode=report-only` | Both distributions send HSTS, `nosniff`, `Referrer-Policy` and same-origin framing once a site redeploys its bootstrap stack; `/admin/*` adds a CSP, Report-Only until `AdminCspMode=enforce`. Decap's `new Function` and the per-site inline scripts keep `script-src` loose; the gain is `connect-src`, `object-src`, `base-uri` and `frame-ancestors`. See [Security headers](#security-headers) below. |
 | Narrower permissions | Evaluated, spike pending — [#516](https://github.com/Adam-S-Daniel/cms-platform/issues/516); `read:user` replaces `user` in the proxy's default scope (platform default since #548). **Unverified: the live proxies' `GITHUB_SCOPE`** — the proxies were redeployed 2026-10-04 at v0.1.126, after #548, so `read:user` is probable, but nobody has observed it; the check is [below](#the-interim-step-readuser-instead-of-user) | An OAuth App cannot be limited to one repository. The real narrowing is a GitHub App user token (site repo only, fine-grained, optionally expiring), which changes how every editor signs in. The source evaluation, the minimal permission set and the spike kit are in [GitHub App sign-in](#github-app-sign-in-516) below. |
 | A separate origin for the editor | **Opt-in, per site** — [#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517); own-origin distribution/router shipped in [#549](https://github.com/Adam-S-Daniel/cms-platform/pull/549) and exact same-origin vendored RUM shipped in [#551](https://github.com/Adam-S-Daniel/cms-platform/pull/551). Neither consumer has opted in as of 2026-10-07: both public admin routes answer 200 with no redirect (see [rollout status](#rollout-status-and-owner-decision)); off until a site follows the [per-site runbook](#runbook-per-site). | Public pages share the origin, and so do their scripts. The CloudWatch RUM client is no longer fetched from AWS: the gem ships the exact release and pages load it from the site's own origin (rule below), which takes the RUM CDN out of the page but not the client out of the token's reach. Opted in, the editor is served by a distribution of its own that never returns a page with public-page script, and the apex only redirects to it. That closes public-page scripts' reach to the tokens once the old ones are revoked; content rendered inside the editor and the per-PR preview admins are not covered (see "What it closes, and what it does not"). |
-| Dashboards keeping their own copy (`gh_reviews_token`) | Left as is | Decap's own `decap-cms-user` sits beside it on the same origin, so dropping or moving the second copy would not shrink what a script can read. |
+| Dashboards keeping their own copy (`gh_reviews_token`) | **Shipped** — [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196). The dashboards read `decap-cms-user` first, then `sessionStorage`; their own sign-in writes `sessionStorage` only when there is no Decap session; a legacy `localStorage` copy is moved to `sessionStorage` and deleted on load; a 401 clears the copy that was used. | The old `localStorage` copy survived Decap's sign-out, so a signed-out browser still held a live token. It was never extra exposure while signed in (`decap-cms-user` sits beside it), but it outlived the session. Locked by `e2e/admin-reviews-auth.spec.js`. |
 
 ## Serving the editor from its own origin (opt-in, #517)
 
@@ -649,7 +651,7 @@ admin origin.
   `'unsafe-inline'` and `'unsafe-eval'` it would not stop an
   event-handler attribute that got past the preview sanitizer above.
 - **Tokens issued before the cut-over.** They stay in the apex's
-  `localStorage` (`decap-cms-user`, `gh_reviews_token`), readable by every
+  `localStorage` (`decap-cms-user`, and `gh_reviews_token` until a dashboard loaded after #1196 moved it), readable by every
   apex script, and the editor on its new origin cannot clear another origin's
   storage. They are harmless only once revoked: step 7 of the runbook is not
   optional. A script-free clean-up on the apex (a `Clear-Site-Data: "storage"`
