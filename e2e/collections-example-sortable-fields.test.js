@@ -65,14 +65,17 @@ test.describe("collections.site.yml.example — weight-ordered sortable_fields (
     ).toBeGreaterThan(0);
   });
 
-  test("the weight field itself is a number widget", () => {
+  // #1179: a hand-typed number let two items share one; the example hands
+  // new sites the position picker, which stores a number and keeps it unique.
+  test("the weight field itself is the position widget, labeled by the title", () => {
     const collections = parseCollections();
     for (const col of collections) {
       const weightField = (col.fields || []).find((f) => f && f.name === "weight");
       if (!weightField) continue;
-      expect(weightField.widget, `collection "${col.name}"'s weight field must be numeric`).toBe(
-        "number",
+      expect(weightField.widget, `collection "${col.name}"'s weight field must be the position picker`).toBe(
+        "position",
       );
+      expect(weightField.label_field, `collection "${col.name}"'s position field names its label field`).toBe("title");
     }
   });
 });
