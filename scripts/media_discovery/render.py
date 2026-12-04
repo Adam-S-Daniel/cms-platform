@@ -110,6 +110,7 @@ def render_entry(candidate: Candidate, kind: str, cfg: Config) -> Entry:
             ("location", _clean(candidate.location, VALUE_MAX)),
             ("session", _clean(candidate.session, VALUE_MAX)),
             ("event_url", _clean(candidate.primary_url, 2000)),
+            ("published", True),
         ]
         folder = cfg.collections.events.folder
     else:
@@ -122,8 +123,11 @@ def render_entry(candidate: Candidate, kind: str, cfg: Config) -> Entry:
             ("date_display", _clean(_month_year(parse_date(candidate.date)), VALUE_MAX)),
             ("article_url", _clean(candidate.primary_url, 2000)),
             ("weight", weight),
+            ("published", True),
         ]
         folder = cfg.collections.media.folder
+    # `published` is a site's "Show on site" switch; a site's editor shows a
+    # missing boolean as off, so the entry states it.
     # PyYAML does the quoting (including date-looking strings such as start_date).
     # Every string VALUE is double-quoted so YAML 1.1 (Jekyll) and 1.2 (Decap) loaders
     # keep text such as 1,000 or 1e5 as text; keys stay plain.

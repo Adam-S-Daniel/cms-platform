@@ -349,6 +349,7 @@
         yamlLine("location", ""),
         yamlLine("session", ""),
         yamlLine("event_url", cleanText(f.primary_url, URL_MAX)),
+        yamlLine("published", true),
       ];
     } else {
       var d = parseDate(f.date);
@@ -361,6 +362,7 @@
         yamlLine("date_display", d ? MONTHS[d.month - 1] + " " + d.year : ""),
         yamlLine("article_url", cleanText(f.primary_url, URL_MAX)),
         yamlLine("weight", MEDIA_SLUG_WEIGHT),
+        yamlLine("published", true),
       ];
     }
     return {
