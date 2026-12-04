@@ -151,6 +151,58 @@ order in every shell. Run it from `e2e/` with a blocking sentinel first on
 unshare --user --map-current-user --pid --fork --mount-proc -- npx playwright test --config=playwright.unit.config.js code-block-language.test.js
 ```
 
+### Position in the list: the `position` widget (#1179)
+
+A collection the site lists by `weight` used to ask the editor to type an
+order number, which nothing kept unique and which meant nothing without the
+neighbors' numbers
+([#1179](https://github.com/Adam-S-Daniel/cms-platform/issues/1179)).
+[position-widget.js](../theme/admin/position-widget.js), loaded after Decap
+in all three shells, registers a `position` widget a site opts into from its
+seam:
+
+```yaml
+- { name: weight, label: "Position in the list", widget: position, label_field: title }
+```
+
+- **What it shows.** The collection's other items in site order (weight,
+  then file name; items with no number last), each by `label_field`, with
+  the edited item highlighted and two 44 px buttons, Move up and Move down,
+  labeled for screen readers ("Move up, now 3 of 7") and announced after a
+  move. A new item starts at the bottom. Optional `group_field` limits the
+  list to items sharing that field's value.
+- **What it stores.** A number in the same key, so layouts keep
+  `sort: 'weight'`. A move writes the midpoint between the new neighbors;
+  the top, the first value minus 1; the bottom, the last plus 1. Only the
+  edited file changes. Fractions round-trip through Decap's front-matter
+  serializer (`weight: 2.5` saves and reopens in place).
+- **No collisions.** `isValid` refuses a save while another item has the
+  same number. Two neighbors sharing a number (old data or a hand edit) are
+  skipped, with a plain note naming both, so a move lands on the nearest
+  free place.
+- **Where the list comes from.** Decap's own `query` prop (its entry list
+  for the collection, from whichever backend is configured, `test-repo`
+  included), never a GitHub request of its own. A failed load says "Could
+  not load the list; the position is unchanged." and saves only the stored
+  value.
+- **Untrusted text.** Titles reach the page as React text children only;
+  no HTML is built from them.
+- **Limits.** The edited row shows the title as last loaded (or "This
+  item" for a new one): the widget re-renders on its own value, not on
+  keystrokes in the Title field. A site with no `position` field, or with
+  `base_collections: []`, is unaffected: the script only registers the
+  widget.
+
+Tests: [position-widget.test.js](../e2e/position-widget.test.js)
+(platform-only vm test of the math and the save gate, required
+`node-unit-lints`), [cms-position-widget.spec.js](../e2e/cms-position-widget.spec.js)
+(`@lane: local`, the real Decap bundle on `index-test.html` with a `ranked`
+collection appended to the test config: move, save one file, rebuilt order,
+fraction round trip, equal neighbors, a refused collision, a new item, a
+failed load), and an iPhone-size check in
+[cms-mobile-layout.spec.js](../e2e/cms-mobile-layout.spec.js) (no sideways
+scroll at 393 px, 44 px buttons, nothing `position: fixed`).
+
 **`scripts/write-commit-json.sh`** writes `_site/admin/commit.json`, which the
 commit pill fetches. CI deploys do this; the script is for local dev.
 

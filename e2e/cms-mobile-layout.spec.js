@@ -1188,3 +1188,60 @@ test.describe(
     });
   },
 );
+
+test.describe(
+  "CMS admin — Position in the list on an iPhone (#1179)",
+  // @admin-read: drives /admin/* and writes nothing, so it runs on both admin
+  // engines, WebKit (webkit-iphone16) being the one an iPhone uses.
+  { tag: ["@admin-read"] },
+  () => {
+    test.describe.configure({ timeout: 180_000 });
+
+    test("iPhone 16: the list fits with no sideways scroll, 44px arrows, nothing fixed", async ({ page }) => {
+      const { openRanked, widget } = require("./position-widget-fixture");
+      await page.setViewportSize(IPHONE_16);
+      const items = [
+        ["alpha", "Alpha", 1],
+        ["beta", "A title long enough to wrap on a phone screen without pushing the arrows off the edge", 2],
+        ["gamma", "Gamma", 3],
+        ["delta", "Delta", 4],
+        ["epsilon", "Supercalifragilisticexpialidociousandthensomemorewithoutanyspaces", 5],
+      ];
+      await openRanked(page, { items, route: "#/collections/ranked/entries/gamma" });
+      const up = widget(page).getByRole("button", { name: "Move up, now 3 of 5" });
+      const down = widget(page).getByRole("button", { name: "Move down, now 3 of 5" });
+      await expect(up).toBeVisible({ timeout: 30_000 });
+
+      const geometry = await page.evaluate(() => {
+        const root = document.querySelector("[data-position-widget]");
+        const box = (el) => el.getBoundingClientRect();
+        const fixed = [root, ...root.querySelectorAll("*")].filter((el) => getComputedStyle(el).position === "fixed");
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+          listOverflowX: (() => {
+            const list = root.querySelector("ol");
+            return list.scrollWidth - list.clientWidth;
+          })(),
+          right: Math.max(...[root, ...root.querySelectorAll("li, button")].map((el) => box(el).right)),
+          buttons: [...root.querySelectorAll("button")].map((b) => ({ w: box(b).width, h: box(b).height })),
+          fixed: fixed.length,
+        };
+      });
+      expect(geometry.scrollWidth, "the page scrolls sideways").toBeLessThanOrEqual(geometry.clientWidth + 1);
+      expect(geometry.listOverflowX, "the list scrolls sideways").toBeLessThanOrEqual(1);
+      expect(geometry.right, "a row or arrow runs past the screen edge").toBeLessThanOrEqual(geometry.clientWidth + 1);
+      expect(geometry.buttons).toHaveLength(2);
+      for (const b of geometry.buttons) {
+        expect(b.w).toBeGreaterThanOrEqual(44);
+        expect(b.h).toBeGreaterThanOrEqual(44);
+      }
+      expect(geometry.fixed, "nothing in the widget is position: fixed").toBe(0);
+
+      // A press moves it (read-only: the move is not saved).
+      await up.click();
+      await expect(widget(page).getByRole("button", { name: "Move up, now 2 of 5" })).toBeVisible();
+      await expect(down).toHaveCount(0);
+    });
+  },
+);

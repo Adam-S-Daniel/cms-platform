@@ -34,11 +34,15 @@
     fields:
       # Inline fields (the status quo — still fully supported):
       - { name: title, label: Title, widget: string, required: true }
-      # Manual-order integer, paired with the `sortable_fields` entry above
-      # — the pairing IS the cms-platform#329.3 fix, not two unrelated
-      # lines. "Sort by → Weight" in the admin only works because both are
-      # present.
-      - { name: weight, label: Order, widget: number, value_type: int, default: 0, hint: "Lower numbers show first on the site." }
+      # Manual order, paired with the `sortable_fields` entry above (the
+      # cms-platform#329.3 fix). The `position` widget (#1179) shows the
+      # other notes in site order, by `label_field`, with Move up / Move
+      # down: it stores a number in `weight` (halfway between the new
+      # neighbors, so a move rewrites only this file) and never saves a
+      # number another note has. Optional `group_field: <name>` orders only
+      # among items sharing that field's value. Layouts keep
+      # `sort: 'weight'`; break a tie on file name for hand edits.
+      - { name: weight, label: "Position in the list", widget: position, label_field: title, hint: "Use the arrows to move this item up or down. The site lists the items in this order." }
       # …or REUSE a platform field def by $ref:
       - $ref: "#/field_library/body_markdown"      # → one markdown body field
       - $ref: "#/field_library/image_widget"       # → one image field
