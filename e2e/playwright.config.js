@@ -172,6 +172,7 @@ const PLATFORM_META_SPECS = [
   // does not have; same reason as the two entries above.
   "publish-progress-branch-tip.test.js",
   "publish-progress-post-merge.test.js",
+  "publish-progress-armed-draft.test.js",
   "live-url-banner-follows-poller.test.js",
   "entry-status-model-progress.test.js",
   // #644 — vm-sandboxes theme/admin SOURCE (the poller, the button and the
