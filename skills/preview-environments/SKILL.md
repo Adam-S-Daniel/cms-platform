@@ -71,7 +71,7 @@ PRs (`cms/*` head refs) deploy under a `cms-{slug}/` prefix instead of
 **Permissions:** `contents: read`, `pull-requests: write`, `id-token: write`, `deployments: write`, `statuses: write`
 
 **Required secrets:**
-- `AWS_ROLE_ARN` — OIDC role for AWS auth (no long-lived keys)
+- `AWS_PREVIEW_ROLE_ARN` — the bootstrap stack's `PreviewRoleArn` output, the OIDC role pull_request runs may assume (the caller falls back to `AWS_ROLE_ARN` while it is unset)
 - `PREVIEW_CLOUDFRONT_ID` — the bootstrap stack's `PreviewDistributionId` output
 
 If `PREVIEW_CLOUDFRONT_ID` is unset, the workflow falls back to the S3 website URL at `/pr-{N}/` (HTTP only — won't work with Decap CMS).

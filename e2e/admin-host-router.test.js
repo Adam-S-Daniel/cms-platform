@@ -110,6 +110,8 @@ function deployedAs(template, hasAdmin) {
     // The public policy's conditions (#1067), at their parameter defaults.
     PublicCspEnforced: false,
     HasToolAppsCsp: false,
+    // The deploy roles' transition condition, at its parameter default (split).
+    DeployRoleShared: false,
   };
   const resources = {};
   for (const [name, res] of Object.entries(template.Resources)) {

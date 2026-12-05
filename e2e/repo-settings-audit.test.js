@@ -78,7 +78,15 @@ const JODI = "jodidaniel/jodidaniel.com";
 
 // repo -> its captured live fixtures.
 const LIVE = {
-  [PLATFORM]: { repo: "cms-platform.repo.json", rulesets: ["cms-platform.ruleset-main.json"] },
+  [PLATFORM]: {
+    repo: "cms-platform.repo.json",
+    rulesets: [
+      "cms-platform.ruleset-main.json",
+      // Desired state, not a live capture (security pass 2026-11-30): replace
+      // it with one once an operator's `--fix --yes` has created the ruleset.
+      "cms-platform.ruleset-release-tags.json",
+    ],
+  },
   [ADAM]: {
     repo: "adamdaniel.repo.json",
     rulesets: ["adamdaniel.ruleset-main.json", "adamdaniel.ruleset-feature.json"],
@@ -94,6 +102,10 @@ const LIVE = {
     ],
   },
 };
+
+// The platform's release-tags ruleset as the manifest declares it, for the
+// cases below that build cms-platform's live ruleset list by hand.
+const platformTags = () => fixture("cms-platform.ruleset-release-tags.json");
 
 // repo -> its captured live Actions-permissions fixtures (GET
 // actions/permissions + GET .../fork-pr-contributor-approval, 2026-07-13;
@@ -326,7 +338,8 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
 
     expect(scans.flatMap((scan) => scan.findings)).toEqual([]);
     const informationals = scans.flatMap((scan) => scan.informational);
-    expect(informationals).toHaveLength(6);
+    // One per fixture ruleset: the count follows LIVE rather than a literal.
+    expect(informationals).toHaveLength(Object.values(LIVE).flatMap((live) => live.rulesets).length);
     expect(
       informationals.every(
         (item) =>
@@ -386,7 +399,9 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   test("READ-ONLY RULESETS: null bypass_actors is malformed and remains unknown", () => {
     const main = fixture("cms-platform.ruleset-main.json");
     main.bypass_actors = null;
-    const scan = diffAgainstFixtures(loadManifest(), PLATFORM, { rulesets: [main] });
+    const scan = diffAgainstFixtures(loadManifest(), PLATFORM, {
+      rulesets: [main, ...LIVE[PLATFORM].rulesets.slice(1).map(fixture)],
+    });
 
     expect(scan.findings).toEqual([]);
     expect(scan.informational).toContainEqual(
@@ -530,7 +545,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const manifest = loadManifest();
     const stray = fixture("adamdaniel.ruleset-feature.json"); // not declared for the platform repo
     const { findings, liveRepo, liveRulesets } = diffAgainstFixtures(manifest, PLATFORM, {
-      rulesets: [fixture("cms-platform.ruleset-main.json"), stray],
+      rulesets: [fixture("cms-platform.ruleset-main.json"), platformTags(), stray],
     });
     expect(findings).toEqual([
       { repo: PLATFORM, kind: "ruleset-unmanaged", ruleset: "cms-feature-branches", id: stray.id },
@@ -946,11 +961,16 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const manifest = loadManifest();
     const repo = PLATFORM;
     const rulesetBody = fixture("cms-platform.ruleset-main.json");
+    const tagsBody = { ...platformTags(), id: 1 };
     const api = fakeApi({
       // Simulate the read-only capture: the Contents-gated keys are gone.
       [`repos/${repo}`]: degradedRepo(),
-      [`repos/${repo}/rulesets?per_page=100`]: [{ id: rulesetBody.id, source_type: "Repository" }],
+      [`repos/${repo}/rulesets?per_page=100`]: [
+        { id: rulesetBody.id, source_type: "Repository" },
+        { id: tagsBody.id, source_type: "Repository" },
+      ],
       [`repos/${repo}/rulesets/${rulesetBody.id}`]: rulesetBody,
+      [`repos/${repo}/rulesets/${tagsBody.id}`]: tagsBody,
       // actions/permissions IS readable (Administration:Read) — THE gate
       // passes; public repo -> the fork endpoint returns a value (no 422 here).
       ...actionsRoutes(repo),
@@ -1070,6 +1090,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // The same degraded read-only capture tests (n)/(o) simulate.
     const { findings, informational } = diffRepo(loadManifest(), PLATFORM, degradedRepo(), [
       fixture("cms-platform.ruleset-main.json"),
+      platformTags(),
     ]);
     expect(findings).toEqual([]); // clean scan — nothing is drift here
     expect(script.unverifiableKeys(informational).sort()).toEqual([...CONTENTS_GATED_KEYS].sort());
@@ -1124,7 +1145,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
         loadManifest(),
         repo,
         fixtureWithout("cms-platform.repo.json", "delete_branch_on_merge"),
-        [ruleset],
+        [ruleset, platformTags()],
       ),
       liveRulesets: [ruleset],
     };

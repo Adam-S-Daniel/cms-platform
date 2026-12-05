@@ -550,10 +550,34 @@ ruleset_library:
       - type: deletion
     bypass_actors: []
 
+  # why: security pass 2026-11-30. Both consumer sites run this repo's
+  # reusable workflows and composite actions at a release tag
+  # (`uses: ...@v0.1.x`, `platform_ref: v0.1.x`), so moving or deleting a
+  # published tag would change the code every site runs on its next workflow
+  # run with no pull request and no review. Creation stays open: release.yml
+  # cuts each tag with `gh release create` as github-actions, and blocking
+  # creation would need a bypass actor for it. Updating and deleting a `v*`
+  # tag is refused for everyone, admins included; a mistaken tag is fixed by
+  # cutting the next version, never by moving one a site may already pin.
+  platform-release-tags:
+    target: tag
+    enforcement: active
+    conditions:
+      ref_name:
+        include:
+          - refs/tags/v*
+        exclude: []
+    rules:
+      - type: update
+      - type: deletion
+    bypass_actors: []
+
 repos:
   Adam-S-Daniel/cms-platform:
     rulesets:
       main: platform-main
+      # why: see ruleset_library.platform-release-tags.
+      release-tags: platform-release-tags
     environments:
       repo-settings:
         # why: THE self-gating environment for repo-settings-apply.yml's apply

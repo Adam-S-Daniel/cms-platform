@@ -700,7 +700,8 @@ Next:
        (CMS_PLATFORM_PAT is GONE as of v0.1.103 -- do not create it. The App
         above is the only push credential for platform-bump and dev-hooks-sync;
         without it both fail loudly naming both knobs.)
-       - AWS_ROLE_ARN, PREVIEW_CLOUDFRONT_ID, PRODUCTION_CLOUDFRONT_ID (bootstrap stack outputs)
+       - AWS_ROLE_ARN, AWS_PREVIEW_ROLE_ARN, PREVIEW_CLOUDFRONT_ID, PRODUCTION_CLOUDFRONT_ID
+         (bootstrap stack outputs RoleArn, PreviewRoleArn and the two distribution ids)
      Also enable Settings -> General -> Allow auto-merge.
   6. Set the repo VARIABLES the reusable workflows read via vars.* (CMS_APEX,
      CMS_PROD_URL, PREVIEW_BUCKET, AWS_REGION) — all DERIVED from APEX_DOMAIN in

@@ -78,7 +78,7 @@ The canonical spec, with exact fine-grained permissions, is
   was removed in v0.1.103; a caller still passing `gh_token` fails at startup).
   Without it both fail with an `::error::` naming both knobs (`GITHUB_TOKEN` can
   neither hold `workflows:write` nor open the sync PR; #871).
-- **`AWS_ROLE_ARN`, `PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID`**: bootstrap
+- **`AWS_ROLE_ARN`, `AWS_PREVIEW_ROLE_ARN`, `PRODUCTION_CLOUDFRONT_ID`, `PREVIEW_CLOUDFRONT_ID`**: bootstrap
   stack outputs (the `aws-bootstrap` skill).
 
 ## Docs index
