@@ -26,6 +26,11 @@
 # values), or a value with surrounding whitespace is refused before anything
 # touches AWS.
 #
+# The secret is stored in SSM Parameter Store at /<STACK_NAME>/github-client-secret
+# (#1196), written before the deploy: with credentials set it is replaced; with
+# both unset an existing parameter is kept, and a stack from before #1196 has its
+# secret moved there from the live function's environment (once).
+#
 # Cost: $0.00/month under AWS free tier (1M Lambda + 1M API Gateway requests).
 # =============================================================================
 
@@ -185,6 +190,60 @@ else
   info "Credentials: setting credentials from the environment (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET)"
 fi
 
+# ── The client secret lives in Parameter Store, not the environment (#1196) ──
+# An SSM SecureString (Standard tier, the AWS-managed key alias/aws/ssm: no
+# cost). CloudFormation cannot create one, so it is written here, before sam
+# deploy, and the function reads it by name. The value never appears on a
+# command line, in a file or in output: put-parameter takes it as JSON on stdin.
+SECRET_PARAM="/${STACK_NAME}/github-client-secret"
+
+put_secret_param() { # $1 names the shell variable holding the secret
+  SECRET_VALUE="${!1}" python3 -c '
+import json, os, sys
+print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
+                  "Value": os.environ["SECRET_VALUE"]}))' "$SECRET_PARAM" \
+    | aws ssm put-parameter --region "$AWS_REGION" --cli-input-json file:///dev/stdin >/dev/null \
+    || error "Could not write the client secret to Parameter Store (${SECRET_PARAM}). Check the AWS session and its ssm:PutParameter permission."
+}
+
+# Deploys fail forward: once written, the parameter is never rolled back. An
+# interrupted sam deploy can still finish in CloudFormation, and a rollback
+# racing it could delete the only copy of the secret. A re-run is safe.
+SECRET_WRITTEN=0
+
+fail_forward_notice() {
+  [[ "$SECRET_WRITTEN" -eq 1 ]] || return 0
+  echo "[ERROR] The deploy did not finish. Parameter Store already holds the secret you supplied (or the one migrated from the live function). Check the stack status with \`aws cloudformation describe-stacks --stack-name ${STACK_NAME}\`, then run this script again with the same credentials; it is safe to repeat." >&2
+}
+
+if [[ "$CREDENTIAL_MODE" == "set" ]]; then
+  info "Credentials: writing the client secret to Parameter Store (${SECRET_PARAM})"
+  put_secret_param GITHUB_CLIENT_SECRET
+  SECRET_WRITTEN=1
+else
+  # Keep. The live value is the function's environment variable while it still
+  # has one (a stack from before #1196): always copy that, even over an existing
+  # parameter (a leftover from a rollback may be stale). Once the function no
+  # longer has it, the parameter is the live value and is left alone.
+  OLD_CLIENT_SECRET="$(aws lambda get-function-configuration --region "$AWS_REGION" \
+    --function-name "$FUNCTION_NAME" \
+    --query 'Environment.Variables.GITHUB_CLIENT_SECRET' --output text 2>/dev/null)" \
+    || error "Could not read the live function ${FUNCTION_NAME} to check where its client secret is. Check the AWS session, or set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
+  if [[ -n "$OLD_CLIENT_SECRET" && "$OLD_CLIENT_SECRET" != "None" ]]; then
+    info "Credentials: migrating the client secret to Parameter Store (${SECRET_PARAM})"
+    put_secret_param OLD_CLIENT_SECRET
+    SECRET_WRITTEN=1
+    unset OLD_CLIENT_SECRET
+  elif PARAM_CHECK="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SECRET_PARAM" \
+    --query 'Parameter.Name' --output text 2>&1)"; then
+    info "Credentials: the client secret is already in Parameter Store, leaving it untouched"
+  elif [[ "$PARAM_CHECK" == *ParameterNotFound* ]]; then
+    error "The client secret is not in Parameter Store (${SECRET_PARAM}) and the live function has none to migrate. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to write it."
+  else
+    error "Could not tell whether ${SECRET_PARAM} exists in Parameter Store, so the client secret cannot be kept safely. Check the AWS session and network, then re-run."
+  fi
+fi
+
 # ── Move to script directory ──────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -203,9 +262,12 @@ info "Deploying stack: ${STACK_NAME} to ${AWS_REGION} (platform ${PROXY_RELEASE}
 
 # ── sam build ────────────────────────────────────────────────────────────
 info "Building SAM application…"
-sam build \
+if ! sam build \
   --template-file template.yaml \
-  --region "$AWS_REGION"
+  --region "$AWS_REGION"; then
+  fail_forward_notice
+  exit 1
+fi
 
 # ── sam deploy ───────────────────────────────────────────────────────────
 info "Deploying to AWS…"
@@ -216,6 +278,7 @@ DEPLOY_ARGS=(
   --region "$AWS_REGION"
   --capabilities CAPABILITY_IAM
   --no-confirm-changeset
+  --no-fail-on-empty-changeset
   --parameter-overrides
   "AllowedOrigins=${ALLOWED_ORIGINS}"
   "GitHubScope=${GITHUB_SCOPE}"
@@ -227,12 +290,10 @@ DEPLOY_ARGS=(
 if [[ -n "$APEX_DOMAIN" ]]; then
   DEPLOY_ARGS+=("SiteApex=${APEX_DOMAIN}")
 fi
-# Omitted in "keep" mode, so CloudFormation keeps the stack's current values.
+# Omitted in "keep" mode, so CloudFormation keeps the stack's current value.
+# The secret is not a parameter any more: it is in Parameter Store (above).
 if [[ "$CREDENTIAL_MODE" == "set" ]]; then
-  DEPLOY_ARGS+=(
-    "GitHubClientId=${GITHUB_CLIENT_ID}"
-    "GitHubClientSecret=${GITHUB_CLIENT_SECRET}"
-  )
+  DEPLOY_ARGS+=("GitHubClientId=${GITHUB_CLIENT_ID}")
 fi
 
 # Resolve S3 bucket for artifacts (SAM managed or pre-existing)
@@ -242,7 +303,10 @@ else
   DEPLOY_ARGS+=(--resolve-s3)
 fi
 
-sam deploy "${DEPLOY_ARGS[@]}"
+if ! sam deploy "${DEPLOY_ARGS[@]}"; then
+  fail_forward_notice
+  exit 1
+fi
 
 # ── Print outputs ────────────────────────────────────────────────────────
 info "Fetching stack outputs…"

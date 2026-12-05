@@ -19,11 +19,6 @@ Parameters:
     Type: String
     Description: "GitHub OAuth App client ID"
 
-  GitHubClientSecret:
-    Type: String
-    Description: "GitHub OAuth App client secret"
-    NoEcho: true
-
   AllowedOrigins:
     Type: String
     Default: "https://example.com"
@@ -79,7 +74,9 @@ Globals:
     Environment:
       Variables:
         GITHUB_CLIENT_ID:     !Ref GitHubClientId
-        GITHUB_CLIENT_SECRET: !Ref GitHubClientSecret
+        # The client secret is an SSM SecureString deploy.sh writes (#1196);
+        # CloudFormation cannot create one, and the function reads it by name.
+        GITHUB_CLIENT_SECRET_PARAM: !Sub "/${AWS::StackName}/github-client-secret"
         ALLOWED_ORIGINS:      !Ref AllowedOrigins
         SITE_APEX:            !Ref SiteApex
         GITHUB_SCOPE:         !Ref GitHubScope
@@ -94,6 +91,12 @@ Resources:
       FunctionName: !Ref FunctionName
       Handler: lambda.handler
       Description: "GitHub OAuth proxy for Decap CMS"
+      # Read access to the one parameter holding the client secret, nothing else.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/github-client-secret"
       # API Gateway HTTP API (v2) — cheaper and lower latency than REST API
       Events:
         AuthEvent:

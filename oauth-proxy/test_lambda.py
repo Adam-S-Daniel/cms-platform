@@ -512,6 +512,297 @@ class TestGitHubAppTokenResponse(_Base):
         self.assertNotIn(self.REFRESH, "\n".join(logs.output))
 
 
+class TestCallbackErrorLogIsInjectionSafe(_Base):
+    """error_description comes from the callback URL, so it must not forge log lines."""
+
+    HOSTILE = "bad\r\nERROR forged line\x1b[31m red\x00"
+
+    def _callback_with(self, description):
+        evt = _event(
+            "/callback",
+            {"error": "access_denied", "error_description": description, "state": GOOD_STATE},
+            cookies={STATE_COOKIE: GOOD_STATE},
+        )
+        with self.assertLogs(level="WARNING") as logs:
+            resp = handler_module.handler(evt, None)
+        return resp, logs
+
+    def test_control_characters_never_reach_the_log_raw(self):
+        _resp, logs = self._callback_with(self.HOSTILE)
+        for record in logs.records:
+            line = record.getMessage()
+            for raw in ("\n", "\r", "\x1b", "\x00"):
+                self.assertNotIn(raw, line)
+        joined = "\n".join(logs.output)
+        self.assertIn("\\r\\nERROR forged line\\x1b[31m red\\x00", joined)
+
+    def test_long_values_are_truncated(self):
+        _resp, logs = self._callback_with("a" * 5000)
+        line = logs.records[0].getMessage()
+        self.assertLess(len(line), 300)
+        self.assertTrue(line.endswith("..."))
+
+    def test_the_page_response_is_unchanged(self):
+        resp, _logs = self._callback_with("plain reason")
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertIn("plain reason", resp["body"])
+
+
+class _FakeSsm:
+    """A stand-in for boto3.client("ssm"): returns a value or raises."""
+
+    def __init__(self, value="ssm-held-secret", error=None):
+        self.value = value
+        self.error = error
+        self.calls = []
+
+    def get_parameter(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return {"Parameter": {"Value": self.value}}
+
+
+PARAM_NAME = "/example-stack/github-client-secret"
+
+
+class TestClientSecretFromParameterStore(_Base):
+    """#1196: the client secret is an SSM SecureString, not a Lambda environment variable."""
+
+    def setUp(self):
+        super().setUp()
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_CLIENT_SECRET"}
+        for patcher in (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(handler_module, "GITHUB_CLIENT_SECRET_PARAM", PARAM_NAME),
+            patch.object(handler_module, "_client_secret_cache", None),
+            patch.object(handler_module, "_ssm_client", None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _use(self, fake):
+        patcher = patch.object(handler_module, "_ssm_client", fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def _callback(self):
+        return _event(
+            "/callback",
+            {"code": "code", "state": GOOD_STATE},
+            cookies={STATE_COOKIE: GOOD_STATE},
+        )
+
+    def test_fetches_the_named_parameter_decrypted(self):
+        fake = self._use(_FakeSsm("fetched-value"))
+        self.assertEqual(handler_module._client_secret(), "fetched-value")
+        self.assertEqual(fake.calls, [{"Name": PARAM_NAME, "WithDecryption": True}])
+
+    def test_caches_for_the_container_life(self):
+        fake = self._use(_FakeSsm())
+        handler_module._client_secret()
+        handler_module._client_secret()
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_environment_value_wins_and_skips_ssm(self):
+        fake = self._use(_FakeSsm())
+        with patch.dict(os.environ, {"GITHUB_CLIENT_SECRET": "from-env"}):
+            self.assertEqual(handler_module._client_secret(), "from-env")
+        self.assertEqual(fake.calls, [])
+
+    def test_the_exchange_sends_the_fetched_secret(self):
+        self._use(_FakeSsm("fetched-value"))
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps({"access_token": FAKE_TOKEN}).encode()
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        with patch("urllib.request.urlopen", return_value=mock_resp) as urlopen:
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 200)
+        sent = urllib.parse.parse_qs(urlopen.call_args[0][0].data.decode())
+        self.assertEqual(sent["client_secret"], ["fetched-value"])
+
+    def _assert_generic_failure(self, resp, logs, leaked):
+        self.assertEqual(resp["statusCode"], 502)
+        self.assertIn("Token exchange failed.", resp["body"])
+        for text in [resp["body"], "\n".join(logs.output)]:
+            for secret in leaked:
+                self.assertNotIn(secret, text)
+
+    def test_a_failing_fetch_is_a_generic_failure_without_leaks(self):
+        err = RuntimeError("AccessDenied for ssm-held-secret on " + PARAM_NAME)
+        self._use(_FakeSsm(error=err))
+        with patch("urllib.request.urlopen") as urlopen, self.assertLogs(level="ERROR") as logs:
+            resp = handler_module.handler(self._callback(), None)
+        urlopen.assert_not_called()
+        # Only the error type is logged: not its message, not the parameter value.
+        self._assert_generic_failure(resp, logs, ["ssm-held-secret", "AccessDenied"])
+        self.assertIn("RuntimeError", "\n".join(logs.output))
+
+    def test_no_secret_source_is_a_generic_failure(self):
+        with (
+            patch.object(handler_module, "GITHUB_CLIENT_SECRET_PARAM", ""),
+            patch("urllib.request.urlopen") as urlopen,
+            self.assertLogs(level="ERROR") as logs,
+        ):
+            resp = handler_module.handler(self._callback(), None)
+        urlopen.assert_not_called()
+        self._assert_generic_failure(resp, logs, [])
+
+    def test_the_botocore_error_code_is_logged_but_not_the_value(self):
+        err = RuntimeError("denied")
+        err.response = {"Error": {"Code": "AccessDeniedException", "Message": "ssm-held-secret"}}
+        self._use(_FakeSsm(error=err))
+        with self.assertLogs(level="ERROR") as logs:
+            self.assertIsNone(handler_module._client_secret())
+        joined = "\n".join(logs.output)
+        self.assertIn("AccessDeniedException", joined)
+        self.assertNotIn("ssm-held-secret", joined)
+
+    def _resp(self, payload):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode()
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        return mock_resp
+
+    def test_a_rotated_secret_is_refetched_once_after_incorrect_client_credentials(self):
+        class _Rotating(_FakeSsm):
+            def get_parameter(self, **kwargs):
+                self.calls.append(kwargs)
+                return {"Parameter": {"Value": "old-value" if len(self.calls) == 1 else "new-value"}}
+
+        fake = self._use(_Rotating())
+        replies = [
+            self._resp({"error": "incorrect_client_credentials"}),
+            self._resp({"access_token": FAKE_TOKEN}),
+        ]
+        with patch("urllib.request.urlopen", side_effect=replies) as urlopen:
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 200)
+        self.assertEqual(len(fake.calls), 2)
+        secrets_sent = [
+            urllib.parse.parse_qs(c[0][0].data.decode())["client_secret"][0]
+            for c in urlopen.call_args_list
+        ]
+        self.assertEqual(secrets_sent, ["old-value", "new-value"])
+
+    def test_the_retry_happens_only_once(self):
+        fake = self._use(_FakeSsm())
+        bad = {"error": "incorrect_client_credentials"}
+        with (
+            patch("urllib.request.urlopen", side_effect=[self._resp(bad), self._resp(bad)]) as urlopen,
+            self.assertLogs(level="WARNING"),
+        ):
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_an_environment_secret_is_never_retried(self):
+        with (
+            patch.dict(os.environ, {"GITHUB_CLIENT_SECRET": "from-env"}),
+            patch(
+                "urllib.request.urlopen",
+                return_value=self._resp({"error": "incorrect_client_credentials"}),
+            ) as urlopen,
+        ):
+            resp = handler_module.handler(self._callback(), None)
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_a_failed_fetch_is_not_cached(self):
+        self._use(_FakeSsm(error=RuntimeError("boom")))
+        with self.assertLogs(level="ERROR"):
+            self.assertIsNone(handler_module._client_secret())
+        self._use(_FakeSsm("later-value"))
+        self.assertEqual(handler_module._client_secret(), "later-value")
+
+    def test_importing_the_handler_needs_no_boto3(self):
+        # A fresh interpreter in which boto3 cannot be imported.
+        snippet = (
+            "import importlib, sys; sys.modules['boto3'] = None; sys.path.insert(0, sys.argv[1]); "
+            "importlib.import_module('lambda')"
+        )
+        here = os.path.dirname(os.path.abspath(__file__))
+        subprocess.run(  # noqa: S603  # nosec B603  # fixed argv
+            [sys.executable, "-c", snippet, here],
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "GITHUB_CLIENT_ID": "test_client_id",
+                "ALLOWED_ORIGINS": TEST_ORIGINS,
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            check=True,
+        )
+
+
+class TestSecretTemplateParity(unittest.TestCase):
+    """template.yaml and lambda.py agree on where the secret lives (#1196)."""
+
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    def _template(self):
+        class _CfnLoader(yaml.SafeLoader):
+            pass
+
+        # Intrinsics (!Ref, !Sub, ...) become [tag, value] so a test can read them.
+        _CfnLoader.add_multi_constructor(
+            "!",
+            lambda loader, suffix, node: [
+                suffix,
+                loader.construct_scalar(node)
+                if isinstance(node, yaml.ScalarNode)
+                else loader.construct_sequence(node, deep=True),
+            ],
+        )
+        with open(os.path.join(self.HERE, "template.yaml"), encoding="utf-8") as f:
+            return yaml.load(f, Loader=_CfnLoader)  # nosec B506  # SafeLoader subclass
+
+    def _env(self):
+        return self._template()["Globals"]["Function"]["Environment"]["Variables"]
+
+    def test_no_secret_parameter_or_environment_variable(self):
+        template = self._template()
+        self.assertNotIn("GitHubClientSecret", template["Parameters"])
+        self.assertNotIn("GITHUB_CLIENT_SECRET", self._env())
+
+    def test_the_parameter_name_variable_matches_what_lambda_reads(self):
+        with open(os.path.join(self.HERE, "lambda.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        read = {
+            node.args[0].value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        }
+        self.assertIn("GITHUB_CLIENT_SECRET_PARAM", read)
+        self.assertIn("GITHUB_CLIENT_SECRET_PARAM", self._env())
+
+    def test_the_policy_reads_exactly_that_one_parameter(self):
+        template = self._template()
+        function = template["Resources"]["OAuthProxyFunction"]["Properties"]
+        statements = [st for policy in function["Policies"] for st in policy["Statement"]]
+        self.assertEqual(len(statements), 1)
+        statement = statements[0]
+        self.assertEqual(statement["Effect"], "Allow")
+        self.assertEqual(statement["Action"], "ssm:GetParameter")
+        suffix = "parameter/${AWS::StackName}/github-client-secret"
+        resource = statement["Resource"]
+        self.assertEqual(resource[0], "Sub")
+        self.assertTrue(resource[1].endswith(suffix), resource[1])
+        self.assertTrue(resource[1].startswith("arn:${AWS::Partition}:ssm:"))
+        self.assertEqual(self._env()["GITHUB_CLIENT_SECRET_PARAM"], ["Sub", "/${AWS::StackName}/github-client-secret"])
+
+    def test_deploy_sh_writes_the_same_parameter_name(self):
+        with open(os.path.join(self.HERE, "deploy.sh"), encoding="utf-8") as f:
+            self.assertIn('SECRET_PARAM="/${STACK_NAME}/github-client-secret"', f.read())
+
+
 class TestScopeLockstep(unittest.TestCase):
     """
     GITHUB_SCOPE has three homes: the Lambda's fallback, the SAM parameter's

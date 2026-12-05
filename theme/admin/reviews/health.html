@@ -108,7 +108,7 @@
     // genuine if it comes from that origin AND from the popup window this page
     // opened — never from any other window that can postMessage here.
     const OAUTH_ORIGIN = new URL(OAUTH_URL, window.location.href).origin;
-    // Same key the reviews dashboard uses — sign-in there carries over.
+    // Same key the reviews dashboard uses (sessionStorage, #1196) — sign-in there carries over.
     const TOKEN_KEY = 'gh_reviews_token';
     const CACHE_PREFIX = 'gh_health_cache:';
     const CACHE_TTL_MS = 60 * 1000;
@@ -150,9 +150,46 @@
       }
     })();
 
-    function getToken() { return localStorage.getItem(TOKEN_KEY); }
-    function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
-    function clearToken() { localStorage.removeItem(TOKEN_KEY); }
+    // The token (#1196): this page's own sign-in lives in sessionStorage (gone
+    // with the tab) and is read first, so a visitor can always replace a Decap
+    // token that fails; otherwise Decap's session (localStorage
+    // `decap-cms-user`) is used, which leaves a signed-in editor no second copy.
+    // Never localStorage: Decap's sign-out does not clear this page's key there.
+    const DECAP_USER_KEY = 'decap-cms-user';
+    function decapToken() {
+      try {
+        const user = JSON.parse(localStorage.getItem(DECAP_USER_KEY) || 'null');
+        return user && typeof user.token === 'string' && user.token ? user.token : '';
+      } catch { return ''; }
+    }
+    function sessionToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+    }
+    function getToken() { return sessionToken() || decapToken() || null; }
+    function setToken(t) {
+      try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* private mode: sign in again */ }
+    }
+    // Drops the copy that held the REJECTED token. The Decap session goes only
+    // if it still holds that exact token (a newer sign-in is kept), which also
+    // signs the editor out of Decap in this browser: the token is dead anyway.
+    function clearToken(rejected) {
+      if (sessionToken() === rejected) {
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+      }
+      if (decapToken() === rejected) {
+        try { localStorage.removeItem(DECAP_USER_KEY); } catch { /* ignore */ }
+      }
+    }
+    // Pages before #1196 left a copy in localStorage that Decap's sign-out never
+    // cleared: move it into sessionStorage (if none is there) and delete it.
+    (function migrateLegacyToken() {
+      try {
+        const legacy = localStorage.getItem(TOKEN_KEY);
+        if (legacy === null) return;
+        if (legacy && !sessionToken()) sessionStorage.setItem(TOKEN_KEY, legacy);
+        localStorage.removeItem(TOKEN_KEY);
+      } catch { /* storage blocked: nothing to migrate */ }
+    })();
 
     function cacheKey(file) { return `${CACHE_PREFIX}${file}`; }
 
@@ -197,7 +234,7 @@
         },
       });
       if (res.status === 401) {
-        clearToken();
+        clearToken(token);
         showAuth();
         throw new Error('Token expired');
       }
