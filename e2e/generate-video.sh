@@ -44,6 +44,8 @@ TOTAL_PAGES=$(sed -n 's/.*total=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" |
 TOTAL_PAGES="${TOTAL_PAGES:-0}"
 KEPT_PAGES=$(sed -n 's/.*rendered=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
 KEPT_PAGES="${KEPT_PAGES:-0}"
+SKIPPED_OTHER=$(sed -n 's/.*skippedOther=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
+SKIPPED_OTHER="${SKIPPED_OTHER:-0}"
 
 SEGMENT_INDEX=0
 : >"${TEMP_DIR}/concat.txt"
@@ -137,7 +139,7 @@ else
   # drawtext escaping needed). Kept pages with no segment lacked a
   # screenshot, so the card must not claim "no differences" for them.
   PLACEHOLDER_TEXT=$(node "${SCRIPT_DIR}/video-page-list.js" --placeholder \
-    "$KEPT_PAGES" "$SKIPPED_IDENTICAL" "$TOTAL_PAGES")
+    "$KEPT_PAGES" "$SKIPPED_IDENTICAL" "$SKIPPED_OTHER" "$TOTAL_PAGES")
   ffmpeg -y -loglevel warning \
     -f lavfi -i "color=c=#04060f:s=${WIDTH}x${HEIGHT}:d=3" \
     -vf "drawtext=text='${PLACEHOLDER_TEXT}':fontsize=42:fontcolor=#d8e4ff:x=(w-text_w)/2:y=(h-text_h)/2:fontfile=${FONT}" \

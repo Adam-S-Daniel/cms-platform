@@ -53,11 +53,28 @@ test.describe("video-page-list", () => {
 
   test("placeholder card never claims no differences while differing pages were kept", () => {
     // A differing page whose PR screenshot failed is kept but makes no segment.
-    expect(placeholderText(1, 513, 514)).toBe(
-      "1 differing pages have no screenshots - see the PR comment",
+    expect(placeholderText(1, 513, 0, 514)).toBe(
+      "Differing pages have no screenshots (1) - see the PR comment",
     );
-    expect(placeholderText(0, 514, 514)).toBe("No visual differences (514 pages compared)");
-    expect(placeholderText(0, 0, 0)).toBe("No pages to compare");
+    expect(placeholderText(0, 514, 0, 514)).toBe("No visual differences (514 pages compared)");
+    expect(placeholderText(0, 0, 0, 0)).toBe("No pages to compare");
+  });
+
+  test("no-baseline pages are dropped but never counted as compared", () => {
+    const r = buildVideoPageList(
+      { changed: ["/a/"], unchanged: ["/b/", "/c/"] },
+      diffs([
+        { path: "/a/", status: "no-baseline" },
+        { path: "/b/", status: "no-baseline" },
+        { path: "/c/", status: "identical" },
+      ]),
+    );
+    expect(r.rows).toEqual([]);
+    expect(r.skippedIdentical).toBe(1);
+    expect(r.skippedOther).toBe(2);
+    expect(placeholderText(0, r.skippedIdentical, r.skippedOther, r.total)).toBe(
+      "Pages with no production screenshot (2)",
+    );
   });
 
   test("no diffs keeps every page", () => {
@@ -77,11 +94,17 @@ test.describe("video-page-list", () => {
   });
 
   test("empty and missing lists", () => {
-    expect(buildVideoPageList({}, diffs([]))).toEqual({ rows: [], total: 0, skippedIdentical: 0 });
+    expect(buildVideoPageList({}, diffs([]))).toEqual({
+      rows: [],
+      total: 0,
+      skippedIdentical: 0,
+      skippedOther: 0,
+    });
     expect(buildVideoPageList({ changed: [], new: [], unchanged: [] }, null)).toEqual({
       rows: [],
       total: 0,
       skippedIdentical: 0,
+      skippedOther: 0,
     });
   });
 
