@@ -649,6 +649,9 @@ const PLATFORM_META_SPECS = [
   // cms-platform#515 — the same template's response headers policies; the
   // same platform-owned posture as preview-custom-error-response above.
   "cloudfront-security-headers.test.js",
+  // Security pass 2026-11-30 — the same template's GitHub Actions deploy
+  // roles; platform-owned for the same reason.
+  "bootstrap-deploy-roles.test.js",
   "preview-deploy-superset.test.js",
   "prod-mutate-fixture.test.js",
   "public-content.test.js",

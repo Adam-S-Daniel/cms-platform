@@ -217,7 +217,9 @@ main has it. Setting `launch_preview_slug` (plus `preview_bucket`) on the
 `deploy-production.yml` caller adds the `launch-preview` job: after each production
 deploy it rebuilds the same commit with coming-soon mode turned off (the `cms.site_gate` field forced `true`), removes `/admin`,
 serves the preview robots.txt and syncs to `cms-<slug>/` in the preview bucket,
-served at `https://preview-cms-<slug>.<apex>/`. No infrastructure change: the preview
+served at `https://preview-cms-<slug>.<apex>/`, under the production deploy role
+(`AWS_ROLE_ARN`, which may write the preview bucket's `cms-*` prefix:
+`docs/CONSUMER-PROVISIONING.md` § "Deploy roles"). No other infrastructure change: the preview
 CloudFront Function already routes that host shape and adds the noindex header, and no
 invalidation is needed (CachingDisabled, above).
 

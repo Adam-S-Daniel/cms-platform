@@ -6,7 +6,8 @@
 # One-time setup that creates:
 #   1. S3 bucket for CloudFormation/SAM deployment artifacts
 #   2. GitHub OIDC identity provider in AWS IAM
-#   3. IAM role for GitHub Actions (assumed via OIDC — no long-lived keys)
+#   3. IAM roles for GitHub Actions, production and preview (assumed via
+#      OIDC — no long-lived keys)
 #
 # Prerequisites:
 #   • AWS CLI v2  (aws --version)
@@ -58,6 +59,16 @@
 # sent; UNSET, the deployed stack's value is kept, so a redeploy that forgets
 # one never strips a site's analytics endpoints or its tool apps' policy.
 #
+# Deploy role trust (security pass 2026-11-30): DEPLOY_ROLE_TRUST=split gives
+# production deploys and pull-request previews separate roles (AWS_ROLE_ARN
+# trusts only main, AWS_PREVIEW_ROLE_ARN only pull_request runs);
+# DEPLOY_ROLE_TRUST=shared keeps the production role also trusting
+# pull_request runs, for a site whose callers still pass AWS_ROLE_ARN to the
+# preview workflows. Unset, the deployed stack's value is kept; a stack
+# deployed before the parameter existed gets `shared` (its callers predate the
+# preview role), and a new stack gets `split`. See
+# docs/CONSUMER-PROVISIONING.md, "Deploy roles".
+#
 # This script is idempotent — safe to re-run at any time.
 # =============================================================================
 
@@ -94,6 +105,8 @@ HSTS_SCOPE="${HSTS_SCOPE:-this-host-only}"
 ADMIN_CSP_MODE="${ADMIN_CSP_MODE:-}"
 # Same for the public pages' policy (cms-platform#1067).
 PUBLIC_CSP_MODE="${PUBLIC_CSP_MODE:-}"
+# Unset (or empty) = keep the deployed stack's DeployRoleTrust, resolved below.
+DEPLOY_ROLE_TRUST="${DEPLOY_ROLE_TRUST:-}"
 # The AWS CLI's (and CloudFormation's) limit on a template sent inline.
 INLINE_LIMIT_BYTES=51200
 
@@ -124,6 +137,10 @@ esac
 case "$PUBLIC_CSP_MODE" in
   "" | enforce | report-only) ;;
   *) error "PUBLIC_CSP_MODE=${PUBLIC_CSP_MODE} is not enforce or report-only; nothing was deployed. Unset it to keep the deployed stack's mode." ;;
+esac
+case "$DEPLOY_ROLE_TRUST" in
+  "" | split | shared) ;;
+  *) error "DEPLOY_ROLE_TRUST=${DEPLOY_ROLE_TRUST} is not split or shared; nothing was deployed. Unset it to keep the deployed stack's value." ;;
 esac
 # The template's AllowedPattern refuses these too, but only after a change set
 # is created; say it here, before any AWS call.
@@ -271,6 +288,37 @@ else
   esac
 fi
 
+# ── Resolve the deploy role trust (security pass 2026-11-30) ──────────────
+# Never guess `split` for a live stack: its callers may still hand
+# AWS_ROLE_ARN to the preview workflows, and every preview and visual review
+# would then fail to assume the role.
+if [[ -n "$DEPLOY_ROLE_TRUST" ]]; then
+  info "Deploy role trust: ${DEPLOY_ROLE_TRUST} (set by DEPLOY_ROLE_TRUST)"
+else
+  DEPLOYED_ROLE_TRUST="$(deployed_parameter DeployRoleTrust)" \
+    || error "Could not read the deployed DeployRoleTrust of stack ${BOOTSTRAP_STACK_NAME}, and guessing could cut off every preview deploy; nothing was deployed. Check the AWS session, or set DEPLOY_ROLE_TRUST to split or shared explicitly."
+  case "$DEPLOYED_ROLE_TRUST" in
+    split | shared)
+      DEPLOY_ROLE_TRUST="$DEPLOYED_ROLE_TRUST"
+      info "Deploy role trust: ${DEPLOY_ROLE_TRUST} (kept from deployed stack)" ;;
+    "")
+      DEPLOYED_REPO="$(deployed_parameter GitHubRepo)" \
+        || error "Could not read the GitHubRepo parameter of stack ${BOOTSTRAP_STACK_NAME}, and guessing could cut off every preview deploy; nothing was deployed. Check the AWS session, or set DEPLOY_ROLE_TRUST to split or shared explicitly."
+      if [[ -n "$DEPLOYED_REPO" ]]; then
+        DEPLOY_ROLE_TRUST="shared"
+        info "Deploy role trust: shared (the deployed stack predates the preview role; set DEPLOY_ROLE_TRUST=split once AWS_PREVIEW_ROLE_ARN is set and the site's callers use it)"
+      else
+        DEPLOY_ROLE_TRUST="split"
+        info "Deploy role trust: split (new stack)"
+      fi ;;
+    *) error "Stack ${BOOTSTRAP_STACK_NAME} has a DeployRoleTrust that is not split or shared; nothing was deployed. Set DEPLOY_ROLE_TRUST to split or shared explicitly." ;;
+  esac
+fi
+
+if [[ "$DEPLOY_ROLE_TRUST" == "shared" ]]; then
+  warn "Deploy role trust is shared: pull_request runs can still assume the production role. Once AWS_PREVIEW_ROLE_ARN is set and the site's preview callers use it, re-run with DEPLOY_ROLE_TRUST=split (docs/CONSUMER-PROVISIONING.md, \"Deploy roles\")."
+fi
+
 if [[ -n "${PUBLIC_CSP_CONNECT_SRC+set}" ]]; then
   info "Public CSP extra connect-src: set by PUBLIC_CSP_CONNECT_SRC"
 else
@@ -331,7 +379,8 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "AdminCspMode=${ADMIN_CSP_MODE}" \
   "PublicCspMode=${PUBLIC_CSP_MODE}" \
   "PublicCspConnectSrc=${PUBLIC_CSP_CONNECT_SRC}" \
-  "ToolAppsCsp=${TOOL_APPS_CSP}" 2>"$DEPLOY_STDERR")"; then
+  "ToolAppsCsp=${TOOL_APPS_CSP}" \
+  "DeployRoleTrust=${DEPLOY_ROLE_TRUST}" 2>"$DEPLOY_STDERR")"; then
   DEPLOY_ERROR="$(<"$DEPLOY_STDERR")"
   # A stack in a failed state cannot take a change set; say what to do rather
   # than echo the CLI's message (it carries the stack ARN, account id included).
@@ -481,6 +530,15 @@ for o in outputs:
         break
 ")
 
+PREVIEW_ROLE_ARN=$(echo "$OUTPUTS" | python3 -c "
+import json, sys
+outputs = json.load(sys.stdin)
+for o in outputs:
+    if o['OutputKey'] == 'PreviewRoleArn':
+        print(o['OutputValue'])
+        break
+")
+
 BUCKET_NAME=$(echo "$OUTPUTS" | python3 -c "
 import json, sys
 outputs = json.load(sys.stdin)
@@ -535,6 +593,8 @@ echo "  │  Stack outputs                                                  │"
 echo "  ├─────────────────────────────────────────────────────────────────┤"
 echo "  │                                                                 │"
 echo -e "  │  Role ARN:            ${YELLOW}${ROLE_ARN}${NC}"
+echo -e "  │  Preview role ARN:    ${YELLOW}${PREVIEW_ROLE_ARN}${NC}"
+echo -e "  │  Deploy role trust:   ${YELLOW}${DEPLOY_ROLE_TRUST}${NC}"
 echo -e "  │  Artifacts bucket:    ${YELLOW}${BUCKET_NAME}${NC}"
 echo -e "  │  Preview CF ID:       ${YELLOW}${CF_DISTRIBUTION_ID}${NC}"
 echo -e "  │  Preview URL:         ${YELLOW}${PREVIEW_URL}${NC}"
@@ -550,6 +610,9 @@ echo "  │     Repo → Settings → Secrets → Actions → New secret        
 echo "  │                                                                 │"
 echo -e "  │     Name:  ${YELLOW}AWS_ROLE_ARN${NC}"
 echo -e "  │     Value: ${YELLOW}${ROLE_ARN}${NC}"
+echo "  │                                                                 │"
+echo -e "  │     Name:  ${YELLOW}AWS_PREVIEW_ROLE_ARN${NC}"
+echo -e "  │     Value: ${YELLOW}${PREVIEW_ROLE_ARN}${NC}"
 echo "  │                                                                 │"
 echo -e "  │     Name:  ${YELLOW}PREVIEW_CLOUDFRONT_ID${NC}"
 echo -e "  │     Value: ${YELLOW}${CF_DISTRIBUTION_ID}${NC}"

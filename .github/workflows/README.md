@@ -61,7 +61,7 @@ platform repo out into `.cms-platform/` (a dot-dir Jekyll ignores). **Pin
 
 | Secret | Required | Notes |
 |---|---|---|
-| `AWS_ROLE_ARN` | ✓ | OIDC role to assume |
+| `AWS_ROLE_ARN` | ✓ | OIDC role to assume; the site caller passes the preview role, `AWS_PREVIEW_ROLE_ARN` (falling back to `AWS_ROLE_ARN`) |
 | `PREVIEW_CLOUDFRONT_ID` | | falls back to the raw S3 website endpoint when empty |
 
 ## `cross-post.yml`

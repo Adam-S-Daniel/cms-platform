@@ -12,7 +12,8 @@ Description: >
        serving the editor from its own host
     4. Route53 DNS records for preview wildcard and production domains
     5. GitHub OIDC identity provider in AWS IAM
-    6. IAM role for GitHub Actions (assumed via OIDC — no long-lived keys)
+    6. IAM roles for GitHub Actions, one for production deploys and one for
+       pull-request previews (assumed via OIDC — no long-lived keys)
     7. Optionally, a private media archive bucket and a create-only role
        for the daily PDF capture job
 
@@ -38,8 +39,7 @@ Parameters:
     AllowedPattern: "^[a-z0-9-]+$"
     Description: >
       Lowercase prefix for the named AWS resources this stack creates and for
-      the IAM scoping (the GitHub Actions role, plus the CloudFormation /
-      Lambda / Logs ARNs that role may touch). Convention: the apex domain with
+      the names of the two GitHub Actions roles. Convention: the apex domain with
       dots as hyphens, e.g. `example-com`. Buckets are named separately below.
 
   ArtifactBucketName:
@@ -83,8 +83,8 @@ Parameters:
       and git history keeps it after a `git rm`. So the bytes live here, the
       repo names the object, and a per-item `pdf_public` checkbox decides
       whether a deploy copies one onto the public site. Public access is
-      blocked on every axis and NO bucket policy grants read: the only reader
-      is the GitHub Actions role, via the statement below. Convention:
+      blocked on every axis and NO bucket policy grants read: the only readers
+      are the two GitHub Actions roles, read-only. Convention:
       `<prefix>-media-archive`. See docs/MEDIA-ARCHIVE.md.
 
   CreateOIDCProvider:
@@ -94,6 +94,21 @@ Parameters:
     Description: >
       Set to 'false' if a GitHub OIDC provider already exists in this account
       (e.g., created by another stack). Only one provider per URL is allowed.
+
+  DeployRoleTrust:
+    Type: String
+    Default: "split"
+    AllowedValues: ["split", "shared"]
+    Description: >
+      Which GitHub Actions runs may assume the deploy roles. `split`: the
+      production role (output RoleArn) trusts only runs on refs/heads/main,
+      and the preview role (output PreviewRoleArn) only pull_request runs.
+      `shared`: the transition for a site whose callers still pass
+      AWS_ROLE_ARN to the preview workflows; the production role also trusts
+      pull_request runs and can write the preview bucket. The default suits a
+      new stack only: update a live stack through deploy.sh, which keeps the
+      deployed value. Production trust names refs/heads/main, the default
+      branch every site uses. See docs/CONSUMER-PROVISIONING.md.
 
   CreateApexDnsRecords:
     Type: String
@@ -204,6 +219,7 @@ Conditions:
   AdminCspEnforced: !Equals [!Ref AdminCspMode, "enforce"]
   PublicCspEnforced: !Equals [!Ref PublicCspMode, "enforce"]
   HasToolAppsCsp: !Not [!Equals [!Ref ToolAppsCsp, ""]]
+  DeployRoleShared: !Equals [!Ref DeployRoleTrust, "shared"]
 
 Resources:
 
@@ -1299,25 +1315,38 @@ Resources:
       ThumbprintList:
         - 6938fd4d98bab03faadb97b34396831e3780aea1
 
-  # ── IAM role for GitHub Actions ───────────────────────────────────────────
+  # ── IAM roles for GitHub Actions ──────────────────────────────────────────
   #
-  # Trust policy: only workflows in ${GitHubOrg}/${GitHubRepo} can assume this
-  # role, and only when GitHub's OIDC token audience is sts.amazonaws.com.
+  # Two roles, so the code a pull request builds can never write production
+  # (cms-platform security pass, 2026-11-30):
+  #   - GitHubActionsRole (`<prefix>-github-actions`, secret AWS_ROLE_ARN):
+  #     deploy-production.yml, which runs on a push to main or a
+  #     workflow_dispatch on main. Trust: `repo:<owner>/<repo>:ref:refs/heads/main`.
+  #     It also writes the preview bucket's `cms-*` prefix, where the
+  #     `launch-preview` job publishes main for sign-off.
+  #   - GitHubActionsPreviewRole (`<prefix>-github-actions-preview`, secret
+  #     AWS_PREVIEW_ROLE_ARN): deploy-preview.yml and visual-regression.yml,
+  #     which run on pull_request. Trust: `repo:<owner>/<repo>:pull_request`.
+  # DeployRoleTrust=shared is the transition for a site whose callers still
+  # hand AWS_ROLE_ARN to the preview workflows: the production role then also
+  # trusts pull_request runs and can write the preview bucket.
   #
-  # Permissions: scoped to <prefix>-* prefixed resources wherever possible.
+  # Permissions are only what those workflows call: S3 object writes on the
+  # bucket each deploys (plus the launch preview's prefix), an invalidation
+  # on the production distribution, and read-only access to the media
+  # archive. Nothing that can create or change IAM, Lambda, CloudFormation,
+  # certificates or DNS: a stolen token can deface a site until the next
+  # deploy, not take over the account. The stacks themselves are deployed by
+  # an operator's own credentials (infrastructure/bootstrap/deploy.sh,
+  # oauth-proxy/deploy.sh).
+  #
+  # The `sub` claims assume the repository keeps GitHub's default OIDC subject
+  # template (`gh api repos/<owner>/<repo>/actions/oidc/customization/sub`
+  # reports `use_default: true`). A job with `environment:` gets
+  # `...:environment:<name>` instead and is refused by both roles.
   #
   GitHubActionsRole:
     Type: AWS::IAM::Role
-    # cfn-lint W3037: apigateway:TagResource in the APIGatewayAccess policy is
-    # a legitimate API Gateway V2 (HTTP API) IAM action. cfn-lint 1.51.2
-    # conflates it with the old REST-API management plane whose action set uses
-    # HTTP-verb names (GET/POST/…) and doesn't include TagResource. The action
-    # is real and required; suppress the false-positive warning here (it is
-    # reported against the enclosing resource, not the inline policy item).
-    Metadata:
-      cfn-lint:
-        config:
-          ignore_checks: [W3037]
     Properties:
       RoleName: !Sub "${ResourcePrefix}-github-actions"
       AssumeRolePolicyDocument:
@@ -1333,12 +1362,13 @@ Resources:
             Condition:
               StringEquals:
                 "token.actions.githubusercontent.com:aud": sts.amazonaws.com
-              StringLike:
-                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:*"
+                "token.actions.githubusercontent.com:sub": !If
+                  - DeployRoleShared
+                  - - !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
+                    - !Sub "repo:${GitHubOrg}/${GitHubRepo}:pull_request"
+                  - !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
       Policies:
-
-        # ── S3: artifacts + preview + production buckets ──────────────────
-        - PolicyName: S3Access
+        - PolicyName: ProductionDeploy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -1349,14 +1379,42 @@ Resources:
                   - s3:DeleteObject
                   - s3:ListBucket
                   - s3:GetBucketLocation
-                  - s3:GetBucketVersioning
-                Resource:
-                  - !Sub "arn:aws:s3:::${ArtifactBucketName}"
-                  - !Sub "arn:aws:s3:::${ArtifactBucketName}/*"
-                  - !Sub "arn:aws:s3:::${PreviewBucketName}"
-                  - !Sub "arn:aws:s3:::${PreviewBucketName}/*"
-                  - !Sub "arn:aws:s3:::${ProductionBucketName}"
-                  - !Sub "arn:aws:s3:::${ProductionBucketName}/*"
+                Resource: !If
+                  - DeployRoleShared
+                  - - !Sub "arn:aws:s3:::${ProductionBucketName}"
+                    - !Sub "arn:aws:s3:::${ProductionBucketName}/*"
+                    - !Sub "arn:aws:s3:::${PreviewBucketName}"
+                    - !Sub "arn:aws:s3:::${PreviewBucketName}/*"
+                  - - !Sub "arn:aws:s3:::${ProductionBucketName}"
+                    - !Sub "arn:aws:s3:::${ProductionBucketName}/*"
+              - Effect: Allow
+                Action:
+                  - cloudfront:CreateInvalidation
+                  - cloudfront:GetInvalidation
+                  - cloudfront:ListInvalidations
+                Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${ProductionDistribution}"
+              # The launch preview (deploy-production.yml's `launch-preview`
+              # job, a site with `launch_preview_slug`) publishes main to
+              # `cms-<slug>/` in the preview bucket on every push. In `split`
+              # only that key prefix; `shared` already grants the whole bucket.
+              - !If
+                - DeployRoleShared
+                - !Ref "AWS::NoValue"
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                    - s3:PutObject
+                    - s3:DeleteObject
+                  Resource: !Sub "arn:aws:s3:::${PreviewBucketName}/cms-*"
+              - !If
+                - DeployRoleShared
+                - !Ref "AWS::NoValue"
+                - Effect: Allow
+                  Action: s3:ListBucket
+                  Resource: !Sub "arn:aws:s3:::${PreviewBucketName}"
+                  Condition:
+                    StringLike:
+                      "s3:prefix": "cms-*"
               # READ-ONLY, and a separate statement on purpose: the deploy
               # copies an opted-in PDF OUT of the archive, and must never be
               # able to write to or delete from the only copy of it. Present
@@ -1373,170 +1431,55 @@ Resources:
                     - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
                 - !Ref "AWS::NoValue"
 
-        # ── CloudFormation: manage stacks with <prefix>- prefix ────────────
-        - PolicyName: CloudFormationAccess
+  GitHubActionsPreviewRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-github-actions-preview"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - ShouldCreateOIDCProvider
+                - !GetAtt GitHubOIDCProvider.Arn
+                - !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:pull_request"
+      Policies:
+        - PolicyName: PreviewDeploy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
                 Action:
-                  - cloudformation:CreateStack
-                  - cloudformation:UpdateStack
-                  - cloudformation:DeleteStack
-                  - cloudformation:DescribeStacks
-                  - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:GetTemplate
-                  - cloudformation:GetTemplateSummary
-                  - cloudformation:ListStackResources
-                  - cloudformation:CreateChangeSet
-                  - cloudformation:DescribeChangeSet
-                  - cloudformation:ExecuteChangeSet
-                  - cloudformation:DeleteChangeSet
-                  - cloudformation:ListChangeSets
-                  - cloudformation:TagResource
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
                 Resource:
-                  - !Sub "arn:aws:cloudformation:*:${AWS::AccountId}:stack/${ResourcePrefix}-*/*"
-              - Effect: Allow
-                Action:
-                  - cloudformation:CreateChangeSet
-                Resource:
-                  - "arn:aws:cloudformation:*:aws:transform/*"
-
-        # ── CloudFront: manage distributions ───────────────────────────────
-        - PolicyName: CloudFrontAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - cloudfront:CreateDistribution
-                  - cloudfront:UpdateDistribution
-                  - cloudfront:GetDistribution
-                  - cloudfront:GetDistributionConfig
-                  - cloudfront:ListDistributions
-                  - cloudfront:DeleteDistribution
-                  - cloudfront:TagResource
-                  - cloudfront:CreateInvalidation
-                  - cloudfront:GetInvalidation
-                  - cloudfront:ListInvalidations
-                  - cloudfront:CreateOriginAccessControl
-                  - cloudfront:GetOriginAccessControl
-                  - cloudfront:UpdateOriginAccessControl
-                  - cloudfront:DeleteOriginAccessControl
-                  - cloudfront:ListOriginAccessControls
-                Resource: "*"
-
-        # ── ACM: manage certificates (must be us-east-1 for CloudFront) ────
-        - PolicyName: ACMAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - acm:RequestCertificate
-                  - acm:DescribeCertificate
-                  - acm:ListCertificates
-                  - acm:DeleteCertificate
-                  - acm:AddTagsToCertificate
-                  - acm:ListTagsForCertificate
-                Resource: "*"
-
-        # ── Route53: manage DNS records ────────────────────────────────────
-        - PolicyName: Route53Access
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - route53:ChangeResourceRecordSets
-                  - route53:GetHostedZone
-                  - route53:ListResourceRecordSets
-                  - route53:GetChange
-                  - route53:ListHostedZones
-                Resource:
-                  - "arn:aws:route53:::hostedzone/*"
-                  - "arn:aws:route53:::change/*"
-
-        # ── IAM: manage roles created by SAM for Lambda execution ──────────
-        - PolicyName: IAMAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - iam:CreateRole
-                  - iam:DeleteRole
-                  - iam:GetRole
-                  - iam:PassRole
-                  - iam:AttachRolePolicy
-                  - iam:DetachRolePolicy
-                  - iam:PutRolePolicy
-                  - iam:DeleteRolePolicy
-                  - iam:GetRolePolicy
-                  - iam:TagRole
-                  - iam:UntagRole
-                Resource:
-                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/${ResourcePrefix}-*"
-
-        # ── Lambda: manage functions ───────────────────────────────────────
-        - PolicyName: LambdaAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - lambda:CreateFunction
-                  - lambda:UpdateFunctionCode
-                  - lambda:UpdateFunctionConfiguration
-                  - lambda:DeleteFunction
-                  - lambda:GetFunction
-                  - lambda:GetFunctionConfiguration
-                  - lambda:ListFunctions
-                  - lambda:AddPermission
-                  - lambda:RemovePermission
-                  - lambda:TagResource
-                  - lambda:InvokeFunction
-                Resource:
-                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-*"
-
-        # ── API Gateway: manage HTTP APIs ──────────────────────────────────
-        - PolicyName: APIGatewayAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - apigateway:GET
-                  - apigateway:POST
-                  - apigateway:PUT
-                  - apigateway:PATCH
-                  - apigateway:DELETE
-                  - apigateway:TagResource
-                Resource:
-                  # Plain strings — no Sub variables needed (W1020 fix).
-                  - "arn:aws:apigateway:*::/apis/*"
-                  - "arn:aws:apigateway:*::/apis"
-                  - "arn:aws:apigateway:*::/tags/*"
-
-        # ── CloudWatch Logs: manage log groups ─────────────────────────────
-        - PolicyName: CloudWatchLogsAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:DeleteLogGroup
-                  - logs:PutRetentionPolicy
-                  - logs:DescribeLogGroups
-                  - logs:TagResource
-                Resource:
-                  - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-*"
+                  - !Sub "arn:aws:s3:::${PreviewBucketName}"
+                  - !Sub "arn:aws:s3:::${PreviewBucketName}/*"
+              # Read-only, as on the production role: deploy-preview.yml
+              # publishes opted-in PDFs into the preview too.
+              - !If
+                - ShouldCreateMediaArchive
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                    - s3:ListBucket
+                  Resource:
+                    - !Sub "arn:aws:s3:::${MediaArchiveBucketName}"
+                    - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
+                - !Ref "AWS::NoValue"
 
   # ── Write-only role for automatic PDF capture (cms-platform#1192) ──────────
   #
-  # The deploy role above may only READ the archive, and stays that way. The
+  # The deploy roles above may only READ the archive, and stay that way. The
   # daily pdf-archive job (publish-scheduled-posts.yml) needs to ADD a PDF, so
   # it assumes this separate role, which can do exactly one thing: create a
   # new object under media-pdfs/. It cannot read, list, overwrite or delete:
@@ -1544,9 +1487,9 @@ Resources:
   # 412 instead of replacing an existing capture (the job then picks another
   # name). Versioning on the bucket stays the second line of defense.
   #
-  # Trust is narrower than the deploy role's `repo:<owner>/<repo>:*`: only a
-  # run on the default branch `main` (the daily cron and a dispatch from
-  # main) gets a token whose `sub` matches. A pull_request run's subject is
+  # Trust is the production deploy role's in `split`: only a run on the
+  # default branch `main` (the daily cron and a dispatch from main) gets a
+  # token whose `sub` matches. A pull_request run's subject is
   # `repo:<owner>/<repo>:pull_request` for every branch, and a dispatch from
   # any other branch carries that branch's ref, so neither can assume it.
   # Created only with the archive bucket; its ARN goes into the site's
@@ -1594,11 +1537,17 @@ Outputs:
 
   RoleArn:
     Description: >
-      IAM role ARN for GitHub Actions. Add this as a GitHub Actions secret
-      named AWS_ROLE_ARN.
+      Production deploy role for GitHub Actions. Add this as a GitHub Actions
+      secret named AWS_ROLE_ARN.
     Value: !GetAtt GitHubActionsRole.Arn
     Export:
       Name: !Sub "${AWS::StackName}-RoleArn"
+
+  PreviewRoleArn:
+    Description: >
+      Preview deploy role for GitHub Actions (pull_request runs). Add this as
+      a GitHub Actions secret named AWS_PREVIEW_ROLE_ARN.
+    Value: !GetAtt GitHubActionsPreviewRole.Arn
 
   ArtifactsBucketName:
     Description: "S3 bucket for CloudFormation/SAM deployment artifacts"

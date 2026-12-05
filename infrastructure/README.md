@@ -8,15 +8,14 @@ is a stack parameter — nothing is hardcoded to a specific domain.
 
 | Dir | Stack | What it creates |
 |---|---|---|
-| `bootstrap/` | `<prefix>-bootstrap` | OIDC provider + GitHub Actions IAM role, S3 buckets (artifacts/preview/production), ACM certs, the preview + production CloudFront distributions, the **preview-router** + **location-fixer** CloudFront Functions, and Route53 records. |
+| `bootstrap/` | `<prefix>-bootstrap` | OIDC provider + GitHub Actions deploy roles (production, preview), S3 buckets (artifacts/preview/production), ACM certs, the preview + production CloudFront distributions, the **preview-router** + **location-fixer** CloudFront Functions, and Route53 records. |
 | `rum/` | `<prefix>-rum` | CloudWatch RUM app monitor + Cognito guest identity pool. |
 | `../oauth-proxy/` | `<prefix>-oauth-proxy` | Lambda + API Gateway implementing the Decap CMS GitHub OAuth handshake (SAM). |
 
 ## Key parameterization
 
 - **`ResourcePrefix`** (bootstrap): lowercase prefix (apex with dots→hyphens, e.g.
-  `example-com`) that names the IAM role and scopes the CloudFormation / Lambda /
-  Logs ARNs the role may touch.
+  `example-com`) that names the two GitHub Actions deploy roles.
 - **`ProductionDomainName`** (the apex) is `!Sub`-injected into the two CloudFront
   Functions at deploy time — they match preview hosts (`preview-pr<N>.<apex>`,
   `preview-cms-<slug>.<apex>`) via string ops, since CloudFront Functions can't
@@ -164,7 +163,8 @@ A later `oauth-proxy/deploy.sh` with both credentials empty keeps the stack's
 live ones ([docs/ADMIN-AUTH-SECURITY.md](../docs/ADMIN-AUTH-SECURITY.md),
 "Deploying without touching the credentials").
 
-Copy the stack outputs (`RoleArn` → `AWS_ROLE_ARN` secret; CloudFront ids;
+Copy the stack outputs (`RoleArn` → `AWS_ROLE_ARN` secret, `PreviewRoleArn` →
+`AWS_PREVIEW_ROLE_ARN`; CloudFront ids;
 RUM `AppMonitorId`/`IdentityPoolId` → `_config.yml`) as printed by each script.
 
 ## Consumer sites delegate (they don't vendor templates)
