@@ -430,6 +430,7 @@ const PLATFORM_META_SPECS = [
   "cloudfront-preview-location-fixer.spec.js",
   "cloudfront-preview-router.spec.js",
   "compute-visual-diffs.test.js",
+  "video-page-list.test.js",
   // Reads examples/site/.github/workflows (platform templates) to lock the
   // consumer-PAT consolidation (only CMS_E2E_PAT / CMS_PLATFORM_PAT). Self-CI only.
   "consumer-pat-secrets-lint.test.js",

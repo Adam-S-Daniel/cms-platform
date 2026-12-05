@@ -67,6 +67,7 @@ const SALIENT_PATTERNS = [
   /^e2e\/compute-visual-diffs\.js$/,
   /^e2e\/visual-regression-salient\.js$/,
   /^e2e\/generate-video\.sh$/,
+  /^e2e\/video-page-list\.js$/,
   /^e2e\/regression-video\.spec\.js$/,
   /^e2e\/playwright\.regression\.config\.js$/,
 ];

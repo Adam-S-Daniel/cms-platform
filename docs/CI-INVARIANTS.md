@@ -478,6 +478,16 @@ from an unkillable gate**, not a bigger number:
 - Same pattern as `e2e / e2e` in `e2e-tests.yml` and
   `visual-regression / approve-regression`.
 
+**The comparison video shows only visually different or new pages.**
+`visual-regression.yml` runs `compute-visual-diffs.js` first, then
+`e2e/generate-video.sh`, which asks `e2e/video-page-list.js` for the page list
+and drops every page classified `identical`. Rendering all of them cost a
+jodidaniel.com platform bump (514 pages, none different) 13-16 minutes of
+ffmpeg while `approve-regression` waited (2026-12-05). With nothing to show, the
+video is a placeholder card naming how many pages were compared. It fails open:
+a missing, unreadable or malformed `diffs.json` keeps every page (the old full
+video) and prints a `::warning::`.
+
 `e2e/required-context-cancellable-utils.js`'s `cancellationHazards()` reports
 four causes: a `concurrency` declaration at any of the four governing sites, a
 `timeout-minutes` on the publishing job, a matrix publisher without

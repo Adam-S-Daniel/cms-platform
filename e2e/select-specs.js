@@ -138,6 +138,7 @@ function affectsDeployedPreview(file) {
 
 const ALWAYS_RUN = [
   "e2e/compute-visual-diffs.test.js",
+  "e2e/video-page-list.test.js",
   "e2e/cms-config.spec.js",
   "e2e/canary-content.test.js",
   // Pure ms-level fixture/helper invariant (#1053). Always-run so a
@@ -256,6 +257,7 @@ const SPEC_RULES = {
     /^(theme\/)?admin\/reviews\//,
     /^e2e\/compute-visual-diffs\.js$/,
     /^e2e\/generate-video\.sh$/,
+    /^e2e\/video-page-list\.js$/,
     /^\.github\/workflows\/visual-regression\.yml$/,
     ...GUARDED,
   ],

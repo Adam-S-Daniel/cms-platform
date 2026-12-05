@@ -29,26 +29,19 @@ TOP_BAR_H=80 # space reserved at top for the per-page indicator
 # (CHANGED / NEW / UNCHANGED — what the changeset *might* have touched)
 # AND the visual classification from compute-visual-diffs.js
 # (DIFFERENT / IDENTICAL / NEW — what the screenshots actually show).
-node -e "
-  const fs = require('fs');
-  const c = JSON.parse(fs.readFileSync(process.argv[1], 'utf-8'));
-  let visualByPath = {};
-  if (process.argv[2]) {
-    try {
-      const d = JSON.parse(fs.readFileSync(process.argv[2], 'utf-8'));
-      for (const p of d.pages || []) visualByPath[p.path] = p.status;
-    } catch {}
-  }
-  const order = [
-    ...(c.changed || []).map(p => [p, 'CHANGED']),
-    ...(c.new || []).map(p => [p, 'NEW']),
-    ...(c.unchanged || []).map(p => [p, 'UNCHANGED']),
-  ];
-  for (const [p, kind] of order) {
-    const visual = (visualByPath[p] || (kind === 'NEW' ? 'new' : 'identical')).toUpperCase();
-    console.log([p, kind, visual].join('\t'));
-  }
-" "$CHANGES_FILE" "$DIFFS_FILE" >"${TEMP_DIR}/pages.tsv"
+# Only visually DIFFERENT or NEW pages get a segment (see video-page-list.js);
+# with no usable diffs file every page is kept. The summary line on stderr
+# carries the skipped-identical count, read back for the placeholder card.
+if ! node "${SCRIPT_DIR}/video-page-list.js" "$CHANGES_FILE" "$DIFFS_FILE" \
+  >"${TEMP_DIR}/pages.tsv" 2>"${TEMP_DIR}/list.err"; then
+  cat "${TEMP_DIR}/list.err" >&2
+  exit 1
+fi
+cat "${TEMP_DIR}/list.err" >&2
+SKIPPED_IDENTICAL=$(sed -n 's/.*skippedIdentical=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
+SKIPPED_IDENTICAL="${SKIPPED_IDENTICAL:-0}"
+TOTAL_PAGES=$(sed -n 's/.*total=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
+TOTAL_PAGES="${TOTAL_PAGES:-0}"
 
 SEGMENT_INDEX=0
 : >"${TEMP_DIR}/concat.txt"
@@ -138,11 +131,17 @@ if [ -s "${TEMP_DIR}/concat.txt" ]; then
     -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p "$OUTPUT"
   echo "Video generated: $OUTPUT (${SEGMENT_INDEX} pages)"
 else
+  # Only digits are interpolated into the card text (no escaping needed).
+  if [ "$SKIPPED_IDENTICAL" -gt 0 ]; then
+    PLACEHOLDER_TEXT="No visual differences (${TOTAL_PAGES} pages compared)"
+  else
+    PLACEHOLDER_TEXT="No pages to compare"
+  fi
   ffmpeg -y -loglevel warning \
     -f lavfi -i "color=c=#04060f:s=${WIDTH}x${HEIGHT}:d=3" \
-    -vf "drawtext=text='No pages to compare':fontsize=42:fontcolor=#d8e4ff:x=(w-text_w)/2:y=(h-text_h)/2:fontfile=${FONT}" \
+    -vf "drawtext=text='${PLACEHOLDER_TEXT}':fontsize=42:fontcolor=#d8e4ff:x=(w-text_w)/2:y=(h-text_h)/2:fontfile=${FONT}" \
     -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p "$OUTPUT"
-  echo "No pages to compare — placeholder video generated."
+  echo "${PLACEHOLDER_TEXT} — placeholder video generated."
 fi
 
 rm -rf "$TEMP_DIR"
