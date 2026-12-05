@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
-const { buildVideoPageList } = require("./video-page-list");
+const { buildVideoPageList, placeholderText } = require("./video-page-list");
 
 const changes = {
   changed: ["/a/", "/b/"],
@@ -49,6 +49,15 @@ test.describe("video-page-list", () => {
       "/u1/",
       "/u2/",
     ]);
+  });
+
+  test("placeholder card never claims no differences while differing pages were kept", () => {
+    // A differing page whose PR screenshot failed is kept but makes no segment.
+    expect(placeholderText(1, 513, 514)).toBe(
+      "1 differing pages have no screenshots - see the PR comment",
+    );
+    expect(placeholderText(0, 514, 514)).toBe("No visual differences (514 pages compared)");
+    expect(placeholderText(0, 0, 0)).toBe("No pages to compare");
   });
 
   test("no diffs keeps every page", () => {

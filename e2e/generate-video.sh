@@ -42,6 +42,8 @@ SKIPPED_IDENTICAL=$(sed -n 's/.*skippedIdentical=\([0-9][0-9]*\).*/\1/p' "${TEMP
 SKIPPED_IDENTICAL="${SKIPPED_IDENTICAL:-0}"
 TOTAL_PAGES=$(sed -n 's/.*total=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
 TOTAL_PAGES="${TOTAL_PAGES:-0}"
+KEPT_PAGES=$(sed -n 's/.*rendered=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
+KEPT_PAGES="${KEPT_PAGES:-0}"
 
 SEGMENT_INDEX=0
 : >"${TEMP_DIR}/concat.txt"
@@ -131,12 +133,11 @@ if [ -s "${TEMP_DIR}/concat.txt" ]; then
     -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p "$OUTPUT"
   echo "Video generated: $OUTPUT (${SEGMENT_INDEX} pages)"
 else
-  # Only digits are interpolated into the card text (no escaping needed).
-  if [ "$SKIPPED_IDENTICAL" -gt 0 ]; then
-    PLACEHOLDER_TEXT="No visual differences (${TOTAL_PAGES} pages compared)"
-  else
-    PLACEHOLDER_TEXT="No pages to compare"
-  fi
+  # The card text is digits, letters, spaces, '-' and parentheses only (no
+  # drawtext escaping needed). Kept pages with no segment lacked a
+  # screenshot, so the card must not claim "no differences" for them.
+  PLACEHOLDER_TEXT=$(node "${SCRIPT_DIR}/video-page-list.js" --placeholder \
+    "$KEPT_PAGES" "$SKIPPED_IDENTICAL" "$TOTAL_PAGES")
   ffmpeg -y -loglevel warning \
     -f lavfi -i "color=c=#04060f:s=${WIDTH}x${HEIGHT}:d=3" \
     -vf "drawtext=text='${PLACEHOLDER_TEXT}':fontsize=42:fontcolor=#d8e4ff:x=(w-text_w)/2:y=(h-text_h)/2:fontfile=${FONT}" \

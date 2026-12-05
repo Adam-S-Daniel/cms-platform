@@ -484,7 +484,10 @@ from an unkillable gate**, not a bigger number:
 and drops every page classified `identical`. Rendering all of them cost a
 jodidaniel.com platform bump (514 pages, none different) 13-16 minutes of
 ffmpeg while `approve-regression` waited (2026-12-05). With nothing to show, the
-video is a placeholder card naming how many pages were compared. It fails open:
+video is a placeholder card naming how many pages were compared, unless a
+kept page made no segment because its screenshot is missing (the capture step
+is `continue-on-error`): then the card says differing pages lack screenshots,
+never "no differences". It fails open:
 a missing, unreadable or malformed `diffs.json` keeps every page (the old full
 video) and prints a `::warning::`.
 

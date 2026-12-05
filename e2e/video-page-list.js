@@ -44,7 +44,27 @@ function buildVideoPageList(changes, diffs) {
   return { rows, total: order.length, skippedIdentical };
 }
 
+/**
+ * Text for the placeholder card generate-video.sh renders when it produced
+ * no segments. `kept` pages that made no segment had a screenshot missing
+ * (the capture step is continue-on-error), so they still need review: the
+ * card must never claim "no differences" for them.
+ * @param {number} kept rows the page list kept (DIFFERENT or NEW)
+ * @param {number} skippedIdentical rows dropped as identical
+ * @param {number} total pages in the changeset
+ */
+function placeholderText(kept, skippedIdentical, total) {
+  if (kept > 0) return `${kept} differing pages have no screenshots - see the PR comment`;
+  if (skippedIdentical > 0) return `No visual differences (${total} pages compared)`;
+  return "No pages to compare";
+}
+
 function main(argv) {
+  if (argv[0] === "--placeholder") {
+    const [kept, skipped, total] = argv.slice(1, 4).map((v) => Number.parseInt(v, 10) || 0);
+    process.stdout.write(`${placeholderText(kept, skipped, total)}\n`);
+    return 0;
+  }
   const [changesFile, diffsFile] = argv;
   if (!changesFile) {
     process.stderr.write("usage: node video-page-list.js <changes.json> [diffs.json]\n");
@@ -80,4 +100,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { buildVideoPageList };
+module.exports = { buildVideoPageList, placeholderText };
