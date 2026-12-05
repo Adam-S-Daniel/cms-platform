@@ -16,7 +16,10 @@
 //   - exactly one set: refused, no stub runs;
 //   - a credential with surrounding whitespace (a blank-looking " "): refused,
 //     no stub runs;
-//   - both set: both parameters are passed, as before;
+//   - both set: the secret goes to SSM Parameter Store (stdin only) before
+//     sam deploy, and only the id is a stack parameter (#1196);
+//   - both unset, parameter missing: the live function's secret is migrated;
+//     an empty/None one, or a parameter check that fails otherwise, is refused;
 //   - the stack-existence check failing: refused, no sam.
 //
 // ALLOWED_ORIGINS (#524, #535)
@@ -62,6 +65,7 @@ const SAFE_DIRS = ["/usr/bin", "/bin"];
 
 const STUB = (bash, name) => `#!${bash}
 { printf 'CALL\\t%s\\n' ${name}; for a in "$@"; do printf 'ARG\\t%s\\n' "$a"; done; } >>"$STUB_LOG"
+if [[ ${name} == sam && "$1" == deploy && -n "$STUB_SAM_FAIL" ]]; then exit 1; fi
 [[ ${name} == aws ]] || exit 0
 case "$*" in
   *"describe-stacks"*"Stacks[0].StackStatus"*)
@@ -73,6 +77,17 @@ case "$*" in
     esac ;;
   *"describe-stacks"*"Stacks[0].Outputs"*)
     echo '[{"OutputKey":"ApiUrl","OutputValue":"https://api.example.test"},{"OutputKey":"CallbackEndpoint","OutputValue":"https://api.example.test/prod/callback"}]' ;;
+  *"ssm get-parameter"*)
+    case "\${STUB_PARAM:-exists}" in
+      exists) case "$*" in *"Parameter.Value"*) echo "\${STUB_PREV_VALUE:-prev-stub-value}" ;; *) echo "/$STACK_NAME/github-client-secret" ;; esac ;;
+      absent) echo "An error occurred (ParameterNotFound) when calling the GetParameter operation: Parameter not found." >&2; exit 254 ;;
+      *) echo "STUB-ERROR-TEXT: An error occurred (ExpiredToken) when calling the GetParameter operation" >&2; exit 254 ;;
+    esac ;;
+  *"lambda get-function-configuration"*) echo "\${STUB_OLD_SECRET-None}" ;;
+  *"ssm put-parameter"*)
+    # The secret travels on stdin, never in an argument: record it apart from the call log.
+    body="$(</dev/stdin)"; printf '%s\\n' "$body" >>"$STUB_STDIN" ;;
+  *"ssm delete-parameter"*) ;;
   *) echo "unexpected aws call" >&2; exit 99 ;;
 esac
 `;
@@ -121,6 +136,7 @@ function sealedEnv(extra) {
     AWS_REGION: "us-east-1",
     ALLOWED_ORIGINS: "https://example.test",
     STUB_LOG: path.join(scratch, "calls.log"),
+    STUB_STDIN: path.join(scratch, "stdin.json"),
     ...extra,
   };
 }
@@ -140,10 +156,16 @@ function readCalls(log) {
 function runDeploy(extra) {
   const env = sealedEnv(extra);
   fs.rmSync(env.STUB_LOG, { force: true });
+  fs.rmSync(env.STUB_STDIN, { force: true });
   const r = spawnSync(bash, [DEPLOY], { env, encoding: "utf8" });
-  return { status: r.status, out: `${r.stdout}${r.stderr}`, stderr: r.stderr, calls: readCalls(env.STUB_LOG) };
+  const stdins = fs.existsSync(env.STUB_STDIN)
+    ? fs.readFileSync(env.STUB_STDIN, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    : [];
+  return { status: r.status, out: `${r.stdout}${r.stderr}`, stderr: r.stderr, calls: readCalls(env.STUB_LOG), stdin: stdins[0] || null, stdins };
 }
 
+const putCalls = (calls) => calls.filter((c) => c.tool === "aws" && c.args[0] === "ssm" && c.args[1] === "put-parameter");
+const PARAM = `/${STACK}/github-client-secret`;
 const samDeploy = (calls) => calls.find((c) => c.tool === "sam" && c.args[0] === "deploy");
 const overrides = (call) => {
   const i = call.args.indexOf("--parameter-overrides");
@@ -207,6 +229,7 @@ for (const [label, creds] of [
     const params = overrides(deploy);
     expect(params.some((p) => p.startsWith("GitHubClientId"))).toBe(false);
     expect(params.some((p) => p.startsWith("GitHubClientSecret"))).toBe(false);
+    expect(putCalls(r.calls), "an existing parameter is left untouched").toEqual([]);
     expect(params).toContain("AllowedOrigins=https://example.test");
     expect(params.some((p) => p.startsWith("FunctionName="))).toBe(true);
     expect(params.some((p) => p.startsWith("PlatformRelease="))).toBe(true);
@@ -264,16 +287,117 @@ for (const [label, creds, setName] of [
   });
 }
 
-test("both set: passes both credential parameters, as before, without printing them", () => {
+// A secret must reach only the put-parameter's stdin: not an argument of any
+// recorded call, not the output.
+function expectSecretOnlyOnStdin(r, secret) {
+  for (const c of r.calls) {
+    for (const a of c.args) expect(a, `${c.tool} argument`).not.toContain(secret);
+  }
+  expect(r.out).not.toContain(secret);
+  expect(r.stdin, "put-parameter stdin").toMatchObject({ Name: PARAM, Type: "SecureString", Overwrite: true, Value: secret });
+}
+
+test("both set: writes the secret to Parameter Store before sam deploy and passes only the id, without printing either", () => {
   const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "absent" });
   expect(r.status, r.out).toBe(0);
   expect(r.out).toContain("setting credentials from the environment");
   expect(r.out).not.toContain("keeping the stack's existing credentials");
   const params = overrides(samDeploy(r.calls));
   expect(params).toContain(`GitHubClientId=${FAKE_ID}`);
-  expect(params).toContain(`GitHubClientSecret=${FAKE_SECRET}`);
+  expect(params.some((p) => p.startsWith("GitHubClientSecret"))).toBe(false);
+  expect(putCalls(r.calls)).toHaveLength(1);
+  expect(r.calls.findIndex((c) => putCalls([c]).length), "put-parameter precedes sam deploy").toBeLessThan(
+    r.calls.findIndex((c) => c.tool === "sam" && c.args[0] === "deploy"),
+  );
+  expectSecretOnlyOnStdin(r, FAKE_SECRET);
   expect(r.out).not.toContain(FAKE_ID);
-  expect(r.out).not.toContain(FAKE_SECRET);
+});
+
+test("both unset, the stack exists and the parameter is missing: migrates the live function's secret, never printing it", () => {
+  const OLD = "fake-old-secret-cccc";
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "absent", STUB_OLD_SECRET: OLD });
+  expect(r.status, r.out).toBe(0);
+  expect(r.out).toContain("migrating the client secret to Parameter Store");
+  expect(putCalls(r.calls)).toHaveLength(1);
+  expectSecretOnlyOnStdin(r, OLD);
+  expect(samDeploy(r.calls), "sam deploy runs after the migration").toBeDefined();
+  expect(overrides(samDeploy(r.calls)).some((p) => p.startsWith("GitHubClientId"))).toBe(false);
+});
+
+for (const [label, old] of [
+  ["None", "None"],
+  ["empty", ""],
+]) {
+  test(`migration refuses a live function whose secret is ${label}: no write, no sam`, () => {
+    const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "absent", STUB_OLD_SECRET: old });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("the live function has none to migrate");
+    expect(putCalls(r.calls)).toEqual([]);
+    expect(r.calls.filter((c) => c.tool === "sam")).toEqual([]);
+  });
+}
+
+test("both unset, the function still has its secret and the parameter exists: copies from the environment (the live value)", () => {
+  const OLD = "fake-old-secret-cccc";
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "exists", STUB_OLD_SECRET: OLD });
+  expect(r.status, r.out).toBe(0);
+  expect(putCalls(r.calls)).toHaveLength(1);
+  expectSecretOnlyOnStdin(r, OLD);
+});
+
+const NOTICE = "The deploy did not finish. Parameter Store already holds the secret you supplied";
+const deletes = (calls) => calls.filter((c) => c.tool === "aws" && c.args[0] === "ssm" && c.args[1] === "delete-parameter");
+
+test("a failed sam deploy after a migration leaves the parameter in place and says so (fail forward)", () => {
+  const OLD = "fake-old-secret-cccc";
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "absent", STUB_OLD_SECRET: OLD, STUB_SAM_FAIL: "1" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(NOTICE);
+  expect(r.stderr).toContain(`aws cloudformation describe-stacks --stack-name ${STACK}`);
+  expect(putCalls(r.calls), "exactly the one migration write, no restoring put").toHaveLength(1);
+  expect(deletes(r.calls)).toEqual([]);
+  expectSecretOnlyOnStdin(r, OLD);
+});
+
+test("a failed sam deploy in set mode keeps the new value: one put-parameter, no delete", () => {
+  const r = runDeploy({
+    GITHUB_CLIENT_ID: FAKE_ID,
+    GITHUB_CLIENT_SECRET: FAKE_SECRET,
+    STUB_STACK: "exists",
+    STUB_PARAM: "exists",
+    STUB_PREV_VALUE: "fake-previous-secret-dddd",
+    STUB_SAM_FAIL: "1",
+  });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(NOTICE);
+  expect(putCalls(r.calls)).toHaveLength(1);
+  expect(deletes(r.calls)).toEqual([]);
+  expectSecretOnlyOnStdin(r, FAKE_SECRET);
+  expect(r.out).not.toContain("fake-previous-secret-dddd");
+});
+
+test("a failed sam deploy that wrote nothing (parameter kept) prints no Parameter Store notice", () => {
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "exists", STUB_SAM_FAIL: "1" });
+  expect(r.status).not.toBe(0);
+  expect(r.out).not.toContain(NOTICE);
+  expect(putCalls(r.calls)).toEqual([]);
+});
+
+test("a successful deploy deletes nothing, and tolerates an empty change set", () => {
+  const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "exists" });
+  expect(r.status, r.out).toBe(0);
+  expect(putCalls(r.calls)).toHaveLength(1);
+  expect(r.calls.some((c) => c.args[1] === "delete-parameter")).toBe(false);
+  expect(samDeploy(r.calls).args).toContain("--no-fail-on-empty-changeset");
+});
+
+test("both unset and the parameter check fails for another reason: refused, not treated as missing", () => {
+  const r = runDeploy({ STUB_STACK: "exists", STUB_PARAM: "fail" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain("Could not tell whether");
+  expect(r.out).not.toContain("STUB-ERROR-TEXT");
+  expect(putCalls(r.calls)).toEqual([]);
+  expect(r.calls.filter((c) => c.tool === "sam")).toEqual([]);
 });
 
 // ── ALLOWED_ORIGINS (#524, #535) ─────────────────────────────────────────────
