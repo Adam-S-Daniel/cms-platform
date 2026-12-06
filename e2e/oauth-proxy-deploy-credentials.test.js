@@ -96,7 +96,9 @@ mode = oct(os.stat(f).st_mode & 0o777)[2:]
 dmode = oct(os.stat(os.path.dirname(f)).st_mode & 0o777)[2:]
 open(out, "a").write(body + "\\n")
 open(out + ".path", "a").write(f + "\\n")
-open(out + ".mode", "a").write(mode + " " + dmode + "\\n")' "$f" "$STUB_STDIN" || { echo "put-parameter: no readable input file" >&2; exit 98; } ;;
+open(out + ".mode", "a").write(mode + " " + dmode + "\\n")' "$f" "$STUB_STDIN" || { echo "put-parameter: no readable input file" >&2; exit 98; }
+    [ -z "\${STUB_PUT_FAIL:-}" ] || { echo "STUB-ERROR-TEXT: put-parameter refused" >&2; exit 254; }
+    [ -z "\${STUB_PUT_TERM:-}" ] || kill -TERM "$PPID" ;;
   *"ssm delete-parameter"*) ;;
   *) echo "unexpected aws call" >&2; exit 99 ;;
 esac
@@ -363,6 +365,23 @@ test("both unset, the function still has its secret and the parameter exists: co
 
 const NOTICE = "The deploy did not finish. Parameter Store already holds the secret you supplied";
 const deletes = (calls) => calls.filter((c) => c.tool === "aws" && c.args[0] === "ssm" && c.args[1] === "delete-parameter");
+
+test("a failed put-parameter stops the deploy, says so, and still removes the secret file", () => {
+  const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "absent", STUB_PUT_FAIL: "1" });
+  expect(r.status).not.toBe(0);
+  expect(r.out).toContain("Could not write the client secret to Parameter Store");
+  expect(r.out).not.toContain(FAKE_SECRET);
+  expect(r.calls.some((c) => c.tool === "sam" && c.args[0] === "deploy"), "no sam deploy after a failed write").toBe(false);
+  const tmpFile = fs.readFileSync(path.join(scratch, "stdin.json.path"), "utf8").trim().split("\n").pop();
+  expect(fs.existsSync(path.dirname(tmpFile)), "temp directory removed").toBe(false);
+});
+
+test("SIGTERM during put-parameter still removes the secret file", () => {
+  const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "absent", STUB_PUT_TERM: "1" });
+  expect(r.status).not.toBe(0);
+  const tmpFile = fs.readFileSync(path.join(scratch, "stdin.json.path"), "utf8").trim().split("\n").pop();
+  expect(fs.existsSync(path.dirname(tmpFile)), "temp directory removed").toBe(false);
+});
 
 test("a failed sam deploy after a migration leaves the parameter in place and says so (fail forward)", () => {
   const OLD = "fake-old-secret-cccc";

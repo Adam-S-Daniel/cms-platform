@@ -200,6 +200,18 @@ fi
 # (it failed with "Invalid JSON received" on 2.35.15).
 SECRET_PARAM="/${STACK_NAME}/github-client-secret"
 
+# The temp directory is removed on every way out of the script, including an
+# error, Ctrl-C and SIGTERM (SIGKILL cannot be caught).
+SECRET_TMPDIR=""
+remove_secret_tmpdir() {
+  [[ -n "$SECRET_TMPDIR" ]] || return 0
+  python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$SECRET_TMPDIR"
+  SECRET_TMPDIR=""
+}
+trap remove_secret_tmpdir EXIT
+trap 'remove_secret_tmpdir; exit 130' INT
+trap 'remove_secret_tmpdir; exit 143' TERM
+
 put_secret_param() { # $1 names the shell variable holding the secret
   local dir rc=0
   # python3 makes the 0700 directory and 0600 file (no mktemp: the test PATH is sealed).
@@ -211,8 +223,9 @@ with os.fdopen(fd, "w") as f:
     json.dump({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
                "Value": os.environ["SECRET_VALUE"]}, f)
 print(d)' "$SECRET_PARAM")" || error "Could not create a private temp file for the client secret."
+  SECRET_TMPDIR="$dir"
   aws ssm put-parameter --region "$AWS_REGION" --cli-input-json "file://$dir/param.json" >/dev/null || rc=$?
-  python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$dir"
+  remove_secret_tmpdir
   [[ "$rc" -eq 0 ]] \
     || error "Could not write the client secret to Parameter Store (${SECRET_PARAM}). Check the AWS session and its ssm:PutParameter permission."
 }
