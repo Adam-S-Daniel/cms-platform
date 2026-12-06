@@ -666,7 +666,7 @@ jobs:
 
       - name: Sweep previews of pull requests that are no longer open
         # Not every close starts this job (a release-candidate draft closed by
-        # the bump never did), so the bucket kept 7 GiB of closed pull
+        # the bump never did), so the bucket kept 7.8 GiB of closed pull
         # requests' previews. Each teardown also removes those, keeping open
         # pull requests' prefixes and the launch preview; see the script's
         # header. A sweep failure must not fail the teardown.

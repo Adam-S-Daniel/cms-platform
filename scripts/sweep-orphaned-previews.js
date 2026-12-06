@@ -4,8 +4,8 @@
  *
  * deploy-preview.yml's teardown job removes `pr-<N>/` and `cms-<slug>/` when
  * a pull request closes. That depends on the close event starting a run, and
- * it does not always: on Dec 6 2026 the two preview buckets held 7 GiB under
- * 425 + 25 closed pull requests' prefixes (release-candidate drafts closed by
+ * it does not always: on Dec 6 2026 the two preview buckets held 7.8 GiB under
+ * 683 prefixes of closed pull requests and old e2e runs (release-candidate drafts closed by
  * the bump, among others, never got a teardown run). So every teardown also
  * sweeps: whatever the bucket holds for a pull request that is not open goes.
  *
@@ -20,9 +20,11 @@
  *     publishes there. That preview has no pull request behind it;
  *   - everything, when the open pull requests cannot be read.
  *
- * Prefixes are listed BEFORE the open pull requests, so a pull request that
- * opens mid-sweep has no prefix in the list yet. At most MAX_DELETE prefixes
- * go per run; the rest wait for the next teardown.
+ * Prefixes are listed BEFORE the open pull requests, and the open pull
+ * requests are read again right before each delete, so a pull request that
+ * opens or reopens mid-sweep keeps its prefix. The list must fit one page
+ * (fewer than 100 open pull requests), else nothing is deleted. At most
+ * MAX_DELETE prefixes go per run; the rest wait for the next teardown.
  *
  * Usage: PREVIEW_BUCKET=b GITHUB_REPOSITORY=o/r GITHUB_TOKEN=... \
  *   node sweep-orphaned-previews.js
@@ -89,71 +91,87 @@ function hasLaunchStamp(bucket, prefix) {
   }
 }
 
+// One page only: GitHub pages by position, so a close between two page reads
+// shifts an open pull request across the boundary and it is never returned.
+// With 100 or more open pull requests the sweep refuses rather than guess.
 async function listOpenPrs({ repo, token, fetchImpl = fetch }) {
-  const prs = [];
-  for (let page = 1; page <= 50; page++) {
-    const res = await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=open&per_page=100&page=${page}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
-    });
-    if (!res.ok) throw new Error(`listing open pull requests returned HTTP ${res.status}`);
-    const batch = await res.json();
-    if (!Array.isArray(batch)) throw new Error("listing open pull requests returned a non-list");
-    for (const p of batch) {
-      if (!p || !Number.isInteger(p.number) || !p.head || typeof p.head.ref !== "string") {
-        throw new Error("an open pull request had no number or head branch");
-      }
-      prs.push({ number: p.number, headRef: p.head.ref });
+  const res = await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=open&per_page=100`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`listing open pull requests returned HTTP ${res.status}`);
+  const batch = await res.json();
+  if (!Array.isArray(batch)) throw new Error("listing open pull requests returned a non-list");
+  if (batch.length >= 100) throw new Error("100 or more open pull requests, more than one page");
+  return batch.map((p) => {
+    if (!p || !Number.isInteger(p.number) || !p.head || typeof p.head.ref !== "string") {
+      throw new Error("an open pull request had no number or head branch");
     }
-    if (batch.length < 100) return prs;
-  }
-  throw new Error("more than 5000 open pull requests");
+    return { number: p.number, headRef: p.head.ref };
+  });
 }
 
-async function main(env = process.env) {
+const realDeps = (env) => ({
+  listPrefixes,
+  listOpen: () => listOpenPrs({ repo: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN }),
+  slugOf,
+  hasLaunchStamp,
+  remove: (bucket, prefix) => aws(["s3", "rm", `s3://${bucket}/${prefix}`, "--recursive", "--only-show-errors"]),
+  log: (line) => console.log(line),
+});
+
+async function main(env = process.env, deps = realDeps(env)) {
+  const { log } = deps;
   const bucket = env.PREVIEW_BUCKET || "";
   const repo = env.GITHUB_REPOSITORY || "";
   if (!BUCKET_RE.test(bucket) || !REPO_RE.test(repo) || !env.GITHUB_TOKEN) {
-    console.log("::error::PREVIEW_BUCKET, GITHUB_REPOSITORY and GITHUB_TOKEN are all needed.");
+    log("::error::PREVIEW_BUCKET, GITHUB_REPOSITORY and GITHUB_TOKEN are all needed.");
     return 2;
   }
   const maxDelete = Number.parseInt(env.MAX_DELETE || "", 10) > 0
     ? Number.parseInt(env.MAX_DELETE, 10) : DEFAULT_MAX_DELETE;
 
-  let prefixes;
-  let openPrs;
+  let plan;
   try {
-    prefixes = listPrefixes(bucket);
-    openPrs = await listOpenPrs({ repo, token: env.GITHUB_TOKEN });
+    const prefixes = deps.listPrefixes(bucket);
+    plan = planSweep({ prefixes, openPrs: await deps.listOpen(), slugOf: deps.slugOf });
   } catch (err) {
-    console.log(`::warning::Preview sweep skipped: ${err && err.message ? err.message : "error"}.`);
+    log(`::warning::Preview sweep skipped: ${err && err.message ? err.message : "error"}.`);
     return 2;
   }
-  const { keep, candidates } = planSweep({ prefixes, openPrs, slugOf });
+  const { keep, candidates } = plan;
 
   let deleted = 0;
   for (const prefix of candidates) {
     if (deleted >= maxDelete) {
-      console.log(`::notice::Preview sweep stopped at ${maxDelete} prefixes; the next teardown continues.`);
+      log(`::notice::Preview sweep stopped at ${maxDelete} prefixes; the next teardown continues.`);
       break;
     }
     try {
-      if (CMS_RE.test(prefix) && hasLaunchStamp(bucket, prefix)) {
+      if (CMS_RE.test(prefix) && deps.hasLaunchStamp(bucket, prefix)) {
         keep.push(prefix);
         continue;
       }
-      aws(["s3", "rm", `s3://${bucket}/${prefix}`, "--recursive", "--only-show-errors"]);
+      // Read the open pull requests again right before each delete: a pull
+      // request reopened, or a new Decap one on a reused cms/ branch, since
+      // the first read owns this prefix again.
+      const fresh = planSweep({ prefixes: [prefix], openPrs: await deps.listOpen(), slugOf: deps.slugOf });
+      if (fresh.candidates.length === 0) {
+        keep.push(prefix);
+        continue;
+      }
+      deps.remove(bucket, prefix);
       deleted++;
-      console.log(`removed ${prefix}`);
+      log(`removed ${prefix}`);
     } catch (err) {
-      console.log(`::warning::Preview sweep stopped at ${prefix}: ${err && err.message ? err.message.split("\n")[0] : "error"}.`);
+      log(`::warning::Preview sweep stopped at ${prefix}: ${err && err.message ? err.message.split("\n")[0] : "error"}.`);
       return 2;
     }
   }
-  console.log(`Preview sweep: kept ${keep.length} prefixes, removed ${deleted}.`);
+  log(`Preview sweep: kept ${keep.length} prefixes, removed ${deleted}.`);
   return 0;
 }
 
-module.exports = { planSweep, listOpenPrs, PR_RE, CMS_RE };
+module.exports = { planSweep, listOpenPrs, main, PR_RE, CMS_RE };
 
 if (require.main === module) {
   main().then(
