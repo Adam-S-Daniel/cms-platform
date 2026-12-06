@@ -478,6 +478,9 @@ const PLATFORM_META_SPECS = [
   // ignored, not rejected, which would quietly reopen the #118-122
   // batch-strand risk with nothing going red.
   "dependabot-groups.test.js",
+  // Reads THIS repo's own .github/dependabot.yml by literal path: the /e2e
+  // npm entry must ignore the Decap pins the admin shell also pins.
+  "dependabot-decap-pin-ignored.test.js",
   "dependabot-skip.test.js",
   // #458 — reads the platform's OWN dependabot-rearm-sweep.yml /
   // self-dependabot-rearm.yml workflow DEFINITIONS and executes the

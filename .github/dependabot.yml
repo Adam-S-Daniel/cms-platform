@@ -129,6 +129,18 @@ updates:
     # github-actions above groups minor+patch VERSION updates (measured
     # batches of 2-4 PRs) and leaves majors individual, for #179-style
     # isolation of one bad bump; this block's security group is separate.
+    # decap-cms and decap-cms-core are NOT Dependabot's to bump. The admin
+    # shell (theme/admin/index*.html) loads a Decap bundle pinned by version
+    # and SRI hash, and the offline serializer the e2e suite tests must be
+    # that same release (e2e/cms-ui-front-matter.test.js, "offline serializer
+    # matches the Decap release shipped by the admin shell"). A bump of only
+    # the e2e side reds self-ci on every such PR (cms-platform#1163 sat red for
+    # over 24h and the health audit filed #1200). Move both together by hand:
+    # bump the shell's script URL and integrity hash, then the e2e pins and
+    # that test's expected versions, in one PR.
+    ignore:
+      - dependency-name: "decap-cms"
+      - dependency-name: "decap-cms-core"
     cooldown:
       default-days: 7
       semver-major-days: 30
