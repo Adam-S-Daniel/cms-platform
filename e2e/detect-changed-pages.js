@@ -230,11 +230,12 @@ function classifyPages({ allPages, changedFiles, fileExistsOnMain = () => true }
         // always exist on main by construction — they're served from
         // admin/index.html and admin/reviews/index.html, which are
         // shipped in the repo. A new SIBLING file in admin/ (e.g.
-        // admin/config-test.yml) shouldn't mark those URLs as new;
-        // doing so makes regression-video.spec.js draw a "+ New Page"
-        // placeholder for the prod side instead of the real
-        // production admin, and the resulting video shows admin
-        // pages with the wrong reference image.
+        // admin/config-test.yml) shouldn't mark those URLs as new.
+        // "new" here only means "this source file is absent from
+        // origin/main"; it is NOT proof the URL is new on production (a
+        // renamed file or a permalink takeover keeps a live address), so
+        // downstream (regression-video.spec.js, compute-visual-diffs.js)
+        // treats a page as new only when production answers 404/410.
         if (!fileExistsOnMain(file) && !ALWAYS_INCLUDED_ADMIN_PAGES.includes(url)) {
           newPages.add(url);
         }

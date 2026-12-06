@@ -39,8 +39,12 @@
 // nav-link case), and unlike the viewport screenshot it also covers
 // below-the-fold content. A missing text dump on either side skips the
 // text check (same tolerance rationale as "no-baseline" below).
-// `prod-missing.json` pages score as "new": an HTTP 404 is prod CONFIRMING
-// absence, unlike a missing PNG which may just be a transient capture gap.
+// ONLY `prod-missing.json` pages score as "new": an HTTP 404/410 is prod
+// CONFIRMING absence, unlike a missing PNG which may just be a transient
+// capture gap. `changes.new` (detect-changed-pages.js: "this source file is
+// absent from origin/main") is NOT proof the URL is new: a renamed file or a
+// permalink takeover keeps a live address, so such a page is compared like
+// any other, and with no prod PNG and no 404 record it is "no-baseline".
 // New pages are recorded (status "new", `totals.new`) as information only.
 // By owner decision (2026-12-05) they are NOT regressions: there is nothing
 // on prod to regress from, so they stay out of `visuallyDifferent` and so
@@ -131,12 +135,12 @@ function textDiffFor(prDir, prodDir, safe) {
 
 function computeAll({ changesPath, prDir, prodDir, outPath }) {
   const changes = JSON.parse(fs.readFileSync(changesPath, "utf8"));
-  const newSet = new Set(changes.new || []);
   const all = [...(changes.changed || []), ...(changes.new || []), ...(changes.unchanged || [])];
 
   // Pages prod answered 404/410 for at capture time (written by
   // regression-video.spec.js next to the pr/ and prod/ dirs). These are
-  // CONFIRMED-new regardless of what the changed-file mapper knew.
+  // the ONLY pages scored "new"; the changed-file mapper's `changes.new` only
+  // means the source file is new in this PR, not that the URL is.
   let prodMissing = new Set();
   try {
     prodMissing = new Set(JSON.parse(fs.readFileSync(path.resolve(prDir, "..", "prod-missing.json"), "utf8")));
@@ -160,7 +164,7 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
     // the file name from the path with its own copy of safeFileName.
     const shots = fs.existsSync(prFile) && fs.existsSync(prodFile) ? { shots: true } : {};
 
-    if (newSet.has(p) || prodMissing.has(p)) {
+    if (prodMissing.has(p)) {
       pages.push({ path: p, status: "new", diffRatio: null, ...shots });
       neu++;
       continue;
@@ -170,9 +174,8 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
     const prodImg = readPNG(prodFile);
 
     if (!prodImg) {
-      // No PRODUCTION baseline for a page flagged changed/unchanged: either
-      // it's new to prod or the prod screenshot was unavailable this run (a
-      // transient capture gap — the class that left #1858 stuck). We cannot
+      // No PRODUCTION baseline: the prod screenshot was unavailable this run
+      // (a transient capture gap, the class that left #1858 stuck). We cannot
       // diff, so we must NOT score it as a regression: doing so would force
       // the manual `regression-review` gate and deadlock a REQUIRED check on
       // something that isn't a confirmed visual change. Like "new", it is
