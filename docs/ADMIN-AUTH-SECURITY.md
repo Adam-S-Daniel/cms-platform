@@ -378,8 +378,9 @@ anyone who can read the function's configuration. It is now an SSM Parameter
 Store SecureString (Standard tier, the AWS-managed key `alias/aws/ssm`: no
 cost), `/<STACK_NAME>/github-client-secret`. CloudFormation cannot create a
 SecureString, so `deploy.sh` writes it with `aws ssm put-parameter` before
-`sam deploy`, passing the value as JSON on stdin (never on a command line, in a
-file or in output). The function role may call `ssm:GetParameter` on that one
+`sam deploy`, passing the value as JSON in a private temp file (mode 0600, in a 0700
+directory, deleted as soon as the call returns; never on a command line or in
+output). It cannot go on stdin: AWS CLI v2 rejects `file:///dev/stdin`. The function role may call `ssm:GetParameter` on that one
 parameter ARN and nothing else; `lambda.py` reads it on first use and keeps it
 for the container's life. `GITHUB_CLIENT_SECRET`, when set in the environment,
 still wins (tests, local runs). The client ID stays an environment variable; it

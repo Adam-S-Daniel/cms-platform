@@ -16,7 +16,7 @@
 //   - exactly one set: refused, no stub runs;
 //   - a credential with surrounding whitespace (a blank-looking " "): refused,
 //     no stub runs;
-//   - both set: the secret goes to SSM Parameter Store (stdin only) before
+//   - both set: the secret goes to SSM Parameter Store (private temp file only) before
 //     sam deploy, and only the id is a stack parameter (#1196);
 //   - both unset, parameter missing: the live function's secret is migrated;
 //     an empty/None one, or a parameter check that fails otherwise, is refused;
@@ -85,8 +85,18 @@ case "$*" in
     esac ;;
   *"lambda get-function-configuration"*) echo "\${STUB_OLD_SECRET-None}" ;;
   *"ssm put-parameter"*)
-    # The secret travels on stdin, never in an argument: record it apart from the call log.
-    body="$(</dev/stdin)"; printf '%s\\n' "$body" >>"$STUB_STDIN" ;;
+    # The secret travels in a private temp file named by file://, never in an argument:
+    # record its body, path and mode apart from the call log.
+    for a in "$@"; do case "$a" in file://*) f="\${a#file://}" ;; esac; done
+    python3 -c '
+import os, sys
+f, out = sys.argv[1], sys.argv[2]
+body = open(f).read()
+mode = oct(os.stat(f).st_mode & 0o777)[2:]
+dmode = oct(os.stat(os.path.dirname(f)).st_mode & 0o777)[2:]
+open(out, "a").write(body + "\\n")
+open(out + ".path", "a").write(f + "\\n")
+open(out + ".mode", "a").write(mode + " " + dmode + "\\n")' "$f" "$STUB_STDIN" || { echo "put-parameter: no readable input file" >&2; exit 98; } ;;
   *"ssm delete-parameter"*) ;;
   *) echo "unexpected aws call" >&2; exit 99 ;;
 esac
@@ -156,7 +166,7 @@ function readCalls(log) {
 function runDeploy(extra) {
   const env = sealedEnv(extra);
   fs.rmSync(env.STUB_LOG, { force: true });
-  fs.rmSync(env.STUB_STDIN, { force: true });
+  for (const ext of ["", ".path", ".mode"]) fs.rmSync(env.STUB_STDIN + ext, { force: true });
   const r = spawnSync(bash, [DEPLOY], { env, encoding: "utf8" });
   const stdins = fs.existsSync(env.STUB_STDIN)
     ? fs.readFileSync(env.STUB_STDIN, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
@@ -287,14 +297,20 @@ for (const [label, creds, setName] of [
   });
 }
 
-// A secret must reach only the put-parameter's stdin: not an argument of any
-// recorded call, not the output.
+// A secret must reach only the put-parameter's temp input file: not an argument
+// of any recorded call, not the output, and the file is gone afterward.
 function expectSecretOnlyOnStdin(r, secret) {
   for (const c of r.calls) {
     for (const a of c.args) expect(a, `${c.tool} argument`).not.toContain(secret);
   }
   expect(r.out).not.toContain(secret);
-  expect(r.stdin, "put-parameter stdin").toMatchObject({ Name: PARAM, Type: "SecureString", Overwrite: true, Value: secret });
+  expect(r.stdin, "put-parameter input").toMatchObject({ Name: PARAM, Type: "SecureString", Overwrite: true, Value: secret });
+  const stdinPath = path.join(scratch, "stdin.json");
+  const mode = fs.readFileSync(`${stdinPath}.mode`, "utf8").trim().split("\n").pop();
+  expect(mode, "temp file and directory modes").toBe("600 700");
+  const tmpFile = fs.readFileSync(`${stdinPath}.path`, "utf8").trim().split("\n").pop();
+  expect(fs.existsSync(tmpFile), "temp file removed after the call").toBe(false);
+  expect(fs.existsSync(path.dirname(tmpFile)), "temp directory removed").toBe(false);
 }
 
 test("both set: writes the secret to Parameter Store before sam deploy and passes only the id, without printing either", () => {

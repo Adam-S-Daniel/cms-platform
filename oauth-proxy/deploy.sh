@@ -194,15 +194,26 @@ fi
 # An SSM SecureString (Standard tier, the AWS-managed key alias/aws/ssm: no
 # cost). CloudFormation cannot create one, so it is written here, before sam
 # deploy, and the function reads it by name. The value never appears on a
-# command line, in a file or in output: put-parameter takes it as JSON on stdin.
+# command line or in output. put-parameter reads it as JSON from a private
+# (0600, in a 0700 directory) temp file that is deleted as soon as the call
+# returns. It is not piped on stdin: AWS CLI v2 cannot read file:///dev/stdin
+# (it failed with "Invalid JSON received" on 2.35.15).
 SECRET_PARAM="/${STACK_NAME}/github-client-secret"
 
 put_secret_param() { # $1 names the shell variable holding the secret
-  SECRET_VALUE="${!1}" python3 -c '
-import json, os, sys
-print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
-                  "Value": os.environ["SECRET_VALUE"]}))' "$SECRET_PARAM" \
-    | aws ssm put-parameter --region "$AWS_REGION" --cli-input-json file:///dev/stdin >/dev/null \
+  local dir rc=0
+  # python3 makes the 0700 directory and 0600 file (no mktemp: the test PATH is sealed).
+  dir="$(SECRET_VALUE="${!1}" python3 -c '
+import json, os, sys, tempfile
+d = tempfile.mkdtemp(prefix="oauth-proxy-secret-")
+fd = os.open(os.path.join(d, "param.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True,
+               "Value": os.environ["SECRET_VALUE"]}, f)
+print(d)' "$SECRET_PARAM")" || error "Could not create a private temp file for the client secret."
+  aws ssm put-parameter --region "$AWS_REGION" --cli-input-json "file://$dir/param.json" >/dev/null || rc=$?
+  python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$dir"
+  [[ "$rc" -eq 0 ]] \
     || error "Could not write the client secret to Parameter Store (${SECRET_PARAM}). Check the AWS session and its ssm:PutParameter permission."
 }
 
