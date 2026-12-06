@@ -116,9 +116,10 @@ async function writeVisibleText(page, side, safeName) {
 
 // Pages whose PRODUCTION fetch came back 404/410 — CONFIRMED absent from
 // prod (vs. a transient capture gap, which stays tolerated). compute-
-// visual-diffs.js treats these as "new", which counts toward the manual
-// review gate. This is what catches brand-new pages with ZERO per-
-// collection mapping knowledge: prod's HTTP status is ground truth.
+// visual-diffs.js treats these as "new". New pages are recorded but do not
+// count toward the manual review gate (owner decision 2026-12-05). This is
+// what finds brand-new pages with ZERO per-collection mapping knowledge:
+// prod's HTTP status is ground truth.
 const PROD_MISSING_PATH = path.join(OUTPUT_DIR, "prod-missing.json");
 function recordProdMissing(pagePath) {
   let list = [];
@@ -196,7 +197,7 @@ test.describe("Regression video screenshots", () => {
           });
           // 404/410 is prod CONFIRMING the page doesn't exist (yet) — a
           // brand-new page the changed-file mapper didn't know about.
-          // Record it (compute scores it "new" → review gate) and shoot
+          // Record it (compute scores it "new", which is not a regression) and shoot
           // the New Page placeholder instead of prod's 404 page, so the
           // video shows the same affordance as mapper-detected new pages.
           // Other non-OK statuses (5xx etc.) fall through and screenshot

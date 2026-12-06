@@ -430,6 +430,7 @@ const PLATFORM_META_SPECS = [
   "cloudfront-preview-location-fixer.spec.js",
   "cloudfront-preview-router.spec.js",
   "compute-visual-diffs.test.js",
+  "video-page-list.test.js",
   // Reads examples/site/.github/workflows (platform templates) to lock the
   // consumer-PAT consolidation (only CMS_E2E_PAT / CMS_PLATFORM_PAT). Self-CI only.
   "consumer-pat-secrets-lint.test.js",
@@ -754,6 +755,7 @@ const PLATFORM_META_SPECS = [
   // the canonical page universe). Reads the PLATFORM workflow file —
   // platform self-CI only.
   "visual-regression-step-order.test.js",
+  "visual-regression-comparison-video.test.js",
   // Locks the deploy-metadata [data-visreg-ignore] exclusion (admin pills ↔
   // the text capture). Reads PLATFORM theme/e2e files — self-CI only.
   "visreg-ignore-lint.test.js",

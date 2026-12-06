@@ -478,6 +478,31 @@ from an unkillable gate**, not a bigger number:
 - Same pattern as `e2e / e2e` in `e2e-tests.yml` and
   `visual-regression / approve-regression`.
 
+**The comparison video shows only visually different pages, and new pages are not regressions.**
+`visual-regression.yml` runs `compute-visual-diffs.js` first, then
+`e2e/generate-video.sh`, which asks `e2e/video-page-list.js` for the page list
+and drops every page not classified `different`: `identical` ones and `new` ones (a new page has no production side; by owner decision 2026-12-05 it neither counts toward `visuallyDifferent`, so never parks the PR in `regression-review`, nor appears in the PR comment, the reviews dashboard or its viewer). Rendering all of them cost a
+jodidaniel.com platform bump (514 pages, none different) 13-16 minutes of
+ffmpeg while `approve-regression` waited (2026-12-05). With nothing to show, the
+video is a placeholder card naming how many pages were compared (new pages are not counted as compared; a changeset of only new pages says so), unless a
+kept page made no segment because its screenshot is missing (the capture step
+is `continue-on-error`): then the card says differing pages lack screenshots,
+never "no differences"; and pages compared against no production screenshot
+(`no-baseline`) are named as such, never counted as compared. It fails open:
+a missing, unreadable or malformed `diffs.json` keeps every page (the old full
+video) and prints a `::warning::`.
+
+**The video is off by default; the viewer shows five pages and links the rest.**
+The reusable's `comparison_video` input (boolean, default `false`) gates the
+ffmpeg install and `generate-video.sh`; when on, the run writes `video: true`
+into `diffs.json`, and only that flag makes the PR comment link `regression.mp4`
+and the reviews dashboard show "Watch as a video" (no `window.CMS_*` global).
+Off, the PNG sync and `regression.json` upload still run and `generate` still
+succeeds, so `approve-regression` is unaffected. `compare.js` toggles at most
+`MAX_COMPARISONS` (5) pages; every other page that looks different, including
+one without pictures, is listed below it with preview and live links
+(`splitForReview`, `e2e/visual-regression-comparison-video.test.js`).
+
 `e2e/required-context-cancellable-utils.js`'s `cancellationHazards()` reports
 four causes: a `concurrency` declaration at any of the four governing sites, a
 `timeout-minutes` on the publishing job, a matrix publisher without

@@ -93,7 +93,14 @@
       .review-card .stat-card .stat-value { font-size: var(--cms-ui-text-md); }
     }
 
+    .compare-more { margin: var(--cms-ui-space-4) 0 0; }
+    .compare-more-title { margin: 0 0 var(--cms-ui-space-1); font-size: var(--cms-ui-text-sm); font-weight: 600; }
+    .compare-more-list { margin: 0; padding-left: var(--cms-ui-space-4); font-size: var(--cms-ui-text-sm); }
+    .compare-more-list li { margin: var(--cms-ui-space-1) 0; overflow-wrap: anywhere; }
+    .compare-more-list a { color: var(--cms-ui-accent); }
+
     .review-video { margin: var(--cms-ui-space-4) 0; }
+    .review-video[hidden] { display: none; }
     .review-video summary {
       display: flex; align-items: center; min-height: var(--cms-ui-tap);
       cursor: pointer; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-accent);
@@ -460,6 +467,8 @@
           const diffsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression.json`;
           const shotsUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/regression/`;
           const previewUrl = `https://preview-pr${prNum}.${APEX_DOMAIN}/`;
+          const siteUrl = previewUrl;
+          const prodUrl = `https://${APEX_DOMAIN}/`;
           const prUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/pull/${prNum}`;
           const envId = pendingDeps[0]?.environment?.id;
           // envId lands in an attribute and an onclick handler, so it must
@@ -484,12 +493,15 @@
               <div class="review-stats" data-diffs-url="${diffsUrl}">
                 <p class="stat-pages-loading">Loading visual-diff stats…</p>
               </div>
-              <div class="review-compare" data-shots-url="${shotsUrl}"></div>
+              <div class="review-compare" data-shots-url="${shotsUrl}" data-site-url="${siteUrl}" data-prod-url="${prodUrl}"></div>
               <!-- #t=0.1: iOS Safari paints nothing for preload="metadata"
                    until play; seeking a hair in makes it show a first frame. -->
-              <details class="review-video">
+              <!-- Off by default (the workflow's comparison_video input):
+                   shown, and its src set, only when regression.json says
+                   video: true; see renderCompare. -->
+              <details class="review-video" hidden data-video-src="${videoUrl}#t=0.1">
                 <summary>Watch as a video</summary>
-                <video controls preload="metadata" src="${videoUrl}#t=0.1"></video>
+                <video controls preload="none"></video>
               </details>
               <div class="review-actions">
                 <button class="btn btn-approve" onclick="approveRun(${run.id}, ${envId}, this)">Approve</button>
@@ -536,16 +548,26 @@
       }
     }
 
-    // The before/after viewer is the main way to review; the video stays one
-    // tap away. A run with no pictures (regression.json from before they were
-    // uploaded, or unreadable) gets the video open instead.
+    // The before/after viewer is the review. The comparison video exists only
+    // when the run rendered it (regression.json says video: true); then it
+    // stays one tap away, open when there are no pictures to compare.
     function renderCompare(card, diffs) {
       const host = card.querySelector('.review-compare');
       const runId = Number(card.dataset.runId);
       if (!compareState.has(runId)) compareState.set(runId, {});
       const mounted = Boolean(diffs) &&
-        window.CmsReviewCompare?.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId));
-      if (!mounted) card.querySelector('.review-video').open = true;
+        window.CmsReviewCompare?.mount(host, diffs, host.dataset.shotsUrl, compareState.get(runId), {
+          previewUrl: host.dataset.siteUrl,
+          prodUrl: host.dataset.prodUrl,
+          video: diffs.video === true,
+        });
+      if (diffs && diffs.video === true) {
+        const details = card.querySelector('.review-video');
+        const video = details.querySelector('video');
+        if (!video.getAttribute('src')) video.src = details.dataset.videoSrc;
+        details.hidden = false;
+        if (!mounted) details.open = true;
+      }
     }
 
     async function renderStats(node) {
@@ -558,13 +580,12 @@
         diffs = await res.json();
         const t = diffs.totals || {};
         const visuallyDifferentPages = (diffs.pages || [])
-          .filter(p => p.status === 'different' || p.status === 'new')
+          .filter(p => p.status === 'different')
           .map(p => p.path);
 
         const cards = [
           { label: 'Visually different', value: t.visuallyDifferent ?? 0, cls: 'stat-different' },
           { label: 'Potentially affected', value: t.potentiallyAffected ?? 0, cls: 'stat-affected' },
-          { label: 'New', value: t.new ?? 0, cls: '' },
           { label: 'Identical', value: t.identical ?? 0, cls: 'stat-identical' },
         ];
 

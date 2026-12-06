@@ -17,19 +17,22 @@
  * a preview deploy, so every value is data: text goes through textContent,
  * and a picture's file name is derived here from the page path, never read
  * from the JSON. The pictures are the capture's own PNGs, uploaded by
- * visual-regression.yml to <preview>/regression/{prod,pr}/<name>.png; a page
- * without `shots: true` (an older run, or a missing capture) is left to the
- * video.
+ * visual-regression.yml to <preview>/regression/{prod,pr}/<name>.png.
+ *
+ * At most MAX_COMPARISONS pages are toggled. Any other page that looks
+ * different (past the cap, or without `shots: true`, an older run or a
+ * missing capture) is listed below the viewer as links.
  */
 (function (root) {
   "use strict";
 
-  var CHANGED = { different: true, new: true };
-  var STATUS_LABEL = { different: "Looks different", new: "New page" };
+  var CHANGED = { different: true };
+  var STATUS_LABEL = { different: "Looks different" };
   var SIDES = {
     prod: { button: "Before", label: "Before: the live site" },
     pr: { button: "After", label: "After: this change" },
   };
+  var MAX_COMPARISONS = 5;
   var SWIPE_MIN_PX = 48;
   // A swipe can end in a click on the same element; one this soon after is it.
   var CLICK_AFTER_SWIPE_MS = 500;
@@ -41,12 +44,65 @@
     return name || "index";
   }
 
-  // The pages to review: different or new, with both pictures. A page that
-  // looks the same is left out, since switching it shows nothing.
-  function viewablePages(diffs) {
+  function changedPages(diffs) {
     return ((diffs && diffs.pages) || []).filter(function (p) {
-      return p && p.shots === true && typeof p.path === "string" && CHANGED[p.status] === true;
+      return p && typeof p.path === "string" && CHANGED[p.status] === true;
     });
+  }
+
+  // The pages that can be toggled: different, with both pictures. A page that
+  // looks the same, or is new (no live version to compare), is left out, since
+  // switching it shows nothing. Not capped; see splitForReview.
+  function viewablePages(diffs) {
+    return changedPages(diffs).filter(function (p) { return p.shots === true; });
+  }
+
+  // `shown`: the first MAX_COMPARISONS toggleable pages. `more`: every other
+  // page that looks different, in the order the run listed them.
+  function splitForReview(diffs) {
+    var shown = viewablePages(diffs).slice(0, MAX_COMPARISONS);
+    var more = changedPages(diffs).filter(function (p) { return shown.indexOf(p) === -1; });
+    return { shown: shown, more: more };
+  }
+
+  // origin + page path as an http(s) URL, or "" for anything else. The path
+  // comes from a preview deploy's JSON, so it is parsed, never concatenated
+  // into markup.
+  function pageHref(origin, pagePath) {
+    try {
+      var base = new URL(String(origin));
+      if (base.protocol !== "https:" && base.protocol !== "http:") return "";
+      var u = new URL(String(pagePath), base);
+      if (u.origin !== base.origin) return "";
+      return u.href;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function moreList(more, urls) {
+    if (!more.length) return null;
+    var box = el("div", "compare-more");
+    box.append(el("p", "compare-more-title",
+      more.length + (more.length === 1 ? " more page looks" : " more pages look") + " different"));
+    var list = el("ul", "compare-more-list");
+    more.forEach(function (page) {
+      var item = el("li");
+      var links = [["Preview", urls.previewUrl], ["Live", urls.prodUrl]].map(function (pair) {
+        var href = pageHref(pair[1], page.path);
+        if (!href) return null;
+        var a = el("a", "", pair[0]);
+        a.href = href;
+        a.target = "_blank";
+        a.rel = "noopener";
+        return a;
+      }).filter(Boolean);
+      item.append(el("span", "", page.path));
+      links.forEach(function (a) { item.append(" · ", a); });
+      list.append(item);
+    });
+    box.append(list);
+    return box;
   }
 
   function el(tag, className, text) {
@@ -66,10 +122,20 @@
   // Builds the viewer inside `host`. `baseUrl` is the preview deploy's
   // regression/ directory, with a trailing slash. `state` is an object the
   // caller keeps for the card, so a re-render opens where the reviewer was.
-  // Returns false, leaving `host` empty, when no page has pictures.
-  function mount(host, diffs, baseUrl, state) {
-    var pages = viewablePages(diffs);
-    if (!pages.length) return false;
+  // `opts`: previewUrl and prodUrl (site origins, for the links to pages past
+  // the cap) and video (whether the run also made a comparison video).
+  // Returns false when no page has pictures; `host` then holds only the links
+  // to any pages that look different.
+  function mount(host, diffs, baseUrl, state, opts) {
+    opts = opts || {};
+    var split = splitForReview(diffs);
+    var pages = split.shown;
+    var more = moreList(split.more, opts);
+    if (!pages.length) {
+      if (more) host.replaceChildren(more);
+      else host.replaceChildren();
+      return false;
+    }
     state = state || {};
     if (state.side !== "prod") state.side = "pr";
 
@@ -99,7 +165,8 @@
       imgs[side] = img;
       stage.append(img);
     });
-    var missing = el("p", "compare-missing-note", "This picture could not be loaded. The video below has it.");
+    var missing = el("p", "compare-missing-note",
+      "This picture could not be loaded." + (opts.video ? " The video below has it." : ""));
     var frame = el("div", "compare-frame");
     frame.append(stage, missing);
 
@@ -204,10 +271,18 @@
     setSide(state.side);
     show(Math.min(state.index || 0, pages.length - 1));
     host.replaceChildren(bar, controls, frame, status, textNote, hint);
+    if (more) host.append(more);
     return true;
   }
 
-  var api = { mount: mount, viewablePages: viewablePages, shotName: shotName };
+  var api = {
+    mount: mount,
+    viewablePages: viewablePages,
+    splitForReview: splitForReview,
+    pageHref: pageHref,
+    shotName: shotName,
+    MAX_COMPARISONS: MAX_COMPARISONS,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.CmsReviewCompare = api;
 })(typeof window !== "undefined" ? window : globalThis);

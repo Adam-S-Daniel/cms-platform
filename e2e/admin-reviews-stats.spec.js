@@ -36,7 +36,7 @@ const REGRESSION_JSON = {
     identical: 7,
     different: 2,
     new: 1,
-    visuallyDifferent: 3,
+    visuallyDifferent: 2,
     potentiallyAffected: 10,
   },
   pages: [
@@ -138,12 +138,13 @@ test.describe(
       await page.goto("/admin/reviews/");
       await expect(page.locator("#dashboard")).toBeVisible();
 
-      // The stat-grid must render the four headline stats.
+      // The stat-grid renders three headline stats; new pages have no card.
       const grid = page.locator(".review-card .stat-grid");
       await expect(grid).toBeVisible();
 
-      // Visually different — 3
-      await expect(grid.locator(".stat-card.stat-different .stat-value")).toHaveText("3");
+      // Visually different — 2 (the new page does not count)
+      await expect(grid.locator(".stat-card.stat-different .stat-value")).toHaveText("2");
+      await expect(grid.locator(".stat-card")).toHaveCount(3);
 
       // Potentially affected — 10
       await expect(grid.locator(".stat-card.stat-affected .stat-value")).toHaveText("10");
@@ -152,14 +153,14 @@ test.describe(
       await expect(grid.locator(".stat-card.stat-identical .stat-value")).toHaveText("7");
 
       // The per-page list of visually-different paths must include each
-      // different + new entry. We don't assert order — the implementation
+      // different entry and never the new one. We don't assert order — the implementation
       // is free to reorder.
       const pagesLine = page.locator(".review-card .stat-pages");
       // allowed: literal slug used for known fixture (matches the synthetic payload above)
       await expect(pagesLine).toContainText("/blog/test-post/");
       await expect(pagesLine).toContainText("/projects/foo/");
       // allowed: literal slug used for known fixture (matches the synthetic payload above)
-      await expect(pagesLine).toContainText("/blog/brand-new/");
+      await expect(pagesLine).not.toContainText("/blog/brand-new/");
       // Identical pages must NOT appear in the per-page list. Match on
       // the exact path (terminated by space-dot-space delimiter or end)
       // so `/blog/` doesn't false-match the `/blog/test-post/` prefix.
@@ -300,11 +301,11 @@ test.describe(
       await page.goto("/admin/reviews/");
       await expect(page.locator("#dashboard")).toBeVisible();
 
-      // Card still renders, video still plays — only the stats area
-      // shows a polite placeholder. With no pictures to compare, the video
-      // is open rather than one tap away.
+      // Card still renders — only the stats area shows a polite
+      // placeholder. The video is off unless regression.json says
+      // `video: true`, so none is offered here.
       await expect(page.locator(".review-card")).toBeVisible();
-      await expect(page.locator(".review-card .review-video video")).toBeVisible();
+      await expect(page.locator(".review-card .review-video")).toBeHidden();
       await expect(page.locator(".review-card .review-compare")).toBeHidden();
       await expect(page.locator(".review-card .stat-pages-loading")).toContainText(
         /not available/i,
@@ -354,7 +355,8 @@ test.describe(
           status: 200,
           contentType: "application/json",
           body: JSON.stringify({
-            totals: { identical: 1, different: 1, new: 1, visuallyDifferent: 2, potentiallyAffected: 3 },
+            video: true,
+            totals: { identical: 1, different: 2, new: 1, visuallyDifferent: 2, potentiallyAffected: 4 },
             pages: [
               { path: "/", status: "identical", diffRatio: 0, shots: true },
               {
@@ -365,6 +367,7 @@ test.describe(
                 textChanged: true,
                 textDiff: { prod: "Hello <b>there</b>", pr: "Hello again" },
               },
+              { path: "/contact/", status: "different", diffRatio: 0.1, shots: true },
               { path: "/added/", status: "new", diffRatio: null, shots: true },
             ],
           }),
@@ -391,7 +394,7 @@ test.describe(
       const pressed = compare.locator('.compare-side[aria-pressed="true"]');
       const shown = compare.locator(".compare-shot:not(.compare-hidden)");
 
-      // Only the two pages that differ are offered; the identical one is not.
+      // Only the two pages that differ are offered; the identical and new ones are not.
       await expect(compare.locator(".compare-path")).toHaveText("/about/");
       await expect(compare.locator(".compare-count")).toHaveText("1 of 2");
       await expect(compare.locator(".compare-text")).toHaveText(
@@ -422,9 +425,9 @@ test.describe(
 
       // Next page, by button and by key; it wraps.
       await compare.getByRole("button", { name: "Next page" }).click();
-      await expect(compare.locator(".compare-path")).toHaveText("/added/");
+      await expect(compare.locator(".compare-path")).toHaveText("/contact/");
       await expect(compare.locator(".compare-count")).toHaveText("2 of 2");
-      await expect(compare.locator(".compare-status")).toHaveText("New page");
+      await expect(compare.locator(".compare-status")).toHaveText("Looks different");
       await stage.press("ArrowRight");
       await expect(compare.locator(".compare-path")).toHaveText("/about/");
 
@@ -433,8 +436,9 @@ test.describe(
       await expect(stage).toHaveClass(/compare-actual/);
       await expect(pressed).toHaveText("After");
 
-      // The identical page's pictures are never fetched.
+      // The identical and new pages' pictures are never fetched.
       expect(requested.some((p) => p.endsWith("/index.png"))).toBe(false);
+      expect(requested.some((p) => p.endsWith("/added.png"))).toBe(false);
 
       // The video is kept, one tap away.
       const video = page.locator(".review-card .review-video");

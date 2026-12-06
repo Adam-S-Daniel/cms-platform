@@ -12,7 +12,7 @@ const {
   safeFileName,
 } = require("./compute-visual-diffs");
 // The reviews dashboard's before/after viewer, which reads this script's output.
-const { shotName, viewablePages } = require("../theme/admin/reviews/compare.js");
+const { shotName, viewablePages, splitForReview, pageHref, MAX_COMPARISONS } = require("../theme/admin/reviews/compare.js");
 
 // Pure unit tests for the visual-diff classification. Runs in any
 // project (no browser needed) — Playwright launches it just because
@@ -117,7 +117,7 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.totals.identical).toBe(1);
     expect(summary.totals.different).toBe(1);
     expect(summary.totals.new).toBe(1);
-    expect(summary.totals.visuallyDifferent).toBe(2); // different + new
+    expect(summary.totals.visuallyDifferent).toBe(1); // different only; the new page does not count
     expect(summary.totals.potentiallyAffected).toBe(2); // changes.changed.length
 
     // Persisted to disk in the same shape
@@ -216,11 +216,12 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.totals.visuallyDifferent).toBe(0);
   });
 
-  test("computeAll: prod-missing.json (HTTP 404 at capture) scores the page as new", async () => {
+  test("computeAll: prod-missing.json (HTTP 404 at capture) scores the page as new but not as a regression", async () => {
     // Capture-time new-page detection: prod CONFIRMED the page absent, so
-    // it must count toward the review gate even though the changed-file
-    // mapper never classified it — unlike a missing prod PNG (transient
-    // capture gap), which stays tolerated as no-baseline.
+    // it is recorded as new even though the changed-file mapper never
+    // classified it (unlike a missing prod PNG, a transient capture gap,
+    // which stays no-baseline). New pages are not regressions (owner
+    // decision 2026-12-05): they never reach visuallyDifferent.
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-pm-"));
     const prDir = path.join(tmp, "pr");
     const prodDir = path.join(tmp, "prod");
@@ -239,7 +240,31 @@ test.describe("compute-visual-diffs", () => {
 
     expect(summary.pages.find((p) => p.path === "/tools/widget/").status).toBe("new");
     expect(summary.totals.new).toBe(1);
-    expect(summary.totals.visuallyDifferent).toBe(1);
+    expect(summary.totals.visuallyDifferent).toBe(0);
+  });
+
+  test("computeAll: new pages (mapper-new and prod-missing) leave visuallyDifferent at 0", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-newzero-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    const changes = { changed: ["/tools/widget/"], new: ["/blog/fresh/"], unchanged: [] };
+    for (const p of ["/tools/widget/", "/blog/fresh/"]) {
+      writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName(p)}.png`);
+      writePNG(makePNG(8, 8, [255, 255, 255, 255]), prodDir, `${safeFileName(p)}.png`);
+    }
+    fs.writeFileSync(path.join(tmp, "prod-missing.json"), JSON.stringify(["/tools/widget/"]));
+
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", changes),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+
+    expect(summary.pages.map((p) => p.status)).toEqual(["new", "new"]);
+    expect(summary.totals.new).toBe(2);
+    expect(summary.totals.different).toBe(0);
+    expect(summary.totals.visuallyDifferent).toBe(0);
   });
 
   test("computeAll: missing PR screenshot while prod exists → different (flag for review)", async () => {
@@ -266,7 +291,7 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.pages[0].shots).toBeUndefined();
   });
 
-  test("computeAll: marks a page with both pictures, and the viewer offers only the ones that differ", async () => {
+  test("computeAll: marks a page with both pictures, and the viewer offers only the ones that differ, never a new page", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-shots-"));
     const prDir = path.join(tmp, "pr");
     const prodDir = path.join(tmp, "prod");
@@ -292,9 +317,33 @@ test.describe("compute-visual-diffs", () => {
     });
 
     expect(summary.pages.map((p) => p.shots)).toEqual([true, true, true]);
-    expect(viewablePages(summary).map((p) => p.path)).toEqual(["/moved/", "/added/"]);
+    expect(viewablePages(summary).map((p) => p.path)).toEqual(["/moved/"]);
     // A page marked by anything but a literal `true` is not offered.
     expect(viewablePages({ pages: [{ path: "/x/", status: "different", shots: "true" }] })).toEqual([]);
+  });
+
+  test("the viewer toggles at most five pages and lists the rest", () => {
+    expect(MAX_COMPARISONS).toBe(5);
+    const page = (n, extra) => ({ path: `/p${n}/`, status: "different", shots: true, ...extra });
+    const pages = [1, 2, 3, 4, 5, 6, 7].map((n) => page(n));
+    pages.splice(2, 0, { path: "/noshots/", status: "different" }, { path: "/same/", status: "identical", shots: true });
+    pages.push({ path: "/added/", status: "new", shots: true });
+    const { shown, more } = splitForReview({ pages });
+    expect(shown.map((p) => p.path)).toEqual(["/p1/", "/p2/", "/p3/", "/p4/", "/p5/"]);
+    expect(more.map((p) => p.path)).toEqual(["/noshots/", "/p6/", "/p7/"]);
+    // A page that cannot be toggled is listed even when under the cap.
+    const small = splitForReview({ pages: [page(1), { path: "/noshots/", status: "different" }] });
+    expect(small.shown.map((p) => p.path)).toEqual(["/p1/"]);
+    expect(small.more.map((p) => p.path)).toEqual(["/noshots/"]);
+    expect(splitForReview(null)).toEqual({ shown: [], more: [] });
+  });
+
+  test("links to pages past the cap are http(s) on the given origin only", () => {
+    expect(pageHref("https://preview-pr1.example.com/", "/blog/a/")).toBe("https://preview-pr1.example.com/blog/a/");
+    expect(pageHref("https://preview-pr1.example.com/", "//evil.example.net/x")).toBe("");
+    expect(pageHref("https://preview-pr1.example.com/", "https://evil.example.net/")).toBe("");
+    expect(pageHref("javascript:alert(1)", "/x/")).toBe("");
+    expect(pageHref("", "/x/")).toBe("");
   });
 
   test("the viewer names a picture the way the capture did", () => {
