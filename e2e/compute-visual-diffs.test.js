@@ -12,7 +12,7 @@ const {
   safeFileName,
 } = require("./compute-visual-diffs");
 // The reviews dashboard's before/after viewer, which reads this script's output.
-const { shotName, viewablePages } = require("../theme/admin/reviews/compare.js");
+const { shotName, viewablePages, splitForReview, pageHref, MAX_COMPARISONS } = require("../theme/admin/reviews/compare.js");
 
 // Pure unit tests for the visual-diff classification. Runs in any
 // project (no browser needed) — Playwright launches it just because
@@ -320,6 +320,30 @@ test.describe("compute-visual-diffs", () => {
     expect(viewablePages(summary).map((p) => p.path)).toEqual(["/moved/"]);
     // A page marked by anything but a literal `true` is not offered.
     expect(viewablePages({ pages: [{ path: "/x/", status: "different", shots: "true" }] })).toEqual([]);
+  });
+
+  test("the viewer toggles at most five pages and lists the rest", () => {
+    expect(MAX_COMPARISONS).toBe(5);
+    const page = (n, extra) => ({ path: `/p${n}/`, status: "different", shots: true, ...extra });
+    const pages = [1, 2, 3, 4, 5, 6, 7].map((n) => page(n));
+    pages.splice(2, 0, { path: "/noshots/", status: "different" }, { path: "/same/", status: "identical", shots: true });
+    pages.push({ path: "/added/", status: "new", shots: true });
+    const { shown, more } = splitForReview({ pages });
+    expect(shown.map((p) => p.path)).toEqual(["/p1/", "/p2/", "/p3/", "/p4/", "/p5/"]);
+    expect(more.map((p) => p.path)).toEqual(["/noshots/", "/p6/", "/p7/"]);
+    // A page that cannot be toggled is listed even when under the cap.
+    const small = splitForReview({ pages: [page(1), { path: "/noshots/", status: "different" }] });
+    expect(small.shown.map((p) => p.path)).toEqual(["/p1/"]);
+    expect(small.more.map((p) => p.path)).toEqual(["/noshots/"]);
+    expect(splitForReview(null)).toEqual({ shown: [], more: [] });
+  });
+
+  test("links to pages past the cap are http(s) on the given origin only", () => {
+    expect(pageHref("https://preview-pr1.example.com/", "/blog/a/")).toBe("https://preview-pr1.example.com/blog/a/");
+    expect(pageHref("https://preview-pr1.example.com/", "//evil.example.net/x")).toBe("");
+    expect(pageHref("https://preview-pr1.example.com/", "https://evil.example.net/")).toBe("");
+    expect(pageHref("javascript:alert(1)", "/x/")).toBe("");
+    expect(pageHref("", "/x/")).toBe("");
   });
 
   test("the viewer names a picture the way the capture did", () => {

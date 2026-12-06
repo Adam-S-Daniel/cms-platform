@@ -492,6 +492,17 @@ never "no differences"; and pages compared against no production screenshot
 a missing, unreadable or malformed `diffs.json` keeps every page (the old full
 video) and prints a `::warning::`.
 
+**The video is off by default; the viewer shows five pages and links the rest.**
+The reusable's `comparison_video` input (boolean, default `false`) gates the
+ffmpeg install and `generate-video.sh`; when on, the run writes `video: true`
+into `diffs.json`, and only that flag makes the PR comment link `regression.mp4`
+and the reviews dashboard show "Watch as a video" (no `window.CMS_*` global).
+Off, the PNG sync and `regression.json` upload still run and `generate` still
+succeeds, so `approve-regression` is unaffected. `compare.js` toggles at most
+`MAX_COMPARISONS` (5) pages; every other page that looks different, including
+one without pictures, is listed below it with preview and live links
+(`splitForReview`, `e2e/visual-regression-comparison-video.test.js`).
+
 `e2e/required-context-cancellable-utils.js`'s `cancellationHazards()` reports
 four causes: a `concurrency` declaration at any of the four governing sites, a
 `timeout-minutes` on the publishing job, a matrix publisher without

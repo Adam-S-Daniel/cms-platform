@@ -301,11 +301,11 @@ test.describe(
       await page.goto("/admin/reviews/");
       await expect(page.locator("#dashboard")).toBeVisible();
 
-      // Card still renders, video still plays — only the stats area
-      // shows a polite placeholder. With no pictures to compare, the video
-      // is open rather than one tap away.
+      // Card still renders — only the stats area shows a polite
+      // placeholder. The video is off unless regression.json says
+      // `video: true`, so none is offered here.
       await expect(page.locator(".review-card")).toBeVisible();
-      await expect(page.locator(".review-card .review-video video")).toBeVisible();
+      await expect(page.locator(".review-card .review-video")).toBeHidden();
       await expect(page.locator(".review-card .review-compare")).toBeHidden();
       await expect(page.locator(".review-card .stat-pages-loading")).toContainText(
         /not available/i,
@@ -355,6 +355,7 @@ test.describe(
           status: 200,
           contentType: "application/json",
           body: JSON.stringify({
+            video: true,
             totals: { identical: 1, different: 2, new: 1, visuallyDifferent: 2, potentiallyAffected: 4 },
             pages: [
               { path: "/", status: "identical", diffRatio: 0, shots: true },

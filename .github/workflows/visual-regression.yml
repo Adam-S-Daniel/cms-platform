@@ -58,6 +58,11 @@ on:
         required: false
         type: string
         default: main
+      comparison_video:
+        description: "Also render the side-by-side comparison video (installs ffmpeg, uploads regression.mp4, links it in the PR comment and the dashboard). Off by default: reviewers get the before/after picture viewer only."
+        required: false
+        type: boolean
+        default: false
     secrets:
       # OIDC role assumed for the S3 upload.
       # Optional: when unset the AWS steps no-op (they also gate on
@@ -333,6 +338,7 @@ jobs:
           deps-only: "true"
 
       - name: Install ffmpeg
+        if: ${{ inputs.comparison_video }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Build Jekyll site
@@ -413,7 +419,18 @@ jobs:
           echo "visually-different=$VD" >> "$GITHUB_OUTPUT"
 
       - name: Generate comparison video
-        run: bash .cms-platform/e2e/generate-video.sh /tmp/page-changes.json .cms-platform/screenshots/regression/diffs.json
+        if: ${{ inputs.comparison_video }}
+        run: |
+          set -euo pipefail
+          bash .cms-platform/e2e/generate-video.sh /tmp/page-changes.json .cms-platform/screenshots/regression/diffs.json
+          # Tell the dashboard a video exists (it offers one only then).
+          node -e '
+            const fs = require("fs");
+            const p = ".cms-platform/screenshots/regression/diffs.json";
+            const j = JSON.parse(fs.readFileSync(p, "utf8"));
+            j.video = true;
+            fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+          '
 
       # AWS / S3 / CloudFront / PR-comment steps are skipped for
       # Dependabot PRs (no OIDC role access) and no-op when the AWS
@@ -437,10 +454,12 @@ jobs:
             --delete --exclude '*' --include 'prod/*.png' --include 'pr/*.png' \
             --cache-control "no-cache, must-revalidate" \
             --content-type "image/png" --only-show-errors
-          aws s3 cp .cms-platform/screenshots/regression/comparison.mp4 \
-            "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.mp4" \
-            --cache-control "no-cache, must-revalidate" \
-            --content-type "video/mp4"
+          if [ -f .cms-platform/screenshots/regression/comparison.mp4 ]; then
+            aws s3 cp .cms-platform/screenshots/regression/comparison.mp4 \
+              "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.mp4" \
+              --cache-control "no-cache, must-revalidate" \
+              --content-type "video/mp4"
+          fi
           aws s3 cp .cms-platform/screenshots/regression/diffs.json \
             "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.json" \
             --cache-control "no-cache, must-revalidate" \
@@ -475,6 +494,9 @@ jobs:
             const apex = process.env.APEX_DOMAIN;
             const cfId = process.env.CLOUDFRONT_DISTRIBUTION_ID;
 
+            // Only a run that rendered the video (comparison_video input)
+            // marks diffs.json `video: true`.
+            const hasVideo = diffs.video === true;
             const videoUrl = (cfId && apex)
               ? `https://preview-pr${pr}.${apex}/regression.mp4`
               : (apex ? `https://${apex}/admin/reviews/` : '#');
@@ -519,7 +541,7 @@ jobs:
             // human-review environment and auto-passes the required check.
             const reviewLine = t.visuallyDifferent === 0
               ? `> **Auto-approved.** No visual regressions detected — the required regression check passed without manual review.`
-              : `> **Review required.** [Compare before and after, then approve, in the dashboard](${dashboardUrl}), or approve via GitHub Actions. The video shows the same pages side by side.`;
+              : `> **Review required.** [Compare before and after, then approve, in the dashboard](${dashboardUrl}), or approve via GitHub Actions.${hasVideo ? ' The video shows the same pages side by side.' : ''}`;
 
             const body = [
               BOT_MARKER,
@@ -527,7 +549,7 @@ jobs:
               '',
               '| | |',
               '|---|---|',
-              `| **Video** | [regression.mp4](${videoUrl}) |`,
+              ...(hasVideo ? [`| **Video** | [regression.mp4](${videoUrl}) |`] : []),
               `| **Preview** | [preview-pr${pr}.${apex}](${previewUrl}) |`,
               `| **Commit** | \`${context.payload.pull_request.head.sha.slice(0, 7)}\` |`,
               `| **Visually different** | ${t.visuallyDifferent} page(s)${visuallyDifferentList ? ` — ${visuallyDifferentList}` : ''} |`,
