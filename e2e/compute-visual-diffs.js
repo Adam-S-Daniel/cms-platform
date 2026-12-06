@@ -174,8 +174,8 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
     const prodImg = readPNG(prodFile);
 
     if (!prodImg) {
-      // No PRODUCTION baseline for a page flagged changed/unchanged: either
-      // the prod screenshot was unavailable this run (a transient capture gap — the class that left #1858 stuck). We cannot
+      // No PRODUCTION baseline: the prod screenshot was unavailable this run
+      // (a transient capture gap, the class that left #1858 stuck). We cannot
       // diff, so we must NOT score it as a regression: doing so would force
       // the manual `regression-review` gate and deadlock a REQUIRED check on
       // something that isn't a confirmed visual change. Like "new", it is

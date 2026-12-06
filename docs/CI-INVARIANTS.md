@@ -479,7 +479,7 @@ from an unkillable gate**, not a bigger number:
   `visual-regression / approve-regression`.
 
 **The comparison video shows only visually different pages, and new pages are not regressions.**
-A page is "new" only when production confirms absence (HTTP 404/410, recorded in `prod-missing.json` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched from production and compared normally, and with no production screenshot and no 404 it is `no-baseline` (2026-12-06).
+A page is "new" only when production confirms absence (HTTP 404/410, recorded in `prod-missing.json` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched from production and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Production Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. Only a production test that dies outright leaves `no-baseline`.
 `visual-regression.yml` runs `compute-visual-diffs.js` first, then
 `e2e/generate-video.sh`, which asks `e2e/video-page-list.js` for the page list
 and drops every page not classified `different`: `identical` ones and `new` ones (a new page has no production side; by owner decision 2026-12-05 it neither counts toward `visuallyDifferent`, so never parks the PR in `regression-review`, nor appears in the PR comment, the reviews dashboard or its viewer). Rendering all of them cost a
