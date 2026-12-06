@@ -659,6 +659,23 @@ jobs:
           SLUG="$CMS_SLUG"
           aws s3 rm "s3://${PREVIEW_BUCKET}/cms-${SLUG}/" --recursive
 
+      - name: Set up Node for the sweep
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "20"
+
+      - name: Sweep previews of pull requests that are no longer open
+        # Not every close starts this job (a release-candidate draft closed by
+        # the bump never did), so the bucket kept 7 GiB of closed pull
+        # requests' previews. Each teardown also removes those, keeping open
+        # pull requests' prefixes and the launch preview; see the script's
+        # header. A sweep failure must not fail the teardown.
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node ./.cms-platform/scripts/sweep-orphaned-previews.js
+
       - name: Post teardown comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:

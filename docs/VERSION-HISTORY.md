@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.206)
+## Version history (v0.1.0 → v0.1.207)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.207 — Every preview teardown also removes the previews of pull requests that are no longer open.**
+A closed pull request's preview stayed in the preview bucket whenever its close started no deploy-preview run (release-candidate drafts closed by the bump never did): on Dec 6 2026 the two sites' preview buckets held 7.8 GiB for closed pull requests and old e2e runs, cleared by hand. The teardown job now runs `scripts/sweep-orphaned-previews.js` after its own deletes: each `pr-<N>/` and `cms-<slug>/` prefix with no open pull request goes, up to 100 a run; root files, other prefixes and a `cms-<slug>/` holding `launch-preview.json` stay, an unreadable pull-request list deletes nothing, and the step cannot fail the teardown (`docs/OPERATIONS.md` § "Preview bucket sweep"). **Consumer effect:** ships in the `deploy-preview.yml` reusable under the preview role's existing grant; no caller, secret or stack change.
 
 **v0.1.206 — The proxy's secret migration works on AWS CLI v2; the visual-regression video is off by default and capped; a page is "new" only when production answers 404 or 410.**
 [#1205](https://github.com/Adam-S-Daniel/cms-platform/pull/1205): `oauth-proxy/deploy.sh` wrote the SSM parameter's JSON through `file:///dev/stdin`, which AWS CLI v2 (2.35.15) rejects ("Invalid JSON received"), so the first v0.1.205 redeploy stopped before changing anything. The JSON now goes in a 0600 file inside a 0700 temp directory, removed after the call and on error, Ctrl-C and SIGTERM. [#1201](https://github.com/Adam-S-Daniel/cms-platform/pull/1201): the regression video is behind the `comparison_video` input (off), new pages no longer count toward regression-review, and the review viewer shows at most 5 pages with links to the rest. [#1204](https://github.com/Adam-S-Daniel/cms-platform/pull/1204): a page counts as new in visual review only when production answers 404 or 410. A release does not deploy the proxy: redeploy each site's proxy from v0.1.206 to finish [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196).
