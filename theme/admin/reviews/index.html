@@ -521,13 +521,12 @@
         diffs = await res.json();
         const t = diffs.totals || {};
         const visuallyDifferentPages = (diffs.pages || [])
-          .filter(p => p.status === 'different' || p.status === 'new')
+          .filter(p => p.status === 'different')
           .map(p => p.path);
 
         const cards = [
           { label: 'Visually different', value: t.visuallyDifferent ?? 0, cls: 'stat-different' },
           { label: 'Potentially affected', value: t.potentiallyAffected ?? 0, cls: 'stat-affected' },
-          { label: 'New', value: t.new ?? 0, cls: '' },
           { label: 'Identical', value: t.identical ?? 0, cls: 'stat-identical' },
         ];
 

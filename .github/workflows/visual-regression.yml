@@ -494,7 +494,7 @@ jobs:
 
             const t = diffs.totals;
             const visuallyDifferentList = diffs.pages
-              .filter(p => p.status === 'different' || p.status === 'new')
+              .filter(p => p.status === 'different')
               .map(p => `\`${p.path}\``)
               .join(', ');
 
@@ -532,7 +532,6 @@ jobs:
               `| **Commit** | \`${context.payload.pull_request.head.sha.slice(0, 7)}\` |`,
               `| **Visually different** | ${t.visuallyDifferent} page(s)${visuallyDifferentList ? ` — ${visuallyDifferentList}` : ''} |`,
               `| **Potentially affected by changes** | ${t.potentiallyAffected} page(s) |`,
-              `| **New** | ${t.new} page(s) |`,
               `| **Visually identical** | ${t.identical} page(s) |`,
               `| **Text changed** | ${t.textChanged || 0} page(s)${textChangedList ? ` — ${textChangedList}` : ''} |`,
               '',

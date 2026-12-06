@@ -15,7 +15,7 @@
 //   {
 //     "totals": {
 //       "identical": 8, "different": 2, "new": 1,
-//       "visuallyDifferent": 3,        // different + new (incl. text-escalated)
+//       "visuallyDifferent": 2,        // different only (incl. text-escalated); new pages never count
 //       "textChanged": 1,              // pages whose visible text changed
 //       "potentiallyAffected": 10      // == page-changes.json.changed.length
 //     },
@@ -39,9 +39,12 @@
 // nav-link case), and unlike the viewport screenshot it also covers
 // below-the-fold content. A missing text dump on either side skips the
 // text check (same tolerance rationale as "no-baseline" below).
-// `prod-missing.json` pages score as "new" (→ review gate): an HTTP 404
-// is prod CONFIRMING absence, unlike a missing PNG which may just be a
-// transient capture gap.
+// `prod-missing.json` pages score as "new": an HTTP 404 is prod CONFIRMING
+// absence, unlike a missing PNG which may just be a transient capture gap.
+// New pages are recorded (status "new", `totals.new`) as information only.
+// By owner decision (2026-12-05) they are NOT regressions: there is nothing
+// on prod to regress from, so they stay out of `visuallyDifferent` and so
+// never send the PR to the manual `regression-review` gate.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -172,8 +175,8 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
       // transient capture gap — the class that left #1858 stuck). We cannot
       // diff, so we must NOT score it as a regression: doing so would force
       // the manual `regression-review` gate and deadlock a REQUIRED check on
-      // something that isn't a confirmed visual change. Treated like "new":
-      // recorded, but excluded from the visually-different count.
+      // something that isn't a confirmed visual change. Like "new", it is
+      // recorded but excluded from the visually-different count.
       pages.push({ path: p, status: "no-baseline", diffRatio: null });
       continue;
     }
@@ -212,7 +215,7 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
       identical,
       different,
       new: neu,
-      visuallyDifferent: different + neu,
+      visuallyDifferent: different,
       textChanged: textChangedCount,
       potentiallyAffected: (changes.changed || []).length,
     },

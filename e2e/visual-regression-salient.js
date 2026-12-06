@@ -31,8 +31,9 @@
 // The carve-out is for UPDATES to an existing tool only. A brand-NEW tool
 // can't ride it into production unreviewed: its required `_tools/<slug>.md`
 // collection entry is salient (below), so the first PR that adds a tool
-// page always runs the regression build — where the _site scan + prod-404
-// detection score the new page "new" and route it through manual review.
+// page always runs the regression build, where the _site scan + prod-404
+// detection record the page as "new". New pages are no longer review-gated
+// (owner decision 2026-12-05); the build still renders and checks it.
 const NON_SALIENT_OVERRIDES = [/^_data\/tool_sources\//, /^assets\/tools\//];
 
 // Files whose changes CAN shift rendered output, plus the regression

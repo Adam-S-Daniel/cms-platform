@@ -29,7 +29,7 @@ TOP_BAR_H=80 # space reserved at top for the per-page indicator
 # (CHANGED / NEW / UNCHANGED — what the changeset *might* have touched)
 # AND the visual classification from compute-visual-diffs.js
 # (DIFFERENT / IDENTICAL / NEW — what the screenshots actually show).
-# Only visually DIFFERENT or NEW pages get a segment (see video-page-list.js);
+# Only visually DIFFERENT pages get a segment (new pages are not regressions) (see video-page-list.js);
 # with no usable diffs file every page is kept. The summary line on stderr
 # carries the skipped-identical count, read back for the placeholder card.
 if ! node "${SCRIPT_DIR}/video-page-list.js" "$CHANGES_FILE" "$DIFFS_FILE" \
@@ -46,6 +46,8 @@ KEPT_PAGES=$(sed -n 's/.*rendered=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err"
 KEPT_PAGES="${KEPT_PAGES:-0}"
 SKIPPED_OTHER=$(sed -n 's/.*skippedOther=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
 SKIPPED_OTHER="${SKIPPED_OTHER:-0}"
+SKIPPED_NEW=$(sed -n 's/.*skippedNew=\([0-9][0-9]*\).*/\1/p' "${TEMP_DIR}/list.err" | tail -n 1)
+SKIPPED_NEW="${SKIPPED_NEW:-0}"
 
 SEGMENT_INDEX=0
 : >"${TEMP_DIR}/concat.txt"
@@ -139,7 +141,7 @@ else
   # drawtext escaping needed). Kept pages with no segment lacked a
   # screenshot, so the card must not claim "no differences" for them.
   PLACEHOLDER_TEXT=$(node "${SCRIPT_DIR}/video-page-list.js" --placeholder \
-    "$KEPT_PAGES" "$SKIPPED_IDENTICAL" "$SKIPPED_OTHER" "$TOTAL_PAGES")
+    "$KEPT_PAGES" "$SKIPPED_IDENTICAL" "$SKIPPED_OTHER" "$TOTAL_PAGES" "$SKIPPED_NEW")
   ffmpeg -y -loglevel warning \
     -f lavfi -i "color=c=#04060f:s=${WIDTH}x${HEIGHT}:d=3" \
     -vf "drawtext=text='${PLACEHOLDER_TEXT}':fontsize=42:fontcolor=#d8e4ff:x=(w-text_w)/2:y=(h-text_h)/2:fontfile=${FONT}" \

@@ -5,7 +5,7 @@ const { loadWorkflow, allStrings } = require("./workflow-yaml-utils");
 // Locks in the "skip manual review when no visual regressions" behavior of
 // .github/workflows/visual-regression.yml. The signal is the
 // `totals.visuallyDifferent` count produced by compute-visual-diffs.js
-// (different + new pages). When that count is zero, the approve-regression
+// (different pages only; new pages never count). When that count is zero, the approve-regression
 // job must NOT enter the `regression-review` environment that requires a
 // human reviewer — it should auto-pass the required status check.
 //

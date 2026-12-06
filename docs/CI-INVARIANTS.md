@@ -478,13 +478,13 @@ from an unkillable gate**, not a bigger number:
 - Same pattern as `e2e / e2e` in `e2e-tests.yml` and
   `visual-regression / approve-regression`.
 
-**The comparison video shows only visually different or new pages.**
+**The comparison video shows only visually different pages, and new pages are not regressions.**
 `visual-regression.yml` runs `compute-visual-diffs.js` first, then
 `e2e/generate-video.sh`, which asks `e2e/video-page-list.js` for the page list
-and drops every page classified `identical`. Rendering all of them cost a
+and drops every page not classified `different`: `identical` ones and `new` ones (a new page has no production side; by owner decision 2026-12-05 it neither counts toward `visuallyDifferent`, so never parks the PR in `regression-review`, nor appears in the PR comment, the reviews dashboard or its viewer). Rendering all of them cost a
 jodidaniel.com platform bump (514 pages, none different) 13-16 minutes of
 ffmpeg while `approve-regression` waited (2026-12-05). With nothing to show, the
-video is a placeholder card naming how many pages were compared, unless a
+video is a placeholder card naming how many pages were compared (new pages are not counted as compared; a changeset of only new pages says so), unless a
 kept page made no segment because its screenshot is missing (the capture step
 is `continue-on-error`): then the card says differing pages lack screenshots,
 never "no differences"; and pages compared against no production screenshot

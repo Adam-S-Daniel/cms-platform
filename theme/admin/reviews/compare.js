@@ -24,8 +24,8 @@
 (function (root) {
   "use strict";
 
-  var CHANGED = { different: true, new: true };
-  var STATUS_LABEL = { different: "Looks different", new: "New page" };
+  var CHANGED = { different: true };
+  var STATUS_LABEL = { different: "Looks different" };
   var SIDES = {
     prod: { button: "Before", label: "Before: the live site" },
     pr: { button: "After", label: "After: this change" },
@@ -41,8 +41,8 @@
     return name || "index";
   }
 
-  // The pages to review: different or new, with both pictures. A page that
-  // looks the same is left out, since switching it shows nothing.
+  // The pages to review: different, with both pictures. A page that
+  // looks the same, or is new (no live version to compare), is left out, since switching it shows nothing.
   function viewablePages(diffs) {
     return ((diffs && diffs.pages) || []).filter(function (p) {
       return p && p.shots === true && typeof p.path === "string" && CHANGED[p.status] === true;

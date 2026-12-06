@@ -14,7 +14,7 @@ const changes = {
 const diffs = (pages) => ({ pages });
 
 test.describe("video-page-list", () => {
-  test("drops identical pages, keeps different and new, and counts the drops", () => {
+  test("drops identical and new pages, keeps different, and counts the drops", () => {
     const r = buildVideoPageList(
       changes,
       diffs([
@@ -27,16 +27,18 @@ test.describe("video-page-list", () => {
     );
     expect(r.rows).toEqual([
       ["/a/", "CHANGED", "DIFFERENT"],
-      ["/n/", "NEW", "NEW"],
       ["/u2/", "UNCHANGED", "DIFFERENT"],
     ]);
     expect(r.total).toBe(5);
     expect(r.skippedIdentical).toBe(2);
+    expect(r.skippedNew).toBe(1);
+    expect(r.skippedOther).toBe(0);
   });
 
   test("a page absent from diffs defaults to NEW for new pages and IDENTICAL otherwise", () => {
     const r = buildVideoPageList(changes, diffs([]));
-    expect(r.rows).toEqual([["/n/", "NEW", "NEW"]]);
+    expect(r.rows).toEqual([]);
+    expect(r.skippedNew).toBe(1);
     expect(r.skippedIdentical).toBe(4);
   });
 
@@ -58,6 +60,25 @@ test.describe("video-page-list", () => {
     );
     expect(placeholderText(0, 514, 0, 514)).toBe("No visual differences (514 pages compared)");
     expect(placeholderText(0, 0, 0, 0)).toBe("No pages to compare");
+  });
+
+  test("placeholder card for new pages never claims they were compared", () => {
+    // Only a new page: nothing was compared.
+    expect(placeholderText(0, 0, 0, 1, 1)).toBe("New pages only (1) - nothing to compare");
+    // Identical pages plus a new one: only the identical ones were compared.
+    expect(placeholderText(0, 513, 0, 514, 1)).toBe("No visual differences (513 pages compared)");
+    // A differing page missing screenshots still comes first.
+    expect(placeholderText(1, 0, 0, 2, 1)).toBe(
+      "Differing pages have no screenshots (1) - see the PR comment",
+    );
+    const r = buildVideoPageList(
+      { new: ["/n/"] },
+      diffs([{ path: "/n/", status: "new" }]),
+    );
+    expect(r.rows).toEqual([]);
+    expect(placeholderText(0, r.skippedIdentical, r.skippedOther, r.total, r.skippedNew)).toBe(
+      "New pages only (1) - nothing to compare",
+    );
   });
 
   test("no-baseline pages are dropped but never counted as compared", () => {
@@ -99,12 +120,14 @@ test.describe("video-page-list", () => {
       total: 0,
       skippedIdentical: 0,
       skippedOther: 0,
+      skippedNew: 0,
     });
     expect(buildVideoPageList({ changed: [], new: [], unchanged: [] }, null)).toEqual({
       rows: [],
       total: 0,
       skippedIdentical: 0,
       skippedOther: 0,
+      skippedNew: 0,
     });
   });
 
@@ -138,8 +161,8 @@ test.describe("video-page-list", () => {
         encoding: "utf-8",
       });
       expect(r.status).toBe(0);
-      expect(r.stdout).toBe("/a/\tCHANGED\tDIFFERENT\n/n/\tNEW\tNEW\n");
-      expect(r.stderr).toContain("total=5 rendered=2 skippedIdentical=3");
+      expect(r.stdout).toBe("/a/\tCHANGED\tDIFFERENT\n");
+      expect(r.stderr).toContain("total=5 rendered=1 skippedIdentical=3 skippedOther=0 skippedNew=1");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
