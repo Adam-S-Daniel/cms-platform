@@ -5,8 +5,8 @@
 // minutes encoding "VISUALLY IDENTICAL" side-by-sides nobody watches. A
 // reviewer only needs the pages whose screenshots actually differ.
 // compute-visual-diffs.js has already classified every page by then, so this
-// module drops the identical ones and the new ones (a new page has no
-// production side to compare, and by owner decision 2026-12-05 it is not a
+// module drops the identical ones and the new ones (a page production
+// answered 404/410 for has no production side to compare, and by owner decision 2026-12-05 it is not a
 // regression, so it is neither review-gated nor in the video).
 //
 // Fail open: with no diffs file, or one that is unreadable/invalid, every
@@ -41,7 +41,11 @@ function buildVideoPageList(changes, diffs) {
   let skippedOther = 0;
   let skippedNew = 0;
   for (const [p, kind] of order) {
-    const fallback = kind === "NEW" ? "new" : "identical";
+    // A mapper-new page is only "new" when production answered 404/410, which
+    // compute-visual-diffs.js records in diffs.json; absent from a
+    // real diffs file, nothing was compared, so it is dropped as no-baseline,
+    // not as "new". With no diffs file nothing is dropped, so the label is moot.
+    const fallback = kind === "NEW" && filtering ? "no-baseline" : "identical";
     const visual = String(visualByPath.get(p) || fallback).toUpperCase();
     if (filtering && visual !== "DIFFERENT") {
       if (visual === "IDENTICAL") skippedIdentical += 1;

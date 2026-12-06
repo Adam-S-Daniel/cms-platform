@@ -99,7 +99,8 @@ test.describe("compute-visual-diffs", () => {
     writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/blog/post-b/")}.png`);
     writePNG(makePNG(8, 8, [255, 255, 255, 255]), prodDir, `${safeFileName("/blog/post-b/")}.png`);
 
-    // Missing prod image (simulates a NEW page) → "new"
+    // Mapper-new page with no prod image and no prod-missing record: a missing
+    // PNG is a possible transient capture gap, not proof of absence → "no-baseline"
     writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/blog/post-c/")}.png`);
 
     const out = path.join(tmp, "diffs.json");
@@ -112,12 +113,12 @@ test.describe("compute-visual-diffs", () => {
 
     expect(summary.pages.find((p) => p.path === "/blog/post-a/").status).toBe("identical");
     expect(summary.pages.find((p) => p.path === "/blog/post-b/").status).toBe("different");
-    expect(summary.pages.find((p) => p.path === "/blog/post-c/").status).toBe("new");
+    expect(summary.pages.find((p) => p.path === "/blog/post-c/").status).toBe("no-baseline");
 
     expect(summary.totals.identical).toBe(1);
     expect(summary.totals.different).toBe(1);
-    expect(summary.totals.new).toBe(1);
-    expect(summary.totals.visuallyDifferent).toBe(1); // different only; the new page does not count
+    expect(summary.totals.new).toBe(0);
+    expect(summary.totals.visuallyDifferent).toBe(1); // different only; no-baseline does not count
     expect(summary.totals.potentiallyAffected).toBe(2); // changes.changed.length
 
     // Persisted to disk in the same shape
@@ -243,7 +244,7 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.totals.visuallyDifferent).toBe(0);
   });
 
-  test("computeAll: new pages (mapper-new and prod-missing) leave visuallyDifferent at 0", async () => {
+  test("computeAll: only prod-missing pages are new; mapper-new pages with a prod screenshot are compared", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-newzero-"));
     const prDir = path.join(tmp, "pr");
     const prodDir = path.join(tmp, "prod");
@@ -261,9 +262,79 @@ test.describe("compute-visual-diffs", () => {
       outPath: path.join(tmp, "diffs.json"),
     });
 
-    expect(summary.pages.map((p) => p.status)).toEqual(["new", "new"]);
-    expect(summary.totals.new).toBe(2);
-    expect(summary.totals.different).toBe(0);
+    // /blog/fresh/ is in changes.new but prod serves it (a renamed file at a
+    // live address): compared normally, so black vs white is a real difference.
+    expect(summary.pages.map((p) => p.status)).toEqual(["new", "different"]);
+    expect(summary.totals.new).toBe(1);
+    expect(summary.totals.different).toBe(1);
+    expect(summary.totals.visuallyDifferent).toBe(1);
+  });
+
+  test("computeAll: a mapper-new page whose prod PNG differs is different and counted", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-mn-diff-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/blog/x/")}.png`);
+    writePNG(makePNG(8, 8, [255, 255, 255, 255]), prodDir, `${safeFileName("/blog/x/")}.png`);
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", { changed: [], new: ["/blog/x/"], unchanged: [] }),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+    expect(summary.pages[0].status).toBe("different");
+    expect(summary.totals.visuallyDifferent).toBe(1);
+    expect(summary.totals.new).toBe(0);
+  });
+
+  test("computeAll: a mapper-new page whose prod PNG is identical is identical", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-mn-same-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    writePNG(makePNG(8, 8, [9, 9, 9, 255]), prDir, `${safeFileName("/blog/x/")}.png`);
+    writePNG(makePNG(8, 8, [9, 9, 9, 255]), prodDir, `${safeFileName("/blog/x/")}.png`);
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", { changed: [], new: ["/blog/x/"], unchanged: [] }),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+    expect(summary.pages[0].status).toBe("identical");
+    expect(summary.totals.identical).toBe(1);
+    expect(summary.totals.new).toBe(0);
+  });
+
+  test("computeAll: a mapper-new page in prod-missing.json is new and not counted", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-mn-missing-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/blog/x/")}.png`);
+    writePNG(makePNG(8, 8, [255, 255, 255, 255]), prodDir, `${safeFileName("/blog/x/")}.png`);
+    fs.writeFileSync(path.join(tmp, "prod-missing.json"), JSON.stringify(["/blog/x/"]));
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", { changed: [], new: ["/blog/x/"], unchanged: [] }),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+    expect(summary.pages[0].status).toBe("new");
+    expect(summary.totals.new).toBe(1);
+    expect(summary.totals.visuallyDifferent).toBe(0);
+  });
+
+  test("computeAll: a mapper-new page with no prod PNG and not in prod-missing is no-baseline", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-mn-nobase-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/blog/x/")}.png`);
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", { changed: [], new: ["/blog/x/"], unchanged: [] }),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+    expect(summary.pages[0].status).toBe("no-baseline");
+    expect(summary.totals.new).toBe(0);
     expect(summary.totals.visuallyDifferent).toBe(0);
   });
 
@@ -304,6 +375,8 @@ test.describe("compute-visual-diffs", () => {
     shoot("/same/", black, black);
     shoot("/moved/", black, white);
     shoot("/added/", black, white); // prod side is the New Page placeholder
+    // Production answered 404, which is what makes the page "new" (changes.new alone does not).
+    fs.writeFileSync(path.join(tmp, "prod-missing.json"), JSON.stringify(["/added/"]));
 
     const summary = computeAll({
       changesPath: writeJSON(tmp, "changes.json", {

@@ -119,7 +119,7 @@ async function writeVisibleText(page, side, safeName) {
 // visual-diffs.js treats these as "new". New pages are recorded but do not
 // count toward the manual review gate (owner decision 2026-12-05). This is
 // what finds brand-new pages with ZERO per-collection mapping knowledge:
-// prod's HTTP status is ground truth.
+// prod's HTTP status is ground truth, and `changes.new` is not consulted.
 const PROD_MISSING_PATH = path.join(OUTPUT_DIR, "prod-missing.json");
 function recordProdMissing(pagePath) {
   let list = [];
@@ -154,7 +154,6 @@ test.describe("Regression video screenshots", () => {
 
   for (const pagePath of allPages) {
     const safeName = safeFileName(pagePath);
-    const isNew = (changes.new || []).includes(pagePath);
 
     test(`screenshot PR: ${pagePath}`, async ({ page }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
@@ -178,82 +177,72 @@ test.describe("Regression video screenshots", () => {
       await writeVisibleText(page, "pr", safeName);
     });
 
-    if (isNew) {
-      test(`placeholder PROD: ${pagePath}`, async ({ page }) => {
-        await page.setViewportSize({ width: 1920, height: 1080 });
-        await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
-        await page.screenshot({
-          path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-          fullPage: false,
+    test(`screenshot PROD: ${pagePath}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      try {
+        const resp = await page.goto(`${PROD_BASE}${pagePath}`, {
+          waitUntil: "domcontentloaded",
+          timeout: 30000,
         });
-      });
-    } else {
-      test(`screenshot PROD: ${pagePath}`, async ({ page }) => {
-        await page.setViewportSize({ width: 1920, height: 1080 });
-        try {
-          const resp = await page.goto(`${PROD_BASE}${pagePath}`, {
-            waitUntil: "domcontentloaded",
-            timeout: 30000,
+        // 404/410 is prod CONFIRMING the page does not exist (yet): the
+        // ONLY thing that makes a page "new", whether or not the changed-file
+        // mapper listed it (a mapper-new page can be a renamed file at a live
+        // address, so every page, mapper-new included, is fetched from prod).
+        // Record it (compute scores it "new", which is not a regression) and
+        // shoot the New Page placeholder instead of prod's 404 page.
+        // Other non-OK statuses (5xx etc.) fall through and screenshot
+        // whatever prod rendered, as before — transient prod trouble
+        // must not classify pages.
+        if (resp && [404, 410].includes(resp.status())) {
+          recordProdMissing(pagePath);
+          await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
+          await page.screenshot({
+            path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
+            fullPage: false,
           });
-          // 404/410 is prod CONFIRMING the page doesn't exist (yet) — a
-          // brand-new page the changed-file mapper didn't know about.
-          // Record it (compute scores it "new", which is not a regression) and shoot
-          // the New Page placeholder instead of prod's 404 page, so the
-          // video shows the same affordance as mapper-detected new pages.
-          // Other non-OK statuses (5xx etc.) fall through and screenshot
-          // whatever prod rendered, as before — transient prod trouble
-          // must not classify pages.
-          if (resp && [404, 410].includes(resp.status())) {
-            recordProdMissing(pagePath);
-            await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
-            await page.screenshot({
-              path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-              fullPage: false,
-            });
-            return;
-          }
-          await page.waitForTimeout(500);
-          await waitForAdminBootIfApplicable(page, pagePath);
-          // PROD-SIDE capture — THE SLOW SIDE. This round-trips over the
-          // network (CloudFront), so a page whose content is built by
-          // client-side JS is far likelier to still be mid-render here than
-          // on the PR side's near-instant localhost load (adamdaniel.ai
-          // PR #2994: /blog/introducing-gha-bench/'s JS-built widget table
-          // was captured missing here while present on the PR side, on a
-          // bump that changed no rendering code at all). Removing this call
-          // — or "simplifying" the fix to only the PR side — restores that
-          // exact asymmetry; it must stay on both captures.
-          await waitForRenderSettled(page);
-          await writeVisibleText(page, "prod", safeName);
-        } catch {
-          // The page can still be (re)navigating when we land here — e.g.
-          // Chromium's net-error page auto-retrying — and setContent
-          // throws "context destroyed" mid-flight. about:blank cancels
-          // any pending navigation deterministically.
-          await page
-            .goto("about:blank")
-            .catch((e) => console.warn(`[visreg] about:blank cancel failed: ${e.message}`));
-          await page.setContent(`
-            <html><body style="margin:0;background:#1a1a2e;color:#8ab0e8;
-              display:flex;align-items:center;justify-content:center;
-              min-height:100vh;font-family:'Helvetica Neue',Arial,sans-serif;
-              text-align:center;">
-              <div>
-                <h1 style="font-weight:200;font-size:1.8rem;color:#d8e4ff;
-                  margin:0 0 1rem;">Production Unavailable</h1>
-                <p style="margin:0;font-size:0.9rem;">
-                  Could not load this page from production.</p>
-                <p style="margin:0.5rem 0 0;font-family:'SF Mono','Fira Code',monospace;
-                  font-size:0.8rem;opacity:0.6;">${pagePath}</p>
-              </div>
-            </body></html>
-          `);
+          return;
         }
-        await page.screenshot({
-          path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-          fullPage: false,
-        });
+        await page.waitForTimeout(500);
+        await waitForAdminBootIfApplicable(page, pagePath);
+        // PROD-SIDE capture — THE SLOW SIDE. This round-trips over the
+        // network (CloudFront), so a page whose content is built by
+        // client-side JS is far likelier to still be mid-render here than
+        // on the PR side's near-instant localhost load (adamdaniel.ai
+        // PR #2994: /blog/introducing-gha-bench/'s JS-built widget table
+        // was captured missing here while present on the PR side, on a
+        // bump that changed no rendering code at all). Removing this call
+        // — or "simplifying" the fix to only the PR side — restores that
+        // exact asymmetry; it must stay on both captures.
+        await waitForRenderSettled(page);
+        await writeVisibleText(page, "prod", safeName);
+      } catch {
+        // The page can still be (re)navigating when we land here — e.g.
+        // Chromium's net-error page auto-retrying — and setContent
+        // throws "context destroyed" mid-flight. about:blank cancels
+        // any pending navigation deterministically.
+        await page
+          .goto("about:blank")
+          .catch((e) => console.warn(`[visreg] about:blank cancel failed: ${e.message}`));
+        await page.setContent(`
+          <html><body style="margin:0;background:#1a1a2e;color:#8ab0e8;
+            display:flex;align-items:center;justify-content:center;
+            min-height:100vh;font-family:'Helvetica Neue',Arial,sans-serif;
+            text-align:center;">
+            <div>
+              <h1 style="font-weight:200;font-size:1.8rem;color:#d8e4ff;
+                margin:0 0 1rem;">Production Unavailable</h1>
+              <p style="margin:0;font-size:0.9rem;">
+                Could not load this page from production.</p>
+              <p style="margin:0.5rem 0 0;font-family:'SF Mono','Fira Code',monospace;
+                font-size:0.8rem;opacity:0.6;">${pagePath}</p>
+            </div>
+          </body></html>
+        `);
+      }
+      await page.screenshot({
+        path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
+        fullPage: false,
       });
-    }
+    });
   }
 });

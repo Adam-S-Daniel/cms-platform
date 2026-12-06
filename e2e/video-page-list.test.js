@@ -35,10 +35,11 @@ test.describe("video-page-list", () => {
     expect(r.skippedOther).toBe(0);
   });
 
-  test("a page absent from diffs defaults to NEW for new pages and IDENTICAL otherwise", () => {
+  test("a page absent from diffs defaults to no-baseline for mapper-new pages and IDENTICAL otherwise", () => {
     const r = buildVideoPageList(changes, diffs([]));
     expect(r.rows).toEqual([]);
-    expect(r.skippedNew).toBe(1);
+    expect(r.skippedNew).toBe(0);
+    expect(r.skippedOther).toBe(1);
     expect(r.skippedIdentical).toBe(4);
   });
 
@@ -98,12 +99,19 @@ test.describe("video-page-list", () => {
     );
   });
 
+  test("a mapper-new page absent from the diffs is no-baseline, never new", () => {
+    const r = buildVideoPageList({ new: ["/n/"] }, diffs([]));
+    expect(r.rows).toEqual([]);
+    expect(r.skippedNew).toBe(0);
+    expect(r.skippedOther).toBe(1);
+  });
+
   test("no diffs keeps every page", () => {
     for (const d of [undefined, null]) {
       const r = buildVideoPageList(changes, d);
       expect(r.rows).toHaveLength(5);
       expect(r.skippedIdentical).toBe(0);
-      expect(r.rows[2]).toEqual(["/n/", "NEW", "NEW"]);
+      expect(r.rows[2]).toEqual(["/n/", "NEW", "IDENTICAL"]);
       expect(r.rows[0]).toEqual(["/a/", "CHANGED", "IDENTICAL"]);
     }
   });
@@ -162,7 +170,7 @@ test.describe("video-page-list", () => {
       });
       expect(r.status).toBe(0);
       expect(r.stdout).toBe("/a/\tCHANGED\tDIFFERENT\n");
-      expect(r.stderr).toContain("total=5 rendered=1 skippedIdentical=3 skippedOther=0 skippedNew=1");
+      expect(r.stderr).toContain("total=5 rendered=1 skippedIdentical=3 skippedOther=1 skippedNew=0");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
