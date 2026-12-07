@@ -102,6 +102,15 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-07 — cms-platform/test-canary — remove
+
+- Motivation: skills-evals' weekly scope review proposed it for removal (https://github.com/Adam-S-Daniel/skills-evals/issues/1210): it is a no-op marker for a cms-platform-bundle delivery probe that was never built and is not tracked, so its always-loaded description costs context in every session that loads this bundle and checks nothing.
+- Change: deleted `skills/test-canary/`; nothing in this repo pointed to it except this file (PR #1211).
+- Eval: exempt (skills-evals `evals/non-coverage.yml` at https://github.com/Adam-S-Daniel/skills-evals/blob/377605b59879617e25cd3d5bac7132b7cea7c988/evals/non-coverage.yml: no A/B, a no-op marker has nothing to score); removal decided by https://github.com/Adam-S-Daniel/skills-evals/issues/1210, carried out at the owner's request on 2026-12-07.
+- Outcome: pending merge.
+
+---
+
 ## 2026-11-30 — cms-platform/aws-bootstrap — edit
 - Change: the resource table, outputs table and permissions section describe the split production and preview deploy roles and their trimmed grants (PR #1162)
 - Eval: wording-only: brings the skill's facts in line with the template; no procedure, command or trigger changed
