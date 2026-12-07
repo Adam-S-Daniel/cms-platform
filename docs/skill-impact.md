@@ -216,6 +216,13 @@ no backfill is planned; the file adds the fields git does not capture.
 - Eval: none: a broken-path correctness fix (its pointer would dangle), no rule changed (ADR 0033).
 - Outcome: pending merge.
 
+## 2026-12-07 — cms-platform/test-canary — remove
+
+- Motivation: skills-evals' weekly scope review proposed it for removal (https://github.com/Adam-S-Daniel/skills-evals/issues/1210): it is a no-op marker for a cms-platform-bundle delivery probe that was never built and is not tracked, so its always-loaded description costs context in every session that loads this bundle and checks nothing.
+- Change: deleted `skills/test-canary/`; nothing in this repo pointed to it except this file (PR #NNN).
+- Eval: exempt (skills-evals `evals/non-coverage.yml`: no A/B, a no-op marker has nothing to score); removal decided by https://github.com/Adam-S-Daniel/skills-evals/issues/1210, carried out at the owner's request on 2026-12-07.
+- Outcome: pending merge.
+
 ## 2026-11-13 — cms-platform/github-actions-sha-pinning — remove
 
 - Motivation: skills-evals verdict `retire-pending` (remove it, queued) as of 2026-11-13: no measurable benefit over 20 paired runs per roster model, while the skill's always-loaded description costs context in every session.
