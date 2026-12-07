@@ -23,7 +23,7 @@ consumer's step, not the editing PR's.
 ```
 ## YYYY-MM-DD — <bundle>/<skill> — <create|edit|rename|remove|rejected>
 - Motivation: one line — the incident, pattern, or issue that prompted it
-- Change: one line — what changed (PR #NNN)
+- Change: one line — what changed (PR #1211)
 - Eval: the eval evidence the gates below ask for, in one of the forms below
 - Outcome: merged YYYY-MM-DD, or rejected YYYY-MM-DD, or pending merge — one
   line why. The full proposal survives in the closed PR; link it rather than
@@ -35,7 +35,7 @@ and a `wording-only` Eval line, with no run and no Motivation or Outcome line:
 
 ```
 ## YYYY-MM-DD — <bundle>/<skill> — edit
-- Change: one line — what was reworded (PR #NNN)
+- Change: one line — what was reworded (PR #1211)
 - Eval: wording-only: one line — why no rule, command or trigger changed
 ```
 
@@ -219,7 +219,7 @@ no backfill is planned; the file adds the fields git does not capture.
 ## 2026-12-07 — cms-platform/test-canary — remove
 
 - Motivation: skills-evals' weekly scope review proposed it for removal (https://github.com/Adam-S-Daniel/skills-evals/issues/1210): it is a no-op marker for a cms-platform-bundle delivery probe that was never built and is not tracked, so its always-loaded description costs context in every session that loads this bundle and checks nothing.
-- Change: deleted `skills/test-canary/`; nothing in this repo pointed to it except this file (PR #NNN).
+- Change: deleted `skills/test-canary/`; nothing in this repo pointed to it except this file (PR #1211).
 - Eval: exempt (skills-evals `evals/non-coverage.yml`: no A/B, a no-op marker has nothing to score); removal decided by https://github.com/Adam-S-Daniel/skills-evals/issues/1210, carried out at the owner's request on 2026-12-07.
 - Outcome: pending merge.
 
