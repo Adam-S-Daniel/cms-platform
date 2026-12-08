@@ -240,6 +240,44 @@ def test_a_rate_limited_archive_backs_off_then_counts_as_down():
     assert len(calls) == 4  # no more requests once it is down
 
 
+def test_a_busy_archive_waits_no_longer_than_the_time_it_is_given():
+    # jodidaniel.com run 48015348293: the 60/120/240 s backoffs ran past the
+    # run's budget and the job hit its 50-minute limit asleep.
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(100)
+    calls = []
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX).status == 0
+    assert clock.slept == [60] and len(calls) == 2
+    assert gate.ran_out and not gate.down
+    # Out of time, it asks nothing more, in the browser either.
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 0
+    assert gate.open(FakePrinter({}), page_url()) is None and len(calls) == 2
+
+
+def test_no_archive_request_starts_once_the_time_is_up():
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(0)
+    calls = []
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 0
+    assert calls == [] and gate.ran_out
+    gate.stop_after(30)
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 200
+    assert not gate.ran_out
+
+
+def test_capture_stops_reading_the_archive_when_its_time_runs_out():
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(5)  # time for the lookup, not for the 12 s spacing after it
+    fetch = FakeFetch({URL: Raw(403), CDX_PREFIX: cdx(STAMP, OLDER)})
+    printer = FakePrinter({})
+    got = run(fetch, printer, gate=gate)
+    assert got.pdf is None and gate.ran_out
+    assert not [u for u in fetch.calls + printer.opened if u.startswith(cap.WAYBACK)]
+
+
 def test_a_rate_limited_archive_page_is_retried_in_the_browser_too():
     clock = Clock()
     gate = fake_gate(clock)

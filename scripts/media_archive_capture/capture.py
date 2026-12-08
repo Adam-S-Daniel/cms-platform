@@ -176,7 +176,13 @@ class ArchiveGate:
     apart and retries a refused or rate-limited one after 60, 120 and 240
     seconds. After one request exhausts its retries the archive counts as
     unavailable for the rest of the run, so a bad hour cannot eat the run's
-    time budget. The clock and the sleeper are injected: tests never sleep."""
+    time budget. The clock and the sleeper are injected: tests never sleep.
+
+    `stop_after(seconds)` bounds the waiting: no request starts and no wait
+    begins that would end past that point, and `ran_out` says one was cut.
+    Without it a busy archive could hold one item for many minutes past the
+    run's budget (jodidaniel.com run 48015348293 hit its 50-minute job limit
+    asleep in these waits and recorded nothing)."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep,
                  spacing: float = ARCHIVE_SPACING_SECONDS, waits=ARCHIVE_RETRY_WAITS):
@@ -185,27 +191,43 @@ class ArchiveGate:
         self._spacing = spacing
         self._waits = tuple(waits)
         self._last: float | None = None
+        self._deadline: float | None = None
         self.down = False
+        self.ran_out = False
 
-    def _space(self) -> None:
-        if self._last is not None:
-            gap = self._spacing - (self._clock() - self._last)
-            if gap > 0:
-                self._sleep(gap)
+    def stop_after(self, seconds: float) -> None:
+        """Allow requests for `seconds` more, and clear `ran_out`."""
+        self._deadline = self._clock() + seconds
+        self.ran_out = False
+
+    def _wait(self, seconds: float) -> bool:
+        """Sleep `seconds` unless that would pass the deadline (then mark
+        `ran_out` and return False)."""
+        if self._deadline is not None and self._clock() + max(seconds, 0) >= self._deadline:
+            self.ran_out = True
+            return False
+        if seconds > 0:
+            self._sleep(seconds)
+        return True
+
+    def _space(self) -> bool:
+        gap = 0.0 if self._last is None else self._spacing - (self._clock() - self._last)
+        if not self._wait(gap):
+            return False
         self._last = self._clock()
+        return True
 
     def _attempts(self):
         yield 0
         yield from self._waits
 
     def fetch(self, fetch, url: str, **kw) -> Raw:
-        if self.down:
+        if self.down or self.ran_out:
             return Raw(0)
         raw = Raw(0)
         for wait in self._attempts():
-            if wait:
-                self._sleep(wait)
-            self._space()
+            if not self._wait(wait) or not self._space():
+                return Raw(0)
             raw = fetch(url, **kw)
             if raw.status not in ARCHIVE_BUSY:
                 return raw
@@ -214,14 +236,14 @@ class ArchiveGate:
 
     def open(self, printer, url: str):
         """printer.open(url), spaced and retried like fetch; None when the
-        archive is unavailable. BrowserUnavailable passes through."""
-        if self.down:
+        archive is unavailable or out of time. BrowserUnavailable passes
+        through."""
+        if self.down or self.ran_out:
             return None
         page = None
         for wait in self._attempts():
-            if wait:
-                self._sleep(wait)
-            self._space()
+            if not self._wait(wait) or not self._space():
+                return None
             page = printer.open(url)
             if page is None or page.status not in ARCHIVE_BUSY:
                 return page
@@ -376,7 +398,7 @@ def capture(url: str, title: str, source: str, today: str, person: PersonConfig 
         return live
     best = live if live.pdf is not None else None
     for stamp in archive_captures(url, gate, fetch):
-        if gate.down:
+        if gate.down or gate.ran_out:
             break
         got = _try(f"{WAYBACK}{stamp}id_/{url}", f"{WAYBACK}{stamp}if_/{url}",
                    provenance(source, url, today, stamp), title, person, fetch, printer, gate)

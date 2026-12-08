@@ -129,6 +129,29 @@ def _apply(item: MediaItem, name: str, out: Outcome) -> bool:
     return True
 
 
+def _write_status(deps: Deps, repo: str, doc: dict, sha: str | None, today: date,
+                  out: Outcome) -> tuple[str | None, bool]:
+    """Write the status file. Returns the new blob sha and whether changes are
+    still unwritten. A failed write is one "status" problem however often it
+    is retried, and the end of the run tries again."""
+    try:
+        deps.github.ensure_branch(repo, status.STATUS_BRANCH)
+        new_sha = deps.github.write_json(repo, status.STATUS_BRANCH, status.STATUS_PATH, doc, sha,
+                                         f"Record PDF copy status ({today.isoformat()})")
+        if "status" in out.problems:
+            out.problems.remove("status")
+        return new_sha, False
+    except GitHubError:
+        if "status" not in out.problems:
+            out.problems.append("status")
+        return sha, True
+
+
+def _progress(n: int, what: str, seconds: float) -> None:
+    """One line per tried item, by number only: the log names no title or URL."""
+    print(f"Item {n}: {what} ({seconds:.0f}s)", flush=True)
+
+
 def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
         deps: Deps, budget_seconds: float = BUDGET_SECONDS) -> Outcome:
     out = Outcome()
@@ -148,6 +171,7 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
     tried = 0
     upload_broken = False
     browser_broken = False
+    out_of_time = False
     for item in _order([it for it in items if needs_copy(it)], doc):
         if item.slug in skip:
             out.counts["open_pull_request"] += 1
@@ -166,11 +190,14 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             rec = status.record(doc, item.slug) or {}
             out.counts["stopped" if rec.get("state") == "stopped" else "waiting"] += 1
             continue
-        if (upload_broken or browser_broken or tried >= settings.limit
-                or deps.clock() - start >= budget_seconds):
+        began = deps.clock()
+        if (upload_broken or browser_broken or out_of_time or tried >= settings.limit
+                or began - start >= budget_seconds):
             out.counts["later"] += 1
             continue
         tried += 1
+        # The archive's waits end with the run's budget, not after it.
+        deps.gate.stop_after(budget_seconds - (began - start))
         try:
             got = capture_mod.capture(item.url, item.title, item.source, today.isoformat(),
                                       person, deps.fetch, deps.printer, deps.gate)
@@ -180,9 +207,18 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             browser_broken = True
             out.counts["later"] += 1
             out.problems.append("browser")
+            _progress(tried, "browser could not start", deps.clock() - began)
             continue
         except Exception:  # noqa: BLE001 - one item's failure never stops the run
             got = capture_mod.Capture(None, "error")
+        _progress(tried, "copy made" if got.pdf is not None else (got.failure or "error"),
+                  deps.clock() - began)
+        if got.pdf is None and deps.gate.ran_out:
+            # The run's time ran out before the archive was asked: not a full
+            # try, so nothing is recorded and the rest wait for the next run.
+            out_of_time = True
+            out.counts["later"] += 1
+            continue
         if got.pdf is None:
             state = status.note_failed(doc, item.slug, got.failure or "error", today)
             doc_changed = True
@@ -207,14 +243,14 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
         doc_changed = True
         out.counts["saved_from_archive" if got.from_archive else "saved"] += 1
         _apply(item, name, out)
+        # Recorded now, not at the end: a run cancelled or killed later still
+        # leaves the copy on record, so the next run names it instead of
+        # saving a second one (jodidaniel.com run 48015348293 uploaded
+        # hlth-usa-2026.pdf, then hit its job limit with nothing recorded).
+        sha, doc_changed = _write_status(deps, repo, doc, sha, today, out)
 
     if doc_changed:
-        try:
-            deps.github.ensure_branch(repo, status.STATUS_BRANCH)
-            deps.github.write_json(repo, status.STATUS_BRANCH, status.STATUS_PATH, doc, sha,
-                                   f"Record PDF copy status ({today.isoformat()})")
-        except GitHubError:
-            out.problems.append("status")
+        sha, doc_changed = _write_status(deps, repo, doc, sha, today, out)
 
     by_slug = {it.slug: it for it in items}
     admin, collection = site_admin(site, settings.media_folder)
