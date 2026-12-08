@@ -6,7 +6,10 @@ yields a few hundred characters of boilerplate, so a copy must have:
 - at least MIN_BODY_CHARS characters of text outside the provenance block
   (so the block's own URL cannot pass the check);
 - the person's name (one of the site's `.github/media-discovery.yml` name
-  forms) or at least TITLE_SHARE of the item's title words;
+  forms) or, where title words are allowed, at least TITLE_SHARE of the
+  item's title words (an event page reused for next year's event keeps its
+  title words but not the name, so a site can require the name for some
+  categories: `cms.pdf_archive.name_required_categories`);
 - no "not found", sign-in or bot-check text near the top;
 - no paywall wording anywhere in a short page: a paywall stub (Law360 sends
   the headline and first paragraph) can pass the length check.
@@ -101,9 +104,11 @@ def _has(phrases, top: str) -> bool:
     return any(p in top for p in phrases)
 
 
-def text_failure(body: str, title: str, person: PersonConfig | None) -> str | None:
+def text_failure(body: str, title: str, person: PersonConfig | None,
+                 title_ok: bool = True) -> str | None:
     """Why `body` (the copy's text outside the provenance block) is not a real
-    copy of the item, or None when it is."""
+    copy of the item, or None when it is. With `title_ok` false only the
+    person's name identifies the item."""
     text = squash(body)
     top = text[:TOP_CHARS].lower()
     if _has(CHALLENGE, top):
@@ -114,6 +119,7 @@ def text_failure(body: str, title: str, person: PersonConfig | None) -> str | No
         return "not_found"
     if len(text) < MIN_BODY_CHARS:
         return "too_short"
-    if not (names_person(text, person) or title_share(title, text) >= TITLE_SHARE):
+    if not (names_person(text, person)
+            or (title_ok and title_share(title, text) >= TITLE_SHARE)):
         return "name_not_found"
     return None

@@ -136,7 +136,22 @@ before:
        media_folder: _media                   # optional, default _media
        limit: 25                              # optional, 1-25 per day, default 25
        timezone: America/New_York             # optional, default the site's `timezone`, else UTC
+       name_required_categories: ["Talks & Panels"]  # optional, default none
    ```
+
+   `name_required_categories` lists the item `category` values whose pages are
+   event pages: a host reuses the URL for next year's event, so the event's
+   name and year can still be on a page that is now about another year. For
+   those items the title words do not identify a copy (step 4) unless it is an
+   Internet Archive capture taken on or before the item's `sort_date`; any
+   other copy must name the person, and only captures from on or before that
+   date are read (Internet Archive timestamps are UTC, so a capture taken late
+   on the event day in a US time zone counts as the next day and is not read).
+   An item in one of these categories with no readable `sort_date` needs the
+   person's name on every copy, live or archived, from any date. Without a
+   person (no readable `.github/media-discovery.yml`) no copy names anyone,
+   so an item in these categories can pass only on an archive capture from on
+   or before its date, and one with no readable `sort_date` cannot pass.
 
    A block that does not parse fails the job with a message naming the key.
    Both render paths then inject `window.CMS_PDF_ARCHIVE=true` into `/admin`,
@@ -185,7 +200,8 @@ copies nobody can see.
    least 800 characters of body text outside the provenance block; the page
    names the person (the name forms in `.github/media-discovery.yml`, read
    from the whole rendered page, bylines included) or carries 60% of the
-   item's title words, never counting the block's own URL; no "not found",
+   item's title words, never counting the block's own URL (title words alone
+   are not enough for an item in `name_required_categories`, above); no "not found",
    sign-in or bot-challenge wording near the top; and no paywall offer
    ("already a subscriber", "start your free trial", ...) anywhere in a page
    under 3,000 characters, since a stub such as Law360's passes on length.
@@ -194,14 +210,49 @@ copies nobody can see.
    to three distinct existing captures, newest first, through the same checks,
    preferring one that names the person; a capture that fails moves on to the
    next. It only reads; it never asks the Internet Archive to save a page.
-   Requests to web.archive.org are spaced at least 12 seconds apart and retried
-   after 60, 120 and 240 seconds; after that the archive counts as down for the
-   rest of the run.
+   The job's own requests to web.archive.org (each capture lookup, each
+   download, each archived page the browser opens) go through one gate: they
+   are spaced at least 12 seconds apart. A refused one (a 429 or a 503) or
+   one that got no answer (a timeout, a network failure, or a failed browser
+   load) is retried once, after 60 seconds. Two refusals
+   (429 or 503) in a row, across requests, stop the archive for the rest of
+   the run; no answer neither counts toward that nor resets the count, since
+   a download too large to finish in time or a page that never loads would
+   do the same on every run. None of these requests starts, and no retry or
+   spacing wait begins that would end, more than three minutes after the
+   item's first archive request or past the 30-minute budget. The files an
+   archived page loads while it renders (its images, styles and scripts,
+   which the Internet Archive serves too) and the redirect hops within one
+   request do not go through the gate, nor does an item whose own link is a
+   web.archive.org address. A request already under way is not cut: a
+   download's 90-second deadline is checked only before each redirect hop and
+   between reads of the body, while every socket operation (connecting to an
+   address, the TLS handshake, each receive) times out after 30 seconds
+   without data, so a server that keeps trickling bytes into its headers or
+   a chunk header can hold a download longer; a page load waits up to 30
+   seconds to load, 5 more to go quiet, and up to 30 more for its text. So an
+   item can run past its three minutes, and the step past the
+   30-minute budget; the job's 50-minute limit is the hard stop. An item's
+   live page is not cut either. An item left with no copy because the run's
+   budget cut its archive check short is not charged an attempt, and it and
+   every item after it that needs a capture wait for the next run (copies
+   saved on earlier runs are still named). An item left with no copy after
+   the archive stopped answering (two refusals in a row, in this item or an
+   earlier one) is not charged either and waits for the next run, while the
+   items after it still get their live pages tried; the job log then carries
+   a `::warning::` with their number. An item that used up its own three
+   minutes is charged like any failure, even when its last archive request
+   was refused.
+   An item whose live page already gave a copy (one that does
+   not name the person) keeps that copy, and the run goes on. The log has one
+   line per item tried, by number only, with its outcome and time.
 6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
    existing object is never overwritten; when the name is taken it uses
    `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
-   the item fails (and is retried); an archive that refuses the upload stops
-   the run instead.
+   the item fails (and is retried). An archive that refuses the upload is a
+   setup problem, not the item's: the item is not charged, the run tries no
+   more captures and leaves the remaining items for a later run (it still
+   names copies saved on earlier runs), and it prints one `::error::`.
 7. **Writes two lines** into the item's front matter, `pdf_archive_file` (a
    quoted string from the YAML emitter) and `pdf_public: false`, then re-parses
    the file (refusing a key that appears twice) and refuses the edit unless the
@@ -231,11 +282,19 @@ deletion-only ruleset in repo-settings' `fleet.yml`). Per item: `state`
 `failure`, and for a saved copy its `file` and whether that name has `landed`
 on the default branch.
 
+The file is written after every saved copy, not only at the end, so a run
+that is cancelled or killed later still leaves each uploaded copy on record
+and the next run names it instead of saving it again. Each write carries
+everything the run has noted so far, failed tries included, so a run that
+dies loses only what it noted after its last successful write.
+
 A failed item is tried again the next day, then 7 days later, then no more.
 The failure classes are `blocked`, `paywall_or_sign_in`, `not_found`,
 `too_short`, `name_not_found` and `error`. A copy that was uploaded but whose
-pull request did not merge is reused, not captured again. An upload error
-stops the run without counting against any item.
+pull request did not merge is reused, not captured again. An archive that
+refuses an upload is a setup problem: nothing is counted against any item,
+the run tries no more captures and leaves the rest for a later run, and it
+prints one `::error::`.
 
 ### What the editor sees
 

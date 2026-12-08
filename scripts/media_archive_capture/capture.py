@@ -66,8 +66,15 @@ WAYBACK = "https://web.archive.org/web/"
 TIMESTAMP = re.compile(r"^\d{14}$")
 MAX_ARCHIVE_CAPTURES = 3
 ARCHIVE_SPACING_SECONDS = 12
-ARCHIVE_RETRY_WAITS = (60, 120, 240)
+ARCHIVE_RETRY_WAITS = (60,)
+ARCHIVE_REFUSALS_IN_A_ROW = 2
+ARCHIVE_ITEM_SECONDS = 180
+# Retried once: an explicit refusal, or no answer in time (status 0).
 ARCHIVE_BUSY = frozenset({0, 429, 503})
+# Counted toward stopping the archive for the run: explicit refusals only. A
+# request with no answer in time is often the item's own (a huge PDF, a page
+# that never loads) and would recur every run if it left the item uncharged.
+ARCHIVE_REFUSED = frozenset({429, 503})
 BROWSER_ENV_KEYS = ("PATH", "HOME", "LANG", "TZ")
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
 
@@ -119,13 +126,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _read_capped(resp, max_bytes: int, clock, deadline: float) -> bytes | None:
-    """At most max_bytes + 1 bytes, or None once the deadline passes: the
-    socket timeout bounds one read, not a server that trickles bytes."""
+    """At most max_bytes + 1 bytes, or None once the deadline passes. Reads
+    with read1, which returns what has arrived instead of waiting for n bytes
+    as read(n) on a buffered response does (a server trickling bytes held one
+    such call far past the deadline). A chunked body's chunk header can still
+    take several receives within one read1 call."""
+    read = getattr(resp, "read1", None) or resp.read
     chunks, total = [], 0
     while total <= max_bytes:
         if clock() > deadline:
             return None
-        chunk = resp.read(min(READ_CHUNK, max_bytes + 1 - total))
+        chunk = read(min(READ_CHUNK, max_bytes + 1 - total))
         if not chunk:
             break
         chunks.append(chunk)
@@ -172,61 +183,117 @@ def fetch_raw(url: str, *, opener=None, resolver=None, max_bytes: int = MAX_PDF_
 
 
 class ArchiveGate:
-    """Spaces requests to web.archive.org at least ARCHIVE_SPACING_SECONDS
-    apart and retries a refused or rate-limited one after 60, 120 and 240
-    seconds. After one request exhausts its retries the archive counts as
-    unavailable for the rest of the run, so a bad hour cannot eat the run's
-    time budget. The clock and the sleeper are injected: tests never sleep."""
+    """The job's own requests to web.archive.org (lookups, downloads, archived
+    pages opened in the browser), spaced and bounded. The files an archived
+    page loads while it renders, and redirect hops within one request, do not
+    pass through it.
+
+    - Requests are spaced at least ARCHIVE_SPACING_SECONDS apart.
+    - A refused one (429 or 503) or one with no answer in time (status 0) is
+      retried once after 60 s.
+    - ARCHIVE_REFUSALS_IN_A_ROW refusals (429 or 503) in a row, across
+      requests, mark the archive `down` for the rest of the run: nothing more
+      is asked of it. No answer neither counts nor resets the count.
+    - `stop_after(seconds, item_seconds)` sets two deadlines: the run's
+      (`seconds` from now) and the item's (`item_seconds` from its first
+      archive request, waits included). No request starts once either has
+      passed, no wait begins that would end past one, and `ran_out` says one
+      was refused (`out_of_run_time` when it was the run's). A request
+      already under way runs to its own timeout.
+
+    jodidaniel.com run 48046677513 spent 1,707 s of its 1,800 s budget on one
+    item while the old gate allowed 60/120/240 s backoffs, so a run finished
+    one or two items a day. The clock and the sleeper are injected: tests never sleep."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep,
-                 spacing: float = ARCHIVE_SPACING_SECONDS, waits=ARCHIVE_RETRY_WAITS):
+                 spacing: float = ARCHIVE_SPACING_SECONDS, waits=ARCHIVE_RETRY_WAITS,
+                 refusals: int = ARCHIVE_REFUSALS_IN_A_ROW):
         self._clock = clock
         self._sleep = sleep
         self._spacing = spacing
         self._waits = tuple(waits)
+        self._refusals_allowed = refusals
+        self._refusals = 0
         self._last: float | None = None
+        self._deadline: float | None = None
+        self._item_seconds: float | None = None
+        self._item_deadline: float | None = None
         self.down = False
+        self.ran_out = False
+        self.out_of_run_time = False
 
-    def _space(self) -> None:
-        if self._last is not None:
-            gap = self._spacing - (self._clock() - self._last)
-            if gap > 0:
-                self._sleep(gap)
+    def stop_after(self, seconds: float, item_seconds: float | None = None) -> None:
+        """Start an item: the run may use the archive for `seconds` more, this
+        item for `item_seconds` from its first request. Clears `ran_out`."""
+        self._deadline = self._clock() + seconds
+        self._item_seconds = item_seconds
+        self._item_deadline = None
+        self.ran_out = False
+        self.out_of_run_time = False
+
+    def _wait(self, seconds: float) -> bool:
+        """Sleep `seconds` unless that would pass a deadline (then mark
+        `ran_out` and return False)."""
+        now = self._clock()
+        if self._item_seconds is not None and self._item_deadline is None:
+            self._item_deadline = now + self._item_seconds
+        end = now + max(seconds, 0)
+        if self._deadline is not None and end >= self._deadline:
+            self.ran_out = self.out_of_run_time = True
+            return False
+        if self._item_deadline is not None and end >= self._item_deadline:
+            self.ran_out = True
+            return False
+        if seconds > 0:
+            self._sleep(seconds)
+        return True
+
+    def _space(self) -> bool:
+        gap = 0.0 if self._last is None else self._spacing - (self._clock() - self._last)
+        if not self._wait(gap):
+            return False
         self._last = self._clock()
+        return True
 
     def _attempts(self):
         yield 0
         yield from self._waits
 
+    def _answered(self, status: int) -> None:
+        """Count an explicit refusal; any other answer resets the count, and
+        no answer (status 0) leaves it as it was."""
+        if status in ARCHIVE_REFUSED:
+            self._refusals += 1
+            if self._refusals >= self._refusals_allowed:
+                self.down = True
+        elif status not in ARCHIVE_BUSY:
+            self._refusals = 0
+
     def fetch(self, fetch, url: str, **kw) -> Raw:
-        if self.down:
-            return Raw(0)
         raw = Raw(0)
         for wait in self._attempts():
-            if wait:
-                self._sleep(wait)
-            self._space()
+            if self.down or self.ran_out or not self._wait(wait) or not self._space():
+                return Raw(0)
             raw = fetch(url, **kw)
+            self._answered(raw.status)
             if raw.status not in ARCHIVE_BUSY:
                 return raw
-        self.down = True
         return raw
 
     def open(self, printer, url: str):
         """printer.open(url), spaced and retried like fetch; None when the
-        archive is unavailable. BrowserUnavailable passes through."""
-        if self.down:
-            return None
-        page = None
+        archive is down, refusing, or out of time. BrowserUnavailable passes
+        through."""
         for wait in self._attempts():
-            if wait:
-                self._sleep(wait)
-            self._space()
+            if self.down or self.ran_out or not self._wait(wait) or not self._space():
+                return None
             page = printer.open(url)
-            if page is None or page.status not in ARCHIVE_BUSY:
+            if page is None:
+                return None
+            self._answered(page.status)
+            if page.status not in ARCHIVE_BUSY:
                 return page
             page.close()
-        self.down = True
         return None
 
 
@@ -254,12 +321,17 @@ def whole_pdf(data: bytes) -> bool:
             and pdf_pages(data) > 0)
 
 
-def archive_captures(url: str, gate: ArchiveGate, fetch=fetch_raw) -> list[str]:
+def archive_captures(url: str, gate: ArchiveGate, fetch=fetch_raw, until: str = "") -> list[str]:
     """Timestamps of up to MAX_ARCHIVE_CAPTURES distinct Internet Archive
-    captures of `url` that answered 200, newest first. Read only."""
-    query = urlencode({"url": url, "output": "json", "fl": "timestamp,statuscode",
-                       "filter": "statuscode:200", "collapse": "digest",
-                       "limit": f"-{MAX_ARCHIVE_CAPTURES}"})
+    captures of `url` that answered 200, newest first; with `until`
+    (YYYY-MM-DD), only captures taken on or before that day. Read only."""
+    fields = {"url": url, "output": "json", "fl": "timestamp,statuscode",
+              "filter": "statuscode:200", "collapse": "digest",
+              "limit": f"-{MAX_ARCHIVE_CAPTURES}"}
+    day = until.replace("-", "") or "99999999"
+    if until:
+        fields["to"] = day  # and checked below: the answer is not trusted
+    query = urlencode(fields)
     raw = gate.fetch(fetch, f"{CDX}?{query}", max_bytes=MAX_JSON_BYTES)
     if raw.status != 200 or len(raw.body) > MAX_JSON_BYTES:
         return []
@@ -272,7 +344,7 @@ def archive_captures(url: str, gate: ArchiveGate, fetch=fetch_raw) -> list[str]:
     stamps = []
     for row in rows[1:]:
         stamp = str(row[0]) if isinstance(row, list) and row else ""
-        if TIMESTAMP.match(stamp) and stamp not in stamps:
+        if TIMESTAMP.match(stamp) and stamp not in stamps and stamp[:8] <= day:
             stamps.append(stamp)
     return sorted(stamps, reverse=True)[:MAX_ARCHIVE_CAPTURES]
 
@@ -312,7 +384,7 @@ def without_block(text: str, lines: list[str]) -> str | None:
 
 
 def check_pdf(data: bytes, title: str, person: PersonConfig | None,
-              lines: list[str] | None = None) -> str | None:
+              lines: list[str] | None = None, title_ok: bool = True) -> str | None:
     """Why a finished PDF is not a real copy, or None. `lines` is the
     provenance block printed into it: it must be there, and it does not count
     toward the body or the title."""
@@ -328,14 +400,15 @@ def check_pdf(data: bytes, title: str, person: PersonConfig | None,
     body = squash(text)
     if len(body) < MIN_BODY_CHARS:
         return "too_short"
-    return text_failure(body, title, person)
+    return text_failure(body, title, person, title_ok)
 
 
 def _try(raw_url: str, page_url: str, lines: list[str], title: str,
-         person: PersonConfig | None, fetch, printer, gate: ArchiveGate | None) -> Capture:
+         person: PersonConfig | None, fetch, printer, gate: ArchiveGate | None,
+         title_ok: bool = True) -> Capture:
     raw = gate.fetch(fetch, raw_url) if gate else fetch(raw_url)
     if raw.status and 200 <= raw.status < 300 and is_pdf(raw):
-        failure = check_pdf(raw.body, title, person)
+        failure = check_pdf(raw.body, title, person, title_ok=title_ok)
         if failure:
             return Capture(None, failure)
         return Capture(raw.body, None, named=names_person(pdf_text(raw.body) or "", person))
@@ -347,7 +420,7 @@ def _try(raw_url: str, page_url: str, lines: list[str], title: str,
     try:
         failure = status_failure(page.status) if page.status else "error"
         if failure is None:
-            failure = text_failure(page.text, title, person)
+            failure = text_failure(page.text, title, person, title_ok)
         if failure:
             return Capture(None, failure)
         named = names_person(page.text, person)
@@ -356,7 +429,7 @@ def _try(raw_url: str, page_url: str, lines: list[str], title: str,
             data = page.pdf(lines, where)
             if data is None:
                 return Capture(None, "error")
-            failure = check_pdf(data, title, person, lines)
+            failure = check_pdf(data, title, person, lines, title_ok)
             if failure is None:
                 return Capture(data, None, named=named)
             if failure != "error" or not whole_pdf(data):
@@ -367,19 +440,30 @@ def _try(raw_url: str, page_url: str, lines: list[str], title: str,
 
 
 def capture(url: str, title: str, source: str, today: str, person: PersonConfig | None,
-            fetch, printer, gate: ArchiveGate) -> Capture:
+            fetch, printer, gate: ArchiveGate, name_required: bool = False,
+            item_date: str = "") -> Capture:
     """The item's copy: the live page, or an archive capture when the live page
     fails or does not name the person. A copy that names the person is
-    preferred; a failure reports the live page's failure class."""
-    live = _try(url, url, provenance(source, url, today), title, person, fetch, printer, None)
+    preferred; a failure reports the live page's failure class.
+
+    With `name_required` (an event page, which a host reuses for next year's
+    event) title words alone identify only an archive capture taken on or
+    before `item_date`, and only such captures are read; any other copy must
+    name the person. Without an `item_date` (none, or none readable) captures
+    of any date are read and every copy must name the person."""
+    live = _try(url, url, provenance(source, url, today), title, person, fetch, printer, None,
+                title_ok=not name_required)
     if live.pdf is not None and (live.named or person is None):
         return live
     best = live if live.pdf is not None else None
-    for stamp in archive_captures(url, gate, fetch):
-        if gate.down:
+    until = item_date if name_required else ""
+    archive_title_ok = not name_required or bool(item_date)
+    for stamp in archive_captures(url, gate, fetch, until=until):
+        if gate.down or gate.ran_out:
             break
         got = _try(f"{WAYBACK}{stamp}id_/{url}", f"{WAYBACK}{stamp}if_/{url}",
-                   provenance(source, url, today, stamp), title, person, fetch, printer, gate)
+                   provenance(source, url, today, stamp), title, person, fetch, printer, gate,
+                   title_ok=archive_title_ok)
         if got.pdf is None:
             continue
         got = Capture(got.pdf, None, from_archive=True, named=got.named)

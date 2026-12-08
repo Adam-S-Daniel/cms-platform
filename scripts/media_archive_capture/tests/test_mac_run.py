@@ -171,6 +171,75 @@ def test_a_browser_that_cannot_start_stops_the_run_without_burning_retries(tmp_p
     assert "::error::The headless browser could not start" in capsys.readouterr().out
 
 
+def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, capsys):
+    # jodidaniel.com run 48015348293: a busy archive kept one item asleep past
+    # the budget until the job's limit killed the run with nothing recorded.
+    # Now the archive's waits end with the budget, and an item whose archive
+    # check the budget cut short is not charged an attempt.
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, archive_clock = FakeGitHub(), Clock()
+    d = dataclasses.replace(deps(gh, fetch_routes={cap.CDX + "?*": Raw(429),
+                                                   url_for("a"): Raw(403),
+                                                   url_for("b"): Raw(403)}),
+                            gate=fake_gate(archive_clock))
+    out = run(root, d, budget=50)
+    assert out.counts["later"] == 2 and not [k for k in out.counts if k.startswith("failed_")]
+    assert archive_clock.slept == []  # the 60 s retry would pass the budget
+    assert gh.writes == [] and out.problems == []
+    printed = capsys.readouterr().out.splitlines()
+    assert len(printed) == 1 and printed[0].startswith("Item 1: out of time")
+    assert "news.example.com" not in printed[0]
+
+
+def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
+    # jodidaniel.com run 48046677513 finished one item a day: the archive's
+    # 429s took 1,707 s of the 1,800 s budget. Two refusals in a row now stop
+    # the archive for the run; items that needed it wait, uncharged.
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-03"), ("b", "2026-12-02"), ("c", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, s3, archive_clock = FakeGitHub(), FakeS3(), Clock()
+    d = dataclasses.replace(
+        deps(gh, s3, pages={url_for("b"): FakePage(200, GOOD)},
+             fetch_routes={cap.CDX + "?*": Raw(429), url_for("a"): Raw(403),
+                           url_for("b"): Raw(200, "text/html"), url_for("c"): Raw(403)}),
+        gate=fake_gate(archive_clock))
+    out = run(root, d)
+    assert out.counts["archive_busy"] == 2 and out.counts["saved"] == 1
+    assert not [k for k in out.counts if k.startswith("failed_")]
+    assert list(s3.objects) == ["media-pdfs/b.pdf"]
+    assert len([u for u in d.fetch.calls if u.startswith(cap.CDX)]) == 2  # a's, then its retry
+    assert archive_clock.slept == [60]
+    recorded = gh.writes[-1]["data"]["items"]
+    assert "a" not in recorded and "c" not in recorded
+    cli.print_summary(out)
+    printed = capsys.readouterr().out
+    assert "Left for a later run: the Internet Archive was refusing requests: 2" in printed
+    assert "::warning::The Internet Archive refused requests, so 2 item(s)" in printed
+
+
+def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):
+    # The run's time ending is nobody's fault; an item that used up its own
+    # share of the archive had its try, so it waits a day like any failure.
+    monkeypatch.setattr(cap, "ARCHIVE_ITEM_SECONDS", 30)
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, archive_clock = FakeGitHub(), Clock()
+    d = dataclasses.replace(deps(gh, fetch_routes={cap.CDX + "?*": Raw(429),
+                                                   url_for("a"): Raw(403),
+                                                   url_for("b"): Raw(403)}),
+                            gate=fake_gate(archive_clock))
+    out = run(root, d)
+    assert sum(v for k, v in out.counts.items() if k.startswith("failed_")) == 1
+    assert gh.writes[-1]["data"]["items"]["a"]["state"] == "retrying"
+    # a's refusal carried over: b's first refusal is the second in a row.
+    assert out.counts["archive_busy"] == 1 and "b" not in gh.writes[-1]["data"]["items"]
+    assert archive_clock.slept == [12]  # spacing only: a's 60 s retry would pass its 30 s
+
+
 def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):
     root = make_site(tmp_path)
     add_item(root, "stub", url_for("stub"))
@@ -207,6 +276,50 @@ def test_three_failures_stop_and_open_the_issue(tmp_path):
     path.write_text(path.read_text().replace("published: true", 'published: true\npdf_archive_file: "x.pdf"'))
     out = run(root, deps(gh), today=date(2026, 12, 14))
     assert out.counts["issue_closed"] == 1 and gh.issues == []
+
+
+def test_a_copy_is_on_record_even_when_the_run_is_killed_after_it(tmp_path, monkeypatch):
+    # jodidaniel.com run 48015348293 uploaded hlth-usa-2026.pdf, then hit its
+    # job limit before the status file was written: the copy was on no record,
+    # and the next run would have saved a second one under a dated name.
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"), sort_date="2026-12-02")
+    add_item(root, "slow", url_for("slow"), sort_date="2026-12-01")
+    unedited = path.read_text(encoding="utf-8")
+    gh, s3 = FakeGitHub(), FakeS3()
+    real = cap.capture
+
+    def killed_on_slow(url, *a, **kw):
+        if url == url_for("slow"):
+            raise KeyboardInterrupt  # the runner stopping the job mid-run
+        return real(url, *a, **kw)
+
+    monkeypatch.setattr(cap, "capture", killed_on_slow)
+    with pytest.raises(KeyboardInterrupt):
+        run(root, deps(gh, s3, pages={url_for("talk"): FakePage(200, GOOD)}))
+    assert len(s3.calls) == 1
+    assert gh.writes and gh.writes[-1]["data"]["items"]["talk"]["file"] == "talk.pdf"
+
+    # The killed job's edit to the item is lost with its checkout; the next
+    # run names the copy on record instead of saving it again.
+    path.write_text(unedited, encoding="utf-8")
+    monkeypatch.setattr(cap, "capture", real)
+    out = run(root, deps(gh, s3))
+    assert out.counts["reused"] == 1 and len(s3.calls) == 1
+    assert front(path)["pdf_archive_file"] == "talk.pdf"
+
+
+def test_each_status_write_replaces_the_one_before_it(tmp_path):
+    # A write after every upload chains blob shas: a second write sent with
+    # the first one's sha would be refused (409) and turn the run red.
+    root = make_site(tmp_path)
+    add_item(root, "one", url_for("one"), sort_date="2026-12-02")
+    add_item(root, "two", url_for("two"), sort_date="2026-12-01")
+    gh = FakeGitHub({"version": 1, "items": {}}, "s1")
+    out = run(root, deps(gh, pages={url_for("one"): FakePage(200, GOOD),
+                                    url_for("two"): FakePage(200, GOOD)}))
+    assert out.counts["saved"] == 2 and out.problems == []
+    assert [w["sha"] for w in gh.writes] == ["s1", "s2"]
 
 
 def test_saved_copy_is_reused_when_its_pull_request_never_merged(tmp_path):
@@ -350,3 +463,26 @@ def test_admin_link_falls_back_to_the_site_url_and_folder_name(tmp_path):
     root = make_site(tmp_path, 'url: "https://site.example.com"\n')
     (root / "admin" / "collections.site.yml").unlink()
     assert cli.site_admin(root, "_media") == ("https://site.example.com/admin/", "media")
+
+
+def test_the_archive_limits_are_the_ones_the_docs_state():
+    assert cap.ARCHIVE_SPACING_SECONDS == 12 and cap.ARCHIVE_RETRY_WAITS == (60,)
+    assert cap.ARCHIVE_REFUSALS_IN_A_ROW == 2 and cap.ARCHIVE_ITEM_SECONDS == 180
+
+
+def test_an_event_category_needs_the_name_and_reads_captures_up_to_its_date(tmp_path):
+    root = make_site(tmp_path, CONFIG + '    name_required_categories: ["Talks & Panels"]\n')
+    add_item(root, "keynote", url_for("keynote"), sort_date="2026-11-15",
+             category="Talks & Panels")
+    add_item(root, "article", url_for("article"), sort_date="2026-11-14",
+             category="Press Coverage")
+    title_only = {url_for(s): FakePage(200, article(f"Item {s}")) for s in ("keynote", "article")}
+    gh, s3 = FakeGitHub(), FakeS3()
+    d = deps(gh, s3, pages=title_only,
+             fetch_routes={url_for(s): Raw(200, "text/html") for s in ("keynote", "article")})
+    out = run(root, d)
+    # The article's title words are enough; the talk's live page is not.
+    assert list(s3.objects) == ["media-pdfs/article.pdf"]
+    assert out.counts["failed_name_not_found"] == 1
+    lookups = [u for u in d.fetch.calls if u.startswith(cap.CDX)]
+    assert len(lookups) == 2 and "to=20261115" in lookups[0] and "to=" not in lookups[1]

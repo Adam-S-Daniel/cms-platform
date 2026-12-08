@@ -44,6 +44,9 @@ class Settings:
     media_folder: str = DEFAULT_FOLDER
     limit: int = MAX_LIMIT
     timezone: str = "UTC"
+    # Items in these categories are identified by the person's name, not by
+    # title words, except in an archive capture from on or before their date.
+    name_required_categories: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,10 @@ class MediaItem:
     @property
     def source(self) -> str:
         return text_of(self.data.get("source"))
+
+    @property
+    def category(self) -> str:
+        return text_of(self.data.get("category"))
 
     @property
     def sort_date(self) -> str:
@@ -101,7 +108,12 @@ def load_settings(site: Path) -> Settings | None:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
         raise SettingsError(f"cms.pdf_archive.limit must be a whole number from 1 to {MAX_LIMIT}")
     tz = text_of(block.get("timezone")) or text_of(cfg.get("timezone")) or "UTC"
-    return Settings(bucket, region, str(parts), limit, tz)
+    named = block.get("name_required_categories", [])
+    if not isinstance(named, list) or not all(isinstance(c, str) and c.strip() for c in named):
+        raise SettingsError("cms.pdf_archive.name_required_categories must be a list of "
+                            "category names")
+    return Settings(bucket, region, str(parts), limit, tz,
+                    frozenset(c.strip() for c in named))
 
 
 def is_web_url(url: str) -> bool:
