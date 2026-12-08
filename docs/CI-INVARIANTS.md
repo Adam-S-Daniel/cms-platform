@@ -478,6 +478,21 @@ from an unkillable gate**, not a bigger number:
 - Same pattern as `e2e / e2e` in `e2e-tests.yml` and
   `visual-regression / approve-regression`.
 
+**Only pages whose built HTML the PR changes are screenshotted (2026-12-08).**
+`detect-changed-pages.js` marks every page changed on a `_config.yml`, layout,
+include or CSS edit, and the spec captured every page twice: about 25 minutes
+on jodidaniel.com (515 pages) for PR 716, which changed only a PDF-capture key
+and rendered nothing differently. `scripts/visual-regression-prefilter.sh` now
+builds the merge base too (its own `Gemfile.lock`, so a theme bump is compared
+against the old gem; both builds with one fixed `time:`, or Jekyll's build time
+leaks into page metadata) and `e2e/build-identical-pages.js` drops pages whose
+`index.html` is byte-identical. Any changed shared file (CSS, JS, an image,
+JSON; not `admin/`, `.html`, `.xml` or `.txt`) keeps every page, the admin
+shells and new pages are always kept, and any error leaves the full list. It
+also stops a stale branch from flagging pages that `main` changed after it.
+On jodidaniel.com's last eleven bumps it left 2 pages (the admin shells) and
+added about 5 seconds.
+
 **The comparison video shows only visually different pages, and new pages are not regressions.**
 A page is "new" only when production confirms absence (HTTP 404/410, recorded in `prod-missing.json` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched from production and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Production Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. Only a production test that dies outright leaves `no-baseline`.
 `visual-regression.yml` runs `compute-visual-diffs.js` first, then

@@ -17,7 +17,8 @@
 //       "identical": 8, "different": 2, "new": 1,
 //       "visuallyDifferent": 2,        // different only (incl. text-escalated); new pages never count
 //       "textChanged": 1,              // pages whose visible text changed
-//       "potentiallyAffected": 10      // == page-changes.json.changed.length
+//       "potentiallyAffected": 10,     // == page-changes.json.changed.length
+//       "buildIdentical": 500          // pages not captured: HTML unchanged at the merge base
 //     },
 //     "pages": [
 //       { "path": "/", "status": "identical", "diffRatio": 0, "shots": true },
@@ -221,6 +222,9 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
       visuallyDifferent: different,
       textChanged: textChangedCount,
       potentiallyAffected: (changes.changed || []).length,
+      // Pages build-identical-pages.js dropped before capture: their built
+      // HTML is byte-identical at the merge base. Information only.
+      buildIdentical: (changes.buildIdentical || []).length,
     },
     pages,
   };

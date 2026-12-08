@@ -31,3 +31,21 @@ test.describe("visual-regression workflow: generate-job step order", () => {
     ).toBeLessThan(detect);
   });
 });
+
+// The byte-identical prefilter rewrites page-changes.json, so it must run
+// after "Detect changed pages" writes it and before the screenshot step
+// reads it (e2e/build-identical-pages.js). It must also fail open: an error
+// there may cost time, never the regression check.
+test.describe("visual-regression workflow: byte-identical prefilter", () => {
+  test("runs between detection and the screenshots, and cannot fail the job", () => {
+    const wf = parseYaml(fs.readFileSync(WORKFLOW, "utf8"));
+    const steps = wf.jobs.generate.steps || [];
+    const names = steps.map((s) => s.name || "");
+    const detect = names.findIndex((n) => /detect changed pages/i.test(n));
+    const prefilter = steps.findIndex((s) => /visual-regression-prefilter\.sh/.test(s.run || ""));
+    const shots = names.findIndex((n) => /run regression video screenshots/i.test(n));
+    expect(prefilter, "generate must run scripts/visual-regression-prefilter.sh").toBeGreaterThan(detect);
+    expect(prefilter).toBeLessThan(shots);
+    expect(steps[prefilter]["continue-on-error"]).toBe(true);
+  });
+});

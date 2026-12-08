@@ -355,6 +355,19 @@ jobs:
       - name: Detect changed pages
         run: node .cms-platform/e2e/detect-changed-pages.js > /tmp/page-changes.json
 
+      - name: Skip pages this PR leaves byte-identical
+        # A _config.yml, layout, include or CSS edit marks EVERY page changed,
+        # and the screenshot step captures all of them twice (~25 min for
+        # jodidaniel.com's 515 pages, on a PR that rendered nothing
+        # differently: jodidaniel.com PR 716). This builds the merge base
+        # too and drops pages whose built HTML is byte-identical, unless a
+        # shared file (CSS, JS, an image) changed. Rules and why:
+        # e2e/build-identical-pages.js. Fails open: on any error
+        # page-changes.json is untouched and every page is captured.
+        continue-on-error: true
+        timeout-minutes: 10
+        run: bash .cms-platform/scripts/visual-regression-prefilter.sh /tmp/page-changes.json "$RUNNER_TEMP/visreg-prefilter"
+
       - name: Show page changes
         run: cat /tmp/page-changes.json
 
@@ -555,6 +568,7 @@ jobs:
               `| **Visually different** | ${t.visuallyDifferent} page(s)${visuallyDifferentList ? ` — ${visuallyDifferentList}` : ''} |`,
               `| **Potentially affected by changes** | ${t.potentiallyAffected} page(s) |`,
               `| **Visually identical** | ${t.identical} page(s) |`,
+              ...(t.buildIdentical ? [`| **Not screenshotted (built HTML unchanged)** | ${t.buildIdentical} page(s) |`] : []),
               `| **Text changed** | ${t.textChanged || 0} page(s)${textChangedList ? ` — ${textChangedList}` : ''} |`,
               '',
               reviewLine,
