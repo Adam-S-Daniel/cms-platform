@@ -69,7 +69,12 @@ ARCHIVE_SPACING_SECONDS = 12
 ARCHIVE_RETRY_WAITS = (60,)
 ARCHIVE_REFUSALS_IN_A_ROW = 2
 ARCHIVE_ITEM_SECONDS = 180
+# Retried once: an explicit refusal, or no answer in time (status 0).
 ARCHIVE_BUSY = frozenset({0, 429, 503})
+# Counted toward stopping the archive for the run: explicit refusals only. A
+# request with no answer in time is often the item's own (a huge PDF, a page
+# that never loads) and would recur every run if it left the item uncharged.
+ARCHIVE_REFUSED = frozenset({429, 503})
 BROWSER_ENV_KEYS = ("PATH", "HOME", "LANG", "TZ")
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
 
@@ -121,13 +126,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _read_capped(resp, max_bytes: int, clock, deadline: float) -> bytes | None:
-    """At most max_bytes + 1 bytes, or None once the deadline passes: the
-    socket timeout bounds one read, not a server that trickles bytes."""
+    """At most max_bytes + 1 bytes, or None once the deadline passes. Reads
+    with read1 (one socket receive, so the socket timeout bounds each call):
+    read(n) on a buffered response keeps receiving until it has n bytes, so a
+    server that trickles bytes could hold one call far past the deadline."""
+    read = getattr(resp, "read1", None) or resp.read
     chunks, total = [], 0
     while total <= max_bytes:
         if clock() > deadline:
             return None
-        chunk = resp.read(min(READ_CHUNK, max_bytes + 1 - total))
+        chunk = read(min(READ_CHUNK, max_bytes + 1 - total))
         if not chunk:
             break
         chunks.append(chunk)
@@ -180,9 +188,11 @@ class ArchiveGate:
     pass through it.
 
     - Requests are spaced at least ARCHIVE_SPACING_SECONDS apart.
-    - A refused one (429, 503, or no answer) is retried once after 60 s.
-    - ARCHIVE_REFUSALS_IN_A_ROW refusals in a row, across requests, mark the
-      archive `down` for the rest of the run: nothing more is asked of it.
+    - A refused one (429 or 503) or one with no answer in time (status 0) is
+      retried once after 60 s.
+    - ARCHIVE_REFUSALS_IN_A_ROW refusals (429 or 503) in a row, across
+      requests, mark the archive `down` for the rest of the run: nothing more
+      is asked of it. No answer neither counts nor resets the count.
     - `stop_after(seconds, item_seconds)` sets two deadlines: the run's
       (`seconds` from now) and the item's (`item_seconds` from its first
       archive request, waits included). No request starts once either has
@@ -191,8 +201,8 @@ class ArchiveGate:
       already under way runs to its own timeout.
 
     jodidaniel.com run 48046677513 spent 1,707 s of its 1,800 s budget on one
-    item in the old 60/120/240 s backoffs, so a run finished one or two items
-    a day. The clock and the sleeper are injected: tests never sleep."""
+    item while the old gate allowed 60/120/240 s backoffs, so a run finished
+    one or two items a day. The clock and the sleeper are injected: tests never sleep."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep,
                  spacing: float = ARCHIVE_SPACING_SECONDS, waits=ARCHIVE_RETRY_WAITS,
@@ -248,13 +258,15 @@ class ArchiveGate:
         yield 0
         yield from self._waits
 
-    def _refused(self, refused: bool) -> None:
-        if not refused:
+    def _answered(self, status: int) -> None:
+        """Count an explicit refusal; any other answer resets the count, and
+        no answer (status 0) leaves it as it was."""
+        if status in ARCHIVE_REFUSED:
+            self._refusals += 1
+            if self._refusals >= self._refusals_allowed:
+                self.down = True
+        elif status not in ARCHIVE_BUSY:
             self._refusals = 0
-            return
-        self._refusals += 1
-        if self._refusals >= self._refusals_allowed:
-            self.down = True
 
     def fetch(self, fetch, url: str, **kw) -> Raw:
         raw = Raw(0)
@@ -262,7 +274,7 @@ class ArchiveGate:
             if self.down or self.ran_out or not self._wait(wait) or not self._space():
                 return Raw(0)
             raw = fetch(url, **kw)
-            self._refused(raw.status in ARCHIVE_BUSY)
+            self._answered(raw.status)
             if raw.status not in ARCHIVE_BUSY:
                 return raw
         return raw
@@ -275,9 +287,10 @@ class ArchiveGate:
             if self.down or self.ran_out or not self._wait(wait) or not self._space():
                 return None
             page = printer.open(url)
-            refused = page is not None and page.status in ARCHIVE_BUSY
-            self._refused(refused)
-            if not refused:
+            if page is None:
+                return None
+            self._answered(page.status)
+            if page.status not in ARCHIVE_BUSY:
                 return page
             page.close()
         return None
@@ -435,7 +448,8 @@ def capture(url: str, title: str, source: str, today: str, person: PersonConfig 
     With `name_required` (an event page, which a host reuses for next year's
     event) title words alone identify only an archive capture taken on or
     before `item_date`, and only such captures are read; any other copy must
-    name the person. Without an `item_date` every copy must name the person."""
+    name the person. Without an `item_date` (none, or none readable) captures
+    of any date are read and every copy must name the person."""
     live = _try(url, url, provenance(source, url, today), title, person, fetch, printer, None,
                 title_ok=not name_required)
     if live.pdf is not None and (live.named or person is None):

@@ -147,10 +147,11 @@ before:
    other copy must name the person, and only captures from on or before that
    date are read (Internet Archive timestamps are UTC, so a capture taken late
    on the event day in a US time zone counts as the next day and is not read).
-   An item in one of these categories with no `sort_date` needs the person's
-   name on every copy, live or archived, from any date. Without a person (no
-   readable `.github/media-discovery.yml`) no copy names anyone, so such an
-   item can pass only on an archive capture from on or before its date.
+   An item in one of these categories with no readable `sort_date` needs the
+   person's name on every copy, live or archived, from any date. Without a
+   person (no readable `.github/media-discovery.yml`) no copy names anyone,
+   so an item in these categories can pass only on an archive capture from on
+   or before its date, and one with no readable `sort_date` cannot pass.
 
    A block that does not parse fails the job with a message naming the key.
    Both render paths then inject `window.CMS_PDF_ARCHIVE=true` into `/admin`,
@@ -211,27 +212,34 @@ copies nobody can see.
    next. It only reads; it never asks the Internet Archive to save a page.
    The job's own requests to web.archive.org (each capture lookup, each
    download, each archived page the browser opens) go through one gate: they
-   are spaced at least 12 seconds apart. A refused one (a 429, a 503 or no
-   answer) is retried once, after 60 seconds; two refusals in a row, across
-   requests, stop the archive for the rest of the run. None of them starts,
-   and no retry or spacing wait begins that would end, more than three
-   minutes after the item's first archive request or past the 30-minute
-   budget. The files an archived page loads while it renders (its images,
-   styles and scripts, which the Internet Archive serves too) and the
-   redirect hops within one request do not go through the gate, nor does an
-   item whose own link is a web.archive.org address. A request already under
-   way runs to its own timeout (up to about two minutes for a download, under
-   a minute for a page load), so an item can spend up to about five minutes
-   on the archive, and an item's live page is not cut, so the step can run a few minutes past
-   the budget (well inside the job's 50-minute limit). An item left with no copy because
-   the run's budget cut its archive check short is not charged an attempt,
-   and it and every item after it wait for the next run. An item left with no
-   copy after the archive stopped answering (two refusals in a row, in this
-   item or an earlier one) is not charged either and waits for the next run,
-   while the items after it still get their live pages tried; the job log
-   then carries a `::warning::` with their number. An item that used up its
-   own three minutes is charged like any failure, even when its last archive
-   request was refused.
+   are spaced at least 12 seconds apart. A refused one (a 429 or a 503) or
+   one with no answer in time is retried once, after 60 seconds. Two refusals
+   (429 or 503) in a row, across requests, stop the archive for the rest of
+   the run; no answer neither counts toward that nor resets the count, since
+   a download too large to finish in time or a page that never loads would
+   do the same on every run. None of these requests starts, and no retry or
+   spacing wait begins that would end, more than three minutes after the
+   item's first archive request or past the 30-minute budget. The files an
+   archived page loads while it renders (its images, styles and scripts,
+   which the Internet Archive serves too) and the redirect hops within one
+   request do not go through the gate, nor does an item whose own link is a
+   web.archive.org address. A request already under way is not cut: a
+   download's 90-second deadline is checked before each redirect hop and
+   between reads, and connecting, the TLS handshake, the response headers and
+   each read can each wait up to 30 seconds; a page load waits up to 30
+   seconds to load, 5 more to go quiet, and up to 30 more for its text. So an
+   item can run a few minutes past its three, and the step past the
+   30-minute budget; the job's 50-minute limit is the hard stop. An item's
+   live page is not cut either. An item left with no copy because the run's
+   budget cut its archive check short is not charged an attempt, and it and
+   every item after it that needs a capture wait for the next run (copies
+   saved on earlier runs are still named). An item left with no copy after
+   the archive stopped answering (two refusals in a row, in this item or an
+   earlier one) is not charged either and waits for the next run, while the
+   items after it still get their live pages tried; the job log then carries
+   a `::warning::` with their number. An item that used up its own three
+   minutes is charged like any failure, even when its last archive request
+   was refused.
    An item whose live page already gave a copy (one that does
    not name the person) keeps that copy, and the run goes on. The log has one
    line per item tried, by number only, with its outcome and time.
