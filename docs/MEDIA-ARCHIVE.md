@@ -200,10 +200,11 @@ copies nobody can see.
    starts and no retry or spacing wait begins; a request already under way
    runs to its own timeout, and an item's live page is not cut, so the step
    can run a few minutes past the budget (well inside the job's 50-minute
-   limit). An item whose archive check the budget cut short, and every item
-   after it, is left for the next run without being charged an attempt. The
-   log has one line per item tried, by number only, with its outcome and
-   time.
+   limit). An item left with no copy because the budget cut its archive check
+   short is not charged an attempt, and it and every item after it wait for
+   the next run. An item whose live page already gave a copy (one that does
+   not name the person) keeps that copy, and the run goes on. The log has one
+   line per item tried, by number only, with its outcome and time.
 6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
    existing object is never overwritten; when the name is taken it uses
    `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
@@ -242,7 +243,7 @@ The file is written after every saved copy, not only at the end, so a run
 that is cancelled or killed later still leaves each uploaded copy on record
 and the next run names it instead of saving it again. Each write carries
 everything the run has noted so far, failed tries included, so a run that
-dies loses only what it noted after its last saved copy.
+dies loses only what it noted after its last successful write.
 
 A failed item is tried again the next day, then 7 days later, then no more.
 The failure classes are `blocked`, `paywall_or_sign_in`, `not_found`,

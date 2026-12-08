@@ -178,8 +178,9 @@ class ArchiveGate:
     unavailable for the rest of the run, so a bad hour cannot eat the run's
     time budget. The clock and the sleeper are injected: tests never sleep.
 
-    `stop_after(seconds)` bounds the waiting: no request starts and no wait
-    begins that would end past that point, and `ran_out` says one was cut.
+    `stop_after(seconds)` sets a deadline: no request starts once it has
+    passed, no wait begins that would end past it, and `ran_out` says one was
+    refused. A request already under way runs to its own timeout.
     Without it a busy archive could hold one item for many minutes past the
     run's budget (jodidaniel.com run 48015348293 hit its 50-minute job limit
     asleep in these waits and recorded nothing)."""
