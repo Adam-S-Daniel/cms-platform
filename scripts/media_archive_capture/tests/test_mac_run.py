@@ -1,5 +1,6 @@
 """The whole run with fakes: items, captures, uploads, the status file, the issue."""
 
+import dataclasses
 from datetime import date
 from pathlib import Path
 
@@ -145,6 +146,29 @@ def test_an_archive_refusal_stops_the_run_without_burning_retries(tmp_path):
              fetch_routes={url_for(s): Raw(200, "text/html") for s in ("a", "b")})
     out = run(root, d)
     assert len(s3.calls) == 1 and out.counts["later"] == 2 and out.problems == ["upload"]
+
+
+def test_a_browser_that_cannot_start_stops_the_run_without_burning_retries(tmp_path, capsys):
+    # jodidaniel.com run 47996189885: Chromium never started, and seven items
+    # were each charged an attempt ("error", or "blocked" from a 403 download)
+    # for a setup fault. A PDF link needs no browser and is still saved.
+    root = make_site(tmp_path)
+    pdf_item = add_item(root, "paper", "https://news.example.com/paper.pdf", sort_date="2026-12-03")
+    for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh = FakeGitHub()
+    d = dataclasses.replace(deps(gh, fetch_routes={
+        "https://news.example.com/paper.pdf": Raw(200, "application/pdf", make_pdf(GOOD)),
+        url_for("a"): Raw(403, "text/html"),
+        url_for("b"): Raw(200, "text/html"),
+    }), printer=FakePrinter(None))
+    out = run(root, d)
+    assert out.edited == [pdf_item] and out.counts["saved"] == 1
+    assert out.counts["later"] == 2 and out.problems == ["browser"]
+    items = gh.writes[0]["data"]["items"]
+    assert set(items) == {"paper"}
+    cli.print_summary(out)
+    assert "::error::The headless browser could not start" in capsys.readouterr().out
 
 
 def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):

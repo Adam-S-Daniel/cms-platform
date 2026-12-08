@@ -5,6 +5,8 @@ import json
 import urllib.error
 from email.message import Message
 
+import pytest
+
 from mac_fixtures import (PERSON, Clock, FakeFetch, FakePage, FakePrinter, article, fake_gate,
                           make_pdf)
 
@@ -251,9 +253,15 @@ def test_a_rate_limited_archive_page_is_retried_in_the_browser_too():
     assert gate.open(Printer(), page_url()) is ok and busy.closed and 60 in clock.slept
 
 
-def test_no_browser_reports_the_download_status():
-    got = run(FakeFetch({URL: Raw(403), CDX_PREFIX: Raw(0)}), FakePrinter(None))
-    assert (got.pdf, got.failure) == (None, "blocked")
+def test_no_browser_is_a_setup_problem_not_the_items_failure():
+    # Before: a browser that could not start was read as the page's own
+    # failure (its download status, else "error"), so every HTML item burned a
+    # retry on a setup fault (jodidaniel.com run 47996189885: Python playwright
+    # 1.64.1 looks for Chromium build 1248; the e2e lock installs 1255).
+    with pytest.raises(cap.BrowserUnavailable):
+        run(FakeFetch({URL: Raw(403), CDX_PREFIX: Raw(0)}), FakePrinter(None))
+    with pytest.raises(cap.BrowserUnavailable):
+        run(FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: Raw(0)}), FakePrinter(None))
 
 
 def test_a_print_whose_body_vanished_is_too_short():
@@ -383,8 +391,10 @@ def test_no_playwright_means_no_browser(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     with cap.Printer() as printer:
-        assert printer.open(URL) is None
-        assert printer.open(URL) is None
+        with pytest.raises(cap.BrowserUnavailable):
+            printer.open(URL)
+        with pytest.raises(cap.BrowserUnavailable):
+            printer.open(URL)
 
 
 def test_provenance_is_set_with_text_content_never_html():

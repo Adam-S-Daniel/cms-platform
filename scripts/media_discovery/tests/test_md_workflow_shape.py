@@ -198,7 +198,7 @@ def test_dependencies_are_installed_pinned(reusable):
     [install] = [s for s in steps(reusable) if "pip install" in s.get("run", "")]
     words = shell_words(install["run"])
     assert "anthropic==2.3.0" in words and "pyyaml==6.0.3" in words and "pypdf==6.21.4" in words
-    assert "playwright==1.64.1" in words
+    assert "playwright==1.65.2" in words
     assert all("==" in w for w in words[words.index("--user") + 1:])
 
 
