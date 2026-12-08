@@ -78,7 +78,9 @@ def load_person(site: Path) -> PersonConfig | None:
         return load_config(path.read_text(encoding="utf-8")).person
     except (ConfigError, OSError, UnicodeDecodeError):
         print("::warning::.github/media-discovery.yml could not be read; "
-              "copies are checked against item titles only")
+              "copies are checked against item titles only, and items in "
+              "name_required_categories pass only on an archive capture from on or "
+              "before their date")
         return None
 
 
