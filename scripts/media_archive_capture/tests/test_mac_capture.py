@@ -271,8 +271,8 @@ def test_refusals_count_across_requests_and_an_answer_resets_them():
 def test_an_item_gets_three_minutes_of_archive_time_waits_included():
     clock = Clock()
     gate = fake_gate(clock)
-    clock.now = 500  # the item's time starts at its first archive request
     gate.stop_after(10_000, 180)
+    clock.now = 500  # the live page took 500 s: the item's archive time starts now
     times = []
 
     def fetch(url, **kw):
@@ -609,12 +609,13 @@ def test_an_event_page_that_does_not_name_the_person_is_not_kept_live():
 
 def test_an_event_page_reads_only_captures_from_on_or_before_the_event():
     late = "20240106000000"  # the day after the event: the next year's page
+    on_the_day = "20240105235959"
     printer = FakePrinter({URL: FakePage(200, article(TITLE)),
                            page_url(late): FakePage(200, article(TITLE)),
-                           page_url(STAMP): FakePage(200, article(TITLE))})
-    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(late, STAMP),
+                           page_url(on_the_day): FakePage(200, article(TITLE))})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(late, on_the_day),
                        raw_url(late): Raw(200, "text/html"),
-                       raw_url(STAMP): Raw(200, "text/html")})
+                       raw_url(on_the_day): Raw(200, "text/html")})
     got = event(fetch, printer)
     lookup = [u for u in fetch.calls if u.startswith(cap.CDX)]
     assert len(lookup) == 1 and "to=20240105" in lookup[0]

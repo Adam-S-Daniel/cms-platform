@@ -215,8 +215,9 @@ def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
     recorded = gh.writes[-1]["data"]["items"]
     assert "a" not in recorded and "c" not in recorded
     cli.print_summary(out)
-    assert "Left for a later run: the Internet Archive was refusing requests: 2" in \
-        capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "Left for a later run: the Internet Archive was refusing requests: 2" in printed
+    assert "::warning::The Internet Archive refused requests, so 2 item(s)" in printed
 
 
 def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):
@@ -462,3 +463,26 @@ def test_admin_link_falls_back_to_the_site_url_and_folder_name(tmp_path):
     root = make_site(tmp_path, 'url: "https://site.example.com"\n')
     (root / "admin" / "collections.site.yml").unlink()
     assert cli.site_admin(root, "_media") == ("https://site.example.com/admin/", "media")
+
+
+def test_the_archive_limits_are_the_ones_the_docs_state():
+    assert cap.ARCHIVE_SPACING_SECONDS == 12 and cap.ARCHIVE_RETRY_WAITS == (60,)
+    assert cap.ARCHIVE_REFUSALS_IN_A_ROW == 2 and cap.ARCHIVE_ITEM_SECONDS == 180
+
+
+def test_an_event_category_needs_the_name_and_reads_captures_up_to_its_date(tmp_path):
+    root = make_site(tmp_path, CONFIG + '    name_required_categories: ["Talks & Panels"]\n')
+    add_item(root, "keynote", url_for("keynote"), sort_date="2026-11-15",
+             category="Talks & Panels")
+    add_item(root, "article", url_for("article"), sort_date="2026-11-14",
+             category="Press Coverage")
+    title_only = {url_for(s): FakePage(200, article(f"Item {s}")) for s in ("keynote", "article")}
+    gh, s3 = FakeGitHub(), FakeS3()
+    d = deps(gh, s3, pages=title_only,
+             fetch_routes={url_for(s): Raw(200, "text/html") for s in ("keynote", "article")})
+    out = run(root, d)
+    # The article's title words are enough; the talk's live page is not.
+    assert list(s3.objects) == ["media-pdfs/article.pdf"]
+    assert out.counts["failed_name_not_found"] == 1
+    lookups = [u for u in d.fetch.calls if u.startswith(cap.CDX)]
+    assert len(lookups) == 2 and "to=20261115" in lookups[0] and "to=" not in lookups[1]

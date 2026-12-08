@@ -145,7 +145,10 @@ before:
    those items the title words do not identify a copy (step 4) unless it is an
    Internet Archive capture taken on or before the item's `sort_date`; any
    other copy must name the person, and only captures from on or before that
-   date are read.
+   date are read (Internet Archive timestamps are UTC, so a capture taken late
+   on the event day in a US time zone counts as the next day and is not read).
+   An item in one of these categories with no `sort_date` needs the person's
+   name on every copy, live or archived, from any date.
 
    A block that does not parse fails the job with a message naming the key.
    Both render paths then inject `window.CMS_PDF_ARCHIVE=true` into `/admin`,
@@ -207,25 +210,30 @@ copies nobody can see.
    Requests to web.archive.org are spaced at least 12 seconds apart. A refused
    one (a 429, a 503 or no answer) is retried once, after 60 seconds; two
    refusals in a row, across requests, stop the archive for the rest of the
-   run. Each item gets three minutes of the archive at most, counted from its
-   first archive request with the waits included; once that or the 30-minute
-   budget is spent, no new archive request starts and no retry or spacing wait
-   begins. A request already under way runs to its own timeout, and an item's
-   live page is not cut, so the step can run a few minutes past the budget
-   (well inside the job's 50-minute limit). An item left with no copy because
+   run. No archive request starts, and no retry or spacing wait begins that
+   would end, more than three minutes after the item's first archive request
+   or past the 30-minute budget. A request already under way runs to its own
+   timeout, so an item can spend a little over three minutes on the archive,
+   and an item's live page is not cut, so the step can run a few minutes past
+   the budget (well inside the job's 50-minute limit). An item left with no copy because
    the run's budget cut its archive check short is not charged an attempt,
    and it and every item after it wait for the next run. An item left with no
-   copy because the archive was refusing is not charged either and waits for
-   the next run, while the items after it still get their live pages tried.
-   An item that used up its own three minutes is charged like any failure.
+   copy after the archive stopped answering (two refusals in a row, in this
+   item or an earlier one) is not charged either and waits for the next run,
+   while the items after it still get their live pages tried; the job log
+   then carries a `::warning::` with their number. An item that used up its
+   own three minutes is charged like any failure, even when its last archive
+   request was refused.
    An item whose live page already gave a copy (one that does
    not name the person) keeps that copy, and the run goes on. The log has one
    line per item tried, by number only, with its outcome and time.
 6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
    existing object is never overwritten; when the name is taken it uses
    `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
-   the item fails (and is retried); an archive that refuses the upload stops
-   the run instead.
+   the item fails (and is retried). An archive that refuses the upload is a
+   setup problem, not the item's: the item is not charged, the run tries no
+   more captures and leaves the remaining items for a later run (it still
+   names copies saved on earlier runs), and it prints one `::error::`.
 7. **Writes two lines** into the item's front matter, `pdf_archive_file` (a
    quoted string from the YAML emitter) and `pdf_public: false`, then re-parses
    the file (refusing a key that appears twice) and refuses the edit unless the
