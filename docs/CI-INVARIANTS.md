@@ -484,12 +484,13 @@ include or CSS edit, and the spec captured every page twice: about 25 minutes
 on jodidaniel.com (515 pages) for PR 716, which changed only a PDF-capture key
 and rendered nothing differently. `scripts/visual-regression-prefilter.sh` now
 builds the merge base too (its own `Gemfile.lock`, so a theme bump is compared
-against the old gem; both builds with one fixed `time:`, or Jekyll's build time
-leaks into page metadata) and `e2e/build-identical-pages.js` drops pages whose
+against the old gem; both builds with one `time:` taken once, or Jekyll's build
+time leaks into page metadata; not a fixed past date, which hides every post
+dated after it on a site without `future: true`) and `e2e/build-identical-pages.js` drops pages whose
 `index.html` is byte-identical. Any changed shared file (CSS, JS, an image,
-JSON; not `admin/`, `.html`, `.xml` or `.txt`) keeps every page, the admin
-shells and new pages are always kept, and any error leaves the full list. It
-also stops a stale branch from flagging pages that `main` changed after it.
+JSON, an `.html` other than `index.html`/`404.html`; not `admin/`, `.xml` or
+`.txt`) keeps every page, the admin shells and new pages are always kept, and
+any error leaves the full list with a warning annotation.
 On jodidaniel.com's last eleven bumps it left 2 pages (the admin shells) and
 added about 5 seconds.
 

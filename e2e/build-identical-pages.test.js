@@ -35,7 +35,7 @@ test.describe("pageIndexPath", () => {
 
 test.describe("isSharedOutput", () => {
   test("CSS, JS, images and JSON are shared; pages, admin, feeds are not", () => {
-    for (const rel of ["assets/css/site.css", "assets/js/a.js", "img/x.png", "data/list.json"]) {
+    for (const rel of ["assets/css/site.css", "assets/js/a.js", "img/x.png", "data/list.json", "assets/tools/x/app.html"]) {
       expect(isSharedOutput(rel), rel).toBe(true);
     }
     for (const rel of ["index.html", "404.html", "media/a/index.html", "admin/config.yml", "feed.xml", "robots.txt"]) {

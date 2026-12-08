@@ -7,7 +7,8 @@
 #     <page-changes.json> <work-dir>
 #
 # Builds the site at HEAD and at the merge base with origin/main, both with
-# the same fixed Jekyll `time:`, then lets e2e/build-identical-pages.js move
+# one Jekyll `time:` (now, taken once: a fixed past date would hide every
+# post dated after it on a site without `future: true`), then lets e2e/build-identical-pages.js move
 # every page whose built HTML did not change out of the capture lists. Why,
 # and what counts as "did not change": that file's header.
 #
@@ -15,6 +16,9 @@
 # step writes it atomically, last), so the caller's fallback is the old
 # behavior: every page is captured.
 set -euo pipefail
+# A permanent failure would otherwise look like the old behavior and cost
+# minutes on every run unnoticed (the caller's step is continue-on-error).
+trap 'echo "::warning title=visual-regression prefilter::failed at line ${LINENO}; capturing every page"' ERR
 
 changes_json="$1"
 work_dir="$2"
@@ -24,7 +28,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rm -rf "$work_dir"
 mkdir -p "$work_dir"
 fixed_time="$work_dir/fixed-time.yml"
-printf 'time: "2000-01-01T00:00:00Z"\n' >"$fixed_time"
+printf 'time: "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$fixed_time"
 
 base_sha="$(git merge-base origin/main HEAD)"
 echo "[visreg-prefilter] merge base ${base_sha}"
@@ -44,6 +48,9 @@ bundle exec jekyll build --quiet \
   cd "$work_dir/base-src"
   export BUNDLE_GEMFILE="$work_dir/base-src/Gemfile"
   export BUNDLE_PATH="${BUNDLE_PATH:-${site_root}/vendor/bundle}"
+  # setup-ruby's deployment mode lives in <site>/.bundle/config, which the
+  # worktree lacks: never re-resolve the merge base's lockfile.
+  export BUNDLE_FROZEN=true
   bundle install --quiet
   bundle exec jekyll build --quiet \
     --config "_config.yml,${fixed_time}" \

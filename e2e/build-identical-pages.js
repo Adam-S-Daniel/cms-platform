@@ -10,17 +10,18 @@
 // built HTML is byte-identical at the merge base cannot have been changed by
 // it.
 //
-// How: scripts/visual-regression-prefilter.sh builds the site twice with the
-// same fixed `time:` (Jekyll's build time otherwise leaks into
+// How: scripts/visual-regression-prefilter.sh builds the site twice with one
+// `time:` taken once (Jekyll's build time otherwise leaks into
 // article:published_time and feed dates), once at HEAD and once at the merge
 // base with the base's own Gemfile.lock, so a theme-gem bump is compared
 // against the old gem. This module compares the two output trees:
 //
-//   - Any differing file that is not .html (each is a page of its own), not
-//     under admin/ and not .xml/.txt (feeds, sitemap, robots: never
-//     screenshotted) is SHARED output (CSS, JS, a font, an image, a JSON file
-//     a page script reads) that can change pages whose HTML did not. Then
-//     nothing is dropped.
+//   - Any differing file that is not a page of its own (an index.html, or
+//     404.html, which is never screenshotted), not under admin/ and not
+//     .xml/.txt (feeds, sitemap, robots) is SHARED output (CSS, JS, a font,
+//     an image, a JSON file a page script reads, an app.html a page embeds
+//     in an iframe) that can change pages whose HTML did not. Then nothing
+//     is dropped.
 //   - Otherwise a changed/unchanged page whose index.html exists in the HEAD
 //     build and is byte-identical in both builds moves to `buildIdentical`,
 //     which the spec and compute-visual-diffs.js do not read.
@@ -35,7 +36,7 @@ const fs = require("fs");
 const path = require("path");
 const { ALWAYS_INCLUDED_ADMIN_PAGES } = require("./detect-changed-pages");
 
-const NOT_SHARED_EXTENSIONS = new Set([".html", ".xml", ".txt"]);
+const NOT_SHARED_EXTENSIONS = new Set([".xml", ".txt"]);
 
 function listFiles(rootDir) {
   const out = [];
@@ -78,8 +79,9 @@ function pageIndexPath(pagePath) {
 
 function isSharedOutput(rel) {
   if (rel.startsWith("admin/")) return false;
-  // An HTML file is a page of its own (index.html, or 404.html, which is never
-  // screenshotted); a change to it shows only on that page.
+  // A page of its own: a change to it shows only on that page. Any other
+  // .html may be embedded or fetched by a page, so it counts as shared.
+  if (rel === "index.html" || rel.endsWith("/index.html") || rel === "404.html") return false;
   return !NOT_SHARED_EXTENSIONS.has(path.extname(rel).toLowerCase());
 }
 
