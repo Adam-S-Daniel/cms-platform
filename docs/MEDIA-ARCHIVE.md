@@ -213,7 +213,8 @@ copies nobody can see.
    The job's own requests to web.archive.org (each capture lookup, each
    download, each archived page the browser opens) go through one gate: they
    are spaced at least 12 seconds apart. A refused one (a 429 or a 503) or
-   one with no answer in time is retried once, after 60 seconds. Two refusals
+   one that got no answer (a timeout, a network failure, or a failed browser
+   load) is retried once, after 60 seconds. Two refusals
    (429 or 503) in a row, across requests, stop the archive for the rest of
    the run; no answer neither counts toward that nor resets the count, since
    a download too large to finish in time or a page that never loads would
@@ -224,11 +225,13 @@ copies nobody can see.
    which the Internet Archive serves too) and the redirect hops within one
    request do not go through the gate, nor does an item whose own link is a
    web.archive.org address. A request already under way is not cut: a
-   download's 90-second deadline is checked before each redirect hop and
-   between reads, and connecting, the TLS handshake, the response headers and
-   each read can each wait up to 30 seconds; a page load waits up to 30
+   download's 90-second deadline is checked only before each redirect hop and
+   between reads of the body, while every socket operation (connecting to an
+   address, the TLS handshake, each receive) times out after 30 seconds
+   without data, so a server that keeps trickling bytes into its headers or
+   a chunk header can hold a download longer; a page load waits up to 30
    seconds to load, 5 more to go quiet, and up to 30 more for its text. So an
-   item can run a few minutes past its three, and the step past the
+   item can run past its three minutes, and the step past the
    30-minute budget; the job's 50-minute limit is the hard stop. An item's
    live page is not cut either. An item left with no copy because the run's
    budget cut its archive check short is not charged an attempt, and it and
