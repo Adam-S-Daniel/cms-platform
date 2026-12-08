@@ -214,7 +214,7 @@ class ArchiveGate:
 
     def open(self, printer, url: str):
         """printer.open(url), spaced and retried like fetch; None when the
-        archive is unavailable or there is no browser."""
+        archive is unavailable. BrowserUnavailable passes through."""
         if self.down:
             return None
         page = None
@@ -389,6 +389,12 @@ def capture(url: str, title: str, source: str, today: str, person: PersonConfig 
     return best or live
 
 
+class BrowserUnavailable(RuntimeError):
+    """Chromium could not start: a setup problem (a Python playwright pin that
+    does not match the installed browser, a missing install), never a fact
+    about any item, so the run stops trying instead of counting it against one."""
+
+
 class OpenPage:
     """A rendered page: its status and text, and printing with provenance."""
 
@@ -497,10 +503,11 @@ class Printer:
         (Calling ws.close() from this handler deadlocks the sync API.)"""
 
     def open(self, url: str) -> OpenPage | None:
-        """Render `url`. None when the browser is unavailable; a status-0 page
-        with no text on any navigation failure. Never raises."""
+        """Render `url`: a status-0 page with no text on any navigation
+        failure. Raises BrowserUnavailable when Chromium cannot start, and
+        nothing else."""
         if not self._launch():
-            return None
+            raise BrowserUnavailable("the headless browser could not start")
         context = None
         try:
             context = self._browser.new_context(service_workers="block", accept_downloads=False)
