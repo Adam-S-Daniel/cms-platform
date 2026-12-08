@@ -857,6 +857,9 @@ const PLATFORM_META_SPECS = [
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.
   "decap-slug-ascii-config.test.js",
+  // Python playwright pins in the platform workflows equal the e2e lock's
+  // @playwright/test, so Python finds the Chromium build npx installed.
+  "python-playwright-pin.test.js",
 ];
 
 // A single regex matching any PLATFORM_META_SPEC basename. Each name is
