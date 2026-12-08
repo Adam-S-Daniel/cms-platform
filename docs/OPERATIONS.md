@@ -259,6 +259,22 @@ invalidation is needed (CachingDisabled, above).
   (`scripts/check-platform-pin-consistency.js`), so uncommenting them in the caller is not
   `workflow-content: DRIFT`. Locked by `e2e/deploy-production-launch-preview.test.js`.
 
+## Preview bucket sweep
+
+A pull request's teardown removes its `pr-<N>/` and `cms-<slug>/` prefixes, but only
+when the close starts a deploy-preview run, and some never do (release-candidate drafts
+closed by the bump, for one). On Dec 6 2026 the two preview buckets held 7.8 GiB of
+previews for closed pull requests and old e2e runs, cleared by hand.
+
+So every teardown also runs `scripts/sweep-orphaned-previews.js`: it removes each
+`pr-<N>/` and `cms-<slug>/` prefix that belongs to no open pull request, up to 100 per
+run. It keeps root files, anything not shaped like a preview prefix, and any
+`cms-<slug>/` holding `launch-preview.json` (the launch preview above has no pull
+request). It reads the open pull requests again before each delete, so one that
+reopens mid-sweep keeps its prefix. If they cannot be read, or fill a page (100 or
+more), it deletes nothing, and a failure never fails the teardown. It runs under the preview role, which already has the whole
+preview bucket. Locked by `e2e/sweep-orphaned-previews.test.js`.
+
 ## CloudFront invalidation budget
 
 The AWS free tier covers 1,000 invalidation paths per month per account, shared by every

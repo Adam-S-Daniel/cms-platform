@@ -853,6 +853,9 @@ const PLATFORM_META_SPECS = [
   // The launch preview freshness check: parses the platform's
   // page-frame-live.yml DEFINITION and runs a platform script.
   "launch-preview-freshness.test.js",
+  // The preview-bucket sweep: parses the deploy-preview.yml DEFINITION and
+  // runs a platform script.
+  "sweep-orphaned-previews.test.js",
   // #635 — ASCII, length-capped entry file names: parses the theme/admin
   // SOURCE configs and runs theme/admin/draft-media-fallback.js, absent on a
   // consumer.
