@@ -58,6 +58,7 @@ test.describe("partitionByBuild", () => {
     expect(r.changes.unchanged).toEqual(["/media/ghost/"]);
     expect(r.buildIdentical.sort()).toEqual(["/", "/media/b/", "/media/c/"]);
     expect(r.changes.buildIdentical.sort()).toEqual(["/", "/media/b/", "/media/c/"]);
+    expect(r.changes.htmlChanged).toEqual(["/media/a/"]);
   });
 
   test("a shared file change keeps every page", () => {
@@ -67,7 +68,9 @@ test.describe("partitionByBuild", () => {
       headFiles: HEAD_FILES,
     });
     expect(r.sharedChanges).toEqual(["assets/css/site.css"]);
-    expect(r.changes).toBe(CHANGES);
+    expect(r.changes.changed).toEqual(CHANGES.changed);
+    expect(r.changes.unchanged).toEqual(CHANGES.unchanged);
+    expect(r.changes.htmlChanged).toEqual([]);
     expect(r.buildIdentical).toEqual([]);
   });
 
@@ -122,11 +125,13 @@ test.describe("run", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test("leaves page-changes.json untouched when shared output changed", () => {
+  test("drops nothing when shared output changed, but records the changed HTML", () => {
     const { dir, changesPath } = fixture({ "assets/css/site.css": "body{color:red}" });
-    const before = fs.readFileSync(changesPath, "utf8");
     run(changesPath, path.join(dir, "head"), path.join(dir, "base"));
-    expect(fs.readFileSync(changesPath, "utf8")).toBe(before);
+    const out = JSON.parse(fs.readFileSync(changesPath, "utf8"));
+    expect(out.changed).toEqual(["/", "/media/a/", "/media/b/"]);
+    expect(out.buildIdentical).toBeUndefined();
+    expect(out.htmlChanged).toEqual(["/media/a/"]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

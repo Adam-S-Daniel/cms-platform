@@ -18,7 +18,8 @@
 //       "visuallyDifferent": 2,        // different only (incl. text-escalated); new pages never count
 //       "textChanged": 1,              // pages whose visible text changed
 //       "potentiallyAffected": 10,     // == page-changes.json.changed.length
-//       "buildIdentical": 500          // pages not captured: HTML unchanged at the merge base
+//       "buildIdentical": 500,         // pages not captured: HTML unchanged at the merge base
+//       "notChecked": 0                // pages skipped by the early stop
 //     },
 //     "pages": [
 //       { "path": "/", "status": "identical", "diffRatio": 0, "shots": true },
@@ -134,6 +135,17 @@ function textDiffFor(prDir, prodDir, safe) {
   return firstTextDivergence(prod, pr);
 }
 
+function readLines(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+}
+
+function readJsonList(file) {
+  if (!fs.existsSync(file)) return [];
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  return Array.isArray(parsed) ? parsed : [];
+}
+
 function computeAll({ changesPath, prDir, prodDir, outPath }) {
   const changes = JSON.parse(fs.readFileSync(changesPath, "utf8"));
   const all = [...(changes.changed || []), ...(changes.new || []), ...(changes.unchanged || [])];
@@ -142,18 +154,24 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
   // regression-video.spec.js next to the pr/ and prod/ dirs). These are
   // the ONLY pages scored "new"; the changed-file mapper's `changes.new` only
   // means the source file is new in this PR, not that the URL is.
-  let prodMissing = new Set();
-  try {
-    prodMissing = new Set(JSON.parse(fs.readFileSync(path.resolve(prDir, "..", "prod-missing.json"), "utf8")));
-  } catch {
-    prodMissing = new Set();
-  }
+  //
+  // The spec runs pages in parallel workers, so it appends one path per line
+  // to prod-missing.txt; prod-missing.json is the older single-writer form.
+  const outDir = path.resolve(prDir, "..");
+  const prodMissing = new Set([
+    ...readJsonList(path.join(outDir, "prod-missing.json")),
+    ...readLines(path.join(outDir, "prod-missing.txt")),
+  ]);
+  // Pages the spec's early stop skipped: enough differing pages were already
+  // found. Recorded as "not-checked", outside every count.
+  const notChecked = new Set(readLines(path.join(outDir, "not-checked.txt")));
 
   const pages = [];
   let identical = 0;
   let different = 0;
   let neu = 0;
   let textChangedCount = 0;
+  let notCheckedCount = 0;
 
   for (const p of all) {
     const safe = safeFileName(p);
@@ -164,6 +182,12 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
     // viewer (theme/admin/reviews/compare.js) can show this page. It derives
     // the file name from the path with its own copy of safeFileName.
     const shots = fs.existsSync(prFile) && fs.existsSync(prodFile) ? { shots: true } : {};
+
+    if (notChecked.has(p)) {
+      pages.push({ path: p, status: "not-checked", diffRatio: null });
+      notCheckedCount++;
+      continue;
+    }
 
     if (prodMissing.has(p)) {
       pages.push({ path: p, status: "new", diffRatio: null, ...shots });
@@ -225,6 +249,8 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
       // Pages build-identical-pages.js dropped before capture: their built
       // HTML is byte-identical at the merge base. Information only.
       buildIdentical: (changes.buildIdentical || []).length,
+      // Pages skipped by the early stop (regression-video.spec.js).
+      notChecked: notCheckedCount,
     },
     pages,
   };
@@ -237,6 +263,7 @@ function computeAll({ changesPath, prDir, prodDir, outPath }) {
 }
 
 module.exports = {
+  textDiffFor,
   pixelDiffRatio,
   classifyDiff,
   computeAll,

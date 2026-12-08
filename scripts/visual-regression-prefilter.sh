@@ -59,3 +59,8 @@ bundle exec jekyll build --quiet \
 
 node "$here/../e2e/build-identical-pages.js" \
   "$changes_json" "$work_dir/head-site" "$work_dir/base-site"
+
+# Both builds are complete and compared: the screenshot step may serve them
+# (e2e/visreg-sides.js). Without this marker it falls back to _site vs
+# production.
+touch "$work_dir/ready"

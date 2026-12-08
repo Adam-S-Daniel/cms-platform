@@ -501,6 +501,7 @@ const PLATFORM_META_SPECS = [
   // Unit tests of build-identical-pages.js, the visual-regression prefilter
   // (platform pipeline tooling); platform-internal like the line above.
   "build-identical-pages.test.js",
+  "visreg-capture-order.test.js",
   // #539 — drives detect-changed-pages.js and visual-regression-salient.js
   // (platform pipeline tooling) over throwaway git repos; platform-internal,
   // like detect-changed-pages.test.js above.

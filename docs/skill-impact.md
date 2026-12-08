@@ -102,6 +102,13 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-08 — cms-platform/browser-testing — edit
+
+- Change: the visual-regression bullets now describe the merge-base prefilter, the local before side, the parallel capture and the early stop, and `prod-missing.txt` (PR #1228).
+- Eval: wording-only: a corrected description of what the pipeline does; no rule, command or trigger of the skill changed.
+
+---
+
 ## 2026-12-07 — cms-platform/test-canary — remove
 
 - Motivation: skills-evals' weekly scope review proposed it for removal (https://github.com/Adam-S-Daniel/skills-evals/issues/1210): it is a no-op marker for a cms-platform-bundle delivery probe that was never built and is not tracked, so its always-loaded description costs context in every session that loads this bundle and checks nothing.

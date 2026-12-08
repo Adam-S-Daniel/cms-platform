@@ -244,6 +244,38 @@ test.describe("compute-visual-diffs", () => {
     expect(summary.totals.visuallyDifferent).toBe(0);
   });
 
+  test("computeAll: the parallel spec's line files mark new and not-checked pages", async () => {
+    // regression-video.spec.js runs pages in parallel workers, which append
+    // one path per line. A not-checked page (skipped by the early stop) has no
+    // pictures; it must not score as different or no-baseline, and it is
+    // outside every count but its own.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-lines-"));
+    const prDir = path.join(tmp, "pr");
+    const prodDir = path.join(tmp, "prod");
+    const changes = { changed: ["/a/", "/b/", "/c/"], new: [], unchanged: [] };
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/a/")}.png`);
+    writePNG(makePNG(8, 8, [255, 255, 255, 255]), prodDir, `${safeFileName("/a/")}.png`);
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prDir, `${safeFileName("/b/")}.png`);
+    writePNG(makePNG(8, 8, [0, 0, 0, 255]), prodDir, `${safeFileName("/b/")}.png`);
+    fs.writeFileSync(path.join(tmp, "prod-missing.txt"), "/b/\n");
+    fs.writeFileSync(path.join(tmp, "not-checked.txt"), "/c/\n");
+
+    const summary = computeAll({
+      changesPath: writeJSON(tmp, "changes.json", changes),
+      prDir,
+      prodDir,
+      outPath: path.join(tmp, "diffs.json"),
+    });
+
+    const status = (p) => summary.pages.find((x) => x.path === p).status;
+    expect(status("/a/")).toBe("different");
+    expect(status("/b/")).toBe("new");
+    expect(status("/c/")).toBe("not-checked");
+    expect(summary.totals.visuallyDifferent).toBe(1);
+    expect(summary.totals.notChecked).toBe(1);
+    expect(summary.totals.identical).toBe(0);
+  });
+
   test("computeAll: only prod-missing pages are new; mapper-new pages with a prod screenshot are compared", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regdiff-newzero-"));
     const prDir = path.join(tmp, "pr");

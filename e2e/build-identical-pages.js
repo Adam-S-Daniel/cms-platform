@@ -31,6 +31,10 @@
 //
 // Any failure leaves page-changes.json untouched (written atomically), so the
 // run falls back to capturing everything, as before this module existed.
+//
+// The two builds are also what the screenshots compare (see visreg-sides.js):
+// the prefilter script writes `ready` beside them only after this module
+// succeeds.
 
 const fs = require("fs");
 const path = require("path");
@@ -86,11 +90,15 @@ function isSharedOutput(rel) {
 }
 
 // Pure: given detect-changed-pages.js's result and the two trees' diff, return
-// the narrowed result plus what decided it.
+// the narrowed result plus what decided it. Every result also carries
+// `htmlChanged`: the listed pages whose index.html differs, which
+// visreg-capture-order.js uses to order the capture.
 function partitionByBuild({ changes, differing, headFiles }) {
+  const listed = [...(changes.changed || []), ...(changes.unchanged || [])];
+  const htmlChanged = listed.filter((page) => differing.has(pageIndexPath(page)));
   const shared = [...differing].filter(isSharedOutput).sort();
   if (shared.length > 0) {
-    return { changes, buildIdentical: [], sharedChanges: shared };
+    return { changes: { ...changes, htmlChanged }, buildIdentical: [], sharedChanges: shared };
   }
   const buildIdentical = [];
   const keep = (page) => {
@@ -106,6 +114,7 @@ function partitionByBuild({ changes, differing, headFiles }) {
     new: changes.new || [],
     unchanged: (changes.unchanged || []).filter(keep),
     buildIdentical,
+    htmlChanged,
   };
   return { changes: narrowed, buildIdentical, sharedChanges: [] };
 }
@@ -114,6 +123,9 @@ function run(changesPath, headDir, baseDir) {
   const changes = JSON.parse(fs.readFileSync(changesPath, "utf8"));
   const { differing, headFiles } = diffTrees(headDir, baseDir);
   const result = partitionByBuild({ changes, differing, headFiles });
+  const tmp = `${changesPath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(result.changes, null, 2) + "\n");
+  fs.renameSync(tmp, changesPath);
   if (result.sharedChanges.length > 0) {
     const sample = result.sharedChanges.slice(0, 5).join(", ");
     console.error(
@@ -121,9 +133,6 @@ function run(changesPath, headDir, baseDir) {
     );
     return result;
   }
-  const tmp = `${changesPath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(result.changes, null, 2) + "\n");
-  fs.renameSync(tmp, changesPath);
   const kept =
     result.changes.changed.length + result.changes.new.length + result.changes.unchanged.length;
   console.error(

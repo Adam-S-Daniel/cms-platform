@@ -494,6 +494,26 @@ any error leaves the full list with a warning annotation.
 On jodidaniel.com's last eleven bumps it left 2 pages (the admin shells) and
 added about 5 seconds.
 
+**The before side is the merge-base build, served on the runner; pages run in
+parallel and stop early (2026-12-08).** `e2e/visreg-sides.js`: once the
+prefilter has written its `ready` marker, the spec compares the prefilter's
+HEAD build (port 4000) against its merge-base build (port 4001) instead of
+`_site` against production, with production as the fallback. That removes the
+CloudFront round trip and its timing flukes, and keeps changes merged to main
+after the branch started out of this PR's review. Each test captures one page
+on both sides and compares it on the spot; `playwright.regression.config.js`
+runs 8 at a time (120 jodidaniel.com pages on 4 CPUs: 360 s serial, 100 s at 4,
+62 s at 8, no gain past 8). Once `MAX_COMPARISONS` (the viewer's 5) pages
+differ, the rest are skipped and recorded in `not-checked.txt` (status
+`not-checked`, outside every count): review is already required and the viewer
+is full. `e2e/visreg-capture-order.js` puts pages whose HTML did not change
+first, spread across sections, so a broken shared file is found within a few
+pages (a background-color CSS edit on all 514 jodidaniel.com pages: stopped
+after 12 differing, 23 s). A shared change that alters nothing still checks
+every page (about 4.5 minutes for 514 pages at 8 workers). Worker processes
+share state only through append-only line files (`different.txt`,
+`not-checked.txt`, `prod-missing.txt`).
+
 **The comparison video shows only visually different pages, and new pages are not regressions.**
 A page is "new" only when production confirms absence (HTTP 404/410, recorded in `prod-missing.json` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched from production and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Production Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. Only a production test that dies outright leaves `no-baseline`.
 `visual-regression.yml` runs `compute-visual-diffs.js` first, then

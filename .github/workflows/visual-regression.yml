@@ -384,6 +384,10 @@ jobs:
           # e2e/loop-site-root-lint.test.js.
           SITE_ROOT: ${{ github.workspace }}
           PAGE_CHANGES_PATH: /tmp/page-changes.json
+          # The prefilter's two builds: when it finished, the spec compares
+          # this PR's build against the merge-base build, both served on the
+          # runner, instead of against production (e2e/visreg-sides.js).
+          VISREG_PREFILTER_DIR: ${{ runner.temp }}/visreg-prefilter
         run: |
           export PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/visual-regression.log.json
           status=0
@@ -569,6 +573,7 @@ jobs:
               `| **Potentially affected by changes** | ${t.potentiallyAffected} page(s) |`,
               `| **Visually identical** | ${t.identical} page(s) |`,
               ...(t.buildIdentical ? [`| **Not screenshotted (built HTML unchanged)** | ${t.buildIdentical} page(s) |`] : []),
+              ...(t.notChecked ? [`| **Not checked (stopped after enough differences)** | ${t.notChecked} page(s) |`] : []),
               `| **Text changed** | ${t.textChanged || 0} page(s)${textChangedList ? ` — ${textChangedList}` : ''} |`,
               '',
               reviewLine,
