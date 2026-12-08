@@ -549,7 +549,7 @@ jobs:
                   '**Text changes** (first divergence, whitespace-normalized):',
                   ...textChangedPages.map(p => {
                     const d = p.textDiff || {};
-                    return `- \`${p.path}\`\n  - prod: “${d.prod || ''}”\n  - PR: “${d.pr || ''}”`;
+                    return `- \`${p.path}\`\n  - before: “${d.prod || ''}”\n  - PR: “${d.pr || ''}”`;
                   }),
                 ]
               : [];

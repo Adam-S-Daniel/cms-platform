@@ -34,14 +34,15 @@
 // them and the reviews dashboard shows them (theme/admin/reviews/compare.js).
 //
 // Besides the PNGs, the spec drops a `<safe>.txt` visible-text dump per
-// side and a `prod-missing.json` list of pages prod answered 404/410 for.
+// side and a `prod-missing.txt` list of pages the before side (the merge-base
+// build, or production in the fallback) answered 404/410 for.
 // Text is compared whitespace-normalized; a text change on a real page
 // ESCALATES an "identical" pixel status to "different" — a text delta is
 // human-meaningful no matter how few pixels it moves (the sub-threshold
 // nav-link case), and unlike the viewport screenshot it also covers
 // below-the-fold content. A missing text dump on either side skips the
 // text check (same tolerance rationale as "no-baseline" below).
-// ONLY `prod-missing.json` pages score as "new": an HTTP 404/410 is prod
+// ONLY `prod-missing` pages score as "new": an HTTP 404/410 is the before side
 // CONFIRMING absence, unlike a missing PNG which may just be a transient
 // capture gap. `changes.new` (detect-changed-pages.js: "this source file is
 // absent from origin/main") is NOT proof the URL is new: a renamed file or a
@@ -142,8 +143,13 @@ function readLines(file) {
 
 function readJsonList(file) {
   if (!fs.existsSync(file)) return [];
-  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-  return Array.isArray(parsed) ? parsed : [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    console.error(`[visreg] ignoring unreadable ${file}: ${e.message}`);
+    return [];
+  }
 }
 
 function computeAll({ changesPath, prDir, prodDir, outPath }) {

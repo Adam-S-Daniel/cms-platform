@@ -210,22 +210,31 @@ test.describe("Regression video screenshots", () => {
       await page.setViewportSize({ width: 1920, height: 1080 });
 
       // AFTER (this PR) capture, from the local "after" server (baseURL).
-      const resp = await page.goto(pagePath, {
-        waitUntil: "domcontentloaded",
-        timeout: 30000,
-      });
-      if (resp && resp.ok()) {
-        await page.waitForTimeout(500);
+      // A failure here must not end the test: the before side still has to
+      // be captured, so the missing after picture scores "different" (the PR
+      // may have broken the page) instead of the page dropping out as
+      // "no-baseline", which counts toward nothing.
+      try {
+        const resp = await page.goto(pagePath, {
+          waitUntil: "domcontentloaded",
+          timeout: 30000,
+        });
+        if (resp && resp.ok()) {
+          await page.waitForTimeout(500);
+        }
+        await waitForAdminBootIfApplicable(page, pagePath);
+        // Settle BOTH sides before either is screenshotted (adamdaniel.ai PR
+        // #2994): a wait on only one side just moves the race.
+        await waitForRenderSettled(page);
+        await page.screenshot({
+          path: path.join(OUTPUT_DIR, "pr", `${safeName}.png`),
+          fullPage: false,
+        });
+        await writeVisibleText(page, "pr", safeName);
+      } catch (e) {
+        console.warn(`[visreg] after-side capture failed for ${pagePath}: ${e.message}`);
+        fs.rmSync(path.join(OUTPUT_DIR, "pr", `${safeName}.png`), { force: true });
       }
-      await waitForAdminBootIfApplicable(page, pagePath);
-      // Settle BOTH sides before either is screenshotted (adamdaniel.ai PR
-      // #2994): a wait on only one side just moves the race.
-      await waitForRenderSettled(page);
-      await page.screenshot({
-        path: path.join(OUTPUT_DIR, "pr", `${safeName}.png`),
-        fullPage: false,
-      });
-      await writeVisibleText(page, "pr", safeName);
 
       // BEFORE capture: the merge-base build, or production in the fallback.
       const beforeMissing = await captureBefore(page, pagePath, safeName);

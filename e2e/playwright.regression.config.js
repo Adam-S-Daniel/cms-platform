@@ -22,6 +22,7 @@ module.exports = defineConfig({
   // "different".
   timeout: 150_000,
   testMatch: /regression-video\.spec\.js/,
+  globalSetup: require.resolve("./regression-video.global-setup.js"),
   // Pages are independent, so several run at once; VISREG_WORKERS overrides
   // the default. Measured on 120 jodidaniel.com pages on a 4-CPU machine
   // (2026-12-08): 1 worker 360 s, 4 workers 100 s, 8 workers 62 s, 12 and 16
