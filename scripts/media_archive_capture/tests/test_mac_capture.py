@@ -301,6 +301,34 @@ def test_an_item_cap_refuses_a_retry_wait_that_would_pass_it():
     assert gate.fetch(lambda url, **kw: Raw(200), cap.CDX).status == 200
 
 
+def test_each_item_gets_its_own_archive_time():
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(10_000, 180)
+    assert gate.fetch(lambda url, **kw: Raw(200), cap.CDX).status == 200
+    clock.now = 500  # the next item starts long after the first one's three minutes
+    gate.stop_after(10_000, 180)
+    calls = []
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 200
+    assert calls == [cap.CDX] and not gate.ran_out
+
+
+def test_no_answer_counts_as_a_refusal_in_the_browser_and_the_download():
+    clock = Clock()
+    gate = fake_gate(clock)
+    pages = iter([None])
+
+    class Printer:
+        def open(self, url):
+            return next(pages)
+
+    # A browser open that returns no page is not counted as a refusal; a
+    # download with no answer (status 0) is, and so is its retry.
+    assert gate.open(Printer(), page_url()) is None and not gate.down
+    assert gate.fetch(lambda url, **kw: Raw(0), cap.CDX).status == 0
+    assert gate.down and clock.slept == [12, 60]
+
+
 def test_a_busy_archive_waits_no_longer_than_the_run_has_left():
     # jodidaniel.com run 48015348293: the 60/120/240 s backoffs ran past the
     # run's budget and the job hit its 50-minute limit asleep.
@@ -637,3 +665,10 @@ def test_an_event_without_a_date_needs_a_copy_that_names_the_person():
 
     printer.routes[page_url(OLDER)] = FakePage(200, article(TITLE))
     assert event(fetch, printer, item_date="").pdf is None
+
+
+def test_an_event_link_that_is_a_pdf_still_needs_the_name():
+    title_only = make_pdf(article(TITLE))
+    fetch = FakeFetch({URL: Raw(200, "application/pdf", title_only), CDX_PREFIX: cdx()})
+    assert event(fetch, FakePrinter({})).failure == "name_not_found"
+    assert run(fetch, FakePrinter({})).pdf == title_only  # outside the rule it passes

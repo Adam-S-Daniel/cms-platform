@@ -174,7 +174,10 @@ def fetch_raw(url: str, *, opener=None, resolver=None, max_bytes: int = MAX_PDF_
 
 
 class ArchiveGate:
-    """Every request to web.archive.org, spaced and bounded.
+    """The job's own requests to web.archive.org (lookups, downloads, archived
+    pages opened in the browser), spaced and bounded. The files an archived
+    page loads while it renders, and redirect hops within one request, do not
+    pass through it.
 
     - Requests are spaced at least ARCHIVE_SPACING_SECONDS apart.
     - A refused one (429, 503, or no answer) is retried once after 60 s.
