@@ -46,6 +46,17 @@ cms:
 """))
     assert (s.region, s.media_folder, s.limit, s.timezone) == (
         "eu-west-2", "content/_press", 3, "Europe/London")
+    assert s.name_required_categories == frozenset()
+
+
+def test_event_categories_are_read(tmp_path):
+    s = load_settings(site(tmp_path, """\
+cms:
+  pdf_archive:
+    bucket: example-media-archive
+    name_required_categories: ["Talks & Panels", " Webinars "]
+"""))
+    assert s.name_required_categories == frozenset({"Talks & Panels", "Webinars"})
 
 
 @pytest.mark.parametrize("block, message", [
@@ -56,6 +67,12 @@ cms:
     ("cms:\n  pdf_archive: {bucket: example-media-archive, limit: 26}\n", "limit"),
     ("cms:\n  pdf_archive: {bucket: example-media-archive, limit: true}\n", "limit"),
     ("cms:\n  pdf_archive: {bucket: example-media-archive, media_folder: ../x}\n", "media_folder"),
+    ("cms:\n  pdf_archive: {bucket: example-media-archive, name_required_categories: Talks}\n",
+     "name_required_categories"),
+    ("cms:\n  pdf_archive: {bucket: example-media-archive, name_required_categories: ['']}\n",
+     "name_required_categories"),
+    ("cms:\n  pdf_archive: {bucket: example-media-archive, name_required_categories: [3]}\n",
+     "name_required_categories"),
 ])
 def test_bad_settings_are_refused(tmp_path, block, message):
     with pytest.raises(SettingsError, match=message):

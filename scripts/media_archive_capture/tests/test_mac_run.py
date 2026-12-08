@@ -175,7 +175,7 @@ def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, c
     # jodidaniel.com run 48015348293: a busy archive kept one item asleep past
     # the budget until the job's limit killed the run with nothing recorded.
     # Now the archive's waits end with the budget, and an item whose archive
-    # was never asked is not charged an attempt.
+    # check the budget cut short is not charged an attempt.
     root = make_site(tmp_path)
     for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
         add_item(root, slug, url_for(slug), sort_date=day)
@@ -184,13 +184,59 @@ def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, c
                                                    url_for("a"): Raw(403),
                                                    url_for("b"): Raw(403)}),
                             gate=fake_gate(archive_clock))
-    out = run(root, d, budget=100)
+    out = run(root, d, budget=50)
     assert out.counts["later"] == 2 and not [k for k in out.counts if k.startswith("failed_")]
-    assert archive_clock.slept == [60]  # the 120 s wait would pass the budget
+    assert archive_clock.slept == []  # the 60 s retry would pass the budget
     assert gh.writes == [] and out.problems == []
     printed = capsys.readouterr().out.splitlines()
     assert len(printed) == 1 and printed[0].startswith("Item 1: out of time")
     assert "news.example.com" not in printed[0]
+
+
+def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
+    # jodidaniel.com run 48046677513 finished one item a day: the archive's
+    # 429s took 1,707 s of the 1,800 s budget. Two refusals in a row now stop
+    # the archive for the run; items that needed it wait, uncharged.
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-03"), ("b", "2026-12-02"), ("c", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, s3, archive_clock = FakeGitHub(), FakeS3(), Clock()
+    d = dataclasses.replace(
+        deps(gh, s3, pages={url_for("b"): FakePage(200, GOOD)},
+             fetch_routes={cap.CDX + "?*": Raw(429), url_for("a"): Raw(403),
+                           url_for("b"): Raw(200, "text/html"), url_for("c"): Raw(403)}),
+        gate=fake_gate(archive_clock))
+    out = run(root, d)
+    assert out.counts["archive_busy"] == 2 and out.counts["saved"] == 1
+    assert not [k for k in out.counts if k.startswith("failed_")]
+    assert list(s3.objects) == ["media-pdfs/b.pdf"]
+    assert len([u for u in d.fetch.calls if u.startswith(cap.CDX)]) == 2  # a's, then its retry
+    assert archive_clock.slept == [60]
+    recorded = gh.writes[-1]["data"]["items"]
+    assert "a" not in recorded and "c" not in recorded
+    cli.print_summary(out)
+    assert "Left for a later run: the Internet Archive was refusing requests: 2" in \
+        capsys.readouterr().out
+
+
+def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):
+    # The run's time ending is nobody's fault; an item that used up its own
+    # share of the archive had its try, so it waits a day like any failure.
+    monkeypatch.setattr(cap, "ARCHIVE_ITEM_SECONDS", 30)
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, archive_clock = FakeGitHub(), Clock()
+    d = dataclasses.replace(deps(gh, fetch_routes={cap.CDX + "?*": Raw(429),
+                                                   url_for("a"): Raw(403),
+                                                   url_for("b"): Raw(403)}),
+                            gate=fake_gate(archive_clock))
+    out = run(root, d)
+    assert sum(v for k, v in out.counts.items() if k.startswith("failed_")) == 1
+    assert gh.writes[-1]["data"]["items"]["a"]["state"] == "retrying"
+    # a's refusal carried over: b's first refusal is the second in a row.
+    assert out.counts["archive_busy"] == 1 and "b" not in gh.writes[-1]["data"]["items"]
+    assert archive_clock.slept == [12]  # spacing only: a's 60 s retry would pass its 30 s
 
 
 def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):
