@@ -302,6 +302,11 @@ def print_summary(out: Outcome) -> None:
     for key, text in MESSAGES:
         if out.counts.get(key):
             print(f"{text}: {out.counts[key]}")
+    if out.counts.get("archive_busy"):
+        # Not a failure (followup_ok stays true), but an archive that refuses
+        # every run would leave these items untried for good: say so.
+        print(f"::warning::The Internet Archive refused requests, so {out.counts['archive_busy']} "
+              "item(s) were left for a later run without being charged an attempt.")
     for problem in sorted(set(out.problems)):
         print({
             "upload": "::error::The archive refused an upload; check the capture role and bucket.",
