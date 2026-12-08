@@ -30,10 +30,11 @@
  * React's children, never re-parenting a Decap node; nothing is `position:
  * fixed`; every string is set with textContent; no field value is ever
  * written into the text (the link and the file name are only tested for
- * being there). The status file is read with the signed-in editor's GitHub
- * token when there is one (the site repository is public, so the read also
- * works without), with `cache: "no-cache"` like every GitHub GET under
- * theme/admin (#386).
+ * being there). The status file is read only with the signed-in editor's
+ * GitHub token, as every other GitHub read under theme/admin is: with no
+ * token (the test-repo and local backends) nothing reaches GitHub and no line
+ * is shown, which the admin specs that forbid GitHub requests rely on. The
+ * read uses `cache: "no-cache"` like every GitHub GET under theme/admin (#386).
  *
  * Exposed as window.CMSPdfArchiveStatus for e2e/pdf-archive-status.test.js.
  */
@@ -163,13 +164,16 @@
   function refresh() {
     if (state.loading || !enabled()) return;
     if (state.items !== undefined && Date.now() - state.loadedAt < STALE_MS) return;
-    state.loading = true;
     var token = "";
     try {
       token = readToken(window.localStorage);
     } catch (e) {
       token = "";
     }
+    // Not signed in to GitHub: read nothing (state stays unloaded, so the
+    // next paint after sign-in reads it).
+    if (!token) return;
+    state.loading = true;
     loadStatus(window.fetch.bind(window), window.CMS_REPO, token).then(function (items) {
       state.items = items;
       state.loadedAt = Date.now();

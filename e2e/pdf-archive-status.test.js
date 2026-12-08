@@ -177,7 +177,9 @@ test.describe("pdf-archive-status.js (#1192)", () => {
   });
 
   test("paints one line under the Archived PDF field, from the status file", async () => {
+    const storage = { getItem: (k) => (k === "decap-cms-user" ? JSON.stringify({ token: "tok" }) : null) };
     const { api, inputs, calls } = sandbox({
+      storage,
       fields: { "article_url-field-2": "https://news.example.com/a", "pdf_archive_file-field-5": "" },
       fetchImpl: () => statusDoc({ talk: { state: "stopped", failure: "blocked", last_try: "2026-12-13" } }),
     });
@@ -196,6 +198,38 @@ test.describe("pdf-archive-status.js (#1192)", () => {
     field.value = "by-hand.pdf";
     api.paint();
     expect(lineOf(field)).toBeUndefined();
+  });
+
+  test("reads nothing from GitHub, and shows no line, until the editor is signed in", async () => {
+    let user = null;
+    const storage = { getItem: (k) => (k === "decap-cms-user" ? user : null) };
+    const { api, inputs, calls } = sandbox({
+      storage,
+      fields: { "article_url-field-2": "https://news.example.com/a", "pdf_archive_file-field-5": "" },
+      fetchImpl: () => statusDoc({}),
+    });
+    await settle();
+    api.paint();
+    await settle();
+    api.paint();
+    expect(calls).toEqual([]);
+    expect(lineOf(inputs["pdf_archive_file-field-5"])).toBeUndefined();
+
+    // A test-repo sign-in stores a user with no token: still nothing.
+    user = JSON.stringify({ backendName: "test-repo" });
+    api.paint();
+    await settle();
+    expect(calls).toEqual([]);
+
+    // Signed in to GitHub: the next paint reads the file and shows the line.
+    user = JSON.stringify({ token: "tok", backendName: "github" });
+    api.paint();
+    await settle();
+    api.paint();
+    expect(calls).toHaveLength(1);
+    expect(lineOf(inputs["pdf_archive_file-field-5"]).textContent).toBe(
+      "A copy is saved automatically the morning after this is published.",
+    );
   });
 
   test("does nothing on a site without automatic copies", async () => {
