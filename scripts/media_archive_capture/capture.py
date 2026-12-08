@@ -127,9 +127,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _read_capped(resp, max_bytes: int, clock, deadline: float) -> bytes | None:
     """At most max_bytes + 1 bytes, or None once the deadline passes. Reads
-    with read1 (one socket receive, so the socket timeout bounds each call):
-    read(n) on a buffered response keeps receiving until it has n bytes, so a
-    server that trickles bytes could hold one call far past the deadline."""
+    with read1, which returns what has arrived instead of waiting for n bytes
+    as read(n) on a buffered response does (a server trickling bytes held one
+    such call far past the deadline). A chunked body's chunk header can still
+    take several receives within one read1 call."""
     read = getattr(resp, "read1", None) or resp.read
     chunks, total = [], 0
     while total <= max_bytes:
