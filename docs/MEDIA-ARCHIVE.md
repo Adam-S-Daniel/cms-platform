@@ -136,7 +136,16 @@ before:
        media_folder: _media                   # optional, default _media
        limit: 25                              # optional, 1-25 per day, default 25
        timezone: America/New_York             # optional, default the site's `timezone`, else UTC
+       name_required_categories: ["Talks & Panels"]  # optional, default none
    ```
+
+   `name_required_categories` lists the item `category` values whose pages are
+   event pages: a host reuses the URL for next year's event, so the event's
+   name and year can still be on a page that is now about another year. For
+   those items the title words do not identify a copy (step 4) unless it is an
+   Internet Archive capture taken on or before the item's `sort_date`; any
+   other copy must name the person, and only captures from on or before that
+   date are read.
 
    A block that does not parse fails the job with a message naming the key.
    Both render paths then inject `window.CMS_PDF_ARCHIVE=true` into `/admin`,
@@ -185,7 +194,8 @@ copies nobody can see.
    least 800 characters of body text outside the provenance block; the page
    names the person (the name forms in `.github/media-discovery.yml`, read
    from the whole rendered page, bylines included) or carries 60% of the
-   item's title words, never counting the block's own URL; no "not found",
+   item's title words, never counting the block's own URL (title words alone
+   are not enough for an item in `name_required_categories`, above); no "not found",
    sign-in or bot-challenge wording near the top; and no paywall offer
    ("already a subscriber", "start your free trial", ...) anywhere in a page
    under 3,000 characters, since a stub such as Law360's passes on length.
@@ -194,15 +204,21 @@ copies nobody can see.
    to three distinct existing captures, newest first, through the same checks,
    preferring one that names the person; a capture that fails moves on to the
    next. It only reads; it never asks the Internet Archive to save a page.
-   Requests to web.archive.org are spaced at least 12 seconds apart and retried
-   after 60, 120 and 240 seconds; after that the archive counts as down for the
-   rest of the run. Once the 30-minute budget is spent, no new archive request
-   starts and no retry or spacing wait begins; a request already under way
-   runs to its own timeout, and an item's live page is not cut, so the step
-   can run a few minutes past the budget (well inside the job's 50-minute
-   limit). An item left with no copy because the budget cut its archive check
-   short is not charged an attempt, and it and every item after it wait for
-   the next run. An item whose live page already gave a copy (one that does
+   Requests to web.archive.org are spaced at least 12 seconds apart. A refused
+   one (a 429, a 503 or no answer) is retried once, after 60 seconds; two
+   refusals in a row, across requests, stop the archive for the rest of the
+   run. Each item gets three minutes of the archive at most, counted from its
+   first archive request with the waits included; once that or the 30-minute
+   budget is spent, no new archive request starts and no retry or spacing wait
+   begins. A request already under way runs to its own timeout, and an item's
+   live page is not cut, so the step can run a few minutes past the budget
+   (well inside the job's 50-minute limit). An item left with no copy because
+   the run's budget cut its archive check short is not charged an attempt,
+   and it and every item after it wait for the next run. An item left with no
+   copy because the archive was refusing is not charged either and waits for
+   the next run, while the items after it still get their live pages tried.
+   An item that used up its own three minutes is charged like any failure.
+   An item whose live page already gave a copy (one that does
    not name the person) keeps that copy, and the run goes on. The log has one
    line per item tried, by number only, with its outcome and time.
 6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an

@@ -196,11 +196,14 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             out.counts["later"] += 1
             continue
         tried += 1
-        # The archive's waits end with the run's budget, not after it.
-        deps.gate.stop_after(budget_seconds - (began - start))
+        # The archive's waits end with the run's budget, not after it, and
+        # one item gets ARCHIVE_ITEM_SECONDS of the archive at most.
+        deps.gate.stop_after(budget_seconds - (began - start), capture_mod.ARCHIVE_ITEM_SECONDS)
         try:
             got = capture_mod.capture(item.url, item.title, item.source, today.isoformat(),
-                                      person, deps.fetch, deps.printer, deps.gate)
+                                      person, deps.fetch, deps.printer, deps.gate,
+                                      name_required=item.category in settings.name_required_categories,
+                                      item_date=item.sort_date)
         except capture_mod.BrowserUnavailable:
             # A setup problem, not this item's: nothing is recorded against
             # it, and the rest wait for a fix (as with a refused upload).
@@ -211,12 +214,18 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             continue
         except Exception:  # noqa: BLE001 - one item's failure never stops the run
             got = capture_mod.Capture(None, "error")
-        if got.pdf is None and deps.gate.ran_out:
+        if got.pdf is None and deps.gate.out_of_run_time:
             # The run's time ran out before the archive check finished: not a
             # full try, so nothing is recorded and the rest wait for the next run.
             _progress(tried, "out of time, left for later", deps.clock() - began)
             out_of_time = True
             out.counts["later"] += 1
+            continue
+        if got.pdf is None and deps.gate.down:
+            # The archive stopped answering, so this item never had its archive
+            # check: nothing is recorded, and live pages are still tried.
+            _progress(tried, "archive refusing, left for later", deps.clock() - began)
+            out.counts["archive_busy"] += 1
             continue
         _progress(tried, "copy made" if got.pdf is not None else (got.failure or "error"),
                   deps.clock() - began)
@@ -282,6 +291,7 @@ MESSAGES = (
     ("waiting", "Waiting for the next try"),
     ("stopped", "Stopped earlier"),
     ("later", "Left for a later run"),
+    ("archive_busy", "Left for a later run: the Internet Archive was refusing requests"),
     ("open_pull_request", "Skipped: an open pull request is changing the item"),
     ("download_switch_on", "Skipped: the download switch is already on"),
     ("edit_failed", "Could not set the file name on the item"),

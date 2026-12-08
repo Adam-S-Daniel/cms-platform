@@ -226,33 +226,94 @@ def test_archive_requests_are_spaced_twelve_seconds_apart():
     assert times == [0, 12, 24] and clock.slept == [12, 12]
 
 
-def test_a_rate_limited_archive_backs_off_then_counts_as_down():
+def test_a_refused_request_is_retried_once_after_a_minute():
     clock = Clock()
     gate = fake_gate(clock)
-    answers = iter([Raw(429), Raw(503), Raw(200)])
+    answers = iter([Raw(429), Raw(200)])
     assert gate.fetch(lambda url, **kw: next(answers), cap.CDX).status == 200
-    assert clock.slept[:1] == [60] and 120 in clock.slept and not gate.down
+    assert clock.slept == [60] and not gate.down
 
+
+def test_two_refusals_in_a_row_stop_the_archive_for_the_run():
+    clock = Clock()
+    gate = fake_gate(clock)
     calls = []
-    gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX)
-    assert len(calls) == 4 and gate.down
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX).status == 429
+    assert len(calls) == 2 and gate.down and clock.slept == [60]
+    gate.stop_after(10_000, 180)  # a new item does not bring it back
     assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 0
-    assert len(calls) == 4  # no more requests once it is down
+    assert gate.open(FakePrinter({}), page_url()) is None and len(calls) == 2
 
 
-def test_a_busy_archive_waits_no_longer_than_the_time_it_is_given():
+def test_refusals_count_across_requests_and_an_answer_resets_them():
+    clock = Clock()
+    gate = fake_gate(clock)
+    answers = iter([Raw(503), Raw(200)])
+    assert gate.fetch(lambda url, **kw: next(answers), cap.CDX).status == 200
+    assert not gate.down  # the answer reset the count
+
+    # An item whose time ends before its retry leaves one refusal counted ...
+    gate.stop_after(10_000, 30)
+    assert gate.fetch(lambda url, **kw: Raw(429), cap.CDX).status == 0
+    assert gate.ran_out and not gate.down
+    # ... and the next item's first refusal, in the browser too, is the second.
+    gate.stop_after(10_000, 180)
+    busy = FakePage(429, "")
+    pages = iter([busy])
+
+    class Printer:
+        def open(self, url):
+            return next(pages)
+
+    assert gate.open(Printer(), page_url()) is None and busy.closed and gate.down
+
+
+def test_an_item_gets_three_minutes_of_archive_time_waits_included():
+    clock = Clock()
+    gate = fake_gate(clock)
+    clock.now = 500  # the item's time starts at its first archive request
+    gate.stop_after(10_000, 180)
+    times = []
+
+    def fetch(url, **kw):
+        times.append(clock.now)
+        clock.now += 50  # each request takes 50 s to answer
+        return Raw(200)
+
+    while gate.fetch(fetch, cap.CDX).status == 200:
+        pass
+    # 500, 550, 600 start inside 680; the next would start at 650 and end at
+    # its own timeout, so the gate lets it run, then refuses the one after.
+    assert times == [500, 550, 600, 650] and gate.ran_out
+    assert not gate.out_of_run_time and not gate.down
+    assert clock.slept == []  # 50 s answers already pass the 12 s spacing
+
+
+def test_an_item_cap_refuses_a_retry_wait_that_would_pass_it():
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(10_000, 50)
+    calls = []
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX).status == 0
+    assert calls == [cap.CDX] and clock.slept == [] and gate.ran_out
+    assert not gate.out_of_run_time and not gate.down
+    gate.stop_after(10_000, 50)  # the next item has its own time
+    assert gate.fetch(lambda url, **kw: Raw(200), cap.CDX).status == 200
+
+
+def test_a_busy_archive_waits_no_longer_than_the_run_has_left():
     # jodidaniel.com run 48015348293: the 60/120/240 s backoffs ran past the
     # run's budget and the job hit its 50-minute limit asleep.
     clock = Clock()
     gate = fake_gate(clock)
-    gate.stop_after(100)
+    gate.stop_after(50, 180)
     calls = []
     assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX).status == 0
-    assert clock.slept == [60] and len(calls) == 2
-    assert gate.ran_out and not gate.down
+    assert clock.slept == [] and len(calls) == 1
+    assert gate.ran_out and gate.out_of_run_time and not gate.down
     # Out of time, it asks nothing more, in the browser either.
     assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(200), cap.CDX).status == 0
-    assert gate.open(FakePrinter({}), page_url()) is None and len(calls) == 2
+    assert gate.open(FakePrinter({}), page_url()) is None and len(calls) == 1
 
 
 def test_no_archive_request_starts_once_the_time_is_up():
@@ -526,3 +587,52 @@ def test_the_browser_runs_without_the_jobs_secrets():
     env = {"PATH": "/usr/bin", "HOME": "/home/runner", "MEDIA_ARCHIVE_GITHUB_TOKEN": "t",
            "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "s", "GITHUB_TOKEN": "t"}
     assert cap.browser_env(env) == {"PATH": "/usr/bin", "HOME": "/home/runner"}
+
+
+# An event page (cms.pdf_archive.name_required_categories): its host reuses
+# the URL for next year's event, so the title alone does not identify it.
+# jodidaniel.com's hlth-usa-2026 passed on the words "HLTH" and "USA" when the
+# page already advertised 2027.
+
+def event(fetch, printer, item_date="2024-01-05", gate=None):
+    return cap.capture(URL, TITLE, "Example News", TODAY, PERSON, fetch, printer,
+                       gate or fake_gate(), name_required=True, item_date=item_date)
+
+
+def test_an_event_page_that_does_not_name_the_person_is_not_kept_live():
+    printer = FakePrinter({URL: FakePage(200, article(TITLE))})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(STAMP, OLDER)})
+    got = event(fetch, printer)
+    assert got.pdf is None and got.failure == "name_not_found"
+    assert run(fetch, printer).pdf is not None  # outside the rule the title is enough
+
+
+def test_an_event_page_reads_only_captures_from_on_or_before_the_event():
+    late = "20240106000000"  # the day after the event: the next year's page
+    printer = FakePrinter({URL: FakePage(200, article(TITLE)),
+                           page_url(late): FakePage(200, article(TITLE)),
+                           page_url(STAMP): FakePage(200, article(TITLE))})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(late, STAMP),
+                       raw_url(late): Raw(200, "text/html"),
+                       raw_url(STAMP): Raw(200, "text/html")})
+    got = event(fetch, printer)
+    lookup = [u for u in fetch.calls if u.startswith(cap.CDX)]
+    assert len(lookup) == 1 and "to=20240105" in lookup[0]
+    # A capture from on or before the event is enough on its title ...
+    assert got.from_archive and not got.named and got.pdf is not None
+    # ... and a later one is never read, even when the archive answers with it.
+    assert page_url(late) not in printer.opened and raw_url(late) not in fetch.calls
+
+
+def test_an_event_without_a_date_needs_a_copy_that_names_the_person():
+    printer = FakePrinter({URL: FakePage(200, article(TITLE)),
+                           page_url(): FakePage(200, article(TITLE)),
+                           page_url(OLDER): FakePage(200, article(TITLE + " Pat Rivera"))})
+    fetch = FakeFetch({URL: Raw(200, "text/html"), CDX_PREFIX: cdx(STAMP, OLDER),
+                       raw_url(): Raw(200, "text/html"), raw_url(OLDER): Raw(200, "text/html")})
+    got = event(fetch, printer, item_date="")
+    assert got.from_archive and got.named
+    assert "to=" not in [u for u in fetch.calls if u.startswith(cap.CDX)][0]
+
+    printer.routes[page_url(OLDER)] = FakePage(200, article(TITLE))
+    assert event(fetch, printer, item_date="").pdf is None
