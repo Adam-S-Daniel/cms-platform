@@ -17,8 +17,9 @@ const cap = require("./site-capabilities");
 // (a consumer without a media collection) skips. The collection gains an
 // `article_url` field when it has none (the capture job reads that key), the
 // shell is told the site saves copies (window.CMS_PDF_ARCHIVE), and the
-// status file on persistent/media-archive is answered by page.route. Nothing
-// is saved; nothing reaches GitHub.
+// status file on persistent/media-archive is answered by page.route once a
+// stand-in GitHub token is stored (without one the line reads nothing).
+// Nothing is saved; nothing reaches GitHub.
 
 const SLUG = "pdf-status-probe";
 const STATES = [
@@ -132,7 +133,17 @@ test.describe("Archived PDF copy status line (#1192)", { tag: ["@admin-read"] },
       await expect(field).toBeVisible({ timeout: 60_000 });
       await expect(field).toHaveValue(state.file);
 
+      // The test-repo sign-in stores no GitHub token, so nothing is read and
+      // no line is shown (the admin specs that forbid GitHub requests rely on
+      // this). A GitHub token then makes the next paint read the status file.
       const line = page.locator("[data-cms-pdf-archive-status]");
+      await expect(line).toHaveCount(0);
+      expect(reads).toHaveLength(0);
+      await page.evaluate(() => {
+        const user = JSON.parse(localStorage.getItem("decap-cms-user") || "{}");
+        localStorage.setItem("decap-cms-user", JSON.stringify({ ...user, token: "test-token" }));
+        document.dispatchEvent(new Event("input"));
+      });
       await expect(line).toHaveText(state.text);
       await expect(line).toHaveCount(1);
       // In the field's own wrapper, after Decap's children: the field is not moved.
