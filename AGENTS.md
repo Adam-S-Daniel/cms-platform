@@ -47,6 +47,8 @@ read; only in replies to the user.
 <!-- END MANAGED SECTION -->
 ## Repo-specific additions
 
+- Workflow edits (new workflow, changed steps or triggers, a moved file one depends on): run `/adam-coding-anywhere:workflow-path-audit` first.
+
 # AGENTS.md — working in cms-platform
 
 Reusable CMS machinery extracted from **adamdaniel.ai**, so new sites get the
