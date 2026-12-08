@@ -196,10 +196,14 @@ copies nobody can see.
    next. It only reads; it never asks the Internet Archive to save a page.
    Requests to web.archive.org are spaced at least 12 seconds apart and retried
    after 60, 120 and 240 seconds; after that the archive counts as down for the
-   rest of the run. No request or wait runs past the 30-minute budget: an item
-   whose archive check the budget cut short, and every item after it, is left
-   for the next run without being charged an attempt. The log has one line
-   per item tried, by number only, with its outcome and time.
+   rest of the run. Once the 30-minute budget is spent, no new archive request
+   starts and no retry or spacing wait begins; a request already under way
+   runs to its own timeout, and an item's live page is not cut, so the step
+   can run a few minutes past the budget (well inside the job's 50-minute
+   limit). An item whose archive check the budget cut short, and every item
+   after it, is left for the next run without being charged an attempt. The
+   log has one line per item tried, by number only, with its outcome and
+   time.
 6. **Uploads** to `media-pdfs/<slug>.pdf` with `If-None-Match: *`, so an
    existing object is never overwritten; when the name is taken it uses
    `<slug>-<yyyymmdd>.pdf`, then `-2` to `-4` after that. With every name taken
@@ -236,8 +240,9 @@ on the default branch.
 
 The file is written after every saved copy, not only at the end, so a run
 that is cancelled or killed later still leaves each uploaded copy on record
-and the next run names it instead of saving it again. Failed tries are
-recorded at the end, so a run that dies charges none.
+and the next run names it instead of saving it again. Each write carries
+everything the run has noted so far, failed tries included, so a run that
+dies loses only what it noted after its last saved copy.
 
 A failed item is tried again the next day, then 7 days later, then no more.
 The failure classes are `blocked`, `paywall_or_sign_in`, `not_found`,

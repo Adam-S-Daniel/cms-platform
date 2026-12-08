@@ -211,14 +211,15 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             continue
         except Exception:  # noqa: BLE001 - one item's failure never stops the run
             got = capture_mod.Capture(None, "error")
-        _progress(tried, "copy made" if got.pdf is not None else (got.failure or "error"),
-                  deps.clock() - began)
         if got.pdf is None and deps.gate.ran_out:
             # The run's time ran out before the archive was asked: not a full
             # try, so nothing is recorded and the rest wait for the next run.
+            _progress(tried, "out of time, left for later", deps.clock() - began)
             out_of_time = True
             out.counts["later"] += 1
             continue
+        _progress(tried, "copy made" if got.pdf is not None else (got.failure or "error"),
+                  deps.clock() - began)
         if got.pdf is None:
             state = status.note_failed(doc, item.slug, got.failure or "error", today)
             doc_changed = True
