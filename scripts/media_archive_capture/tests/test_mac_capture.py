@@ -313,20 +313,42 @@ def test_each_item_gets_its_own_archive_time():
     assert calls == [cap.CDX] and not gate.ran_out
 
 
-def test_no_answer_counts_as_a_refusal_in_the_browser_and_the_download():
+def test_no_answer_is_retried_but_does_not_stop_the_archive():
+    # v0.1.210 review: a PDF too large to download in time, or an archived
+    # page that never loads, answers status 0 on every run. Counted as a
+    # refusal it set `down`, left its item uncharged, and recurred forever.
     clock = Clock()
     gate = fake_gate(clock)
-    pages = iter([None])
+    calls = []
+    assert gate.fetch(lambda url, **kw: calls.append(url) or Raw(0), cap.CDX).status == 0
+    assert len(calls) == 2 and clock.slept == [60] and not gate.down
+    blank = [FakePage(0, ""), FakePage(0, "")]
+    pages = iter(blank)
 
     class Printer:
         def open(self, url):
             return next(pages)
 
-    # A browser open that returns no page is not counted as a refusal; a
-    # download with no answer (status 0) is, and so is its retry.
     assert gate.open(Printer(), page_url()) is None and not gate.down
-    assert gate.fetch(lambda url, **kw: Raw(0), cap.CDX).status == 0
-    assert gate.down and clock.slept == [12, 60]
+    assert all(p.closed for p in blank)
+    # Nor does it reset the count: 429, no answer, 429 is two refusals in a row.
+    answers = iter([Raw(429), Raw(0)])
+    gate.fetch(lambda url, **kw: next(answers), cap.CDX)
+    assert not gate.down
+    gate.stop_after(10_000, 30)  # no time for a retry: one more 429 only
+    calls = []
+    gate.fetch(lambda url, **kw: calls.append(url) or Raw(429), cap.CDX)
+    assert len(calls) == 1 and gate.down
+
+
+def test_a_new_item_clears_the_run_deadline_flag():
+    clock = Clock()
+    gate = fake_gate(clock)
+    gate.stop_after(0, 180)
+    assert gate.fetch(lambda url, **kw: Raw(200), cap.CDX).status == 0
+    assert gate.ran_out and gate.out_of_run_time
+    gate.stop_after(100, 180)
+    assert not gate.ran_out and not gate.out_of_run_time
 
 
 def test_a_busy_archive_waits_no_longer_than_the_run_has_left():
@@ -550,6 +572,35 @@ class Trickle:
 
     def __exit__(self, *exc):
         return False
+
+
+class BufferedTrickle(Trickle):
+    """Like http.client's response: read(n) waits for all n bytes (here, one
+    per step), read1(n) returns what one receive gets (one byte)."""
+
+    def __init__(self, clock, seconds_per_byte):
+        super().__init__(clock, seconds_per_byte)
+        self.read_calls = 0
+
+    def read(self, n=-1):
+        self.read_calls += 1
+        self._clock.now += self._step * n
+        return b"x" * n
+
+    def read1(self, n=-1):
+        self._clock.now += self._step
+        return b"x"
+
+
+def test_fetch_raw_reads_one_receive_at_a_time():
+    # v0.1.210 review: read(64 KiB) on a real response kept receiving until it
+    # had 64 KiB, so a server sending a byte every few seconds held one read
+    # for hours, far past the 90 s deadline.
+    clock = Clock()
+    slow = BufferedTrickle(clock, 2)
+    raw = cap.fetch_raw(URL, opener=Opener({URL: slow}), resolver=public, clock=clock)
+    assert raw.status == 0 and slow.read_calls == 0
+    assert clock.now <= cap.FETCH_DEADLINE_SECONDS + 2
 
 
 def test_fetch_raw_gives_up_on_a_server_that_trickles_bytes():
