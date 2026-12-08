@@ -132,11 +132,12 @@ jobs:
       # Pins: anthropic 2.3.0 (2026-10-23) and PyYAML 6.0.3 (2025-09-25), each
       # the newest release at least 7 days old as of 2026-11-04; pypdf 6.21.4
       # (2026-10-28), the newest at least 7 days old as of 2026-11-10, reads
-      # PDF sources; playwright 1.64.1 (2026-10-22), the newest at least 7 days
-      # old as of 2026-11-10, retries a source in headless Chromium.
+      # PDF sources; playwright 1.65.1 (2026-11-11) retries a source in headless
+      # Chromium and must equal @playwright/test in e2e/package-lock.json, which
+      # picks the Chromium build installed (e2e/tests/python-playwright-pin.spec.js).
       - name: Install media discovery dependencies
         if: steps.detect.outputs.configured == 'true'
-        run: python3 -m pip install --user 'anthropic==2.3.0' 'pyyaml==6.0.3' 'pypdf==6.21.4' 'playwright==1.64.1'
+        run: python3 -m pip install --user 'anthropic==2.3.0' 'pyyaml==6.0.3' 'pypdf==6.21.4' 'playwright==1.65.1'
 
       # Pinned: the browser install below and mint-app-token.js run under node,
       # and ubuntu-latest's default Node moves from 22 to 24 with Ubuntu 26.04
@@ -149,7 +150,7 @@ jobs:
           package-manager-cache: false
 
       # The bounded composite runs `npx playwright` from the e2e harness's
-      # node_modules. e2e/package-lock.json pins @playwright/test 1.64.1, the
+      # node_modules. e2e/package-lock.json pins @playwright/test 1.65.1, the
       # same release as the Python package above, so both resolve the same
       # Chromium build in ~/.cache/ms-playwright.
       - name: Install the browser installer

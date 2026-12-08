@@ -84,7 +84,8 @@ class FakePage:
 
 
 class FakePrinter:
-    """URL (or prefix ending in '*') -> FakePage; None means no browser."""
+    """URL (or prefix ending in '*') -> FakePage; None means the browser
+    cannot start (open raises BrowserUnavailable, like the real Printer)."""
 
     def __init__(self, routes: dict | None):
         self.routes = routes
@@ -94,7 +95,8 @@ class FakePrinter:
     def open(self, url):
         self.opened.append(url)
         if self.routes is None:
-            return None
+            from media_archive_capture.capture import BrowserUnavailable
+            raise BrowserUnavailable("no browser")
         page = self.routes.get(url)
         if page is None:
             for key, value in self.routes.items():

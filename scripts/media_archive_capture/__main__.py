@@ -147,6 +147,7 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
     start = deps.clock()
     tried = 0
     upload_broken = False
+    browser_broken = False
     for item in _order([it for it in items if needs_copy(it)], doc):
         if item.slug in skip:
             out.counts["open_pull_request"] += 1
@@ -165,13 +166,21 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             rec = status.record(doc, item.slug) or {}
             out.counts["stopped" if rec.get("state") == "stopped" else "waiting"] += 1
             continue
-        if upload_broken or tried >= settings.limit or deps.clock() - start >= budget_seconds:
+        if (upload_broken or browser_broken or tried >= settings.limit
+                or deps.clock() - start >= budget_seconds):
             out.counts["later"] += 1
             continue
         tried += 1
         try:
             got = capture_mod.capture(item.url, item.title, item.source, today.isoformat(),
                                       person, deps.fetch, deps.printer, deps.gate)
+        except capture_mod.BrowserUnavailable:
+            # A setup problem, not this item's: nothing is recorded against
+            # it, and the rest wait for a fix (as with a refused upload).
+            browser_broken = True
+            out.counts["later"] += 1
+            out.problems.append("browser")
+            continue
         except Exception:  # noqa: BLE001 - one item's failure never stops the run
             got = capture_mod.Capture(None, "error")
         if got.pdf is None:
@@ -249,6 +258,9 @@ def print_summary(out: Outcome) -> None:
     for problem in sorted(set(out.problems)):
         print({
             "upload": "::error::The archive refused an upload; check the capture role and bucket.",
+            "browser": ("::error::The headless browser could not start, so nothing was counted "
+                        "against any item. Check that the Python playwright pin matches the "
+                        "installed browser (e2e/package-lock.json)."),
             "status": "::error::Could not save the capture status file.",
             "issue": "::error::Could not update the stopped-items issue.",
             "edit": "::error::An item's front matter could not be edited safely.",
