@@ -257,7 +257,7 @@ def test_no_browser_is_a_setup_problem_not_the_items_failure():
     # Before: a browser that could not start was read as the page's own
     # failure (its download status, else "error"), so every HTML item burned a
     # retry on a setup fault (jodidaniel.com run 47996189885: Python playwright
-    # 1.64.1 beside the 1.65.1 Chromium the e2e lock installs).
+    # 1.64.1 looks for Chromium build 1248; the e2e lock installs 1255).
     with pytest.raises(cap.BrowserUnavailable):
         run(FakeFetch({URL: Raw(403), CDX_PREFIX: Raw(0)}), FakePrinter(None))
     with pytest.raises(cap.BrowserUnavailable):
