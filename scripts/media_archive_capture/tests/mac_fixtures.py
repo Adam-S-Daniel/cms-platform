@@ -151,10 +151,16 @@ class FakeGitHub:
     def write_json(self, repo, branch, path, data, sha, message):
         if self.fail_write:
             raise self.fail_write
+        current = self.files.get((branch, path), (None, None))[1]
+        if sha != current:
+            # GitHub answers a stale blob sha with 409.
+            from media_discovery.github_api import GitHubError
+            raise GitHubError(409, "PUT /repos/{repo}/contents/{path}")
+        new_sha = f"s{len(self.writes) + 2}"
         self.writes.append({"branch": branch, "path": path, "data": data, "sha": sha,
                             "message": message})
-        self.files[(branch, path)] = (data, "s2")
-        return "s2"
+        self.files[(branch, path)] = (data, new_sha)
+        return new_sha
 
     def ensure_branch(self, repo, branch):
         self.branches.append(branch)

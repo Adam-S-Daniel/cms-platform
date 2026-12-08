@@ -189,7 +189,7 @@ def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, c
     assert archive_clock.slept == [60]  # the 120 s wait would pass the budget
     assert gh.writes == [] and out.problems == []
     printed = capsys.readouterr().out.splitlines()
-    assert len(printed) == 1 and printed[0].startswith("Item 1: ")
+    assert len(printed) == 1 and printed[0].startswith("Item 1: out of time")
     assert "news.example.com" not in printed[0]
 
 
@@ -260,6 +260,19 @@ def test_a_copy_is_on_record_even_when_the_run_is_killed_after_it(tmp_path, monk
     out = run(root, deps(gh, s3))
     assert out.counts["reused"] == 1 and len(s3.calls) == 1
     assert front(path)["pdf_archive_file"] == "talk.pdf"
+
+
+def test_each_status_write_replaces_the_one_before_it(tmp_path):
+    # A write after every upload chains blob shas: a second write sent with
+    # the first one's sha would be refused (409) and turn the run red.
+    root = make_site(tmp_path)
+    add_item(root, "one", url_for("one"), sort_date="2026-12-02")
+    add_item(root, "two", url_for("two"), sort_date="2026-12-01")
+    gh = FakeGitHub({"version": 1, "items": {}}, "s1")
+    out = run(root, deps(gh, pages={url_for("one"): FakePage(200, GOOD),
+                                    url_for("two"): FakePage(200, GOOD)}))
+    assert out.counts["saved"] == 2 and out.problems == []
+    assert [w["sha"] for w in gh.writes] == ["s1", "s2"]
 
 
 def test_saved_copy_is_reused_when_its_pull_request_never_merged(tmp_path):
