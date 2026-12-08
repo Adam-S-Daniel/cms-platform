@@ -9,6 +9,17 @@ const path = require("path");
 // race instead of removing it.
 const { waitForRenderSettled } = require("./wait-for-render");
 
+const { PNG } = require("pngjs");
+const { classifyDiff, pixelDiffRatio, textDiffFor } = require("./compute-visual-diffs");
+const { captureOrder } = require("./visreg-capture-order");
+const { captureSides } = require("./visreg-sides");
+// The reviews dashboard toggles at most this many differing pages; once the run
+// has found that many, the rest cannot change what a reviewer is shown or that
+// the PR needs review, so they are left unchecked.
+const { MAX_COMPARISONS } = require("../theme/admin/reviews/compare.js");
+
+const STOP_AFTER_DIFFERENT = MAX_COMPARISONS;
+
 const changesPath = process.env.PAGE_CHANGES_PATH || "/tmp/page-changes.json";
 
 let changes;
@@ -18,16 +29,20 @@ try {
   changes = { changed: [], new: [], unchanged: [] };
 }
 
-const allPages = [...(changes.changed || []), ...(changes.new || []), ...(changes.unchanged || [])];
-// Production baseline origin for the per-page diff. Derived from the CONSUMING
-// site's apex (CMS_APEX, exported as APEX_DOMAIN by visual-regression.yml's
-// job-level env) so every consumer compares its PR against ITS OWN production.
-// A hardcoded "https://adamdaniel.ai" here made every non-adamdaniel consumer
-// diff against Adam's site → always "visually different" (issue #123). The
-// adamdaniel.ai literal remains only as a last-resort fallback.
+const allPages = captureOrder(changes);
+// Production baseline origin, the FALLBACK "before" side (visreg-sides.js:
+// normally the merge-base build served on the runner). Derived from the
+// CONSUMING site's apex (CMS_APEX, exported as APEX_DOMAIN by
+// visual-regression.yml's job-level env) so every consumer compares its PR
+// against ITS OWN production. A hardcoded "https://adamdaniel.ai" here made
+// every non-adamdaniel consumer diff against Adam's site → always "visually
+// different" (issue #123). The adamdaniel.ai literal remains only as a
+// last-resort fallback.
 const PROD_BASE =
   process.env.PROD_BASE_URL ||
   (process.env.APEX_DOMAIN ? `https://${process.env.APEX_DOMAIN}` : "https://adamdaniel.ai");
+const SIDES = captureSides();
+const BEFORE_BASE = SIDES.beforeIsLocal ? SIDES.beforeOrigin : PROD_BASE;
 const OUTPUT_DIR = path.join(__dirname, "..", "screenshots", "regression");
 
 fs.mkdirSync(path.join(OUTPUT_DIR, "pr"), { recursive: true });
@@ -114,22 +129,48 @@ async function writeVisibleText(page, side, safeName) {
   }
 }
 
-// Pages whose PRODUCTION fetch came back 404/410 — CONFIRMED absent from
-// prod (vs. a transient capture gap, which stays tolerated). compute-
-// visual-diffs.js treats these as "new". New pages are recorded but do not
-// count toward the manual review gate (owner decision 2026-12-05). This is
-// what finds brand-new pages with ZERO per-collection mapping knowledge:
-// prod's HTTP status is ground truth, and `changes.new` is not consulted.
-const PROD_MISSING_PATH = path.join(OUTPUT_DIR, "prod-missing.json");
+// Pages whose BEFORE fetch (the merge-base build, or production in the
+// fallback) came back 404/410 — CONFIRMED absent before this PR (vs. a
+// transient capture gap, which stays tolerated). compute-visual-diffs.js
+// treats these as "new". New pages are recorded but do not count toward the
+// manual review gate (owner decision 2026-12-05). This is what finds
+// brand-new pages with ZERO per-collection mapping knowledge: the before
+// side's HTTP status is ground truth, and `changes.new` is not consulted.
+//
+// Pages run in parallel worker processes, so every shared record is an
+// append-only text file, one path per line (a single small append is not
+// interleaved with another).
+const PROD_MISSING_PATH = path.join(OUTPUT_DIR, "prod-missing.txt");
+const DIFFERENT_PATH = path.join(OUTPUT_DIR, "different.txt");
+const NOT_CHECKED_PATH = path.join(OUTPUT_DIR, "not-checked.txt");
+
+function appendLine(file, line) {
+  fs.appendFileSync(file, `${line}\n`);
+}
+
+function countLines(file) {
+  if (!fs.existsSync(file)) return 0;
+  return fs.readFileSync(file, "utf-8").split("\n").filter(Boolean).length;
+}
+
 function recordProdMissing(pagePath) {
-  let list = [];
-  try {
-    list = JSON.parse(fs.readFileSync(PROD_MISSING_PATH, "utf-8"));
-  } catch {
-    list = [];
-  }
-  if (!list.includes(pagePath)) list.push(pagePath);
-  fs.writeFileSync(PROD_MISSING_PATH, JSON.stringify(list, null, 2));
+  appendLine(PROD_MISSING_PATH, pagePath);
+}
+
+// The same verdict compute-visual-diffs.js will reach for this page, taken
+// now so the early stop can count it. A missing "after" picture counts as
+// different (the PR may have broken the page); a missing "before" one does not.
+function differsNow(safeName) {
+  const read = (side) => {
+    const f = path.join(OUTPUT_DIR, side, `${safeName}.png`);
+    return fs.existsSync(f) ? PNG.sync.read(fs.readFileSync(f)) : null;
+  };
+  const after = read("pr");
+  const before = read("prod");
+  if (!before) return false;
+  if (!after) return true;
+  if (classifyDiff(pixelDiffRatio(after, before)) === "different") return true;
+  return Boolean(textDiffFor(path.join(OUTPUT_DIR, "pr"), path.join(OUTPUT_DIR, "prod"), safeName));
 }
 
 const NEW_PAGE_PLACEHOLDER = (pagePath) => `
@@ -150,99 +191,121 @@ const NEW_PAGE_PLACEHOLDER = (pagePath) => `
 `;
 
 test.describe("Regression video screenshots", () => {
-  test.describe.configure({ mode: "serial" });
+  // Pages are independent: each test captures one page on both sides and
+  // compares it on the spot, and the config's workers run several at once.
+  test.describe.configure({ mode: "parallel" });
 
   for (const pagePath of allPages) {
     const safeName = safeFileName(pagePath);
 
-    test(`screenshot PR: ${pagePath}`, async ({ page }) => {
-      await page.setViewportSize({ width: 1920, height: 1080 });
-      const resp = await page.goto(pagePath, {
-        waitUntil: "domcontentloaded",
-        timeout: 30000,
-      });
-      if (resp && resp.ok()) {
-        await page.waitForTimeout(500);
+    test(`compare: ${pagePath}`, async ({ page }) => {
+      // Early stop: enough differing pages to fill the reviewer's viewer are
+      // already known, so this page cannot change the outcome. Recorded so the
+      // PR comment can say what was not checked. Tests already running finish.
+      if (countLines(DIFFERENT_PATH) >= STOP_AFTER_DIFFERENT) {
+        appendLine(NOT_CHECKED_PATH, pagePath);
+        test.skip(true, `stopped after ${STOP_AFTER_DIFFERENT} visually different pages`);
+        return;
       }
-      await waitForAdminBootIfApplicable(page, pagePath);
-      // PR-SIDE capture. Local Jekyll paints fast, but not instantly on every
-      // runner/widget — this call MUST stay here alongside the prod-side one
-      // below (adamdaniel.ai PR #2994), or the two captures can again land on
-      // opposite sides of a client-side render.
-      await waitForRenderSettled(page);
-      await page.screenshot({
-        path: path.join(OUTPUT_DIR, "pr", `${safeName}.png`),
-        fullPage: false,
-      });
-      await writeVisibleText(page, "pr", safeName);
-    });
-
-    test(`screenshot PROD: ${pagePath}`, async ({ page }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
+
+      // AFTER (this PR) capture, from the local "after" server (baseURL).
+      // A failure here must not end the test: the before side still has to
+      // be captured, so the missing after picture scores "different" (the PR
+      // may have broken the page) instead of the page dropping out as
+      // "no-baseline", which counts toward nothing.
       try {
-        const resp = await page.goto(`${PROD_BASE}${pagePath}`, {
+        const resp = await page.goto(pagePath, {
           waitUntil: "domcontentloaded",
           timeout: 30000,
         });
-        // 404/410 is prod CONFIRMING the page does not exist (yet): the
-        // ONLY thing that makes a page "new", whether or not the changed-file
-        // mapper listed it (a mapper-new page can be a renamed file at a live
-        // address, so every page, mapper-new included, is fetched from prod).
-        // Record it (compute scores it "new", which is not a regression) and
-        // shoot the New Page placeholder instead of prod's 404 page.
-        // Other non-OK statuses (5xx etc.) fall through and screenshot
-        // whatever prod rendered, as before — transient prod trouble
-        // must not classify pages.
-        if (resp && [404, 410].includes(resp.status())) {
-          recordProdMissing(pagePath);
-          await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
-          await page.screenshot({
-            path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-            fullPage: false,
-          });
-          return;
+        if (resp && resp.ok()) {
+          await page.waitForTimeout(500);
         }
-        await page.waitForTimeout(500);
         await waitForAdminBootIfApplicable(page, pagePath);
-        // PROD-SIDE capture — THE SLOW SIDE. This round-trips over the
-        // network (CloudFront), so a page whose content is built by
-        // client-side JS is far likelier to still be mid-render here than
-        // on the PR side's near-instant localhost load (adamdaniel.ai
-        // PR #2994: /blog/introducing-gha-bench/'s JS-built widget table
-        // was captured missing here while present on the PR side, on a
-        // bump that changed no rendering code at all). Removing this call
-        // — or "simplifying" the fix to only the PR side — restores that
-        // exact asymmetry; it must stay on both captures.
+        // Settle BOTH sides before either is screenshotted (adamdaniel.ai PR
+        // #2994): a wait on only one side just moves the race.
         await waitForRenderSettled(page);
-        await writeVisibleText(page, "prod", safeName);
-      } catch {
-        // The page can still be (re)navigating when we land here — e.g.
-        // Chromium's net-error page auto-retrying — and setContent
-        // throws "context destroyed" mid-flight. about:blank cancels
-        // any pending navigation deterministically.
-        await page
-          .goto("about:blank")
-          .catch((e) => console.warn(`[visreg] about:blank cancel failed: ${e.message}`));
-        await page.setContent(`
-          <html><body style="margin:0;background:#1a1a2e;color:#8ab0e8;
-            display:flex;align-items:center;justify-content:center;
-            min-height:100vh;font-family:'Helvetica Neue',Arial,sans-serif;
-            text-align:center;">
-            <div>
-              <h1 style="font-weight:200;font-size:1.8rem;color:#d8e4ff;
-                margin:0 0 1rem;">Production Unavailable</h1>
-              <p style="margin:0;font-size:0.9rem;">
-                Could not load this page from production.</p>
-              <p style="margin:0.5rem 0 0;font-family:'SF Mono','Fira Code',monospace;
-                font-size:0.8rem;opacity:0.6;">${pagePath}</p>
-            </div>
-          </body></html>
-        `);
+        await page.screenshot({
+          path: path.join(OUTPUT_DIR, "pr", `${safeName}.png`),
+          fullPage: false,
+        });
+        await writeVisibleText(page, "pr", safeName);
+      } catch (e) {
+        console.warn(`[visreg] after-side capture failed for ${pagePath}: ${e.message}`);
+        fs.rmSync(path.join(OUTPUT_DIR, "pr", `${safeName}.png`), { force: true });
       }
+
+      // BEFORE capture: the merge-base build, or production in the fallback.
+      const beforeMissing = await captureBefore(page, pagePath, safeName);
+      if (!beforeMissing && differsNow(safeName)) appendLine(DIFFERENT_PATH, pagePath);
+    });
+  }
+});
+
+// Returns true when the before side confirmed the page absent (404/410).
+async function captureBefore(page, pagePath, safeName) {
+  try {
+    const resp = await page.goto(`${BEFORE_BASE}${pagePath}`, {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
+    // 404/410 is the before side CONFIRMING the page did not exist: the ONLY
+    // thing that makes a page "new", whether or not the changed-file mapper
+    // listed it (a mapper-new page can be a renamed file at a live address,
+    // so every page, mapper-new included, is fetched). Record it (compute
+    // scores it "new", which is not a regression) and shoot the New Page
+    // placeholder instead of a 404 page. Other non-OK statuses (5xx etc.)
+    // fall through and screenshot whatever rendered, as before — transient
+    // trouble must not classify pages.
+    if (resp && [404, 410].includes(resp.status())) {
+      recordProdMissing(pagePath);
+      await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
       await page.screenshot({
         path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
         fullPage: false,
       });
-    });
+      return true;
+    }
+    await page.waitForTimeout(500);
+    await waitForAdminBootIfApplicable(page, pagePath);
+    // BEFORE-SIDE settle. In the production fallback this is the slow side:
+    // a CloudFront round trip, so a page whose content is built by
+    // client-side JS is far likelier to still be mid-render here
+    // (adamdaniel.ai PR #2994: /blog/introducing-gha-bench/'s JS-built widget
+    // table was captured missing on prod on a bump that changed no rendering
+    // code). Removing this call — or "simplifying" the fix to only the after
+    // side — restores that exact asymmetry; it must stay on both captures.
+    await waitForRenderSettled(page);
+    await writeVisibleText(page, "prod", safeName);
+  } catch (e) {
+    console.warn(`[visreg] before-side capture failed for ${pagePath}: ${e.message}`);
+    // The page can still be (re)navigating when we land here — e.g.
+    // Chromium's net-error page auto-retrying — and setContent throws
+    // "context destroyed" mid-flight. about:blank cancels any pending
+    // navigation deterministically.
+    await page
+      .goto("about:blank")
+      .catch((err) => console.warn(`[visreg] about:blank cancel failed: ${err.message}`));
+    await page.setContent(`
+      <html><body style="margin:0;background:#1a1a2e;color:#8ab0e8;
+        display:flex;align-items:center;justify-content:center;
+        min-height:100vh;font-family:'Helvetica Neue',Arial,sans-serif;
+        text-align:center;">
+        <div>
+          <h1 style="font-weight:200;font-size:1.8rem;color:#d8e4ff;
+            margin:0 0 1rem;">Before Version Unavailable</h1>
+          <p style="margin:0;font-size:0.9rem;">
+            Could not load the version of this page before this change.</p>
+          <p style="margin:0.5rem 0 0;font-family:'SF Mono','Fira Code',monospace;
+            font-size:0.8rem;opacity:0.6;">${pagePath}</p>
+        </div>
+      </body></html>
+    `);
   }
-});
+  await page.screenshot({
+    path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
+    fullPage: false,
+  });
+  return false;
+}

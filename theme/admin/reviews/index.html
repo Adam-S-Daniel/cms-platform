@@ -587,6 +587,9 @@
           { label: 'Visually different', value: t.visuallyDifferent ?? 0, cls: 'stat-different' },
           { label: 'Potentially affected', value: t.potentiallyAffected ?? 0, cls: 'stat-affected' },
           { label: 'Identical', value: t.identical ?? 0, cls: 'stat-identical' },
+          // Pages the run skipped once enough differences were found: shown
+          // so an approver knows how much was never compared.
+          ...(t.notChecked ? [{ label: 'Not checked', value: t.notChecked, cls: 'stat-affected' }] : []),
         ];
 
         const grid = cards.map(c => `

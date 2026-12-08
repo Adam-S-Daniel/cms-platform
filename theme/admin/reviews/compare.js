@@ -29,7 +29,7 @@
   var CHANGED = { different: true };
   var STATUS_LABEL = { different: "Looks different" };
   var SIDES = {
-    prod: { button: "Before", label: "Before: the live site" },
+    prod: { button: "Before", label: "Before: without this change" },
     pr: { button: "After", label: "After: this change" },
   };
   var MAX_COMPARISONS = 5;

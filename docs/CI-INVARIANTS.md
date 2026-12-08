@@ -478,8 +478,44 @@ from an unkillable gate**, not a bigger number:
 - Same pattern as `e2e / e2e` in `e2e-tests.yml` and
   `visual-regression / approve-regression`.
 
+**Only pages whose built HTML the PR changes are screenshotted (2026-12-08).**
+`detect-changed-pages.js` marks every page changed on a `_config.yml`, layout,
+include or CSS edit, and the spec captured every page twice: about 25 minutes
+on jodidaniel.com (515 pages) for PR 716, which changed only a PDF-capture key
+and rendered nothing differently. `scripts/visual-regression-prefilter.sh` now
+builds the merge base too (its own `Gemfile.lock`, so a theme bump is compared
+against the old gem; both builds with one `time:` taken once, or Jekyll's build
+time leaks into page metadata; not a fixed past date, which hides every post
+dated after it on a site without `future: true`) and `e2e/build-identical-pages.js` drops pages whose
+`index.html` is byte-identical. Any changed shared file (CSS, JS, an image,
+JSON, an `.html` other than `index.html`/`404.html`; not `admin/`, `.xml` or
+`.txt`) keeps every page, the admin shells and new pages are always kept, and
+any error leaves the full list with a warning annotation.
+On jodidaniel.com's last eleven bumps it left 2 pages (the admin shells) and
+added about 5 seconds.
+
+**The before side is the merge-base build, served on the runner; pages run in
+parallel and stop early (2026-12-08).** `e2e/visreg-sides.js`: once the
+prefilter has written its `ready` marker, the spec compares the prefilter's
+HEAD build (port 4000) against its merge-base build (port 4001) instead of
+`_site` against production, with production as the fallback. That removes the
+CloudFront round trip and its timing flukes, and keeps changes merged to main
+after the branch started out of this PR's review. Each test captures one page
+on both sides and compares it on the spot; `playwright.regression.config.js`
+runs 8 at a time (120 jodidaniel.com pages on 4 CPUs: 360 s serial, 100 s at 4,
+62 s at 8, no gain past 8). Once `MAX_COMPARISONS` (the viewer's 5) pages
+differ, the rest are skipped and recorded in `not-checked.txt` (status
+`not-checked`, outside every count): review is already required and the viewer
+is full. `e2e/visreg-capture-order.js` puts pages whose HTML did not change
+first, spread across sections, so a broken shared file is found within a few
+pages (a background-color CSS edit on all 514 jodidaniel.com pages: stopped
+after 12 differing, 23 s). A shared change that alters nothing still checks
+every page (about 4.5 minutes for 514 pages at 8 workers). Worker processes
+share state only through append-only line files (`different.txt`,
+`not-checked.txt`, `prod-missing.txt`).
+
 **The comparison video shows only visually different pages, and new pages are not regressions.**
-A page is "new" only when production confirms absence (HTTP 404/410, recorded in `prod-missing.json` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched from production and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Production Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. Only a production test that dies outright leaves `no-baseline`.
+A page is "new" only when the before side (the merge-base build, or production in the fallback) confirms absence (HTTP 404/410, recorded in `prod-missing.txt` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Before Version Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. A failed after-side capture leaves no after picture, which also scores `different`. Only a test that dies outright on both sides leaves `no-baseline`.
 `visual-regression.yml` runs `compute-visual-diffs.js` first, then
 `e2e/generate-video.sh`, which asks `e2e/video-page-list.js` for the page list
 and drops every page not classified `different`: `identical` ones and `new` ones (a new page has no production side; by owner decision 2026-12-05 it neither counts toward `visuallyDifferent`, so never parks the PR in `regression-review`, nor appears in the PR comment, the reviews dashboard or its viewer). Rendering all of them cost a
