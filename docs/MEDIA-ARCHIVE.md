@@ -244,7 +244,9 @@ stops the run without counting against any item.
   a copy saved on a date; waiting for the morning after publish; trying again
   on a date, with the reason; or stopped, with the reason and that a copy has
   to be added by hand. An item with no link says no copy is made
-  automatically. A file name typed by hand gets no line.
+  automatically. A file name typed by hand gets no line. The file is read
+  with the editor's GitHub sign-in only, so a test or local backend reads
+  nothing from GitHub and shows no line.
 - **One GitHub issue**, labeled `pdf-archive` and found by a marker comment,
   lists every stopped item as its `/admin` edit link plus the plain reason.
   The job opens it when the first item stops, updates it, and closes it when

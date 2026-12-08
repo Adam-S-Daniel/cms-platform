@@ -20,6 +20,12 @@ future: true
 cms:
   repository: Adam-S-Daniel/cms-platform-fixture
   oauth_base_url: ""
+  # Automatic PDF capture is on here so every admin spec runs with the
+  # Archived PDF status line loaded (window.CMS_PDF_ARCHIVE=true), the way a
+  # site that turns it on serves /admin. Nothing captures in the fixture: the
+  # pdf-archive job runs only in a site's publish-scheduled-posts workflow.
+  pdf_archive:
+    bucket: fixture-media-archive
 
 collections:
   projects: { output: false, permalink: /projects/:slug/ }
