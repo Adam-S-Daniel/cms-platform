@@ -171,6 +171,28 @@ def test_a_browser_that_cannot_start_stops_the_run_without_burning_retries(tmp_p
     assert "::error::The headless browser could not start" in capsys.readouterr().out
 
 
+def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, capsys):
+    # jodidaniel.com run 48015348293: a busy archive kept one item asleep past
+    # the budget until the job's limit killed the run with nothing recorded.
+    # Now the archive's waits end with the budget, and an item whose archive
+    # was never asked is not charged an attempt.
+    root = make_site(tmp_path)
+    for slug, day in (("a", "2026-12-02"), ("b", "2026-12-01")):
+        add_item(root, slug, url_for(slug), sort_date=day)
+    gh, archive_clock = FakeGitHub(), Clock()
+    d = dataclasses.replace(deps(gh, fetch_routes={cap.CDX + "?*": Raw(429),
+                                                   url_for("a"): Raw(403),
+                                                   url_for("b"): Raw(403)}),
+                            gate=fake_gate(archive_clock))
+    out = run(root, d, budget=100)
+    assert out.counts["later"] == 2 and not [k for k in out.counts if k.startswith("failed_")]
+    assert archive_clock.slept == [60]  # the 120 s wait would pass the budget
+    assert gh.writes == [] and out.problems == []
+    printed = capsys.readouterr().out.splitlines()
+    assert len(printed) == 1 and printed[0].startswith("Item 1: ")
+    assert "news.example.com" not in printed[0]
+
+
 def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):
     root = make_site(tmp_path)
     add_item(root, "stub", url_for("stub"))
@@ -207,6 +229,37 @@ def test_three_failures_stop_and_open_the_issue(tmp_path):
     path.write_text(path.read_text().replace("published: true", 'published: true\npdf_archive_file: "x.pdf"'))
     out = run(root, deps(gh), today=date(2026, 12, 14))
     assert out.counts["issue_closed"] == 1 and gh.issues == []
+
+
+def test_a_copy_is_on_record_even_when_the_run_is_killed_after_it(tmp_path, monkeypatch):
+    # jodidaniel.com run 48015348293 uploaded hlth-usa-2026.pdf, then hit its
+    # job limit before the status file was written: the copy was on no record,
+    # and the next run would have saved a second one under a dated name.
+    root = make_site(tmp_path)
+    path = add_item(root, "talk", url_for("talk"), sort_date="2026-12-02")
+    add_item(root, "slow", url_for("slow"), sort_date="2026-12-01")
+    unedited = path.read_text(encoding="utf-8")
+    gh, s3 = FakeGitHub(), FakeS3()
+    real = cap.capture
+
+    def killed_on_slow(url, *a, **kw):
+        if url == url_for("slow"):
+            raise KeyboardInterrupt  # the runner stopping the job mid-run
+        return real(url, *a, **kw)
+
+    monkeypatch.setattr(cap, "capture", killed_on_slow)
+    with pytest.raises(KeyboardInterrupt):
+        run(root, deps(gh, s3, pages={url_for("talk"): FakePage(200, GOOD)}))
+    assert len(s3.calls) == 1
+    assert gh.writes and gh.writes[-1]["data"]["items"]["talk"]["file"] == "talk.pdf"
+
+    # The killed job's edit to the item is lost with its checkout; the next
+    # run names the copy on record instead of saving it again.
+    path.write_text(unedited, encoding="utf-8")
+    monkeypatch.setattr(cap, "capture", real)
+    out = run(root, deps(gh, s3))
+    assert out.counts["reused"] == 1 and len(s3.calls) == 1
+    assert front(path)["pdf_archive_file"] == "talk.pdf"
 
 
 def test_saved_copy_is_reused_when_its_pull_request_never_merged(tmp_path):
