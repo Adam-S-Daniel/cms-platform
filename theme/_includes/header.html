@@ -4,7 +4,8 @@
     {%- comment -%}
       Nav links: "Blog" only when the site HAS a /blog/ page (a single-page
       site must not ship a dead link), then each `cms.nav_links` entry
-      ({label, url}) with a non-blank label and url. The <nav> landmark
+      ({label, url}) with a non-blank label and a url safe_link_url accepts
+      (no javascript:, data: or other script scheme). The <nav> landmark
       renders only when it holds at least one link.
 
       Current-section state (#737, #757): `aria-current="page"` on the link's
@@ -19,7 +20,7 @@
     {%- if _blog_index -%}{%- assign _nav_count = 1 -%}{%- endif -%}
     {%- for _link in site.cms.nav_links -%}
       {%- assign _label = _link.label | append: '' | strip -%}
-      {%- assign _url = _link.url | append: '' | strip -%}
+      {%- assign _url = _link.url | append: '' | strip | safe_link_url -%}
       {%- if _label != '' and _url != '' -%}{%- assign _nav_count = _nav_count | plus: 1 -%}{%- endif -%}
     {%- endfor -%}
     {%- if _nav_count > 0 %}
@@ -36,7 +37,8 @@
       {%- endif -%}
       {%- for _link in site.cms.nav_links -%}
       {%- assign _label = _link.label | append: '' | strip -%}
-      {%- assign _nav_href = _link.url | append: '' | strip -%}
+      {%- comment -%} safe_link_url drops a javascript:/data: target (#1197). {%- endcomment -%}
+      {%- assign _nav_href = _link.url | append: '' | strip | safe_link_url -%}
       {%- if _label != '' and _nav_href != '' -%}
       {%- comment -%} A site path starts with one slash; `//host` is a URL. {%- endcomment -%}
       {%- assign _nav_first = _nav_href | slice: 0 -%}

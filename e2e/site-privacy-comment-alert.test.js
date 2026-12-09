@@ -110,11 +110,16 @@ test.describe("site-privacy-comment-alert — the reusable", () => {
     expect(Object.keys(reusable().jobs || {})).toEqual([WORK_JOB]);
   });
 
-  test("checks out only the caller's .githooks, with no persisted credential", () => {
+  test("checks out only the default branch's .githooks, with no persisted credential (#1197)", () => {
     const checkout = steps().find((s) => /^actions\/checkout@[0-9a-f]{40}$/.test(String(s.uses || "")));
     expect(checkout).toBeTruthy();
-    expect(checkout.with || {}).toEqual({ "sparse-checkout": ".githooks", "persist-credentials": false });
-    expect(checkout.with.ref, "the caller's own tree, never another ref").toBeUndefined();
+    // On `pull_request_review` the default ref is the pull request's merge
+    // commit: its scanner would run with the denylist and the alert key.
+    expect(checkout.with || {}).toEqual({
+      ref: "${{ github.event.repository.default_branch }}",
+      "sparse-checkout": ".githooks",
+      "persist-credentials": false,
+    });
   });
 
   test("no `if:` reads the scan RESULT, so the step graph is the same on a match and on clean", () => {

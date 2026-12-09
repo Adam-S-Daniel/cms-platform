@@ -309,8 +309,9 @@ jobs:
           # The same token the run step gets: loading a spec under
           # TARGET=preview with no PR number asks GitHub for the open PR
           # (e2e/base.js), so a listing without it fails where the run passes.
-          CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT }}
-          GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
+          # Never in the local lane: see the run step.
+          CMS_E2E_PAT: ${{ inputs.target != 'local' && secrets.CMS_E2E_PAT || '' }}
+          GITHUB_TOKEN: ${{ inputs.target != 'local' && secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
           SITE_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail
@@ -324,6 +325,9 @@ jobs:
           fi
           node ci-matrix.js --spec-files "$PW_PROJECT" "$dir/list.json" > "$dir/files.txt"
           node ci-matrix.js --shard-specs "$PW_PROJECT" "$PW_SHARD" < "$dir/files.txt" > "$dir/bin.txt"
+          # For the gate's cross-shard check (e2e/shard-union-check.js).
+          printf '%s\n' "$PW_PROJECT" > "$dir/project"
+          printf '%s\n' "$PW_SHARD" > "$dir/shard"
           echo "shard=$PW_SHARD files=$(wc -l < "$dir/bin.txt") of $(wc -l < "$dir/files.txt")"
           {
             echo "specs<<SPECS_EOF"
@@ -340,8 +344,15 @@ jobs:
         env:
           # Self-skip / API auth for preview discovery + real-lane CMS
           # specs. Falls back to the job GITHUB_TOKEN when no PAT is set.
-          CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT }}
-          GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
+          # NEVER in the local lane (#1197): its webServer runs `bundle exec
+          # jekyll build` on the pull request's tree inside this step, so the
+          # PR's Gemfile and _plugins/*.rb could read the PAT, which can
+          # approve the `regression-review` gate and start workflows. The
+          # local lane needs no PAT: preview discovery is TARGET=preview only
+          # and every real-network spec self-skips without one. Locked by
+          # e2e/e2e-local-lane-no-pat.test.js.
+          CMS_E2E_PAT: ${{ inputs.target != 'local' && secrets.CMS_E2E_PAT || '' }}
+          GITHUB_TOKEN: ${{ inputs.target != 'local' && secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
           # SITE_ROOT — the CONSUMING site's checkout (github.workspace), in BOTH
           # lanes. Local lane: tells playwright.config.js's webServer which tree to
           # build + serve + run decap-server against (harness placed at <site>/e2e,
@@ -388,6 +399,25 @@ jobs:
           npx playwright test --project="$PW_PROJECT" --reporter=list,html,json "${specs[@]}" > /tmp/playwright-output.log 2>&1 || status=$?
           node summarize-playwright.js "${PLAYWRIGHT_JSON_OUTPUT_FILE}"
           exit "$status"
+
+      # What this shard listed and ran, for the e2e gate's union check: each
+      # shard job lists its project on its own runner, so a spec listed by
+      # one and not another could fall in no bin (#1197).
+      - name: Upload this shard's spec list
+        if: ${{ !cancelled() && steps.route.outputs.route != 'content' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-shard-${{ matrix.slot }}
+          path: |
+            /tmp/playwright-output.log.shards/project
+            /tmp/playwright-output.log.shards/shard
+            /tmp/playwright-output.log.shards/files.txt
+            /tmp/playwright-output.log.shards/bin.txt
+          # An unsharded job writes none of these and uploads nothing; a shard
+          # job that failed to write them is caught by the gate's check as a
+          # shard that "never reported".
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Playwright report
         if: ${{ !cancelled() && steps.route.outputs.route != 'content' }}
@@ -478,3 +508,31 @@ jobs:
             exit 1
           fi
           echo "Every e2e project passed."
+
+      # The admin shards, between them, ran every spec file once (#1197).
+      # Only after every project passed: a red matrix already failed above.
+      # No artifact matches on a content-route run, and the check then passes.
+      - name: Fetch the shard checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ inputs.platform_repo }}
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+          sparse-checkout: e2e/shard-union-check.js
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '20'
+
+      - name: Download the shard spec lists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: e2e-shard-*
+          path: ${{ runner.temp }}/e2e-shards
+
+      - name: Check every spec file ran in exactly one shard
+        env:
+          SHARDS_DIR: ${{ runner.temp }}/e2e-shards
+        run: node .cms-platform/e2e/shard-union-check.js "$SHARDS_DIR"

@@ -321,7 +321,7 @@ jobs:
 
       # PyYAML 6.0.3 (2025-09-25): the pin self-ci's python-unit-tests uses.
       - name: Install PyYAML
-        run: python3 -m pip install --user 'pyyaml==6.0.3'
+        run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
 
       # An editor mid-change on an event owns it: its slug is left alone
       # while any open `cms/` PR's branch ends in it. And at most ONE
@@ -516,7 +516,7 @@ jobs:
 
       # PyYAML 6.0.3 (2025-09-25): the pin self-ci's python-unit-tests uses.
       - name: Install PyYAML
-        run: python3 -m pip install --user 'pyyaml==6.0.3'
+        run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
 
       - name: Read the PDF copy settings
         id: settings
@@ -587,7 +587,10 @@ jobs:
       # (e2e/python-playwright-pin.test.js).
       - name: Install capture dependencies
         if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
-        run: python3 -m pip install --user 'pypdf==6.21.4' 'playwright==1.65.2' 'boto3==1.44.12'
+        # Hashed, transitive pins included (#1197): pypdf==6.21.4
+        # playwright==1.65.2 boto3==1.44.12. The file's header says how to
+        # regenerate it.
+        run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/pdf-capture.txt
 
       # Pinned: the browser install below runs under node, and ubuntu-latest's
       # default Node moves from 22 to 24 with Ubuntu 26.04.

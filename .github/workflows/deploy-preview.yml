@@ -337,13 +337,18 @@ jobs:
             --cache-control "no-cache, must-revalidate"
 
       - name: Publish opted-in archived PDFs
-        # Between the credentials and BOTH syncs below: they upload
-        # ./_site_preview, so an opted-in PDF has to be in that tree first, and
-        # reading the private archive needs the role. See
+        # Before BOTH syncs below: they upload ./_site_preview, so an opted-in
+        # PDF's link has to resolve in that tree first. A PREVIEW gets a
+        # placeholder, never the archived bytes (#1197): the front matter here
+        # is the pull request's, unreviewed, so `pdf_public: true` on a branch
+        # would otherwise copy a private PDF into the public preview bucket
+        # before anyone approved it. The preview role cannot read the archive
+        # either (infrastructure/bootstrap/template.yaml). See
         # deploy-production.yml's copy of this step and docs/MEDIA-ARCHIVE.md.
         if: inputs.media_archive_bucket != ''
         env:
           MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+          MEDIA_PDF_PLACEHOLDER: ./.cms-platform/scripts/preview-pdf-placeholder.pdf
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site_preview
 
       - name: Serve the preview robots.txt

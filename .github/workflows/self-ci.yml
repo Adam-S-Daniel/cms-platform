@@ -157,11 +157,14 @@ jobs:
           # Pin the binary so behaviour is reproducible across runs. Bump
           # deliberately (7-day cooling-off, per AGENTS.md / pin-actions policy).
           ACTIONLINT_VERSION: '1.7.7'  # 2025-05-30
+          # The release's checksums.txt entry for the linux_amd64 tarball (#1197).
+          ACTIONLINT_SHA256: '023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757'
         run: |
           set -euo pipefail
           tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
           curl -fsSL --retry 3 "$url" -o /tmp/actionlint.tgz
+          echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tgz" | sha256sum -c -
           tar -xzf /tmp/actionlint.tgz -C /tmp actionlint
           sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
           actionlint --version

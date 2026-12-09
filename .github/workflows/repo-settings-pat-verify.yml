@@ -61,6 +61,9 @@ jobs:
 
           fail=0
           echo "== Verifying read-only PAT for $OWNER against $REPO =="
+          # The HTTP status of a failed `gh api` call, never its body (#1197):
+          # an error body can echo request details into this public log.
+          http_status() { grep -oE 'HTTP [0-9]{3}' "$1" 2>/dev/null | head -n 1 || true; }
 
           # Positive 1: Administration:Read -> GET actions/permissions returns 200.
           # NOTE: do NOT probe delete_branch_on_merge here — it is Contents-gated
@@ -72,7 +75,7 @@ jobs:
             echo "PASS  positive: actions/permissions readable (Administration:Read present + repo in scope)"
           else
             echo "::error::positive failed: actions/permissions not readable — PAT lacks Administration:Read, or repo not in the token's scope / owner / pending org approval"
-            sed 's/^/    /' /tmp/e1 2>/dev/null || true
+            echo "    status: $(http_status /tmp/e1) (body not printed)"
             fail=1
           fi
 
@@ -82,7 +85,7 @@ jobs:
             echo "PASS  positive read (rulesets): count=$len"
           else
             echo "::error::rulesets read failed: got '$len'"
-            sed 's/^/    /' /tmp/e2 2>/dev/null || true
+            echo "    status: $(http_status /tmp/e2) (body not printed)"
             fail=1
           fi
 
@@ -96,7 +99,7 @@ jobs:
             echo "PASS  negative proof: write denied (HTTP 403) — PAT is read-only"
           else
             echo "::error::negative proof INCONCLUSIVE: write failed but not with 403:"
-            sed 's/^/    /' /tmp/pe 2>/dev/null || true
+            echo "    status: $(http_status /tmp/pe) (body not printed)"
             fail=1
           fi
 

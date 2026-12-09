@@ -102,6 +102,13 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-09 — cms-platform/browser-testing — edit
+
+- Change: the visual-regression bullets now name the `build-head` and `build-base` jobs in place of the deleted prefilter script, and say the pull request's code runs only in `build-head` (PR for #1197).
+- Eval: wording-only: a corrected description of what the pipeline does; no rule, command or trigger of the skill changed.
+
+---
+
 ## 2026-12-08 — cms-platform/browser-testing — edit
 
 - Change: the visual-regression bullets now describe the merge-base prefilter, the local before side, the parallel capture and the early stop, and `prod-missing.txt` (PR #1228).
