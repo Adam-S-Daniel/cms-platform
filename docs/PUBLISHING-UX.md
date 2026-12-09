@@ -185,12 +185,13 @@ clears a date that has passed; and every save (a Decap `preSave` listener)
 hides a post with a future date and drops a passed or empty date from a shown
 one. A hidden post whose date has passed keeps it until the job runs. Rule 1
 takes back its own hide: if the date is cleared or moved into the past before
-anyone touches the switch, Hidden goes back off, and the script does not read
-that change as the editor turning Hidden off (rule 2 would wipe the date
-being typed). Decap does not reload the form after a save, so on a post that
-already existed the form shows what the save check changed only after a
-reload; the file is right either way. Rules
-1-3 change the open entry through Decap's `CMS.editor`
+anyone touches the switch or the post is saved, Hidden goes back off (after a
+save or a reload, Hidden is the saved state and only the switch changes it),
+and the script does not read that change as the editor turning Hidden off
+(rule 2 would wipe the date being typed). Decap does not reload the form
+after a save, so on a post that already existed the form shows what the save
+check changed only after a reload; the file is right either way. Rules 1-3
+change the open entry through Decap's `CMS.editor`
 (`onEditorChange`/`applyFieldPatch`), which upstream marks experimental; the
 bundle is pinned by version and SRI hash, and `e2e/publish-date-rules.test.js`
 fails if a re-pinned bundle drops it. Without it only the save check runs.

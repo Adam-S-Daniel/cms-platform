@@ -9,8 +9,10 @@
  * the job show it again the next time someone hid it. So:
  *
  *   1. Choosing a future Publish Date turns Hidden on. If the date is then
- *      cleared or moved into the past before anyone touches the switch,
- *      Hidden goes back off: rule 1 put it there, so rule 1 takes it away.
+ *      cleared or moved into the past before anyone touches the switch or
+ *      the post is saved, Hidden goes back off: rule 1 put it there, so
+ *      rule 1 takes it away. After a save or a reload, Hidden is the saved
+ *      state, and only the switch changes it.
  *   2. Turning Hidden off clears the Publish Date: the post shows now.
  *   3. Turning Hidden on clears a Publish Date that has already passed.
  *   4. Every save checks again, as a backstop for an entry saved before these
