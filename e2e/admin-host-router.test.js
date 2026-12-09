@@ -503,10 +503,10 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
 
 test.describe("the admin shells load no public-page script (#517)", () => {
   // The admin origin is only worth having if nothing on it is a script the
-  // public site also loads. Every external <script src> in the shells must be
-  // the SRI-pinned Decap bundle (admin-pin-invariant.test.js checks the hash);
-  // nothing may pull the RUM client or a Liquid include, which these raw
-  // files would not render anyway.
+  // public site also loads. No <script src> in the shells is off-origin: Decap
+  // is vendored and SRI-pinned (admin-pin-invariant.test.js checks the hash),
+  // so the admin policy names no CDN (#1197). Nothing may pull the RUM client
+  // or a Liquid include, which these raw files would not render anyway.
   const shells = [
     "index.html",
     "index-local.html",
@@ -514,16 +514,14 @@ test.describe("the admin shells load no public-page script (#517)", () => {
     ...fs.readdirSync(path.join(ADMIN_SRC, "reviews")).filter((f) => f.endsWith(".html")).map((f) => `reviews/${f}`),
   ];
   for (const shell of shells) {
-    test(`${shell}: only the Decap bundle comes from off-origin, and no analytics`, () => {
+    test(`${shell}: no script comes from off-origin, and no analytics`, () => {
       let html = fs.readFileSync(path.join(ADMIN_SRC, shell), "utf8");
       for (let prev; prev !== html; ) {
         prev = html;
         html = html.replace(/<!--[\s\S]*?-->/g, "");
       }
-      const external = [...html.matchAll(/<script\b[^>]*\bsrc="(https?:\/\/[^"]*)"/g)].map((m) => m[1]);
-      for (const src of external) {
-        expect(src, `${shell} loads an off-origin script`).toMatch(/^https:\/\/unpkg\.com\/decap-cms@[0-9.]+\/dist\/decap-cms\.js$/);
-      }
+      const external = [...html.matchAll(/<script\b[^>]*\bsrc="((?:https?:)?\/\/[^"]*)"/g)].map((m) => m[1]);
+      expect(external, `${shell} loads an off-origin script`).toEqual([]);
       expect(html).not.toContain("cloudwatch-rum");
       expect(html).not.toContain("client.rum.");
       expect(html).not.toContain("{% include");

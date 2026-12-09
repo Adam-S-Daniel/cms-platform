@@ -158,7 +158,8 @@ test.describe(
 const FIRST = { slug: "2026-01-01-alpha", title: "Alpha" };
 const SECOND = { slug: "2026-01-02-beta", title: "Beta" };
 const DIAGNOSTIC_ORIGIN = "https://example.com";
-const DECAP_PREFIX = "https://unpkg.com/decap-cms@3.17.3/dist/";
+// The vendored bundle, served from the built admin like every other admin asset.
+const DECAP_PREFIX = "vendor/decap-cms@3.17.3/dist/";
 const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 const BUILT_SITE = path.join(SITE_ROOT, "_site");
 const DECAP_DIST = path.join(__dirname, "node_modules", "decap-cms", "dist");
@@ -236,14 +237,6 @@ async function openDiagnosticAdmin(page, shell) {
         await route.fulfill({ status: 404, body: "" });
       }
       return;
-    }
-    if (request.url().startsWith(DECAP_PREFIX)) {
-      const filename = path.basename(url.pathname);
-      const local = path.join(DECAP_DIST, filename);
-      if (fs.existsSync(local) && fs.statSync(local).isFile()) {
-        await route.fulfill({ path: local });
-        return;
-      }
     }
     unexpectedRequests.push(`${request.method()} ${url.origin}${url.pathname}`);
     await route.abort();

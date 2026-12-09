@@ -49,7 +49,7 @@ module CmsPlatformTheme
       # When the machinery comes from the gem, Jekyll didn't copy it into
       # _site/admin (it isn't in the site tree) — copy it now. Skip the base
       # templates (rendered below), the site-owned seam, and docs.
-      # NB: copies depth-1 files + the reviews/ subdir only. If you add another
+      # NB: copies depth-1 files + the reviews/ and vendor/ subdirs only. If you add another
       # subdirectory under theme/admin, extend this copy AND its parity sibling
       # scripts/render-decap-config.rb (locked by decap-config-render-parity.test.js).
       if from_gem
@@ -65,6 +65,10 @@ module CmsPlatformTheme
           FileUtils.cp(f, tmp)
           File.rename(tmp, dst)
         end
+        # vendor/: the Decap bundle, served from the admin origin so the admin
+        # Content-Security-Policy names no CDN (#1197). Copied whole.
+        vendor = File.join(src, "vendor")
+        FileUtils.cp_r(File.join(vendor, "."), File.join(out, "vendor")) if Dir.exist?(vendor)
         rev = File.join(src, "reviews")
         if Dir.exist?(rev)
           FileUtils.mkdir_p(File.join(out, "reviews"))
@@ -189,21 +193,12 @@ module CmsPlatformTheme
       # into BOTH the Decap shells (index*.html) AND the review dashboards
       # (reviews/*.html). Kept in lockstep with the script by
       # e2e/decap-config-render-parity.test.js — update both or the lint fails.
-      js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};</script>}
-      # e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
-      shells = Dir.glob(File.join(out, "index*.html")) + Dir.glob(File.join(out, "reviews", "*.html")) +
-               Dir.glob(File.join(out, "media-search.html"))
-      shells.each do |h|
-        s = File.read(h, encoding: "utf-8")
-        # Skip only if the file already DEFINES the identity (a prior render,
-        # or a self-defining shell) — NOT if it merely USES window.CMS_REPO
-        # (the commit-pill + reviews dashboards read it; matching a use here
-        # would wrongly skip injecting the definition they depend on).
-        next if s =~ /window\.CMS_REPO\s*=\s*["']/
-        # Block form: a replacement STRING would read the backslashes in `js`
-        # (two become one), undoing the escape in front of a quote.
-        File.write(h, s.sub(/<head>/i) { "<head>\n#{js}" })
-      end
+      js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};}
+      # Written to admin/cms-globals.js, which every shell (index*.html,
+      # reviews/*.html, media-search.html) loads with a <script src> as its
+      # first script, so the admin Content-Security-Policy needs no
+      # 'unsafe-inline' (#1197). Overwritten on every render.
+      File.write(File.join(out, "cms-globals.js"), "#{js}\n")
       Dir.glob(File.join(out, "*.base.yml")).each { |f| File.delete(f) }
     end
 

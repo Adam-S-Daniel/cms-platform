@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <!-- window.CMS_* site identity, written at build by the render hook. -->
+  <script src="cms-globals.js"></script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
@@ -141,7 +143,7 @@
     + BEFORE decap-cms.js so Decap's store picks up its compose hook. -->
   <script src="media-library-draft-sync.js"></script>
 
-  <script src="https://unpkg.com/decap-cms@3.17.3/dist/decap-cms.js" integrity="sha384-RWRzuHfiZSWCt3nEvG7B0v3cMgM1C2UuJmgBSL92GQh4uXmNSkbcthql/mNBqvjr" crossorigin="anonymous"></script>
+  <script src="vendor/decap-cms@3.17.3/dist/decap-cms.js" integrity="sha384-RWRzuHfiZSWCt3nEvG7B0v3cMgM1C2UuJmgBSL92GQh4uXmNSkbcthql/mNBqvjr" crossorigin="anonymous"></script>
 
   <!-- Issue #329 owner-persona fix set — see admin/index.html for the full
        rationale for all five shims (each documents its own contract in its

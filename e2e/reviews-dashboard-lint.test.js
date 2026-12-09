@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 const walk = require("acorn-walk");
 const { test, expect } = require("./base");
+const { readAdminInlined } = require("./test-support");
 const { parse } = require("./spec-ast");
 
 // Locks the dashboard's pending-run discovery to the workflow PATH.
@@ -20,7 +21,7 @@ const { parse } = require("./spec-ast");
 const DASHBOARD = path.join(__dirname, "..", "theme", "admin", "reviews", "index.html");
 
 function dashboardScript() {
-  const html = fs.readFileSync(DASHBOARD, "utf8");
+  const html = readAdminInlined("reviews/index.html");
   // HTML delimiters are lexical tokens. The JavaScript shape is parsed below.
   const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)];
   return scripts.find((script) =>

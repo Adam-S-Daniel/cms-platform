@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
-const { readAdmin, runInSandbox } = require("./test-support");
+// readAdminInlined: the shell with its own scripts inlined (#1197).
+const { readAdminInlined: readAdmin, runInSandbox } = require("./test-support");
 
 // Locks the floating "Live Preview" button (#live-preview-link) to the
 // ENTRY EDITOR routes. /preview/ only fills from the editor's Save

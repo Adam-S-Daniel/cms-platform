@@ -21,7 +21,13 @@ const { test, expect } = require("./base");
 //      actually assign — a silent rename reopens the version-skew leak.
 
 const ROOT = path.join(__dirname, "..");
-const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
+// An admin shell is read with its own scripts inlined (#1197: no inline
+// script remains in the shell itself).
+const { readAdminInlined } = require("./test-support");
+const read = (p) =>
+  p.startsWith("theme/admin/") && p.endsWith(".html")
+    ? readAdminInlined(p.slice("theme/admin/".length))
+    : fs.readFileSync(path.join(ROOT, p), "utf8");
 
 test.describe("visual-regression: deploy-metadata text exclusion", () => {
   test("the admin commit pills carry data-visreg-ignore", () => {

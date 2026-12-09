@@ -102,6 +102,10 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-09 — cms-platform/admin-config-render — edit
+- Change: the globals are written to admin/cms-globals.js, not spliced into each shell, and vendor/ is copied too (#1197)
+- Eval: wording-only: the skill's facts now match the render paths; no rule, command or trigger changed
+
 ## 2026-12-08 — cms-platform/browser-testing — edit
 
 - Change: the visual-regression bullets now describe the merge-base prefilter, the local before side, the parallel capture and the early stop, and `prod-missing.txt` (PR #1228).

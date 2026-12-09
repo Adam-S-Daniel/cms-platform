@@ -268,7 +268,7 @@ test.describe("media-library-draft-sync.js load order", () => {
   for (const shell of ["index.html", "index-local.html", "index-test.html"]) {
     test(`theme/admin/${shell} loads it non-deferred, before decap-cms.js`, () => {
       const html = readAdmin(shell);
-      const decap = /<script\s+src="https:\/\/unpkg\.com\/decap-cms@[^"']+"[^>]*>/.exec(html);
+      const decap = /<script\s+src="vendor\/decap-cms@[^"']+"[^>]*>/.exec(html);
       expect(decap, `${shell} loads the decap-cms bundle`).not.toBeNull();
       const tag = scriptTag(html, "media-library-draft-sync.js");
       expect(tag, `${shell} must load media-library-draft-sync.js`).not.toBeNull();

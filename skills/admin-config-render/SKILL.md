@@ -24,8 +24,9 @@ The live admin is produced by **two** code paths that MUST behave identically:
   the mirror used by deploy workflows.
 
 `e2e/decap-config-render-parity.test.js` **fails on drift** between them. If you
-touch one, touch the other: the injected `window.CMS_*` globals must match, and
-the copy globs (`index*` shells + the `reviews/*` subdir) must match.
+touch one, touch the other: the `window.CMS_*` globals both write to
+`admin/cms-globals.js` must match, and both must copy the `reviews/` and
+`vendor/` subdirs.
 
 Both do, in order:
 
@@ -34,7 +35,8 @@ Both do, in order:
    vendored `<site>/admin` for the migration window and the platform's own e2e
    fixture. No-op if neither has a `config.base.yml`.
 2. **Copy gem-resident machinery into `_site/admin`** — Jekyll won't, since the
-   site tree has no `admin/`. Copies depth-1 files + the `reviews/` subdir only,
+   site tree has no `admin/`. Copies depth-1 files + the `reviews/` and
+   `vendor/` (the Decap bundle) subdirs only,
    skipping `*.base.yml`, the seam, and `README.md`. **If you add a new
    subdirectory under `theme/admin/`, extend the copy in BOTH files** or it won't
    reach the served site.
@@ -42,13 +44,12 @@ Both do, in order:
    `{{CMS_OAUTH_BASE_URL}}`, `{{CMS_SITE_URL}}`, `{{CMS_DISPLAY_URL}}`,
    `{{CMS_LOGO_URL}}` token-substituted from `_config.yml` (`url`, `cms.*`); then
    the site seam spliced at the `# __SITE_COLLECTIONS__` marker.
-4. **Inject `window.CMS_*`** (`CMS_REPO`, `CMS_SITE_ORIGIN`, `CMS_ADMIN_ORIGIN`, `CMS_APEX`,
+4. **Write `window.CMS_*`** to `admin/cms-globals.js` (`CMS_REPO`, `CMS_SITE_ORIGIN`, `CMS_ADMIN_ORIGIN`, `CMS_APEX`,
    `CMS_OAUTH_BASE_URL`, `CMS_SITE_TITLE`, the `CMS_SITE_GATE` object-or-null,
    and `CMS_PRODUCTION_BRANCH` — `backend.branch` read back off the rendered
    `config.yml`, which `branch-binding-banner.js` compares with the SERVED
-   copy's branch on a preview, `CMS_CROSS_POST` and the `CMS_MEDIA_SEARCH` boolean) into `index*.html`,
-   `reviews/*.html` AND `media-search.html` — skipping a file only if it already *defines* the identity, not merely uses
-   it. Admin chrome reads identity from these globals; never hardcode it.
+   copy's branch on a preview, `CMS_CROSS_POST` and the `CMS_MEDIA_SEARCH` boolean), which every
+   shell loads first; no shell has an inline script (#1197). Never hardcode identity.
 5. **Delete `*.base.yml`** from the output.
 
 ## The collections seam (site-owned, opt-in structure)
@@ -114,8 +115,8 @@ writes `_site/admin/commit.json` (admin is served from `_site/admin/` now).
   `admin/collections.site.yml` isn't being read (it must live in the SITE source)
   or the `# __SITE_COLLECTIONS__` marker is gone from `config.base.yml`.
 - **Wrong repo / OAuth URL / title in the admin chrome** -> `window.CMS_*` not
-  injected (check the shell already-defines guard) or `_config.yml` identity wrong.
+  written (`admin/cms-globals.js`) or `_config.yml` identity wrong.
 - **A new admin subdir doesn't reach the served site** -> the copy globs in the
-  hook + CLI only copy depth-1 files and `reviews/`; extend BOTH.
+  hook + CLI only copy depth-1 files, `reviews/` and `vendor/`; extend BOTH.
 - **A consumer e2e run ENOENTs on an admin file** -> a spec is reading `theme/admin`
   instead of the served/rendered bytes (see the consumer-context rule above).

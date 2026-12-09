@@ -3,14 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
 
-// Audit finding #10: catch CDN drift between the version pinned in
-// admin/index.html and the version unpkg actually serves at runtime.
-//
-// admin/index.html pins `decap-cms@X.Y.Z`; unpkg should redirect that
-// to the same X.Y.Z bundle. If the pin ever uses a range operator
-// again (or unpkg's resolution semantics shift), the runtime bundle
-// could drift from the version we test against. Decap exposes the
-// shipped version on the `CMS` global as `CMS.VERSION`.
+// Audit finding #10: catch drift between the version pinned in
+// admin/index.html and the version the browser actually runs. Since #1197 the
+// bundle is vendored under admin/vendor/decap-cms@X.Y.Z/ rather than fetched
+// from unpkg, so this now checks that the vendored copy is the release the
+// path names. Decap exposes the shipped version on the `CMS` global as
+// `CMS.VERSION`.
 
 // SITE_ROOT-aware resolution. The pinned decap-cms version is read from the
 // BUILT/served admin shell `<site>/_site/admin/index.html` (the shell the

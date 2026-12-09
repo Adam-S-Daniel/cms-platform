@@ -11,7 +11,8 @@ const sri = `sha384-${createHash("sha384").update(fixture).digest("base64")}`;
 
 test("diagnostic derives the one stock pin and platform file order from the local shell", async () => {
   const { pin, scripts } = await readShell();
-  expect(scripts.filter(({ src }) => src.startsWith("https://"))).toEqual([pin]);
+  expect(scripts.filter(({ src }) => src.startsWith("vendor/"))).toEqual([pin]);
+  expect(scripts.filter(({ src }) => /^(https?:)?\/\//.test(src))).toEqual([]);
   expect(scripts.findIndex(({ src }) => src === "confirm-wrap-local-backup.js")).toBeLessThan(scripts.indexOf(pin));
   expect(scripts.findIndex(({ src }) => src === "preview-pane.js")).toBeGreaterThan(scripts.indexOf(pin));
   expect(pin.integrity).toMatch(/^sha384-[A-Za-z0-9+/]{64}$/);

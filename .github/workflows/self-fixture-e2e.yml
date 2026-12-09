@@ -54,11 +54,8 @@
 #     the consumer matrix still runs them.
 #
 # NETWORK. No secrets, no AWS, no production site. It does need the public
-# internet: npm, rubygems, the Ubuntu archive (via the install composite) and
-# unpkg.com, because every admin/index*.html loads
-# https://unpkg.com/decap-cms@<version>/dist/decap-cms.js at runtime — the same
-# CDN dependency every consumer's admin has. Accepted for #527; a cached copy
-# routed through `page.route` would be a harness change that touches consumers.
+# internet: npm, rubygems and the Ubuntu archive (via the install composite).
+# Decap itself is vendored in the gem since #1197, so the admin loads no CDN.
 #
 # ONE REQUIRED CONTEXT: `fixture-e2e` (repo-settings.yml ->
 # `ruleset_library.platform-main`). The per-project jobs carry the

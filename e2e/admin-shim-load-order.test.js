@@ -44,7 +44,7 @@ function adminHtmlFiles() {
 }
 
 function decapIndex(html) {
-  const m = /<script\s+src="https:\/\/unpkg\.com\/decap-cms@[^"']+"[^>]*>/.exec(html);
+  const m = /<script\s+src="vendor\/decap-cms@[^"']+"[^>]*>/.exec(html);
   return m ? m.index : -1;
 }
 

@@ -1,12 +1,14 @@
 <!DOCTYPE html>
 <html lang="en" class="cms-ui-page">
 <head>
+  <!-- window.CMS_* site identity, written at build by the render hook. -->
+  <script src="cms-globals.js"></script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <meta name="robots" content="noindex" />
   <title>New mentions</title>
-  <!-- window.CMS_REPO (and the other CMS_* globals) are injected into <head>
+  <!-- window.CMS_REPO (and the other CMS_* globals) are written to cms-globals.js
        at build by scripts/render-decap-config.rb and the theme gem's
        decap_config_hook.rb, like the other admin pages. The page's logic is
        media-search.js (same origin, shipped from theme/admin); where the

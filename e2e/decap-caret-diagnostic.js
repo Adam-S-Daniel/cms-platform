@@ -20,8 +20,8 @@ async function readShell() {
     for (const child of node.childNodes || []) visit(child);
   }
   visit(parse(fs.readFileSync(path.join(ADMIN, "index-local.html"), "utf8")));
-  const pins = scripts.filter(({ src }) => src.startsWith("https://unpkg.com/decap-cms@"));
-  if (pins.length !== 1 || !/^https:\/\/unpkg\.com\/decap-cms@\d+\.\d+\.\d+\/dist\/decap-cms\.js$/.test(pins[0].src)) {
+  const pins = scripts.filter(({ src }) => src.startsWith("vendor/decap-cms@"));
+  if (pins.length !== 1 || !/^vendor\/decap-cms@\d+\.\d+\.\d+\/dist\/decap-cms\.js$/.test(pins[0].src)) {
     throw new Error("Expected one exact stock Decap bundle pin in index-local.html");
   }
   for (const script of scripts) {
@@ -49,7 +49,7 @@ async function openDiagnostic(page, { platform, raw, hidden, bundlePath }) {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.href === pin.src) return route.fulfill({ body: bundle, contentType: "application/javascript" });
+    if (url.pathname === `/admin/${pin.src}`) return route.fulfill({ body: bundle, contentType: "application/javascript" });
     if (url.origin === "http://localhost:4355" && url.pathname === "/admin/caret.html") {
       return route.fulfill({ body: markup, contentType: "text/html" });
     }

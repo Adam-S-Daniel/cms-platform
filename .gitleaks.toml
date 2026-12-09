@@ -56,4 +56,10 @@ regexes = [
   '''ghp_(test|fake)[A-Za-z0-9_]*''',
   # OAuth client placeholder pair used in test_lambda.py.
   '''test_client_(id|secret)''',
+  # Two minified assignments in the vendored Decap bundle
+  # (theme/admin/vendor/decap-cms@<v>/dist/decap-cms.js) that
+  # generic-api-key reads as a key: `mo=this.implementation` and
+  # `a=this.fillKey_`. Anchored to the whole secret, so a real value never
+  # matches.
+  '''^[A-Za-z_$]{1,3}=this\.(implementation|fillKey_)$''',
 ]

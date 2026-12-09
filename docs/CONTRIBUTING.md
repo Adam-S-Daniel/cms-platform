@@ -121,7 +121,7 @@ Three sibling workflows also report required checks on a plain PR:
   `scripts/media_discovery/`, `LICENSE` or `*.md` outside the fixtures. The REQUIRED
   context is the `fixture-e2e` gate (`needs:` + `if: always()`, no wall), red unless
   every leg succeeded. No secrets, no production site, but it needs the public internet
-  (npm, rubygems, the Ubuntu archive, `unpkg.com` for `decap-cms.js`). **A change to the
+  (npm, rubygems, the Ubuntu archive). **A change to the
   theme gemspec's dependencies must re-lock both fixtures' `Gemfile.lock`** (`bundle
   lock` in each) in the same PR, or the frozen install fails. The full browser matrix
   (every project) runs only in CONSUMER e2e.

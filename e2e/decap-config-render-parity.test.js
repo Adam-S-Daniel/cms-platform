@@ -20,9 +20,12 @@ const HOOK = path.join(ROOT, "theme", "lib", "cms-platform-theme", "decap_config
 function injectedGlobals(src) {
   return new Set([...src.matchAll(/window\.CMS_([A-Z0-9_]+)\s*=/g)].map((m) => m[1]));
 }
-const injectsIndex = (src) => /Dir\.glob\([^\n]*index\*\.html/.test(src);
-const injectsMediaSearch = (src) => /Dir\.glob\([^\n]*media-search\.html/.test(src);
-const injectsReviews = (src) => /Dir\.glob\([^\n]*reviews[^\n]*\*\.html/.test(src);
+// Since #1197 both write the globals to admin/cms-globals.js, which every
+// shell loads with a <script src>, instead of splicing an inline <script>
+// into each shell (the admin Content-Security-Policy has no 'unsafe-inline').
+const writesGlobalsFile = (src) => /File\.write\(File\.join\(\w+, ['"]cms-globals\.js['"]\)/.test(src);
+// Both copy the vendored Decap bundle (vendor/) along with reviews/.
+const copiesVendor = (src) => /File\.join\(\w+, ['"]vendor['"]\)/.test(src);
 
 test.describe("Decap-config render parity (deploy script vs theme-gem hook)", () => {
   // The two render-decap sources are PLATFORM-only (scripts/, theme/). In a
@@ -38,18 +41,6 @@ test.describe("Decap-config render parity (deploy script vs theme-gem hook)", ()
   const scriptSrc = () => fs.readFileSync(SCRIPT, "utf8");
   const hookSrc = () => fs.readFileSync(HOOK, "utf8");
 
-  test("neither render path guards injection on a BARE window.CMS_REPO occurrence (that matches USES — commit-pill, reviews dashboards — and wrongly skips injecting the definition they depend on)", () => {
-    for (const [name, src] of [
-      ["render-decap-config.rb", scriptSrc()],
-      ["decap_config_hook.rb", hookSrc()],
-    ]) {
-      expect(
-        src,
-        `${name}: the idempotency guard must match an ASSIGNMENT (window.CMS_REPO=...), not any occurrence`,
-      ).not.toMatch(/include\?\(\s*['"]window\.CMS_REPO['"]\s*\)/);
-    }
-  });
-
   test("both inject the SAME set of window.CMS_* globals", () => {
     const s = injectedGlobals(scriptSrc());
     const h = injectedGlobals(hookSrc());
@@ -60,21 +51,18 @@ test.describe("Decap-config render parity (deploy script vs theme-gem hook)", ()
     ).toEqual([...s].sort());
   });
 
-  test("both inject into the Decap index shells AND the review dashboards", () => {
-    const scriptText = scriptSrc();
-    const hookText = hookSrc();
-    expect(
-      injectsIndex(scriptText) && injectsReviews(scriptText),
-      "render-decap-config.rb must glob index*.html + reviews/*.html",
-    ).toBe(true);
-    expect(
-      injectsIndex(hookText) && injectsReviews(hookText),
-      "decap_config_hook.rb must glob index*.html + reviews/*.html",
-    ).toBe(true);
+  test("both write the globals to admin/cms-globals.js and splice nothing into a shell", () => {
+    for (const [name, src] of [
+      ["render-decap-config.rb", scriptSrc()],
+      ["decap_config_hook.rb", hookSrc()],
+    ]) {
+      expect(writesGlobalsFile(src), `${name} must write admin/cms-globals.js`).toBe(true);
+      expect(src, `${name} must not splice a <script> into the shells`).not.toMatch(/<script>window\.CMS_/);
+    }
   });
 
-  test("both inject into the New mentions page too (it reads window.CMS_REPO)", () => {
-    expect(injectsMediaSearch(scriptSrc()), "render-decap-config.rb must glob media-search.html").toBe(true);
-    expect(injectsMediaSearch(hookSrc()), "decap_config_hook.rb must glob media-search.html").toBe(true);
+  test("both copy the vendored Decap bundle", () => {
+    expect(copiesVendor(scriptSrc()), "render-decap-config.rb must copy admin/vendor").toBe(true);
+    expect(copiesVendor(hookSrc()), "decap_config_hook.rb must copy admin/vendor").toBe(true);
   });
 });
