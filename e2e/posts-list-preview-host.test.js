@@ -18,6 +18,7 @@ const { readAdmin, runInSandbox } = require("./test-support");
 
 const SRC = readAdmin("posts-list-enhance.js");
 const LIVE_URL_SRC = readAdmin("live-url-derive.js");
+const MODEL_SRC = readAdmin("entry-status-model.js");
 const API = "https://api.github.com/repos/owner/repo";
 const PULLS = `${API}/pulls?state=open&per_page=100`;
 const PREVIEW_ORIGIN = "https://preview-pr7.example.com";
@@ -32,6 +33,7 @@ function load({
   destinationOrigin = PREVIEW_ORIGIN,
   anchors = [],
   withLiveUrl = false,
+  withModel = false,
   hash = "#/", // not the list route — nothing runs at load
   fetchImpl = null,
   raf = () => 0,
@@ -92,12 +94,23 @@ function load({
   // live-url-derive.js owns the slugify the list reuses; the real admin loads
   // it first (index*.html), so a test that checks slugification does too.
   if (withLiveUrl) runInSandbox(LIVE_URL_SRC, sandbox);
+  if (withModel) runInSandbox(MODEL_SRC, sandbox);
   runInSandbox(SRC, sandbox);
   return { hook: window.__postsListEnhance, calls, cacheWrites };
 }
 
+function attrs() {
+  const store = {};
+  return {
+    getAttribute: (k) => (k in store ? store[k] : null),
+    setAttribute: (k, v) => (store[k] = String(v)),
+    removeAttribute: (k) => delete store[k],
+  };
+}
+
 function card(extra = {}) {
   const li = {
+    ...attrs(),
     children: [],
     querySelector: () => li.children[0] || null,
     appendChild: (c) => li.children.push(c),
@@ -107,7 +120,7 @@ function card(extra = {}) {
     slug: SLUG,
     filePath: `_posts/${SLUG}.md`,
     title: "Hello",
-    state: { label: "Published", color: "#1a7f37", live: true },
+    state: { live: true },
     isFixture: false,
     postDate: null,
     ...extra,
@@ -140,13 +153,13 @@ test.describe("posts-list-enhance.js links on a preview admin (#642)", () => {
     expect(html).not.toContain('href="https://example.com/');
   });
 
-  test("a preview-only draft gets no link to a preview-pr<N> host, and is pointed at Live Preview", () => {
-    const { hook } = load();
+  test("a preview-only draft gets no link to a preview-pr<N> host", () => {
+    const { hook } = load({ withModel: true });
     const html = render(hook, { number: 42, url: "https://github.com/owner/repo/pull/42", previewOnly: true });
     expect(html).not.toContain("preview-pr42");
-    expect(html).toContain("draft — open to preview");
-    expect(html).toContain("Live Preview");
-    expect(html).toContain("view draft changes");
+    expect(html).toContain(">Draft</span>");
+    expect(html, "the live version keeps its link").toContain("View ↗");
+    expect(html, "no extra draft words beside the chip").not.toMatch(/open to preview|view draft changes/);
   });
 
   test("a draft PR into the default branch keeps its per-PR preview link", () => {
@@ -306,12 +319,10 @@ test.describe("posts-list-enhance.js public URL follows the front matter, as Jek
     const html = render(hook, pr, { slug: FILE_SLUG, fmSlug: FM_SLUG });
     expect(html).toContain(`href="https://preview-pr42.example.com/blog/${FM_SLUG}/"`);
     expect(html).not.toContain("on-coding-agents/");
-    const draft = render(hook, null, {
-      slug: FILE_SLUG,
-      fmSlug: FM_SLUG,
-      state: { label: "Draft", color: "#57606a", live: false },
-    });
-    expect(draft).toContain(`>/blog/${FM_SLUG}/</span>`);
+    // A switched-off post has no page, so no address at all: no link and no
+    // grey not-yet-live address beside its chip.
+    const hidden = render(hook, null, { slug: FILE_SLUG, fmSlug: FM_SLUG, state: { live: false } });
+    expect(hidden).not.toContain(`/blog/${FM_SLUG}/`);
   });
 });
 
@@ -329,7 +340,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     Object.defineProperty(h2, "textContent", { get: () => text.nodeValue + icons.textContent });
     const label = { childNodes: [{ nodeType: 3, nodeValue: "Posts" }] };
     const headings = search ? [label, h2] : [h2];
-    const li = {};
+    const li = attrs();
     return {
       getAttribute: () => `#/collections/posts/entries/${slug}`,
       closest: () => li,
@@ -350,7 +361,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     expect(c.fmSlug).toBe(FM_SLUG);
     expect(c.fmPermalink).toBe("/essays/x/");
     expect(c.title).toBe("Quoting Simon");
-    expect(c.state.label).toBe("Hidden");
+    expect(c.state.live).toBe(false);
     // The carrier never reaches the visible title.
     expect(a.text.nodeValue).toBe("Quoting Simon");
   });
@@ -371,7 +382,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     const [c] = hook.collectCards();
     expect(c.fmSlug).toBe("");
     expect(c.title).toBe("Hello");
-    expect(c.state.label).toBe("Scheduled");
+    expect(c.state.live, "a publish_date alone does not take a post off the site").toBe(true);
   });
 
   test("the visible title loses the tail and the Hidden suffix with the 2-child heading too", () => {
@@ -383,7 +394,7 @@ test.describe("posts-list-enhance.js reads the front matter off the summary", ()
     expect(a.h2.textContent).not.toContain(FM_SLUG);
     // A second pass (Decap has not re-rendered) keeps the state it read.
     const [c] = hook.collectCards();
-    expect(c.state.label).toBe("Hidden");
+    expect(c.state.live).toBe(false);
     expect(c.fmSlug).toBe(FM_SLUG);
   });
 
@@ -496,7 +507,7 @@ test.describe("posts-list-enhance.js refresh runs its reads in parallel", () => 
     await flush();
     // First wave: the PR list, branch tips, history and the deployment, at once.
     expect(calls).toEqual(
-      expect.arrayContaining([PULLS, `${API}/git/matching-refs/heads/cms/posts/`, "https://api.github.com/graphql"]),
+      expect.arrayContaining([PULLS, `${API}/git/matching-refs/heads/cms/`, "https://api.github.com/graphql"]),
     );
     expect(calls.some((u) => u.includes("deployments?environment=production"))).toBe(true);
     await releaseAll();
@@ -505,7 +516,14 @@ test.describe("posts-list-enhance.js refresh runs its reads in parallel", () => 
     expect(done).toBe(null);
     expect(calls.filter((u) => u.includes("/check-runs"))).toEqual([checks(1), checks(2), checks(3)]);
     while (!done) await releaseAll();
-    expect(Object.keys(done).sort()).toEqual(["checksFailedBySha", "lastEdited", "onPreview", "prBySlug", "siteDeploy"]);
+    expect(Object.keys(done).sort()).toEqual([
+      "checksFailedBySha",
+      "lastEdited",
+      "onPreview",
+      "prByKey",
+      "prBySlug",
+      "siteDeploy",
+    ]);
     expect(done.checksFailedBySha).toEqual({
       [String(1).repeat(40)]: false,
       [String(2).repeat(40)]: true,
@@ -532,6 +550,8 @@ test.describe("posts-list-enhance.js hides automated-test entries on global sear
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
       setAttribute: (k, v) => (attrs[k] = String(v)),
       removeAttribute: (k) => delete attrs[k],
+      querySelector: () => null,
+      appendChild() {},
     };
     const text = { nodeType: 3, nodeValue: title };
     const h2 = { childNodes: [text] };

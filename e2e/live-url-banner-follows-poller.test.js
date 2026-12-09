@@ -154,13 +154,21 @@ test("a fresh banner element gets the markup even when it is identical to the la
   // Decap remounts the form on /new -> /entries/<slug>; the old node is
   // discarded and ensureBanner() returns a new, empty one.
   let current = { style: {}, innerHTML: "" };
-  const { render, hashchange } = load({ banner: () => current, data: { published: false, url: null } });
+  const { render, hashchange } = load({ banner: () => current, data: { published: true, url: PROD } });
   render();
-  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
+  expect(current.innerHTML).toContain('href="' + PROD + '"');
   current = { style: {}, innerHTML: "" };
   hashchange();
   render();
-  expect(current.innerHTML).toContain("Hidden — “Show on site” is off.");
+  expect(current.innerHTML).toContain('href="' + PROD + '"');
+});
+
+test("a switched-off entry gets no banner: the status bar already says Hidden", () => {
+  const banner = { style: {}, innerHTML: "" };
+  const { render } = load({ banner, data: { published: false, url: null } });
+  render();
+  expect(banner.style.display).toBe("none");
+  expect(banner.innerHTML).not.toMatch(/Hidden|Show on site/);
 });
 
 // #642: a draft saved on a preview admin opens a PR whose base is the

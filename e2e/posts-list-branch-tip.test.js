@@ -7,7 +7,7 @@
  * "Needs attention" on a post whose re-save is already going live
  * (adamdaniel.ai#3857).
  *
- * One `git/matching-refs/heads/cms/posts/` read covers every draft in the
+ * One `git/matching-refs/heads/cms/` read covers every draft in the
  * list, so this costs one request per refresh, not one per row.
  */
 const vm = require("node:vm");
@@ -17,7 +17,7 @@ const { HOST_PAIRS, readAdmin, runInSandbox } = require("./test-support");
 const SRC = readAdmin("posts-list-enhance.js");
 const API = "https://api.github.com/repos/owner/repo";
 const PULLS = `${API}/pulls?state=open&per_page=100`;
-const REFS = `${API}/git/matching-refs/heads/cms/posts/`;
+const REFS = `${API}/git/matching-refs/heads/cms/`;
 const OLD = "0ld0000000000000000000000000000000000000";
 const NEW = "4e40000000000000000000000000000000000000";
 
@@ -158,7 +158,7 @@ test.describe("posts-list-enhance.js maps a draft to its PR whatever its branch 
       expect(map[fileSlug].sha, "the branch tip is still found by the raw ref").toBe(NEW);
 
       const badge = hook.badgeFor(cardFor(fileSlug), { prBySlug: map });
-      expect(badge.label).toBe(model.SHORT_LABELS.draft);
+      expect(badge.label).toBe(model.STATUS_LABELS.draft);
       expect(badge.label).not.toBe(model.SHORT_LABELS.live);
     });
   }
@@ -299,13 +299,15 @@ for (const [access, destinationOrigin] of HOST_PAIRS) {
       CMSEntryStatus: {
         derive(facts, options) {
           calls.push({ facts, options });
-          return { badge: "live", label: options.currentHostname };
+          return { badge: "draft", status: "draft", label: "Draft" };
         },
-        SHORT_LABELS: {}, BADGE_COLORS: {}, MODIFIER_LABELS: {},
+        STATUS: { LIVE: "live", DRAFT: "draft" },
+        STATUS_TONES: { draft: { bg: "a", fg: "b", rule: "c" } },
+        statusLabel: (status) => (status === "draft" ? "Draft" : "?"),
       },
     });
-    const card = { slug: "hello", state: { label: "Live", color: "green" } };
-    expect(hook.badgeFor(card, {}).label).toBe(destination);
+    const card = { slug: "hello", state: { live: true } };
+    expect(hook.badgeFor(card, {}).label).toBe("Draft");
     expect(calls[0].options.currentHostname).toBe(destination);
     expect(calls[0].options.canonicalHostname).toBe("example.com");
     expect(calls[0].options.now).toBe(FIXED_NOW);

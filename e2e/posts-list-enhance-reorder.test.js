@@ -364,13 +364,14 @@ test.describe("posts-list-enhance.js — reorderFixturesLast fixed point", () =>
 test.describe("posts-list-enhance.js — unpublished section shown first", () => {
   const ORDER_RULES = [
     "div:has(>[class*='SectionSeparator']){display:flex;flex-direction:column;}",
-    "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
     "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']{order:-1;}",
     "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
-    // The published grid, now below the drafts, gets its own heading.
     "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
-    "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
+    // No headings: each card's own chip says Draft, so Decap's "Unpublished
+    // Entries" separator is hidden and the published grid gets no heading.
+    "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{display:none;}",
   ];
+  const RETIRED_RULES = ["content:'Published'", "[class*='SectionSeparator']{order:-2;}"];
 
   test("on the posts list the style lifts the drafts and leaves the DOM order alone", () => {
     const { converged, css, containerKids } = runEnhance([REAL(1), REAL(2)], {
@@ -378,6 +379,7 @@ test.describe("posts-list-enhance.js — unpublished section shown first", () =>
     });
     expect(converged).toBe(true);
     for (const rule of ORDER_RULES) expect(css).toContain(rule);
+    for (const rule of RETIRED_RULES) expect(css).not.toContain(rule);
     expect(css).toContain("div:has(>[class*='SectionSeparator'])>#cms-ple-bar,");
     // The bar is inserted before the published grid (as before); Decap's
     // separator and drafts grid keep their place after it.

@@ -126,9 +126,9 @@
  * and create new" and "Publish and duplicate", are CSS-hidden (#619): this
  * route would run them as a plain "Publish now", so their labels promised a
  * follow-up the shell does not perform, and "Publish now" is the only
- * honest choice. The published-entry dropdown (`PublishedToolbarButton`:
- * Unpublish, Duplicate) and the rehearsal and local shells, which never load
- * this file, are untouched.
+ * honest choice. In the published-entry dropdown (`PublishedToolbarButton`)
+ * Unpublish is CSS-hidden too, and Duplicate is untouched: see "Hiding
+ * Unpublish" below. The rehearsal and local shells never load this file.
  *
  * ── Failure mode ───────────────────────────────────────────────────────
  * If publish-step-hint.js's bar is absent (a Decap release that renames the
@@ -562,29 +562,41 @@
     },
   };
 
-  // ── Explaining "Unpublish" (#625 item 7) ──────────────────────────────
-  // "Published ▾" on a live entry offers Unpublish with no word on what it
-  // does. Decap's Unpublish takes the entry off the site and moves it back to
-  // Drafts, so say so, as a `title` on that one menu item. Additive only: it
-  // touches no other item, never the Publish dropdown, and writes nothing once
-  // set. react-aria-menubutton mounts items only while the menu is open, so a
-  // slow interval applies it (the 500 ms render tick's own cadence).
+  // ── Hiding "Unpublish" ────────────────────────────────────────────────
+  // "Published ▾" on a live entry offers Decap's Unpublish. It deletes the
+  // entry from the site and re-files it as an unpublished entry with status
+  // PENDING_PUBLISH (decap-cms-core's unpublishPublishedEntry), which is the
+  // `decap-cms/pending_publish` label that cms-editorial-workflow.yml's
+  // auto-merge-when-ready arms on: the "unpublished" entry publishes itself
+  // again. It was also a second way to take something off the site, beside
+  // the "Show on site" switch, that left the entry reading "Draft" instead
+  // of "Hidden". The switch is the one way now, so the item is CSS-hidden
+  // the same way as the extra Publish items above, and a selection that
+  // arrow-key navigation still reaches is swallowed. Only inside the
+  // published-entry dropdown (`PublishedToolbarButton`); Duplicate stays.
   var UNPUBLISHED_TRIGGER_CLASS = "PublishedToolbarButton";
-  var UNPUBLISH_HINT =
-    "Takes this off the site and moves it back to your drafts. " +
-    "Nothing is lost — you can publish it again.";
 
-  function inPublishedDropdown(item) {
+  function publishedMenuItem(target) {
+    var item = target && typeof target.closest === "function" ? target.closest('[role="menuitem"]') : null;
+    if (!item) return null;
     var el = item.parentElement;
     for (var depth = 0; el && depth < MENU_DEPTH; depth++, el = el.parentElement) {
       var trigger = el.querySelector(MENU_TRIGGER);
       if (!trigger) continue;
-      return String(trigger.getAttribute("class") || "").indexOf(UNPUBLISHED_TRIGGER_CLASS) !== -1;
+      return String(trigger.getAttribute("class") || "").indexOf(UNPUBLISHED_TRIGGER_CLASS) !== -1 ? item : null;
     }
-    return false;
+    return null;
   }
 
-  function explainUnpublish() {
+  function isUnpublishItem(item) {
+    var label = String(item.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    return label.indexOf("unpublish") === 0 && publishedMenuItem(item) === item;
+  }
+
+  function hideUnpublishItems() {
     var items;
     try {
       items = document.querySelectorAll('[role="menuitem"]');
@@ -593,12 +605,27 @@
     }
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
-      var label = String(item.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-      if (label.indexOf("unpublish") !== 0 || !inPublishedDropdown(item)) continue;
-      if (item.getAttribute("title") !== UNPUBLISH_HINT) item.setAttribute("title", UNPUBLISH_HINT);
+      if (item.style.getPropertyValue("display") === "none") continue;
+      if (!isUnpublishItem(item)) continue;
+      item.style.setProperty("display", "none", "important");
+      item.style.setProperty("visibility", "hidden", "important");
+      item.style.setProperty("pointer-events", "none", "important");
+      item.setAttribute("aria-hidden", "true");
+      item.setAttribute("tabindex", "-1");
+      item.setAttribute(HIDDEN_ATTR, "1");
     }
   }
-  setInterval(explainUnpublish, 500);
+
+  function onUnpublishActivate(ev) {
+    if (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ") return;
+    var item = publishedMenuItem(ev.target);
+    if (!item || !isUnpublishItem(item)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+  }
+  document.addEventListener("click", onUnpublishActivate, true);
+  document.addEventListener("keydown", onUnpublishActivate, true);
 
   // ── Rendering ─────────────────────────────────────────────────────────
   function styleButton(b, primary) {
@@ -679,7 +706,8 @@
       var L = window.LiveURL;
       if (!m || typeof m.withSavedToggle !== "function") return facts;
       var toggle = L && typeof L.readPublishedSwitch === "function" ? L.readPublishedSwitch() : null;
-      return m.withSavedToggle(facts, toggle);
+      var date = L && typeof L.readPublishDate === "function" ? L.readPublishDate() : null;
+      return m.withSavedToggle(facts, toggle, date);
     } catch (e) {
       return facts;
     }
@@ -696,10 +724,11 @@
         facts,
         window.CMSHostname
           ? {
+              now: Date.now(),
               currentHostname: window.CMSHostname.destination(),
               canonicalHostname: window.CMSHostname.canonical(),
             }
-          : {},
+          : { now: Date.now() },
       );
     } catch (e) {
       return null;
@@ -942,6 +971,7 @@
   setInterval(function () {
     render();
     hideExtraPublishItems();
+    hideUnpublishItems();
   }, 500);
   // Menu items exist only while the menu is open, so hide them the moment
   // they mount. childList only: our own style/attribute writes never retrigger.
@@ -952,6 +982,7 @@
         for (var m = 0; m < mutations.length; m++) {
           if (mutations[m].addedNodes && mutations[m].addedNodes.length) {
             hideExtraPublishItems();
+            hideUnpublishItems();
             return;
           }
         }

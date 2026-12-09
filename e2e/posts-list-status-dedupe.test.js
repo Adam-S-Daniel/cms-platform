@@ -48,7 +48,7 @@ function card(over = {}) {
     filePath: `_posts/${slug}.md`,
     isFixture: false,
     postDate: "2026-05-12",
-    state: { label: "Published", color: "#1a7f37", live: true },
+    state: { live: true },
     ...over,
   };
 }
@@ -81,31 +81,54 @@ test.describe("one status per card (#650 problem 1)", () => {
   test("a title that merely contains the word Hidden is neither hidden nor trimmed (#1177)", () => {
     const hook = load();
     expect(hook.stripSummarySuffix("Travel — Hidden gems of Lisbon")).toBe("Travel — Hidden gems of Lisbon");
-    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon").label).toBe("Published");
-    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon — Hidden").label).toBe("Hidden");
+    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon").live).toBe(true);
+    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon — Hidden").live).toBe(false);
   });
 
-  test("a hidden entry with nothing in flight shows one Hidden pill: not Live, not Draft (#650, #1177)", () => {
+  test("a set publish_date alone does not take a post off the site", () => {
     const hook = load();
-    const hidden = card({ state: { label: "Hidden", color: "#57606a", live: false } });
+    // The summary adds " — Scheduled" for ANY publish_date, so only Hidden
+    // means the switch is off.
+    expect(hook.stateFromSummary("Hello — Scheduled").live).toBe(true);
+    expect(hook.stateFromSummary("Hello — Hidden — Scheduled").live).toBe(false);
+  });
+
+  test("a hidden entry with nothing in flight shows one Hidden chip: not Live, not Draft (#650, #1177)", () => {
+    const hook = load();
+    const hidden = card({ state: { live: false } });
     const badge = hook.badgeFor(hidden, ON_MAIN("2026-05-12"));
+    expect(badge.status).toBe("hidden");
     expect(badge.label).toBe("Hidden");
-    expect(badge.modifiers).toEqual([]);
+    const html = hook.metaHTML(hidden, ON_MAIN("2026-05-12"));
+    expect(html.match(/cms-ple-pill/g)).toHaveLength(1);
+    expect(html).not.toContain("View ↗");
   });
 
-  test("a hidden entry with saved, unpublished changes says Draft and adds the Hidden chip (#1177)", () => {
+  test("a hidden entry with saved, unpublished changes says Draft, and only Draft", () => {
     const hook = load();
-    const hidden = card({ state: { label: "Hidden", color: "#57606a", live: false } });
+    const hidden = card({ state: { live: false } });
     const remote = { ...ON_MAIN("2026-05-12"), prBySlug: { [hidden.slug]: { number: 9, sha: "abc", armed: false } } };
-    const badge = hook.badgeFor(hidden, remote);
-    expect(badge.label).toBe("Draft");
-    expect(badge.modifiers).toEqual(["Hidden"]);
+    expect(hook.badgeFor(hidden, remote).label).toBe("Draft");
+    const html = hook.metaHTML(hidden, remote);
+    expect(html.match(/cms-ple-pill/g)).toHaveLength(1);
+    expect(html).not.toContain("Hidden");
   });
 
-  test("a Scheduled entry keeps its Scheduled modifier", () => {
+  test("a switched-off post with a future date read from its entry is Scheduled, with the date", () => {
     const hook = load();
-    const sched = card({ state: { label: "Scheduled", color: "#9a6700", live: false } });
-    expect(hook.badgeFor(sched, ON_MAIN("2026-05-12")).modifiers).toEqual(["Scheduled"]);
+    const sched = card({
+      state: { live: false },
+      entry: { collection: "posts", slug: "2026-05-12-hello", draft: false, onMain: true, published: false, publishDate: "2099-01-15T09:00" },
+    });
+    expect(hook.badgeFor(sched, ON_MAIN("2026-05-12")).label).toBe("Scheduled for January 15, 2099");
+  });
+
+  test("a live entry has a status but no chip", () => {
+    const hook = load();
+    const badge = hook.badgeFor(card(), ON_MAIN("2026-05-12"));
+    expect(badge.status).toBe("live");
+    expect(badge.label).toBe("");
+    expect(hook.metaHTML(card(), ON_MAIN("2026-05-12"))).not.toContain("cms-ple-pill");
   });
 });
 
@@ -135,15 +158,16 @@ test.describe("live post link and tooltip (#650 problem 3)", () => {
     expect(html).not.toContain("once published");
   });
 
-  test("a post whose edit is still in an open PR keeps the honest tooltip", () => {
+  test("a post whose only version is still in an open PR is a Draft with no View link", () => {
     const remote = {
       lastEdited: {},
       prBySlug: { "2026-05-12-hello": { number: 7, url: "https://github.com/owner/repo/pull/7" } },
       checksFailedBySha: {},
     };
     const html = load().metaHTML(card(), remote);
-    expect(html).toContain("once published");
+    expect(html).toContain(">Draft</span>");
     expect(html).not.toContain("View ↗");
+    expect(html, "no grey not-yet-live address").not.toContain("once published");
   });
 });
 

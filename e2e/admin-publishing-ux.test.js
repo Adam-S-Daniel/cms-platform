@@ -627,17 +627,16 @@ test.describe("publishing UX phase 5 — one vocabulary, two surfaces", () => {
 
   // The old pill read Published / Draft / Scheduled, which mixed the
   // "is it on the website" axis with the front-matter axis under one word
-  // (§2.6). The badge is now the former and the modifiers are the latter.
-  test("the collection list no longer hardcodes the retired pill vocabulary", () => {
+  // (§2.6), and a later pass added modifier chips beside it. The list now
+  // renders the one status the shared model derives, in its words and color.
+  test("the collection list takes its status words and colors from the shared model", () => {
     const src = admin("posts-list-enhance.js");
-    expect(
-      /label:\s*"Published"/.test(src) === false || src.includes("SHORT_LABELS"),
-      "posts-list-enhance.js must render the shared SHORT_LABELS, not a local " +
-        "Published/Draft/Scheduled table",
-    ).toBe(true);
-    expect(
-      src.includes("MODIFIER_LABELS"),
-      "posts-list-enhance.js must take the modifier words from the shared model too",
-    ).toBe(true);
+    for (const used of ["derive", "statusLabel", "STATUS_TONES"]) {
+      expect(src.includes("model." + used), `posts-list-enhance.js must use the model's ${used}`).toBe(true);
+    }
+    for (const gone of ["SHORT_LABELS", "MODIFIER_LABELS", "modifiersFor", "BADGE_COLORS"]) {
+      expect(src.includes(gone), `posts-list-enhance.js must not use the retired ${gone}`).toBe(false);
+    }
+    expect(/label:\s*"(Published|Draft|Scheduled|Hidden)"/.test(src), "no local status-word table").toBe(false);
   });
 });

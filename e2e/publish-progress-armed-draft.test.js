@@ -4,7 +4,7 @@
  *
  * jodidaniel.com#651 (2026-12-04): the draft was saved at 16:53, every check
  * was green by 17:00, and Publish was pressed at 17:29:53. The bar read
- * "Going live… (taking a little longer than usual)" at once, because the ETA
+ * "Publishing… (taking a little longer than usual)" at once, because the ETA
  * clock started at the first check (36 minutes earlier), and it said "All N
  * automatic safety checks passed" before the checks the arming label starts
  * (17:30:00) turned up as "1 of N checks to finish".
@@ -81,7 +81,7 @@ test.describe("publish-progress.js — publishing a draft whose checks already r
     expect(facts.checks).toEqual({ total: 0, pending: [] });
 
     const got = words(facts, PRESS_READ);
-    expect(got.label).toBe("Going live… (about 5 minutes left)");
+    expect(got.label).toBe("Publishing… (about 5 minutes left)");
     expect(got.label).not.toMatch(/longer than usual/);
     expect(got.detail).not.toMatch(/passed/);
     expect(got.waitingOn).toBe("the automatic safety checks to start");
@@ -98,7 +98,7 @@ test.describe("publish-progress.js — publishing a draft whose checks already r
     const facts = api.get().facts;
     expect(facts.checks).toEqual({ total: 4, pending: ["editorial"] });
     expect(facts.startedAt).toBe(Date.parse(ARMED));
-    expect(words(facts, now).label).toBe("Going live… (about 5 minutes left)");
+    expect(words(facts, now).label).toBe("Publishing… (about 5 minutes left)");
   });
 
   test("after they pass, the pass is reported", async () => {
@@ -189,7 +189,7 @@ test.describe("publish-progress.js — the press-not-save clock holds after the 
     expect(facts.merged).toBe(true);
     expect(facts.checksStartedAt).toBe(Date.parse(ARMED));
     const label = words(facts, now).label;
-    expect(label).toBe("Going live… (about 1 minute left)");
+    expect(label).toBe("Publishing… (about 1 minute left)");
   });
 
   test("a failed events read falls back to the merged head's checks (no worse than before)", async () => {

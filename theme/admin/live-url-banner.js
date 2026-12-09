@@ -296,7 +296,11 @@
       lastHTML = null;
     }
     var data = compute();
-    if (!data) {
+    // A switched-off entry has no page to view, and the status bar and the
+    // switch's own line already say it is hidden; a third "Hidden" here was
+    // the same fact again, under a "View page on" heading with nothing to
+    // view.
+    if (!data || data.published === false) {
       if (banner.style.display !== "none") banner.style.display = "none";
       return;
     }
@@ -318,11 +322,7 @@
       "<span style=\"font-weight:600;\">View page on " +
       safeHost +
       ":</span>";
-    if (data.published === false) {
-      // No destination → render plain spans, no anchor. An anchor with
-      // no href would be misleading; the row is informational here.
-      nextHTML = labelHTML + ' <span>Hidden — “Show on site” is off.</span>';
-    } else if (!data.url) {
+    if (!data.url) {
       nextHTML =
         labelHTML + ' <span>Add a title to see its address.</span>';
     } else {

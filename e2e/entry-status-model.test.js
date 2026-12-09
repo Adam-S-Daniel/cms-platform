@@ -60,17 +60,20 @@ test.describe("entry-status-model — the four badges", () => {
     const m = loadModel();
     const got = m.derive(facts(), { now: NOW });
     expect(got.badge).toBe(m.BADGE.LIVE);
-    expect(got.modifiers).toEqual([]);
+    expect(got.status).toBe(m.STATUS.LIVE);
+    expect(got.label).toBe("Live");
   });
 
   // #625 item 5: a draft lives on a public PR, so "only you can see this" was
   // untrue. The label says only what is certain: it is not on the site yet.
   test("an open PR that is not armed is a Draft, and says it is not on the site yet", () => {
     const m = loadModel();
-    const got = m.derive(facts({ hasOpenPr: true }), { now: NOW });
+    const got = m.derive(facts({ hasOpenPr: true }), { now: NOW, canonicalHostname: "example.com" });
     expect(got.badge).toBe(m.BADGE.DRAFT);
-    expect(got.label).toBe("Draft — not on the site yet");
-    expect(got.label).not.toMatch(/only you/i);
+    expect(got.status).toBe(m.STATUS.DRAFT);
+    expect(got.label).toBe("Draft");
+    expect(got.detail).toContain("it is not on example.com yet");
+    expect(got.detail).not.toMatch(/only you/i);
   });
 
   // #625 item 1: on a site in coming-soon mode "It then takes about 5 minutes
@@ -236,37 +239,52 @@ test.describe("entry-status-model — the ETA", () => {
   });
 });
 
-test.describe("entry-status-model — the two modifiers", () => {
-  // The §2.6 trap: "Published" the toggle and "Publish" the button are
-  // different things. An entry can be Live AND Hidden at the same time, so
-  // the modifier must never be folded into the badge.
-  test("published:false is a Hidden modifier ALONGSIDE a Live badge, not instead of it", () => {
+test.describe("entry-status-model — the switch decides a settled entry's status", () => {
+  // The §2.6 trap: "Show on site" the switch and "Publish" the button are
+  // different things. Once nothing is waiting to publish, the switch alone
+  // says whether the entry is on the site, so a switched-off entry is never
+  // called Live, and pending work always outranks the switch.
+  test("published:false with nothing pending is Hidden, not Live", () => {
     const m = loadModel();
-    const got = m.derive(facts({ published: false }), { now: NOW });
-    expect(got.badge).toBe(m.BADGE.LIVE);
-    expect(got.modifiers.map((x) => x.key)).toEqual(["hidden"]);
-    expect(got.modifiers[0].label).toBe(m.MODIFIER_LABELS.hidden);
+    const got = m.derive(facts({ published: false }), { now: NOW, canonicalHostname: "example.com" });
+    expect(got.badge, "the pipeline is done").toBe(m.BADGE.LIVE);
+    expect(got.status).toBe(m.STATUS.HIDDEN);
+    expect(got.label).toBe("Hidden");
+    expect(got.detail).toBe(
+      "This is not on example.com, because “Show on site” is off. Turn on “Show on site”, Save and publish to show it.",
+    );
+    expect(got.detailLink).toEqual({ text: "Show on site", action: m.FOCUS_TOGGLE });
   });
 
-  test("a collection with no published field acquires no modifier", () => {
+  test("a collection with no published field is Live, never Hidden", () => {
     const m = loadModel();
-    // undefined, NOT false — jodidaniel.com's nine section collections and
-    // every file collection have no such field, and must not be reported as
-    // hidden by something they cannot control.
-    expect(m.derive(facts(), { now: NOW }).modifiers).toEqual([]);
-    expect(m.derive(facts({ published: true }), { now: NOW }).modifiers).toEqual([]);
+    // undefined, NOT false — jodidaniel.com's switchless section collections
+    // and every file collection have no such field, and must not be reported
+    // as hidden by something they cannot control.
+    expect(m.derive(facts(), { now: NOW }).status).toBe(m.STATUS.LIVE);
+    expect(m.derive(facts({ published: true }), { now: NOW }).status).toBe(m.STATUS.LIVE);
   });
 
-  test("a FUTURE publish_date is a Scheduled modifier naming the date", () => {
+  test("switched off with a FUTURE publish_date is Scheduled, naming the date", () => {
     const m = loadModel();
-    const got = m.derive(facts({ publishDate: "2026-12-25" }), { now: NOW });
-    expect(got.modifiers.map((x) => x.key)).toEqual(["scheduled"]);
-    expect(got.modifiers[0].label).toContain(m.MODIFIER_LABELS.scheduled);
+    const got = m.derive(facts({ published: false, publishDate: "2026-12-25" }), {
+      now: NOW,
+      canonicalHostname: "example.com",
+    });
+    expect(got.status).toBe(m.STATUS.SCHEDULED);
+    expect(got.label).toBe("Scheduled for December 25, 2026");
+    expect(got.detail).toBe("This appears on example.com automatically on December 25, 2026.");
   });
 
-  test("a PAST publish_date is not a modifier at all", () => {
+  test("a publish_date is ignored while the switch is on: the entry is Live", () => {
     const m = loadModel();
-    expect(m.derive(facts({ publishDate: "2020-01-01" }), { now: NOW }).modifiers).toEqual([]);
+    expect(m.derive(facts({ publishDate: "2026-12-25" }), { now: NOW }).status).toBe(m.STATUS.LIVE);
+  });
+
+  test("switched off with a PAST publish_date is Hidden", () => {
+    const m = loadModel();
+    const got = m.derive(facts({ published: false, publishDate: "2020-01-01" }), { now: NOW });
+    expect(got.status).toBe(m.STATUS.HIDDEN);
   });
 
   // An unparseable date must be treated as UNSET. `Date.parse` on junk
@@ -278,41 +296,78 @@ test.describe("entry-status-model — the two modifiers", () => {
     const m = loadModel();
     for (const value of ["", "   ", "not-a-date", null, undefined]) {
       expect(
-        m.derive(facts({ publishDate: value }), { now: NOW }).modifiers,
-        `publishDate ${JSON.stringify(value)} must produce no modifier`,
-      ).toEqual([]);
+        m.derive(facts({ published: false, publishDate: value }), { now: NOW }).status,
+        `publishDate ${JSON.stringify(value)} must not schedule anything`,
+      ).toBe(m.STATUS.HIDDEN);
       expect(m.parseDate(value)).toBeNull();
     }
   });
 
-  test("both modifiers can apply at once", () => {
+  test("pending work outranks the switch: one status per entry", () => {
     const m = loadModel();
-    const got = m.derive(facts({ published: false, publishDate: "2026-12-25" }), { now: NOW });
-    expect(got.modifiers.map((x) => x.key)).toEqual(["hidden", "scheduled"]);
+    const off = { published: false, publishDate: "2026-12-25" };
+    expect(m.derive(facts({ ...off, hasOpenPr: true }), { now: NOW }).status).toBe(m.STATUS.DRAFT);
+    expect(m.derive(facts({ ...off, hasOpenPr: true, armed: true }), { now: NOW }).status).toBe(
+      m.STATUS.PUBLISHING,
+    );
+    expect(m.derive(facts({ ...off, hasOpenPr: true, mergeConflict: true }), { now: NOW }).status).toBe(
+      m.STATUS.NEEDS_ATTENTION,
+    );
+  });
+
+  test("statusFor gives the list the same answer derive gives the bar", () => {
+    const m = loadModel();
+    const cases = [
+      {},
+      { published: false },
+      { published: false, publishDate: "2026-12-25" },
+      { hasOpenPr: true },
+      { hasOpenPr: true, armed: true },
+      { mergeConflict: true, hasOpenPr: true },
+    ];
+    for (const c of cases) {
+      const got = m.derive(facts(c), { now: NOW });
+      expect(m.statusFor(got.badge, c, NOW), JSON.stringify(c)).toBe(got.status);
+    }
   });
 });
 
 test.describe("entry-status-model — one vocabulary", () => {
-  // The whole point of the module. If the chip form and the sentence form
-  // ever cover different sets of states, the list and the editor start
-  // disagreeing again.
-  test("every badge has both a sentence label and a short chip label and a colour", () => {
+  // The whole point of the module. If the list and the editor bar ever
+  // cover different sets of states, they start disagreeing again.
+  test("every status has one word and one color, and nothing else does", () => {
     const m = loadModel();
-    const badges = Object.keys(m.BADGE).map((k) => m.BADGE[k]);
-    expect(badges.length).toBe(4);
-    for (const b of badges) {
-      expect(m.SHORT_LABELS[b], `SHORT_LABELS is missing ${b}`).toBeTruthy();
-      expect(m.BADGE_COLORS[b], `BADGE_COLORS is missing ${b}`).toBeTruthy();
+    const statuses = Object.keys(m.STATUS).map((k) => m.STATUS[k]);
+    expect(statuses.sort()).toEqual(["draft", "hidden", "live", "needs-attention", "publishing", "scheduled"]);
+    expect(Object.keys(m.STATUS_LABELS).sort()).toEqual(statuses.slice().sort());
+    expect(Object.keys(m.STATUS_TONES).sort()).toEqual(statuses.slice().sort());
+    expect(m.STATUS_LABELS).toEqual({
+      draft: "Draft",
+      publishing: "Publishing…",
+      "needs-attention": "Needs attention",
+      live: "Live",
+      hidden: "Hidden",
+      scheduled: "Scheduled",
+    });
+    for (const s of statuses) {
+      for (const k of ["bg", "fg", "rule"]) expect(m.STATUS_TONES[s][k], `${s}.${k}`).toMatch(/^var\(--cms-ui-/);
     }
-    expect(Object.keys(m.SHORT_LABELS).sort()).toEqual(badges.slice().sort());
-    expect(Object.keys(m.BADGE_COLORS).sort()).toEqual(badges.slice().sort());
   });
 
-  test("derive always returns one of the four badges and never invents a fifth", () => {
+  test("the retired words are gone from the model", () => {
+    const m = loadModel();
+    for (const gone of ["SHORT_LABELS", "BADGE_COLORS", "MODIFIER_LABELS", "modifiersFor"]) {
+      expect(m[gone], gone).toBeUndefined();
+    }
+  });
+
+  test("derive always returns one of the six statuses, and its label starts with that word", () => {
     const m = loadModel();
     const badges = Object.keys(m.BADGE).map((k) => m.BADGE[k]);
     const combos = [
       {},
+      { published: false },
+      { published: false, publishDate: "2026-12-25" },
       { hasOpenPr: true },
       { hasOpenPr: true, armed: true },
       { hasOpenPr: true, armed: true, checksFailed: true },
@@ -323,7 +378,10 @@ test.describe("entry-status-model — one vocabulary", () => {
       { awaitingReviewGate: true },
     ];
     for (const c of combos) {
-      expect(badges).toContain(m.derive(facts(c), { now: NOW }).badge);
+      const got = m.derive(facts(c), { now: NOW });
+      expect(badges).toContain(got.badge);
+      expect(m.STATUS_LABELS[got.status], JSON.stringify(c)).toBeTruthy();
+      expect(got.label.startsWith(m.STATUS_LABELS[got.status]), got.label).toBe(true);
     }
   });
 });

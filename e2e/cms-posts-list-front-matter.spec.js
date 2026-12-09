@@ -112,13 +112,16 @@ test.describe(
       expect(await hrefOf("2026-03-01-no-slug")).toMatch(/\/blog\/no-slug\/$/);
     });
 
-    test("global search results show no slug either, and keep the Hidden mark", async ({ page }) => {
+    test("global search results show no slug either, and say Hidden in the chip", async ({ page }) => {
       await loadTestAdmin(page, { seed: SEED, route: "#/search/slug" });
 
       const titles = await visibleTitles(page);
       expectNoCarriedFrontMatter(titles);
-      // Search has no status chip, so the suffix is the only place Hidden shows.
-      expect(titles).toContain("Draft with slug — Hidden");
+      // Search results carry the same status chip as a list, so the title
+      // loses the summary's " — Hidden" suffix rather than saying it twice.
+      expect(titles).toContain("Draft with slug");
+      const hidden = page.locator('li:has(a[href$="/entries/2026-03-03-draft-with-slug"])');
+      await expect(hidden.locator(".cms-ple-pill")).toHaveText(["Hidden"]);
     });
   },
 );

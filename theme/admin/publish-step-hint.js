@@ -27,14 +27,14 @@
  * decap-cms-core's EditorToolbar `renderWorkflowControls`), and nothing
  * says why it went away. So this bar reports that state too.
  *
- * ── ONE vocabulary, four states (docs/PUBLISHING-UX.md §3.1) ────────────
+ * ── ONE vocabulary (docs/PUBLISHING-UX.md §3.1) ─────────────────────────
  * The bar no longer invents its own words. It renders whatever
  * entry-status-model.js derives from the facts publish-progress.js polls:
- * Live / Draft / Going live… / Needs attention, plus the two modifiers
- * (Hidden, Scheduled) that sit ALONGSIDE the badge rather than inside it.
- * posts-list-enhance.js renders the same derivation in the collection
- * list, which is what stops the two surfaces drifting into three
- * vocabularies for three states again (§2.9).
+ * one status (Draft / Publishing… / Needs attention / Live / Hidden /
+ * Scheduled), in the word and color the collection list's chip uses for the
+ * same entry (posts-list-enhance.js), plus one sentence. That is what stops
+ * the two surfaces drifting into three vocabularies for three states again
+ * (§2.9).
  *
  * When the poller has no facts yet — the first second after load, or a
  * shell that does not load it at all — the bar falls back to the
@@ -148,7 +148,6 @@
   var BAR_ID = "cms-publish-state";
   var BADGE_ID = "cms-publish-state-badge";
   var TEXT_ID = "cms-publish-state-text";
-  var MODIFIERS_ID = "cms-publish-state-modifiers";
   var ACTIONS_ID = "cms-publish-state-actions";
   var PUBLISH_TRIGGER = '[role="button"][aria-haspopup="true"][class*="PublishButton"]';
   var SAVE_BUTTON = 'button[class*="SaveButton"]';
@@ -171,6 +170,17 @@
     }
   }
 
+  // The saved Publish Date, the same way and under the same condition. null
+  // off the posts collection, the only one the scheduled job reads.
+  function savedPublishDate() {
+    try {
+      var L = window.LiveURL;
+      return L && typeof L.readPublishDate === "function" ? L.readPublishDate() : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   // The DOM-only fallback copy, used before the poller has any facts and on
   // every shell that does not load it.
   var FALLBACK = {
@@ -181,9 +191,9 @@
       detail: "Save your changes to enable Publish.",
     },
     draft: {
-      label: "Draft — not on the site yet",
-      // Saved with “Show on site” off: publishing keeps it hidden (#636).
-      hiddenLabel: "Draft — will stay hidden",
+      // The same word the list's chip and the model use; the sentence says
+      // what publishing will do (with “Show on site” off it stays hidden, #636).
+      label: "Draft",
       // The served config can settle after startup; read its destination
       // each time the bar renders rather than caching the access host.
       detail: function (hidden) {
@@ -213,17 +223,25 @@
     },
   };
 
-  // Badge → the bar's colours. One palette, four states, so a glance at the
-  // colour is the same information as a read of the words.
+  // The bar's colors are the status's, from entry-status-model.js's one
+  // palette (the list chip reads the same table). These two are the bar's
+  // own states, which have no status: unsaved edits, and nothing to say.
+  var DRAFT_TONE = {
+    bg: "var(--cms-ui-warn-bg, #fdf3d8)",
+    fg: "var(--cms-ui-warn-text, #5c4813)",
+    rule: "var(--cms-ui-warn-line)",
+  };
   var TONE = {
-    live: { bg: "var(--cms-ui-ok-bg, #e6f4ea)", fg: "var(--cms-ui-ok-text, #14532d)", rule: "var(--cms-ui-ok-line)" },
-    draft: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
-    "going-live": { bg: "var(--cms-ui-info-bg, #e7f0fb)", fg: "var(--cms-ui-info-text, #10345f)", rule: "var(--cms-ui-info-line)" },
-    "needs-attention": { bg: "var(--cms-ui-error-bg, #fdecea)", fg: "var(--cms-ui-error-text, #7a1c12)", rule: "var(--cms-ui-error-line)" },
-    unsaved: { bg: "var(--cms-ui-warn-bg, #fdf3d8)", fg: "var(--cms-ui-warn-text, #5c4813)", rule: "var(--cms-ui-warn-line)" },
+    unsaved: DRAFT_TONE,
     // A settled live entry can collapse the row when it has no action.
     idle: { bg: "transparent", fg: "inherit", rule: "transparent" },
   };
+
+  function toneFor(view) {
+    var model = window.CMSEntryStatus;
+    var tones = model && model.STATUS_TONES;
+    return TONE[view.state] || (tones && tones[view.status]) || DRAFT_TONE;
+  }
 
   // The bar's own row height: one line of the Publish button (0.8rem line,
   // 2 x 0.45rem padding, 2px border) inside the bar's 2 x 0.5rem padding and
@@ -304,7 +322,7 @@
   }
 
   // Merge the DOM half with the polled half into one view-model:
-  // { state, label, detail, modifiers: [string] }.
+  // { state, status, label, detail, detailLink }.
   function currentView() {
     var dom = domState();
     if (dom === "unsaved") {
@@ -312,7 +330,6 @@
         state: "unsaved",
         label: FALLBACK.unsaved.label,
         detail: FALLBACK.unsaved.detail,
-        modifiers: [],
       };
     }
 
@@ -333,7 +350,7 @@
       // it off the PR's diff when it changed, the switch fills it otherwise.
       var facts =
         typeof model.withSavedToggle === "function"
-          ? model.withSavedToggle(snapshot.facts, savedToggle())
+          ? model.withSavedToggle(snapshot.facts, savedToggle(), savedPublishDate())
           : snapshot.facts;
       var derived = model.derive(facts, {
         now: Date.now(),
@@ -351,7 +368,7 @@
       if (derived.badge === "going-live") wentLive = entryKey;
       // A closed-unmerged PR also ends in Live; only a seen merge confirms it.
       if (snapshot.facts.merged) wentLiveMerged = entryKey;
-      if (derived.badge === "live" && !derived.modifiers.length) {
+      if (derived.status === "live") {
         if (wentLive && wentLive === entryKey && wentLiveMerged === entryKey && !siteGated() && typeof model.destination === "function") {
           var dest = model.destination(facts, {
             currentHostname: window.CMSHostname && window.CMSHostname.destination(),
@@ -361,13 +378,13 @@
           var url = dest.preview ? null : liveUrl();
           return {
             state: "live",
+            status: "live",
             label: derived.label,
             detail: "Live on " + dest.noun + " now.",
             detailLink: url ? { text: dest.noun, href: url } : null,
-            modifiers: [],
           };
         }
-        return { state: "idle", label: "", detail: "", modifiers: [], settledLive: true };
+        return { state: "idle", label: "", detail: "", settledLive: true };
       }
       // The Draft sentence ends "Click Publish to put it on <site>", and
       // publish-button.js's confirmation beside it asks "Put this on <site>?".
@@ -380,12 +397,10 @@
         window.CMSPublishButton.isConfirming();
       return {
         state: derived.badge,
+        status: derived.status,
         label: derived.label,
         detail: asking ? "" : derived.detail,
         detailLink: asking ? null : derived.detailLink || null,
-        modifiers: derived.modifiers.map(function (m) {
-          return m.label;
-        }),
       };
     }
 
@@ -393,10 +408,10 @@
       var hidden = savedToggle() === false;
       return {
         state: "draft",
-        label: hidden ? FALLBACK.draft.hiddenLabel : FALLBACK.draft.label,
+        status: "draft",
+        label: FALLBACK.draft.label,
         detail: FALLBACK.draft.detail(hidden),
         detailLink: hidden ? { text: "Show on site", action: "focus-published" } : null,
-        modifiers: [],
       };
     }
     return null;
@@ -462,7 +477,6 @@
       ),
     );
     el.appendChild(span(TEXT_ID, "font-weight:500;flex:1 1 16rem;min-width:12rem;max-width:80ch;"));
-    el.appendChild(span(MODIFIERS_ID, "font-weight:600;opacity:0.85;white-space:nowrap;"));
     // publish-button.js owns everything inside this slot.
     el.appendChild(
       span(ACTIONS_ID, "display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem;"),
@@ -568,8 +582,8 @@
 
     // An unknown state may still become Draft; reserve its row until facts
     // settle. A confirmed Live entry with no action collapses it below.
-    if (!view) view = { state: "idle", label: "", detail: "", modifiers: [] };
-    var tone = TONE[view.state] || TONE.draft;
+    if (!view) view = { state: "idle", label: "", detail: "" };
+    var tone = toneFor(view);
     setStyle(el, "background", tone.bg);
     setStyle(el, "color", tone.fg);
     // An idle row is invisible — unless publish-button.js has put a control in
@@ -594,9 +608,10 @@
     setDetail(text, view.detail, view.detailLink);
     // An empty sentence gives its flex room back to the confirmation.
     setStyle(text, "display", view.detail ? "" : "none");
-    setText(document.getElementById(MODIFIERS_ID), view.modifiers.join(" · "));
 
     if (el.getAttribute("data-state") !== view.state) el.setAttribute("data-state", view.state);
+    var status = view.status || "";
+    if (el.getAttribute("data-status") !== status) el.setAttribute("data-status", status);
   }
 
   // Coalesce observer passes to one per frame (the one-door-publish.js
