@@ -221,7 +221,9 @@ jobs:
           node-version: "20"
           package-manager-cache: false
       - name: Install cross-post dependencies
-        run: python3 -m pip install --user 'markdown-it-py==4.2.0' 'mdurl==0.1.2' 'pyyaml==6.0.3'
+        # Hashed, transitive pins included (#1197): markdown-it-py==4.2.0
+        # mdurl==0.1.2 pyyaml==6.0.3. The file's header says how to regenerate it.
+        run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/cross-post.txt
 
       - name: Detect newly published posts
         id: detect
@@ -419,8 +421,9 @@ jobs:
             -d "$body") || status="curl-failed"
           case "$status" in
             2??)
-              session=$(jq -r '[.. | strings | select(startswith("https://claude.ai/"))] | first // empty' "$resp" 2>/dev/null || true)
-              echo "::notice::cross-post watcher fired (HTTP $status) ${session}"
+              # Status only (#1197): the response names the routine's session,
+              # and this log is public on a public site repo.
+              echo "::notice::cross-post watcher fired (HTTP $status)"
               ;;
             *)
               echo "::error::cross-post watcher fire failed (HTTP $status)"

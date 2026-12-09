@@ -18,6 +18,12 @@
 #   MEDIA_ARCHIVE_PREFIX   key prefix inside it            (default: media-pdfs)
 #   MEDIA_COLLECTION_DIR   where the entries live          (default: _media)
 #   MEDIA_PUBLIC_DIR       path under SITE_DIR to write to (default: media-pdfs)
+#   MEDIA_PDF_PLACEHOLDER  a PREVIEW: copy this file in place of every
+#                          opted-in PDF and read nothing from the archive.
+#                          A pull request's front matter is unreviewed, so a
+#                          preview never copies archive bytes to the public
+#                          preview bucket, and its role cannot read the
+#                          archive (#1197). The link still resolves.
 #
 # Fail-soft vs fail-loud, deliberately split (see docs/MEDIA-ARCHIVE.md):
 #   - No bucket configured  -> notice naming the exact knob, exit 0. A site that
@@ -133,6 +139,11 @@ for key in "${KEYS[@]}"; do
     printf '::error::refusing archive key %s — expected a bare <name>.pdf\n' "$(escape_workflow_data "$key")" >&2
     exit 1
   fi
+  if [ -n "${MEDIA_PDF_PLACEHOLDER:-}" ]; then
+    cp -- "$MEDIA_PDF_PLACEHOLDER" "${SITE_DIR}/${PUBLIC_DIR}/${key}"
+    published=$((published + 1))
+    continue
+  fi
   if ! aws s3 cp "s3://${BUCKET}/${PREFIX}/${key}" "${SITE_DIR}/${PUBLIC_DIR}/${key}"; then
     echo "::error::${key} is marked pdf_public but is not readable at" \
          "s3://${BUCKET}/${PREFIX}/${key}. Upload it (scripts/media-archive.sh" \
@@ -143,4 +154,8 @@ for key in "${KEYS[@]}"; do
   published=$((published + 1))
 done
 
-echo "::notice::published ${published} opted-in PDF(s) from the private archive."
+if [ -n "${MEDIA_PDF_PLACEHOLDER:-}" ]; then
+  echo "::notice::preview: ${published} opted-in PDF(s) replaced by a placeholder; production publishes the real files."
+else
+  echo "::notice::published ${published} opted-in PDF(s) from the private archive."
+fi

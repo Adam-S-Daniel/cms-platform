@@ -76,12 +76,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # The CALLER's tree, with full history: the runner checks every path any
-      # commit in base..head added or changed. No credential is left behind.
+      # The caller's DEFAULT BRANCH, with full history, never the pull
+      # request's tree (#1197). The runner reads the commits it checks as git
+      # blobs (its file_content), so it needs the head's commits, not its
+      # files; but it EXECUTES .githooks/* and .agent-checks/local.sh from the
+      # working tree, with PRIVACY_DENYLIST in its environment. From the pull
+      # request's tree, a branch could rewrite them to print the denylist.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
-          persist-credentials: false
+
+      # The commits under review, as objects only: nothing from them is
+      # checked out or run.
+      - name: Fetch the pull request's commits
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin "$HEAD_SHA"
+          git cat-file -e "${HEAD_SHA}^{commit}"
 
       # The runner calls node (pr-tldr reads the event payload; dated-phrasing
       # runs markdown-it), so pin it instead of inheriting the image's

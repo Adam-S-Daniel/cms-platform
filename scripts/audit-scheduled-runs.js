@@ -21,9 +21,9 @@
  *     comment.
  *
  * WHY A 48h WINDOW FOR A DAILY AUDIT: GitHub throttles crons on these repos —
- * measured, five-minute crons fire every 45-90 min and daily/weekly crons run
- * 4-5 HOURS late, so two daily audit runs can be ~29h apart. 48h means lag can
- * never skip a failure; the run-id dedupe keeps the overlap from re-reporting.
+ * measured 2026-11-25 to 2026-12-09, five-minute crons ran 4-26 HOURS apart
+ * and two daily audit runs up to ~33h apart. 48h means lag can never skip a
+ * failure; the run-id dedupe keeps the overlap from re-reporting.
  *
  * A LATER SUCCESS DOES NOT CLEAR A FAILURE: closing on recovery was replayed
  * against 30 days of real runs and rejected — docs/HEALTH-AUDIT-CLOSE-RULE.md.

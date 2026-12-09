@@ -182,7 +182,7 @@ async function classifyPr(repo, pr, deadline) {
     // story was auto-merge-when-ready's 10-minute "unstable status" poll
     // (unprotected preview-only base, see that job's own comments) running
     // out before the PR's checks settled, deferring to cms-automerge-
-    // nudge.yml's cron backstop (~45-90 min in practice) — outside the
+    // nudge.yml's cron backstop (hours apart in practice) — outside the
     // spec's 25-min waitForMerge budget. Check labels for real instead of
     // assuming, so this report says what's actually true.
     const readyLabel = READY_LABELS.find(
@@ -193,7 +193,7 @@ async function classifyPr(repo, pr, deadline) {
         `  - clean: \`${readyLabel}\` IS present but auto-merge never armed — NOT a ` +
           `label race. Likely auto-merge-when-ready's unprotected-base "unstable ` +
           `status" poll exhausted its 10-min budget before checks settled; check ` +
-          `cms-automerge-nudge.yml's cron backstop (throttled ~45-90 min) or whether ` +
+          `cms-automerge-nudge.yml's cron backstop (throttled to hours apart) or whether ` +
           `\`${pr.base && pr.base.ref}\` has branch protection at all.`,
       );
     } else {

@@ -1,7 +1,7 @@
 // What the visual-regression screenshots compare: the "after" side (this PR)
 // and the "before" side.
 //
-// Preferred: both builds that scripts/visual-regression-prefilter.sh made,
+// Preferred: both builds visual-regression.yml made (build-head, build-base),
 // HEAD and the merge base, each served on the runner. Both sides then load
 // from localhost: no CloudFront round trip per page (the network wait in
 // wait-for-render.js is bounded at 20 s, and prod was always the slow side),

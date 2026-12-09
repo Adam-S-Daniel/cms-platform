@@ -116,6 +116,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/media_discovery
+            scripts/requirements/media-discovery.txt
             scripts/mint-app-token.js
             .github/actions/install-playwright-browsers
             e2e/package.json
@@ -137,7 +138,10 @@ jobs:
       # installs (e2e/python-playwright-pin.test.js).
       - name: Install media discovery dependencies
         if: steps.detect.outputs.configured == 'true'
-        run: python3 -m pip install --user 'anthropic==2.3.0' 'pyyaml==6.0.3' 'pypdf==6.21.4' 'playwright==1.65.2'
+        # Hashed, transitive pins included (#1197): anthropic==2.3.0
+        # pyyaml==6.0.3 pypdf==6.21.4 playwright==1.65.2. The file's header says
+        # how to regenerate it.
+        run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/media-discovery.txt
 
       # Pinned: the browser install below and mint-app-token.js run under node,
       # and ubuntu-latest's default Node moves from 22 to 24 with Ubuntu 26.04

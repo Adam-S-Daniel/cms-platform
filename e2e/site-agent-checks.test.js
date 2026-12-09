@@ -169,11 +169,18 @@ test.describe("site-agent-checks — the reusable's contract", () => {
     }
   });
 
-  test("checkout is the caller's tree, full history, no persisted credential, same pin as the self workflow", () => {
+  test("checkout is the caller's DEFAULT BRANCH, full history, same pin as the self workflow (#1197)", () => {
     const steps = workSteps();
     const checkout = steps.find(isCheckout);
     expect(checkout).toBeTruthy();
-    expect(checkout.with || {}).toEqual({ "fetch-depth": 0, "persist-credentials": false });
+    // Never the pull request's tree: the runner executes .githooks/* and
+    // .agent-checks/local.sh from the working tree with PRIVACY_DENYLIST set.
+    expect(checkout.with || {}).toEqual({ ref: "${{ github.event.repository.default_branch }}", "fetch-depth": 0 });
+    const fetch = steps.find((x) => x.name === "Fetch the pull request's commits");
+    expect(fetch, "the head's commits arrive as objects only").toBeTruthy();
+    expect(fetch.run).toContain('git fetch --no-tags --quiet origin "$HEAD_SHA"');
+    expect(fetch.run).not.toMatch(/\bgit (checkout|switch|reset|worktree)\b/);
+    expect(steps.indexOf(fetch)).toBeLessThan(steps.findIndex((x) => x.name === RUN_STEP));
     const selfCheckout = Object.values(parseYaml(readWorkflow(SELF_WORKFLOW)).jobs || {}).flatMap((j) => j.steps || []).find(isCheckout);
     expect(String(checkout.uses).split("@")[1]).toMatch(/^[0-9a-f]{40}$/);
     expect(checkout.uses).toBe(selfCheckout.uses);
@@ -193,7 +200,7 @@ test.describe("site-agent-checks — the reusable's contract", () => {
       AUTHOR_TYPE: "${{ github.event.pull_request.user.type }}",
       [PRIVACY_ENV]: `\${{ secrets.${PRIVACY_SECRET} }}`,
     });
-    expect(steps.length, "checkout, setup-node, run — nothing else").toBe(3);
+    expect(steps.length, "checkout, fetch, setup-node, run — nothing else").toBe(4);
   });
 
   test("no step interpolates `${{ }}` into a run block", () => {

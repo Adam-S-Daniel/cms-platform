@@ -84,10 +84,10 @@ production. The site is built into `./_site_preview/` then synced to
 the S3 prefix `pr-{N}/`. The CloudFront Function handles the
 prefix-to-subdomain mapping transparently at request time.
 
-## CloudFront cache behaviour
+## CloudFront cache behavior
 
 - Cache policy: `CachingDisabled` (AWS-managed `4135ea2d-6df8-44a3-9df3-4b5a84be39ad`) — previews always serve fresh content
-- No invalidation runs for previews: nothing is cached, so there is nothing to invalidate. Each invalidation path counts against the account's 1,000 free paths per month (October 2026 ran out), so never add one for the preview distribution; see `docs/OPERATIONS.md` § CloudFront invalidation budget
+- No invalidation runs for previews: nothing is cached, so there is nothing to invalidate. Each invalidation path counts against the account's 1,000 free paths per month, so never add one for the preview distribution; see `docs/OPERATIONS.md` § CloudFront invalidation budget
 - Origin: S3 website endpoint (`${ResourcePrefix}-previews.s3-website-us-east-1.amazonaws.com`) via `http-only` custom origin
 
 ## Bot comment
@@ -135,7 +135,7 @@ Decap requires HTTPS for GitHub OAuth (or a localhost dev server). The preview d
 `patch-preview-config.sh` rewrites `admin/config.yml` during the preview build so Decap's `site_url`/`display_url` point at the PR's subdomain and the GitHub backend reads from the PR's head branch. If this step is missing, Decap will open production URLs with the slugified title rather than the PR's draft content.
 
 **preview-pr{N}.${ApexDomain} resolves but returns 404 or XML:**
-Either the CloudFront Function isn't attached to the distribution's viewer-request behaviour, or the wildcard Route53 record / wildcard ACM cert is missing. Re-run `infrastructure/bootstrap/deploy.sh`.
+Either the CloudFront Function isn't attached to the distribution's viewer-request behavior, or the wildcard Route53 record / wildcard ACM cert is missing. Re-run `infrastructure/bootstrap/deploy.sh`.
 
 **No-trailing-slash URL 404s (e.g. `/admin` instead of `/admin/`):**
 S3 302s directory requests to `…/admin/`, but without the response-side function the `Location` header leaks the internal `/pr-{N}/` prefix and the browser navigates into a nonexistent URL space. The `${AWS::StackName}-preview-location-fixer` Function at viewer-response strips that prefix; if it's missing, re-run `infrastructure/bootstrap/deploy.sh`. Verify with `curl -I https://preview-pr{N}.${ApexDomain}/admin` — `Location` should be `/admin/`, not `/pr-{N}/admin/`.

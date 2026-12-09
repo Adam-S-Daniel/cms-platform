@@ -87,6 +87,10 @@ inputs:
     description: Version of gitleaks to install for scrubbing.
     required: false
     default: "8.21.2"
+  gitleaks-sha256:
+    description: "sha256 of gitleaks_<version>_linux_x64.tar.gz (the release's checksums.txt). Change it with gitleaks-version: the download is refused when they disagree."
+    required: false
+    default: "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
   pr-number:
     description: |
       Explicit PR number to comment on. Required when the workflow
@@ -119,6 +123,7 @@ runs:
       shell: bash
       env:
         GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+        GITLEAKS_SHA256: ${{ inputs.gitleaks-sha256 }}
       run: |
         # User-writable install path so the action works whether
         # the job runs as root in a container (Playwright image)
@@ -126,8 +131,12 @@ runs:
         # subsequent steps via $GITHUB_PATH.
         set -euo pipefail
         mkdir -p "$HOME/.local/bin"
-        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-          | tar -xzC "$HOME/.local/bin" gitleaks
+        # Verified before it runs (#1197): this job holds a write token.
+        tgz="$(mktemp)"
+        curl -sSfL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o "$tgz"
+        echo "${GITLEAKS_SHA256}  ${tgz}" | sha256sum -c --quiet -
+        tar -xzf "$tgz" -C "$HOME/.local/bin" gitleaks
+        rm -f "$tgz"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$HOME/.local/bin/gitleaks" version
 

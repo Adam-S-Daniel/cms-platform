@@ -106,6 +106,35 @@ no backfill is planned; the file adds the fields git does not capture.
 - Change: the globals are written to admin/cms-globals.js, not spliced into each shell, and vendor/ is copied too (#1197)
 - Eval: wording-only: the skill's facts now match the render paths; no rule, command or trigger changed
 
+---
+
+## 2026-12-09 — cms-platform/browser-testing — edit
+
+- Change: the visual-regression bullets now name the `build-head` and `build-base` jobs in place of the deleted prefilter script, and say the pull request's code runs only in `build-head` (PR for #1197).
+- Eval: wording-only: a corrected description of what the pipeline does; no rule, command or trigger of the skill changed.
+
+---
+
+## 2026-12-09 — cms-platform/cms-stuck-pr-triage — edit
+- Change: the nudge's cron is described as hours apart, not 45-90 min (issue #1210, measured 4 to 26 h); the intro and "Why this matters" read the loop's verdict before the PR queue, matching the skill's own "read that comment first"; the stale-base close carries the loop-owned test the skill already requires before closing; the `delete:` grep targets the rendered `_site/admin/config.yml` (prompt-audit findings on issue #989).
+- Eval: wording-only: correctness fixes (ADR 0033) that make lines agree with rules and facts the skill and repo already state; no new rule, command or trigger.
+
+---
+
+## 2026-12-09 — cms-platform/platform-release-and-bump, browser-testing, preview-environments, editorial-label-audit, ci-watcher-loops, code-quality — edit
+- Change: checkout paths in the body use `<consumer>`/`<platform>` placeholders (the frontmatter's `compatibility` line is left for an eval-backed change), the release PR's review stamp is pointed to in `AGENTS.md`, two anecdotes and an incident id are dropped; `admin/config*.yml` paths name the template and its render; issue and version numbers and a dated aside are dropped where the rule stands alone; British spellings are made American (prompt-audit findings on issue #989).
+- Eval: wording-only: corrected paths and pointers, removed history and spelling; no rule, command or trigger changed.
+
+---
+
+## 2026-12-09 — cms-platform/ci-watcher-loops — rejected
+- Motivation: the prompt-audit sweep on issue #989 proposed cutting the `description` to intent only, dropping the `RUN=$(...)` pitfall it names.
+- Change: not made. The description is what triggers the skill, and the pitfall phrasing is the trigger case it exists for; a frontmatter change needs a trigger eval, which this pass could not run.
+- Eval: none: rejected, nothing changed.
+- Outcome: rejected 2026-12-09; reopen only with a trigger eval showing the shorter description still fires.
+
+---
+
 ## 2026-12-08 — cms-platform/browser-testing — edit
 
 - Change: the visual-regression bullets now describe the merge-base prefilter, the local before side, the parallel capture and the early stop, and `prod-missing.txt` (PR #1228).

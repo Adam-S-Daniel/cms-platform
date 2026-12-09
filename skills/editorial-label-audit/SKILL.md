@@ -47,7 +47,7 @@ branch prefix (default `cms/`). It is HEALTHY iff it carries exactly one
   `examples/site/.github/workflows/` (inputs: `platform_repo`, `platform_ref`,
   `branch_prefix`, `label_prefix`, `fix`).
 
-  > **MUST pass `--repo ${{ github.repository }}` (v0.1.16, cms#44).** The
+  > **MUST pass `--repo ${{ github.repository }}`.** The
   > reusable SPARSE-checks-out only the audit script into `.cms-platform/` and
   > never checks out the consumer repo, so `github.workspace` is NOT a git repo.
   > A bare `gh pr list` then fails `fatal: not a git repository → failed to list
@@ -70,7 +70,7 @@ branch prefix (default `cms/`). It is HEALTHY iff it carries exactly one
 
 ## Remediation (manual escalation after a failed self-heal)
 
-Since v0.1.48 the audit self-heals by default (see above), so a RED run means
+The audit self-heals by default (see above), so a RED run means
 the self-heal already attempted to apply the missing label and it didn't
 stick — not that nothing has been tried yet. When that happens (or an editor
 reports the dialog):

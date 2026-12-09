@@ -172,7 +172,9 @@ for (const archive of ["", "example-test-media-archive"]) {
     test(`${mode}, ${label}: preview trusts only pull_request and writes only the preview bucket`, () => {
       const r = role("GitHubActionsPreviewRole", { DeployRoleTrust: mode, MediaArchiveBucketName: archive });
       expect(trust(r)).toEqual([PULL_REQUEST]);
-      expect(statements(r)).toEqual(sorted([allow(S3_WRITE, PREVIEW), ...(archive ? [allow(READ, ARCHIVE)] : [])]));
+      // Never the media archive (#1197): any branch pusher's pull request
+      // runs under this role; a preview serves a placeholder PDF instead.
+      expect(statements(r)).toEqual(sorted([allow(S3_WRITE, PREVIEW)]));
     });
   }
 }

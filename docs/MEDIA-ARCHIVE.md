@@ -346,10 +346,20 @@ Two traps the script guards against (see its header comment):
 
 ## The IAM grant is read-only, and that is the point
 
-Each GitHub Actions deploy role (production and preview) gets `s3:GetObject` + `s3:ListBucket` on the archive
+The production deploy role gets `s3:GetObject` + `s3:ListBucket` on the archive
 and nothing else, in its own statement: the deploy copies a PDF *out* and must
 never overwrite or delete the only copy of a rendered capture. Versioning is on
 for the same reason.
+
+The preview role gets nothing on the archive (#1197). A preview runs under any
+branch pusher's pull request, with that branch's unreviewed front matter, so a
+read grant would let a branch copy every archived PDF into the public preview
+bucket by setting `pdf_public: true`. `deploy-preview.yml` passes
+`MEDIA_PDF_PLACEHOLDER` instead: each opted-in key gets
+`scripts/preview-pdf-placeholder.pdf`, a one-page note that the PDF is
+published when the change goes live, so the download link still resolves on
+the preview. In the `shared` rollback trust mode the production role also
+trusts pull requests and keeps its read; use `split`.
 
 The capture role is the one writer, and it can only add. It is trusted only by
 runs on the site repo's `main` branch (`sub`

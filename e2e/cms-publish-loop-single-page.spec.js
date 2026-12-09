@@ -59,6 +59,7 @@
  * IMPORTANT: do NOT run this spec locally against a live site. It mutates the
  * real production tree. The workflow runs it daily.
  */
+const fs = require("node:fs");
 const path = require("node:path");
 const cap = require("./site-capabilities");
 const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
@@ -94,6 +95,8 @@ const { prodTarget } = require("./cms-host");
 const { loudBail } = require("./fixture-baseline");
 const {
   TEST_MEDIA_MARKERS,
+  MEDIA_TYPED_FIELDS,
+  mediaEditorShape,
   DATA_TARGET,
   SINGLE_PAGE_SLUG_PREFIX,
   buildSinglePageMedia,
@@ -114,6 +117,18 @@ const MEDIA_NAV = /^Writing, talks & press$/i;
 const DATA_BRANCH = `cms/${DATA_TARGET.collection}/${DATA_TARGET.entry}`;
 const DATA_ENTRY_URL = `${PROD_ADMIN}#/collections/${DATA_TARGET.collection}/entries/${DATA_TARGET.entry}`;
 const SETTINGS_PATH = "_data/settings.yml";
+
+// The site's media collection as its editor shows it (labels, slug template),
+// read from the site's own seam at run time.
+function siteMediaShape() {
+  return mediaEditorShape(
+    fs.readFileSync(path.join(SITE_ROOT, "admin", "collections.site.yml"), "utf8"),
+  );
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 // Each leg is two editorial-workflow auto-merge cycles (create/edit +
 // delete/restore): validate-content + auto-merge + deploy-production +
@@ -321,7 +336,7 @@ test(
     page.on("dialog", (d) => d.accept());
 
     const runId = Date.now();
-    const media = buildSinglePageMedia({ runId });
+    const media = buildSinglePageMedia({ runId, shape: siteMediaShape() });
     const publicUrl = `${PROD_HOST}${media.publicPath}`;
     pendingMedia = media;
     test
@@ -351,17 +366,24 @@ test(
       );
     });
 
-    await test.step("Fill category, title, source, date, article URL and order", async () => {
-      await chooseSelectOption(page, /^Category$/, media.fields.category);
+    await test.step("Fill category, title, source, date, article URL (and order, if the site has one)", async () => {
+      // Labels come from the site's own seam (mediaEditorShape), so a relabel
+      // on the site is followed. A `required: false` field's label gains
+      // Decap's "(optional)" suffix, so match the label as a prefix.
+      const byLabel = (name) =>
+        page.getByLabel(new RegExp(`^${escapeRegExp(media.labels[name])}(?:\\s|$)`));
+      await chooseSelectOption(
+        page,
+        new RegExp(`^${escapeRegExp(media.labels.category)}$`),
+        media.fields.category,
+      );
       await page.getByRole("textbox", { name: /^Title$/i }).fill(media.title);
-      await page.getByLabel(/^Source$/).fill(media.fields.source);
-      await page
-        .getByLabel(/^When \(month and year\)/)
-        .fill(media.fields.date_display);
-      await page.getByLabel(/^Article URL$/).fill(media.fields.article_url);
-      await page
-        .getByLabel(/^Order within category/)
-        .fill(String(media.fields.weight));
+      for (const name of MEDIA_TYPED_FIELDS.filter((n) => n !== "category")) {
+        await byLabel(name).fill(String(media.fields[name]));
+      }
+      if ("weight" in media.fields) {
+        await byLabel("weight").fill(String(media.fields.weight));
+      }
     });
 
     await test.step("Mark it disposable (test_fixture) before the first Save", async () => {

@@ -1467,18 +1467,10 @@ Resources:
                 Resource:
                   - !Sub "arn:aws:s3:::${PreviewBucketName}"
                   - !Sub "arn:aws:s3:::${PreviewBucketName}/*"
-              # Read-only, as on the production role: deploy-preview.yml
-              # publishes opted-in PDFs into the preview too.
-              - !If
-                - ShouldCreateMediaArchive
-                - Effect: Allow
-                  Action:
-                    - s3:GetObject
-                    - s3:ListBucket
-                  Resource:
-                    - !Sub "arn:aws:s3:::${MediaArchiveBucketName}"
-                    - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
-                - !Ref "AWS::NoValue"
+              # No media-archive grant (#1197). Any branch pusher's pull
+              # request runs under this role, so a read here would let a
+              # branch copy every private archived PDF. deploy-preview.yml
+              # serves a placeholder for an opted-in PDF instead.
 
   # ── Write-only role for automatic PDF capture (cms-platform#1192) ──────────
   #
