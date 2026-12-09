@@ -109,7 +109,7 @@ no backfill is planned; the file adds the fields git does not capture.
 ---
 
 ## 2026-12-09 — cms-platform/platform-release-and-bump, browser-testing, preview-environments, editorial-label-audit, ci-watcher-loops, code-quality — edit
-- Change: checkout paths use `<consumer>`/`<platform>` placeholders, the release PR's review stamp is pointed to in `AGENTS.md`, two anecdotes and an incident id are dropped; `admin/config*.yml` paths name the template and its render; issue and version numbers and a dated aside are dropped where the rule stands alone; British spellings are made American (prompt-audit findings on issue #989).
+- Change: checkout paths in the body use `<consumer>`/`<platform>` placeholders (the frontmatter's `compatibility` line is left for an eval-backed change), the release PR's review stamp is pointed to in `AGENTS.md`, two anecdotes and an incident id are dropped; `admin/config*.yml` paths name the template and its render; issue and version numbers and a dated aside are dropped where the rule stands alone; British spellings are made American (prompt-audit findings on issue #989).
 - Eval: wording-only: corrected paths and pointers, removed history and spelling; no rule, command or trigger changed.
 
 ---
