@@ -593,7 +593,7 @@ jobs:
       # default Node moves from 22 to 24 with Ubuntu 26.04.
       - name: Set up Node
         if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"
           package-manager-cache: false
