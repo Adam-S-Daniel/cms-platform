@@ -1,7 +1,7 @@
 ---
 name: platform-release-and-bump
 description: Cut a new cms-platform release (vX.Y.Z) and reconcile BOTH consumer repos (adamdaniel.ai, jodidaniel.com) to it in single-version lockstep. Use when you've merged a platform fix and need it to flow to consumers, when bumping platform_ref, or when the pin-consistency guard fails after a partial bump. Covers the release dispatch, the exact set of references to bump (platform_ref, gem tag+revision, workflow and composite @ref pins), the pin-consistency check, and the lockstep invariant. Trigger on "cut a release", "release vX.Y.Z", "bump platform_ref", "reconcile consumers", "platform-pin-consistency", or "flow the fix to consumers".
-compatibility: Requires gh CLI authed to Adam-S-Daniel (repo + workflow scope), Node 20 and Ruby 3.2 with Ripper for candidate Gemfile parsing. Run from ~/repos/{cms-platform,adamdaniel.ai,jodidaniel.com}.
+compatibility: Requires gh CLI authed to Adam-S-Daniel (repo + workflow scope), Node 20 and Ruby 3.2 with Ripper for candidate Gemfile parsing. Run from checkouts of cms-platform, adamdaniel.ai and jodidaniel.com.
 ---
 
 # Cut a platform release + reconcile consumers (lockstep)
@@ -17,7 +17,9 @@ pin-consistency guard, issue #29). So a platform change is a 3-step cascade:
 
 The release workflow tags `main` HEAD + creates a GitHub Release. Merge your
 fix and the atomic release-version bump to `main` with independent review and
-confirm `main`'s self-CI is green FIRST. Then one dispatch does the rest
+confirm `main`'s self-CI is green FIRST. The release PR's body needs the
+`Independent review: CLEAN at <full head sha>` stamp (`AGENTS.md`, "Current
+release"). Then one dispatch does the rest
 (#898): with both candidate inputs empty, `release.yml` refuses a wrong ref,
 version or existing release, calls `release-candidates.yml` to open (or re-pin)
 a draft PR in **each** consumer pinned to the exact platform `main` commit,
@@ -76,7 +78,7 @@ real pins (a parser finds them; prose that names the old version stays as it
 is — cms-platform#530), so do NOT hand-roll a text replace of the old version:
 
 ```bash
-cd ~/repos/<consumer>
+cd <consumer>
 git fetch origin --quiet && git checkout -b chore/bump-platform-vX.Y.Z origin/main
 # <platform> is a checkout of the release being adopted (it needs the `yaml`
 # package: `npm ci` in <platform>/e2e, or `npm install yaml`).
@@ -119,7 +121,7 @@ as another `main` merge carries a stale tree".
 Run it from the CONSUMER repo root:
 
 ```bash
-bash ~/repos/cms-platform/scripts/verify-consumer-pins.sh --platform-dir ~/repos/cms-platform
+bash <platform>/scripts/verify-consumer-pins.sh --platform-dir <platform>
 # → last line MUST be "verify-consumer-pins: PASS"   (exit 0)
 ```
 
@@ -165,7 +167,7 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
   pins, the gem `tag:`, `Gemfile.lock` `tag:` + `revision:` (it resolves the
   release commit sha itself), and any composite `@<tag>` pin — so its PR passes
   `pin-consistency` alone. It checks out with a **Workflows: write** credential
-  so the workflow-file push is authorised — otherwise GitHub rejects it
+  so the workflow-file push is authorized — otherwise GitHub rejects it
   (`refusing to allow ... to update workflow ... without 'workflows' permission`).
   Since #238 that credential is the CMS automation App's per-run installation
   token, minted from `vars.CMS_AUTOMATION_APP_ID` + the `app_private_key`
@@ -239,8 +241,6 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
   justification is the measurement: the guard fired twice in four days,
   self-heals on any PR that gets another push, and there were **zero** base
   retargets in 60 PRs.
-- **Release cadence example (this is normal):** one session shipped
-  v0.1.13→v0.1.17, bumping both consumers after each — that's five cascades.
 
 ## Definition of done — do NOT stop at "merged + bumped"
 
@@ -254,8 +254,7 @@ explicit bar — green unit lints routinely ship a live regression):
    `cms-publish-loop-prod.yml` (and `cms-media-roundtrip.yml` if relevant) on
    the affected site and iterate until a run succeeds end-to-end
    (create → reflect → delete → 404). The live loop catches what unit lints and
-   even an adversarial multi-agent review miss (e.g. the double-`dialog.accept()`
-   crash on loop 27013147945).
+   even an adversarial multi-agent review miss.
 2. **Audited + driven every workflow green** — each workflow re-ran after the
    last real (non-generated) change and its latest run SUCCEEDED.
 3. **Cleared OPTIONAL checks too** — drive `UNSTABLE` → clean, not just

@@ -123,8 +123,9 @@ Self-explanatory by name: `.github/workflows/`, `scripts/`, `infrastructure/`,
 
 ## Conventions (do not break)
 
-- **Port from `adamdaniel.ai@main`** — the source of truth; lift and
-  parameterize, don't invent. **Branch + PR, never push to `main`** (the
+- **Machinery changes land here first.** To share something a consumer
+  built, lift it from that consumer's `main` and parameterize it; don't
+  invent. **Branch + PR, never push to `main`** (the
   auto-mode classifier enforces it).
 - **Never hardcode `adamdaniel` identity.** Values come from `_config.yml`
   (`cms.*`, `url`), workflow inputs, CFN params (`ResourcePrefix`,
@@ -150,7 +151,8 @@ Self-explanatory by name: `.github/workflows/`, `scripts/`, `infrastructure/`,
   (deploy-time) and the gem hook
   `theme/lib/cms-platform-theme/decap_config_hook.rb` (build-time) inject the
   same `window.CMS_*` globals into the same shells (`admin/index*.html`,
-  `admin/reviews/*.html`); `e2e/decap-config-render-parity.test.js` fails on
+  `admin/reviews/*.html`, `admin/media-search.html`);
+  `e2e/decap-config-render-parity.test.js` fails on
   drift.
 - **`GITHUB_SCOPE` is lockstepped across `oauth-proxy/lambda.py`,
   `oauth-proxy/template.yaml` and `oauth-proxy/deploy.sh`**
