@@ -309,9 +309,9 @@ test.describe("media-search: draft payloads mirror open_entry_pr and render_pr",
     expect(r.pull.body).toContain("## TLDR");
     expect(r.pull.body).not.toContain("javascript:");
     expect(r.pull.body).toContain("<https://example.net/b>");
-    expect(r.pull.body).toContain("with Show on site on");
+    expect(r.pull.body).toContain("It is added and shown on the site.");
     const hidden = MS.buildDraftRequests(FINDING, FINDING.entry, "main", "abc123", "https://site.test/admin/#/x", false);
-    expect(hidden.pull.body).toContain("added but kept hidden, with Show on site off");
+    expect(hidden.pull.body).toContain("added but kept hidden, with the Hidden switch on");
   });
 
   test("events get the Events title and editor path", () => {
@@ -740,9 +740,9 @@ test.describe("media-search: shown only on a site that runs the search", () => {
 });
 
 // Adam (2026-12-04): the type is a menu, and a find is added either shown on
-// the site or as a hidden draft (the site's "Show on site" switch,
-// Jekyll's `published` key).
-test.describe("media-search: type menu and Show on site", () => {
+// the site or as a hidden draft (the site's Hidden switch, Jekyll's
+// `published` key inverted).
+test.describe("media-search: type menu and the Hidden switch", () => {
   const talk = {
     ...FINDING,
     entry: {

@@ -3,17 +3,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { fileReady } = require("./fs-poll");
 const { guard } = require("./base-collections-guards");
 
 // Verifies the contributor capability "Schedule a Post for future publishing":
 //
 //   1. UI half — drive the local Decap admin to create a draft post with
-//      Published=OFF and a future Publish Date. Assert the file lands in
+//      a future Publish Date (which turns Hidden on). Assert the file lands in
 //      _posts/ with the expected front matter.
 //   2. Workflow half — run scripts/publish_scheduled_posts.py against a
 //      fixture file with a past publish_date and assert it flips
-//      `published: false` → `published: true`. The workflow YAML itself is
+//      `published: false` → `published: true`, moves the date into `date`
+//      and drops `publish_date` (publish-scheduled-posts.test.js covers the
+//      rest, with a fixed clock). The workflow YAML itself is
 //      a thin wrapper around this script (see
 //      .github/workflows/publish-scheduled-posts.yml), so testing the
 //      script + asserting the YAML wires it up gives end-to-end coverage
@@ -82,7 +85,8 @@ test.describe(
       const publishDate = page.getByLabel(/^Publish Date/);
       await publishDate.fill(FUTURE_ISO);
 
-      // Leave Published OFF — that's the whole point of scheduling.
+      // Turn Hidden on: a scheduled post is hidden until its Publish Date.
+      await setPublished(page, false);
 
       await page
         .getByRole("button", { name: /^publish$/i })
@@ -126,8 +130,10 @@ Body.
         });
         const after = fs.readFileSync(fixturePath, "utf8");
         expect(after).toMatch(/^published:\s*true/m);
-        // publish_date is left in place — the workflow only flips published.
-        expect(after).toContain("publish_date: 1999-01-02");
+        // The post is dated the day it went live and loses its Publish Date,
+        // so hiding it again later is not undone by the next run.
+        expect(after).toContain("date: 1999-01-02 00:00:00 +0000");
+        expect(after).not.toContain("publish_date");
       } finally {
         if (fs.existsSync(fixturePath)) fs.unlinkSync(fixturePath);
       }

@@ -569,7 +569,7 @@
   // `decap-cms/pending_publish` label that cms-editorial-workflow.yml's
   // auto-merge-when-ready arms on: the "unpublished" entry publishes itself
   // again. It was also a second way to take something off the site, beside
-  // the "Show on site" switch, that left the entry reading "Draft" instead
+  // the Hidden switch, that left the entry reading "Draft" instead
   // of "Hidden". The switch is the one way now, so the item is CSS-hidden
   // the same way as the extra Publish items above, and a selection that
   // arrow-key navigation still reaches is swallowed. Only inside the

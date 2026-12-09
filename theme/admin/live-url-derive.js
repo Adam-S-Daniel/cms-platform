@@ -88,10 +88,13 @@
 
   // The `published` field's switch, by the id Decap gives it: the boolean
   // widget passes its `<name>-field-<n>` id to the switch, which is also how
-  // its <label for> names it. One query, independent of the label text (the
-  // field is labeled "Show on site" since #636, "Published" before, and a
-  // site may still label its own field either way). null when absent.
+  // its <label for> names it. One query, independent of the label text.
+  // Inside hidden-switch.js's wrapper it is the Hidden switch, inverted
+  // (aria-checked="true" = kept off the site); a seam's plain boolean
+  // ("Show on site", or "Published" before #636) reads straight. Returns
+  // whether the entry shows; null when absent.
   var PUBLISHED_SWITCH = '[role="switch"][id^="published-field-"]';
+  var HIDDEN_WRAP = "[data-cms-hidden-switch]";
 
   function readPublishedSwitch() {
     var toggle = null;
@@ -100,9 +103,10 @@
     } catch (e) {
       return null;
     }
-    return toggle && typeof toggle.getAttribute === "function"
-      ? toggle.getAttribute("aria-checked") === "true"
-      : null;
+    if (!toggle || typeof toggle.getAttribute !== "function") return null;
+    var on = toggle.getAttribute("aria-checked") === "true";
+    var inverted = typeof toggle.closest === "function" && Boolean(toggle.closest(HIDDEN_WRAP));
+    return inverted ? !on : on;
   }
 
   // The Publish Date field's value, as the datetime widget's input holds it

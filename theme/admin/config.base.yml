@@ -194,6 +194,14 @@ collections:
         field: test_fixture
         pattern: true
     fields:
+      # The Hidden switch (hidden-switch.js): Jekyll's own `published` key,
+      # inverted. `default: true` is the stored value: a new post starts shown.
+      - name: published
+        label: Hidden
+        widget: hidden-switch
+        default: true
+        hint: "Turn this on to keep the post off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it. To show it automatically later, set a Publish Date below."
+
       - name: title
         label: Title
         widget: string
@@ -216,6 +224,15 @@ collections:
         time_format: "HH:mm"
         format: "YYYY-MM-DD HH:mm:ss ZZ"
         default: "{{now}}"
+
+      - name: publish_date
+        label: Publish Date
+        widget: datetime
+        required: false
+        date_format: "YYYY-MM-DD"
+        time_format: "HH:mm"
+        format: "YYYY-MM-DD HH:mm:ss ZZ"
+        hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and the post appears at the site's next daily check after that time, with this as its date. Turning Hidden off clears it."
 
       - name: excerpt
         label: Excerpt
@@ -243,21 +260,6 @@ collections:
         widget: string
         required: false
         hint: "Describe the image for screen readers and search engines. Leave blank if it's purely decorative."
-
-      - name: published
-        label: Show on site
-        widget: boolean
-        default: false
-        hint: "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below."
-
-      - name: publish_date
-        label: Publish Date
-        widget: datetime
-        required: false
-        date_format: "YYYY-MM-DD"
-        time_format: "HH:mm"
-        format: "YYYY-MM-DD HH:mm:ss ZZ"
-        hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
 
       # Keep this editable so legacy stored slugs remain available for exact URL derivation.
       - name: slug
@@ -376,6 +378,14 @@ collections:
     sortable_fields:
       - title
     fields:
+      # The Hidden switch (hidden-switch.js): Jekyll's own `published` key,
+      # inverted. `default: true` is the stored value: a new page starts shown.
+      - name: published
+        label: Hidden
+        widget: hidden-switch
+        default: true
+        hint: "Turn this on to keep the page off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it."
+
       - name: title
         label: Title
         widget: string
@@ -397,12 +407,6 @@ collections:
         pattern:
           - "^/(?!pages/$)(?!admin(/|$)).+/$"
           - "Must start and end with a slash and name the page, e.g. /pages/about/ (not just /pages/)"
-
-      - name: published
-        label: Show on site
-        widget: boolean
-        default: false
-        hint: "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide the page without deleting it."
 
       - name: body
         label: Content

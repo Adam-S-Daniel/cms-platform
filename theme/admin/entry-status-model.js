@@ -23,7 +23,7 @@
  *   publishing       Publish clicked, on its way.
  *   needs-attention  Something stopped the publish.
  *   live             On the site.
- *   hidden           Published, but “Show on site” is off.
+ *   hidden           Published, but the Hidden switch is on.
  *   scheduled        Hidden until its Publish Date, then shown by the
  *                    scheduled-posts job (posts only: it scans `_posts/`).
  *
@@ -164,7 +164,7 @@
   // (a `-published: true` line). Unknown is NOT a takedown: the hidden
   // wording is still true of a takedown ("it will not show"), whereas
   // take-down wording on a never-shown entry would be false.
-  var TOGGLE_LABEL = "Show on site";
+  var TOGGLE_LABEL = "Hidden";
   // In the hidden and takedown intents the bar's mention of the switch is a
   // link that scrolls to it and focuses it (#1177): an in-page ACTION, not
   // an address, which publish-step-hint.js's setDetail() renders as a link
@@ -253,8 +253,8 @@
       );
     }
     return (
-      "This will be saved but stay hidden — “" + TOGGLE_LABEL + "” is off. Turn on “" +
-      TOGGLE_LABEL + "” and Save to show it on " + dest.noun + ". Publish it hidden?" + later
+      "“" + TOGGLE_LABEL + "” is on, so this will be saved but stay off " + dest.noun +
+      ". Turn off “" + TOGGLE_LABEL + "” and Save to show it. Publish it hidden?" + later
     );
   }
 
@@ -617,7 +617,7 @@
     var intent = intentFor(f, now);
     var words = INTENT_WORDS[intent];
     var showOn = intent === INTENT.SCHEDULED ? formatDate(parseDate(f.publishDate)) : null;
-    var toggleOff = "because “" + TOGGLE_LABEL + "” is off";
+    var toggleOn = "because “" + TOGGLE_LABEL + "” is on";
 
     // A stall is a stopped publish (see the header): the merge had everything
     // it needed and did not happen, so believing `armed` past that point is
@@ -675,7 +675,7 @@
         show: "This is on its way to " + dest.noun + ".",
         takedown: "This is on its way off " + dest.noun + ".",
         hidden:
-          "This is being saved to " + dest.noun + ", but it will stay hidden " + toggleOff + ".",
+          "This is being saved to " + dest.noun + ", but it will stay off the site " + toggleOn + ".",
         scheduled:
           "This is being saved to " + dest.noun + ". It appears there automatically on " + showOn + ".",
       }[intent];
@@ -700,12 +700,12 @@
       var draftDetail;
       if (intent === INTENT.TAKEDOWN) {
         draftDetail =
-          "“" + TOGGLE_LABEL + "” is now off, but this is still on " + dest.noun +
+          "“" + TOGGLE_LABEL + "” is now on, but this is still on " + dest.noun +
           ". Click Publish to take it off " + dest.noun + "." + later;
       } else if (intent === INTENT.HIDDEN) {
         draftDetail =
-          "This is saved, but it will stay hidden even after you publish, " + toggleOff +
-          ". Turn on “" + TOGGLE_LABEL + "” and Save to show it on " + dest.noun + "." + later;
+          "This is saved, but it will stay off " + dest.noun + " even after you publish, " + toggleOn +
+          ". Turn off “" + TOGGLE_LABEL + "” and Save to show it." + later;
       } else if (intent === INTENT.SCHEDULED) {
         draftDetail =
           "This is saved. Click Publish, and it appears on " + dest.noun + " automatically on " +
@@ -758,7 +758,7 @@
     } else if (doneStatus === STATUS.HIDDEN) {
       doneLink = toggleLink();
       doneDetail =
-        "This is not on " + dest.noun + ", " + toggleOff + ". Turn on “" + TOGGLE_LABEL +
+        "This is not on " + dest.noun + ", " + toggleOn + ". Turn off “" + TOGGLE_LABEL +
         "”, Save and publish to show it." + later;
     }
     return {

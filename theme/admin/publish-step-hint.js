@@ -192,7 +192,7 @@
     },
     draft: {
       // The same word the list's chip and the model use; the sentence says
-      // what publishing will do (with “Show on site” off it stays hidden, #636).
+      // what publishing will do (with “Hidden” on it stays off the site, #636).
       label: "Draft",
       // The served config can settle after startup; read its destination
       // each time the bar renders rather than caching the access host.
@@ -200,8 +200,8 @@
         var where = window.CMSHostname ? window.CMSHostname.destination() : "this address";
         if (hidden) {
           return (
-            "This is saved, but it will stay hidden on " + where + " even after you publish, " +
-            "because “Show on site” is off. Turn on “Show on site” and Save to show it."
+            "This is saved, but it will stay off " + where + " even after you publish, " +
+            "because “Hidden” is on. Turn off “Hidden” and Save to show it."
           );
         }
         // Site in coming-soon mode: the 5-minute promise would be false for
@@ -411,7 +411,7 @@
         status: "draft",
         label: FALLBACK.draft.label,
         detail: FALLBACK.draft.detail(hidden),
-        detailLink: hidden ? { text: "Show on site", action: "focus-published" } : null,
+        detailLink: hidden ? { text: "Hidden", action: "focus-published" } : null,
       };
     }
     return null;
@@ -505,7 +505,7 @@
 
   // A link is either an address ({text, href}, opened in a new tab) or an
   // in-page action ({text, action: "focus-published"}, #1177): the bar's
-  // mention of "Show on site" scrolls to that switch and focuses it.
+  // mention of "Hidden" scrolls to that switch and focuses it.
   function linkTarget(link) {
     if (!link || !link.text) return "";
     if (link.href) return link.href;

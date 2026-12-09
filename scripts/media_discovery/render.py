@@ -141,8 +141,9 @@ def render_entry(candidate: Candidate, kind: str, cfg: Config) -> Entry:
             ("published", True),
         ]
         folder = cfg.collections.media.folder
-    # `published` is a site's "Show on site" switch; a site's editor shows a
-    # missing boolean as off, so the entry states it.
+    # `published` is the key under a site's Hidden switch (inverted); a seam
+    # still declaring it a plain boolean shows a missing value as off, so the
+    # entry states it.
     # PyYAML does the quoting (including date-looking strings such as start_date).
     # Every string VALUE is double-quoted so YAML 1.1 (Jekyll) and 1.2 (Decap) loaders
     # keep text such as 1,000 or 1e5 as text; keys stay plain.

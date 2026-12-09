@@ -348,8 +348,8 @@
        toolbar override below. MUST load before either consumer. -->
   <script src="live-url-derive.js" defer></script>
 
-  <!-- "Show on site" and the PDF switch say their state in words beside the
-       switch, and the bar's "Show on site" link focuses it — cms-platform#1177.
+  <!-- The Hidden switch and the PDF switch say their state in words beside the
+       switch, and the bar's "Hidden" link focuses it — cms-platform#1177.
        Standalone: appends one line to each switch's own wrapper. -->
   <script src="switch-state-line.js" defer></script>
 
@@ -379,6 +379,18 @@
        `position` widget; a seam without one is unaffected. Deferred, after
        decap-cms.js (it reads window.CMS, window.h and window.createClass). -->
   <script src="position-widget.js" defer></script>
+
+  <!-- The "Hidden" switch: registers the `hidden-switch` widget, Decap's own switch
+       over Jekyll's `published` key, inverted, so the switch and the list's
+       status share one word. Deferred, after decap-cms.js (it reads
+       window.CMS, window.h and window.createClass). -->
+  <script src="hidden-switch.js" defer></script>
+
+  <!-- Keeps a post's Hidden switch and Publish Date from contradicting each
+       other: a future date turns Hidden on, turning Hidden off clears the
+       date, and every save checks again. Deferred, after decap-cms.js and
+       entry-status-model.js (it reads window.CMS and CMSEntryStatus.parseDate). -->
+  <script src="publish-date-rules.js" defer></script>
 
   <!-- Focus management and a "Skip to content" link (UX round 3, ad-kbd K8 and
        jd-kbd F5): after a route change, Save or Delete Decap unmounts the

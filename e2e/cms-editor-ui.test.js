@@ -15,17 +15,24 @@ const path = require("node:path");
 const E2E_DIR = path.resolve(__dirname);
 const HELPER = "cms-editor-ui.js";
 
-// Match the Published widget queried as a given ARIA role:
-//   page.getByRole("<role>", { name: /^(Show on site|Published)$/i ...
-// (the field's label since #636 is "Show on site"; "Published" is the old one)
+// Match the site switch queried as a given ARIA role:
+//   page.getByRole("<role>", { name: /^(Hidden|Show on site|Published)$/i ...
+// ("Hidden" is the platform's inverted switch; "Show on site" and
+// "Published" are a seam's plain boolean, current and old) or by its label:
+//   page.getByLabel(/^(Show on site|Published)$/)
 // Quote-agnostic; tolerant of whitespace. Deliberately requires the
-// `, { name:` so it matches real call sites, NOT prose in a comment that
-// merely mentions `getByRole("checkbox")`. Literal (not built via
-// `new RegExp`) to stay deterministic and lint-clean.
+// `, { name:` (or the getByLabel call) so it matches real call sites, NOT
+// prose in a comment that merely mentions `getByRole("checkbox")`. Literal
+// (not built via `new RegExp`) to stay deterministic and lint-clean.
 const PUBLISHED_SWITCH_RE =
-  /getByRole\(\s*["'`]switch["'`]\s*,\s*\{\s*name:\s*\/\^(?:\(Show on site\|Published\)|Published)\$\/i/;
+  /getByRole\(\s*["'`]switch["'`]\s*,\s*\{\s*name:\s*\/\^(?:\((?:Hidden\|)?Show on site\|Published\)|Published|Hidden)\$\/i/;
 const PUBLISHED_CHECKBOX_RE =
-  /getByRole\(\s*["'`]checkbox["'`]\s*,\s*\{\s*name:\s*\/\^(?:\(Show on site\|Published\)|Published)\$\/i/;
+  /getByRole\(\s*["'`]checkbox["'`]\s*,\s*\{\s*name:\s*\/\^(?:\((?:Hidden\|)?Show on site\|Published\)|Published|Hidden)\$\/i/;
+// A click on the switch found by its label flips it whichever way it was
+// set; with the Hidden switch (on = kept off the site) a "turn it on" click
+// hides the entry. setPublished() reads the state and the inversion first.
+const PUBLISHED_LABEL_RE =
+  /getByLabel\(\s*\/\^(?:\((?:Hidden\|)?Show on site\|Published\)|Published|Hidden|Show on site)\$\//;
 
 function specFiles() {
   return fs.readdirSync(E2E_DIR).filter((f) => f.endsWith(".spec.js"));
@@ -61,6 +68,25 @@ test.describe("cms-editor-ui shared helper — anti-drift lint (#1723)", () => {
           `spec (#407). Use the cms-editor-ui helpers.`,
       ).toBe(false);
     }
+  });
+
+  test("no spec clicks the site switch by its label", () => {
+    for (const f of specFiles()) {
+      expect(
+        PUBLISHED_LABEL_RE.test(read(f)),
+        `${f} finds the site switch by its label — use setPublished(page, true|false) ` +
+          `from ./cms-editor-ui, which knows the Hidden switch is inverted.`,
+      ).toBe(false);
+    }
+  });
+
+  test("the switch patterns catch what they exist to stop", () => {
+    expect(PUBLISHED_SWITCH_RE.test('page.getByRole("switch", { name: /^(Show on site|Published)$/i })')).toBe(true);
+    expect(PUBLISHED_SWITCH_RE.test('page.getByRole("switch", { name: /^(Hidden|Show on site|Published)$/i })')).toBe(true);
+    expect(PUBLISHED_CHECKBOX_RE.test('page.getByRole("checkbox", { name: /^Published$/i })')).toBe(true);
+    expect(PUBLISHED_LABEL_RE.test("page.getByLabel(/^(Show on site|Published)$/).first().click()")).toBe(true);
+    expect(PUBLISHED_LABEL_RE.test("page.getByLabel(/^Hidden$/)")).toBe(true);
+    expect(PUBLISHED_LABEL_RE.test("page.getByLabel(/^Title$/)")).toBe(false);
   });
 
   test("cms-editor-ui exports the shared editor interactions", () => {

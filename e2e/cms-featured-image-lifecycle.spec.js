@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { contentOrEmpty } = require("./fs-poll");
 const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
@@ -214,11 +215,8 @@ test.describe(
 
       await uploadFeaturedImage(page, FIXTURE_A);
 
-      // Flip Published on so Jekyll picks the post up on the rebuild.
-      await page
-        .getByLabel(/^(Show on site|Published)$/)
-        .first()
-        .click();
+      // Make sure the post is shown (Hidden off) so Jekyll builds it.
+      await setPublished(page, true);
 
       await publishNow(page);
 

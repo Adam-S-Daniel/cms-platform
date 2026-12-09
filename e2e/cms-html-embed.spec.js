@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { fileReady } = require("./fs-poll");
 const { jekyllBuild } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
@@ -112,11 +113,8 @@ test.describe(
     await bodyEditor.click();
     await bodyEditor.pressSequentially("Body filler before the embed.\n");
 
-    // Flip Published on so Jekyll picks the post up on the rebuild.
-    await page
-      .getByLabel(/^(Show on site|Published)$/)
-      .first()
-      .click();
+    // Make sure the post is shown (Hidden off) so Jekyll builds it.
+    await setPublished(page, true);
 
     // Save via the split publish menu (same pattern as cms-inline-image).
     await page

@@ -44,6 +44,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { fileReady } = require("./fs-poll");
 const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
@@ -245,7 +246,7 @@ test.describe(
           section: "First post walkthrough",
           step: "C3.2",
           title: "Open the New Post form",
-          body: "Click **Posts** in the left sidebar, then **New Post**. The form mounts with empty fields for Title, URL Slug, Date, Excerpt, Body, Tags, Featured Image, Show on site, and Publish Date.",
+          body: "Click **Posts** in the left sidebar, then **New Post**. The form mounts with empty fields for Title, URL Slug, Date, Excerpt, Body, Tags, Featured Image, Hidden, and Publish Date.",
         });
       });
 
@@ -311,8 +312,7 @@ test.describe(
       // through the split publish menu — same shape as
       // `cms-publish-flow.spec.js`.
       await measure("05-save-and-publish", PER_STEP_BUDGET_MS, async () => {
-        const publishedToggle = page.getByLabel(/^(Show on site|Published)$/).first();
-        await publishedToggle.click();
+        await setPublished(page, true);
         await page
           .getByRole("button", { name: /^publish$/i })
           .first()

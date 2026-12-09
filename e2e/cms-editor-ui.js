@@ -19,42 +19,56 @@
 const { expect } = require("./base");
 const { TEST_POST_MARKERS } = require("./prod-mutate-fixture");
 
-// Decap's boolean Published widget is a SWITCH (role="switch"), NOT a
-// checkbox; its state is exposed via aria-checked, not :checked. The
-// accessible name is the field label: "Show on site" since #636, and
-// "Published" before it (still accepted, so a site that labels its own
-// `published` field the old way keeps working). `.first()` guards the
-// rare double-mount during editor hydration.
+// The entry's site switch is a SWITCH (role="switch"), NOT a checkbox; its
+// state is exposed via aria-checked, not :checked. The accessible name is the
+// field label: "Hidden" for the platform's `hidden-switch` widget,
+// which shows Jekyll's `published` key inverted (on = kept off the site), and
+// "Show on site" or "Published" for a seam that still declares the key a
+// plain boolean (on = shown). `.first()` guards the rare double-mount during
+// editor hydration.
 function publishedSwitch(page) {
-  return page.getByRole("switch", { name: /^(Show on site|Published)$/i }).first();
+  return page.getByRole("switch", { name: /^(Hidden|Show on site|Published)$/i }).first();
 }
 
-// Toggle the Published switch to `on` (true ⇒ published, false ⇒ draft),
-// idempotently — read aria-checked and only click when it must change,
-// then assert the resulting state. Mirrors the proven pattern every
-// publish/unpublish leg used by hand.
+// Whether the switch is the inverted Hidden one: hidden-switch.js wraps it.
+async function isHiddenSwitch(toggle) {
+  return toggle.evaluate((el) => Boolean(el.closest("[data-cms-hidden-switch]")));
+}
+
+// The aria-checked value that means "shown" (`on`) or "kept off the site".
+async function checkedFor(toggle, on) {
+  const inverted = await isHiddenSwitch(toggle);
+  return (inverted ? !on : on) ? "true" : "false";
+}
+
+// Set the entry to shown (`on` = true ⇒ `published: true`) or kept off the
+// site (false ⇒ `published: false`), idempotently — read aria-checked and
+// only click when it must change, then assert the resulting state. Mirrors
+// the proven pattern every publish/unpublish leg used by hand.
 async function setPublished(page, on, { visibleTimeout = 30_000, settleTimeout = 5_000 } = {}) {
   const toggle = publishedSwitch(page);
-  await expect(toggle, "Published switch should be visible").toBeVisible({
+  await expect(toggle, "Hidden switch should be visible").toBeVisible({
     timeout: visibleTimeout,
   });
-  const want = on ? "true" : "false";
+  const want = await checkedFor(toggle, on);
   if ((await toggle.getAttribute("aria-checked")) !== want) {
     await toggle.click();
   }
-  await expect(toggle, `Published switch should be aria-checked=${want}`).toHaveAttribute(
-    "aria-checked",
-    want,
-    { timeout: settleTimeout },
-  );
+  await expect(
+    toggle,
+    `Hidden switch should say ${on ? "shown" : "hidden"} (aria-checked=${want})`,
+  ).toHaveAttribute("aria-checked", want, { timeout: settleTimeout });
 }
 
-// Assert (without toggling) the Published switch reflects `on`.
+// Assert (without toggling) the switch says shown (`on`) or hidden.
 async function expectPublished(page, on, { timeout = 5_000 } = {}) {
+  const toggle = publishedSwitch(page);
+  await expect(toggle, "Hidden switch should be visible").toBeVisible({ timeout });
+  const want = await checkedFor(toggle, on);
   await expect(
-    publishedSwitch(page),
-    `Published switch should reflect ${on ? "published" : "draft"} (aria-checked=${on})`,
-  ).toHaveAttribute("aria-checked", on ? "true" : "false", { timeout });
+    toggle,
+    `Hidden switch should say ${on ? "shown" : "hidden"} (aria-checked=${want})`,
+  ).toHaveAttribute("aria-checked", want, { timeout });
 }
 
 // Click Save and wait for Decap's "Changes saved" confirmation. In

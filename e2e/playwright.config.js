@@ -217,6 +217,14 @@ const PLATFORM_META_SPECS = [
   "code-block-language.test.js",
   // #1179 — vm-sandboxes theme/admin/position-widget.js SOURCE (the position math and save gate).
   "position-widget.test.js",
+  // vm-sandboxes theme/admin/hidden-switch.js SOURCE (the inverted Hidden switch).
+  "hidden-switch.test.js",
+  // vm-sandboxes theme/admin/publish-date-rules.js SOURCE (Hidden vs Publish
+  // Date) and reads the pinned Decap bundle for the CMS.editor API it uses.
+  "publish-date-rules.test.js",
+  // Runs the platform's scripts/publish_scheduled_posts.py, which a consumer
+  // does not have.
+  "publish-scheduled-posts.test.js",
   // #516 row 11 — vm-sandboxes theme/admin/sign-in-renewal.js and the fetch
   // wrap that calls it, and reads the production shell's script order.
   "sign-in-renewal.test.js",
