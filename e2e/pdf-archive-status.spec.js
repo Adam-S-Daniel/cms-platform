@@ -101,7 +101,8 @@ test.describe("Archived PDF copy status line (#1192)", { tag: ["@admin-read"] },
       await page.route(/\/admin\/config-test\.yml$/, (route) =>
         route.fulfill({ status: 200, contentType: "text/yaml", body: testConfig(config, collection) }),
       );
-      await page.route(/\/admin\/index-test\.html/, async (route) => {
+      // The site identity is admin/cms-globals.js (#1197).
+      await page.route(/\/admin\/cms-globals\.js$/, async (route) => {
         const response = await route.fetch();
         const body = (await response.text()).replace(
           /window\.CMS_PDF_ARCHIVE=(?:true|false);/,
