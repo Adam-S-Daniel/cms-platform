@@ -3,7 +3,7 @@
  * "Published ▾" on a live entry offers Decap's "Unpublish", which deletes the
  * entry and re-files it marked ready to publish, so this site's auto-merge
  * publishes it again; and it was a second way to take an entry off the site
- * beside the "Show on site" switch. publish-button.js CSS-hides that one item,
+ * beside the Hidden switch. publish-button.js CSS-hides that one item,
  * only inside the published-entry dropdown (`PublishedToolbarButton`), never the
  * Publish dropdown, and swallows a selection that arrow keys still reach.
  * Tiny fake DOM, no browser, no timers (the interval callback is captured and

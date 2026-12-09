@@ -2,26 +2,29 @@
  * admin/switch-state-line.js — cms-platform#1177.
  *
  * ── The problem ─────────────────────────────────────────────────────────
- * The "Show on site" switch sat beside a Publish button and read as a
- * second way to publish: a switch labeled with a verb, beside a button
- * labeled with a verb, that never says which way it is set or what it does
- * to Publish. The same went for the archived-PDF switch.
+ * The site switch (then "Show on site", now "Hidden") sat beside a Publish
+ * button and read as a second way to publish: a switch that never said which
+ * way it was set or what it did to Publish. The same went for the
+ * archived-PDF switch.
  *
  * ── The fix ─────────────────────────────────────────────────────────────
  * One line of text beside each such switch says its state in words, and
  * changes the moment the switch flips:
  *
- *   Show on site, on   "On: visitors see this item once you publish."
- *   Show on site, off  "Off: hidden. Visitors never see this item, even
- *                       after you publish."
+ *   Hidden, on         "On: visitors never see this item, even after you
+ *                       publish."
+ *   Hidden, off        "Off: visitors see this item once you publish."
  *   PDF switch, on     "On: visitors can download this PDF once you publish."
  *   PDF switch, off    "Off: the PDF stays private."
  *
  * The switches are found by the id Decap gives a boolean widget,
  * `<field name>-field-<n>` (the selector live-url-derive.js already uses),
- * so the label text can change without breaking this. The line is the
- * switch's accessible description (aria-describedby) and a polite live
- * region, so a screen reader hears the new state on a flip.
+ * so the label text can change without breaking this. The `published` switch
+ * is the Hidden switch when hidden-switch.js's wrapper holds it (on =
+ * hidden); a seam still declaring it `widget: boolean` gets the old wording
+ * for its own label ("Show on site": on = shown). The line is the switch's
+ * accessible description (aria-describedby) and a polite live region, so a
+ * screen reader hears the new state on a flip.
  *
  * Rules it keeps (docs/PUBLISHING-UX.md §2.3): no Decap node is moved or
  * re-parented (the line is APPENDED to the switch's own wrapper, after
@@ -31,13 +34,15 @@
  * is no switch to match, and the script does nothing.
  *
  * Exposed as window.CMSSwitchState for e2e/switch-state-line.test.js and for
- * publish-step-hint.js, whose status-bar mention of "Show on site" calls
+ * publish-step-hint.js, whose status-bar mention of "Hidden" calls
  * focusPublished() to scroll to and focus the switch.
  */
 (function () {
   "use strict";
 
   var LINE_ATTR = "data-cms-switch-state";
+  // hidden-switch.js's wrapper around the inverted `published` switch.
+  var HIDDEN_WRAP_ATTR = "data-cms-hidden-switch";
   var SWITCHES = [
     { field: "published", selector: '[role="switch"][id^="published-field-"]' },
     { field: "pdf_public", selector: '[role="switch"][id^="pdf_public-field-"]' },
@@ -51,8 +56,15 @@
   }
 
   // Pure: the words for one switch. null for a field this does not know.
+  // "hidden" is the Hidden switch (on = kept off the site); "published" is
+  // the same key under a seam's plain boolean (on = shown).
   function stateText(field, on, collection) {
     var noun = nounFor(collection);
+    if (field === "hidden") {
+      return on
+        ? "On: visitors never see this " + noun + ", even after you publish."
+        : "Off: visitors see this " + noun + " once you publish.";
+    }
     if (field === "published") {
       return on
         ? "On: visitors see this " + noun + " once you publish."
@@ -103,7 +115,9 @@
       for (var j = 0; j < nodes.length; j++) {
         var toggle = nodes[j];
         if (!toggle.id || !toggle.parentElement) continue;
-        var text = stateText(SWITCHES[i].field, toggle.getAttribute("aria-checked") === "true", collection);
+        var field = SWITCHES[i].field;
+        if (field === "published" && toggle.closest && toggle.closest("[" + HIDDEN_WRAP_ATTR + "]")) field = "hidden";
+        var text = stateText(field, toggle.getAttribute("aria-checked") === "true", collection);
         var line = lineFor(toggle);
         if (line.textContent !== text) line.textContent = text;
         addToken(toggle, "aria-describedby", line.id);
@@ -111,7 +125,7 @@
     }
   }
 
-  // Scroll the Show on site switch into view and focus it. false when the
+  // Scroll the Hidden switch into view and focus it. false when the
   // form has no such switch (the caller then leaves the click alone).
   function focusPublished() {
     var toggle = document.querySelector(SWITCHES[0].selector);

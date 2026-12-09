@@ -11,21 +11,55 @@
 const { test, expect } = require("./base");
 const fs = require("node:fs");
 const path = require("node:path");
+const walk = require("acorn-walk");
+const { parse, stringValue } = require("./spec-ast");
 
 const E2E_DIR = path.resolve(__dirname);
 const HELPER = "cms-editor-ui.js";
 
-// Match the Published widget queried as a given ARIA role:
-//   page.getByRole("<role>", { name: /^(Show on site|Published)$/i ...
-// (the field's label since #636 is "Show on site"; "Published" is the old one)
-// Quote-agnostic; tolerant of whitespace. Deliberately requires the
-// `, { name:` so it matches real call sites, NOT prose in a comment that
-// merely mentions `getByRole("checkbox")`. Literal (not built via
-// `new RegExp`) to stay deterministic and lint-clean.
-const PUBLISHED_SWITCH_RE =
-  /getByRole\(\s*["'`]switch["'`]\s*,\s*\{\s*name:\s*\/\^(?:\(Show on site\|Published\)|Published)\$\/i/;
-const PUBLISHED_CHECKBOX_RE =
-  /getByRole\(\s*["'`]checkbox["'`]\s*,\s*\{\s*name:\s*\/\^(?:\(Show on site\|Published\)|Published)\$\/i/;
+// The site switch is "Hidden" (the platform's inverted switch), or a seam's
+// plain boolean "Show on site" (current) or "Published" (old). Each query for
+// it is found in the PARSED source (e2e/spec-ast.js), never by a regex over
+// the text: a comment that mentions a selector is not a call, and a call
+// spelled with a string, a looser regex or other spacing still is one.
+const SWITCH_NAME = /\b(?:hidden|show on site|published)\b/i;
+
+// The text a name argument matches on: a regex literal's pattern or a
+// string's value. null for anything else (a variable, a function).
+function nameText(node) {
+  if (!node) return null;
+  if (node.type === "Literal" && node.regex) return node.regex.pattern;
+  return stringValue(node);
+}
+
+// Every query for the site switch in `src`: `kind` is "switch" or "checkbox"
+// for getByRole(<role>, { name }) and "label" for getByLabel(<name>).
+function switchQueries(src) {
+  const found = [];
+  walk.simple(parse(src), {
+    CallExpression(node) {
+      const callee = node.callee;
+      if (callee.type !== "MemberExpression" || callee.computed) return;
+      const method = callee.property.name;
+      const [first, second] = node.arguments;
+      if (method === "getByLabel") {
+        const text = nameText(first);
+        if (text !== null && SWITCH_NAME.test(text)) found.push({ kind: "label", line: node.loc.start.line });
+        return;
+      }
+      if (method !== "getByRole") return;
+      const role = stringValue(first);
+      if (role !== "switch" && role !== "checkbox") return;
+      if (!second || second.type !== "ObjectExpression") return;
+      const name = second.properties.find(
+        (p) => p.type === "Property" && !p.computed && (p.key.name === "name" || p.key.value === "name"),
+      );
+      const text = name ? nameText(name.value) : null;
+      if (text !== null && SWITCH_NAME.test(text)) found.push({ kind: role, line: node.loc.start.line });
+    },
+  });
+  return found;
+}
 
 function specFiles() {
   return fs.readdirSync(E2E_DIR).filter((f) => f.endsWith(".spec.js"));
@@ -33,34 +67,62 @@ function specFiles() {
 function read(f) {
   return fs.readFileSync(path.join(E2E_DIR, f), "utf8");
 }
+const lines = (queries, kind) => queries.filter((q) => q.kind === kind).map((q) => q.line);
 
 test.describe("cms-editor-ui shared helper — anti-drift lint (#1723)", () => {
   test("the Published switch selector lives ONLY in cms-editor-ui.js", () => {
     for (const f of specFiles()) {
       expect(
-        PUBLISHED_SWITCH_RE.test(read(f)),
+        lines(switchQueries(read(f)), "switch"),
         `${f} hand-rolls the Published switch selector — import setPublished / ` +
           `expectPublished / publishedSwitch from ./cms-editor-ui instead, so the ` +
           `selector stays single-sourced and can't drift (#1723).`,
-      ).toBe(false);
+      ).toEqual([]);
     }
     // The helper itself MUST own the canonical selector.
     expect(
-      PUBLISHED_SWITCH_RE.test(read(HELPER)),
+      lines(switchQueries(read(HELPER)), "switch").length,
       "cms-editor-ui.js must define the canonical Published switch selector",
-    ).toBe(true);
+    ).toBeGreaterThan(0);
   });
 
   test("nothing queries Published as a checkbox — the exact #1723 / #407 bug", () => {
     for (const f of [...specFiles(), HELPER]) {
       expect(
-        PUBLISHED_CHECKBOX_RE.test(read(f)),
+        lines(switchQueries(read(f)), "checkbox"),
         `${f}: the Decap Published widget is role="switch", NOT a checkbox — ` +
           `a getByRole("checkbox", { name: /^Published$/ }) is the precise selector ` +
           `drift that silently broke the prod-mutate cleanup (#1723) and the unpublish ` +
           `spec (#407). Use the cms-editor-ui helpers.`,
-      ).toBe(false);
+      ).toEqual([]);
     }
+  });
+
+  // A click on the switch found by its label flips it whichever way it was
+  // set; with the Hidden switch (on = kept off the site) a "turn it on" click
+  // hides the entry. setPublished() reads the state and the inversion first.
+  test("no spec clicks the site switch by its label", () => {
+    for (const f of specFiles()) {
+      expect(
+        lines(switchQueries(read(f)), "label"),
+        `${f} finds the site switch by its label — use setPublished(page, true|false) ` +
+          `from ./cms-editor-ui, which knows the Hidden switch is inverted.`,
+      ).toEqual([]);
+    }
+  });
+
+  test("the switch queries are found however they are spelled, and comments are not queries", () => {
+    const kinds = (src) => switchQueries(src).map((q) => q.kind);
+    expect(kinds('page.getByRole("switch", { name: /^(Show on site|Published)$/i })')).toEqual(["switch"]);
+    expect(kinds('page.getByRole("switch", { name: /^(Hidden|Show on site|Published)$/i })')).toEqual(["switch"]);
+    expect(kinds('page.getByRole("switch", { name: "Hidden" })')).toEqual(["switch"]);
+    expect(kinds("page.getByRole('checkbox', { name: /^Published$/i })")).toEqual(["checkbox"]);
+    expect(kinds("page.getByLabel(/^(Show on site|Published)$/).first().click()")).toEqual(["label"]);
+    expect(kinds('page.getByLabel("Hidden").click()')).toEqual(["label"]);
+    expect(kinds("page.getByLabel(/Hidden/)")).toEqual(["label"]);
+    expect(kinds("page.getByLabel(/^Title$/); page.getByLabel(/^Publish Date/)")).toEqual([]);
+    expect(kinds('page.getByRole("switch", { name: /^Featured$/ })')).toEqual([]);
+    expect(kinds("// do not write page.getByLabel(/^Hidden$/)\nconst x = 1;")).toEqual([]);
   });
 
   test("cms-editor-ui exports the shared editor interactions", () => {

@@ -7,28 +7,31 @@ const { readAdmin, runInSandbox } = require("./test-support");
 const ROOT = path.resolve(__dirname, "..");
 const CONFIGS = ["config.base.yml", "config-local.base.yml", "config-test.yml"];
 
-// #636: the toggle is "Show on site", and a publish with it off saves the
-// entry hidden. Publish Date is entered in the editor's own time zone (the
+// The switch is "Hidden" (the `hidden-switch` widget: Jekyll's `published` key,
+// inverted, starting shown), and a publish with it on saves the entry
+// hidden. Publish Date is entered in the editor's own time zone (the
 // datetime widget shows local time and stores the offset, which
 // scripts/publish_scheduled_posts.py honors), not UTC.
-const TOGGLE_LABEL = "Show on site";
+const TOGGLE_LABEL = "Hidden";
 // #1177: the hint no longer explains Publish; the state line beside the
 // switch (switch-state-line.js) says what each position does.
 const POST_PUBLISHED_HINT =
-  "Turn this on and the post appears on {{CMS_CURRENT_HOST}} once you publish. " +
-  "Turn it off to hide the post without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
+  "Turn this on to keep the post off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it. " +
+  "To show it automatically later, set a Publish Date below.";
 const POST_DATE_HINT =
-  "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically. " +
-  "Only used while Show on site is off.";
+  "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: " +
+  "Hidden turns on until then, and the post appears at the site's next daily check after that time, with this as its date. " +
+  "Turning Hidden off clears it.";
 const PAGE_PUBLISHED_HINT =
-  "Turn this on and the page appears on {{CMS_CURRENT_HOST}} once you publish. " +
-  "Turn it off to hide the page without deleting it.";
+  "Turn this on to keep the page off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it.";
 const CONTENT_PUBLISHED_HINT =
-  "Turn this on and it appears on {{CMS_CURRENT_HOST}} once you publish. " +
-  "Turn it off to hide it without deleting it. To show it automatically later, leave it off and set a Publish Date below.";
+  "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it.";
+// Only posts are scheduled (the job scans `_posts/`), and the posts
+// collection declares its own pair, so the library's says it does nothing
+// elsewhere rather than promise what no other collection gets.
 const CONTENT_DATE_HINT =
-  "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically. " +
-  "Only used while Show on site is off.";
+  "Optional, and used only on blog posts: the site's daily check shows a hidden post once this date has passed. " +
+  "On other content nothing acts on it.";
 
 class FakeStyle {
   constructor() {
@@ -180,7 +183,7 @@ function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled =
           badge: "live",
           status: settledStatus,
           label: settledStatus === "hidden" ? "Hidden" : "Live",
-          detail: settledStatus === "hidden" ? "This is not on example.com, because “Show on site” is off." : "",
+          detail: settledStatus === "hidden" ? "This is not on example.com, because “Hidden” is on." : "",
         }),
         STATUS_TONES: {},
       } } : {}),
@@ -345,6 +348,12 @@ test.describe("Decap publishing fields", () => {
       expect(field(posts, "publish_date").hint).not.toMatch(/UTC/);
       expect(field(collection(config, "pages"), "published").hint).toBe(PAGE_PUBLISHED_HINT);
       expect(field(collection(config, "pages"), "published").label).toBe(TOGGLE_LABEL);
+      // The Hidden switch, starting shown: `default: true` is the stored
+      // `published` value, so a new post or page is on the site once published.
+      for (const name of ["posts", "pages"]) {
+        expect(field(collection(config, name), "published").widget, name).toBe("hidden-switch");
+        expect(field(collection(config, name), "published").default, name).toBe(true);
+      }
     });
   }
 
@@ -359,6 +368,8 @@ test.describe("Decap publishing fields", () => {
     const pair = library.field_library.published_pair;
     expect(field({ fields: pair }, "published").hint).toBe(CONTENT_PUBLISHED_HINT);
     expect(field({ fields: pair }, "published").label).toBe(TOGGLE_LABEL);
+    expect(field({ fields: pair }, "published").widget).toBe("hidden-switch");
+    expect(field({ fields: pair }, "published").default).toBe(true);
     expect(field({ fields: pair }, "publish_date").hint).toBe(CONTENT_DATE_HINT);
   });
 });

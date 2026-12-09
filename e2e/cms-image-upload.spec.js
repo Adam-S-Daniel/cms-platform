@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { fileReady } = require("./fs-poll");
 const { jekyllBuild, withBuildLock } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
@@ -134,11 +135,8 @@ test.describe(
       await expect(insertBtn).toBeVisible({ timeout: 30_000 });
       await insertBtn.click();
 
-      // Flip Published on so Jekyll picks the post up on the rebuild.
-      await page
-        .getByLabel(/^(Show on site|Published)$/)
-        .first()
-        .click();
+      // Make sure the post is shown (Hidden off) so Jekyll builds it.
+      await setPublished(page, true);
 
       // Save (split publish menu — same shape as cms-publish-flow).
       await page

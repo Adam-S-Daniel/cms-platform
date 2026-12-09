@@ -210,8 +210,9 @@ jobs:
               base: 'main',
               body: [
                 `Flips \`published: false → true\` on ${count} scheduled post(s) whose`,
-                '`publish_date` has arrived. The flipped file names are printed in this',
-                `run's log (the "Check and publish due posts" step).`,
+                '`publish_date` has arrived, moves that date into `date` (the date the',
+                'site shows) and removes `publish_date`. The flipped file names are',
+                `printed in this run's log (the "Check and publish due posts" step).`,
                 '',
                 'This PR auto-merges via the `cms/ready` label once the required status',
                 "checks pass (the editorial workflow's auto-merge-when-ready job), and",

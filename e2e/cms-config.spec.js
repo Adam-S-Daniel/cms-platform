@@ -148,18 +148,23 @@ test.describe("Decap CMS config invariants", () => {
       expect(tags.widget).not.toBe("relation");
     });
 
-    test(`${label}: posts.published hint clarifies precedence over publish_date`, () => {
+    test(`${label}: posts Hidden and Publish Date hints say how the two work together`, () => {
       skipUnlessCollection("posts");
       const posts = findCollection(parseConfig(configPath), "posts");
       const published = findField(posts, "published");
+      const publishDate = findField(posts, "publish_date");
       expect(published, "posts.published field must exist").not.toBeNull();
-      // Editors must be able to predict which field wins — the hint should
-      // call out that `published: true` publishes immediately and that the
-      // scheduled date only fires when this toggle is left off. #636 words
-      // that as "While it is off, … set a Publish Date below".
-      expect(String(published.hint || "").toLowerCase()).toMatch(
-        /leave.*off|off.*to schedule|while it is off.*publish date/,
-      );
+      expect(publishDate, "posts.publish_date field must exist").not.toBeNull();
+      // Editors must be able to predict what each field does to the other.
+      // Since 2026-12-09 they cannot disagree (publish-date-rules.js): the
+      // switch's hint points to the Publish Date for scheduling, and the
+      // date's hint says choosing one turns Hidden on and turning Hidden off
+      // clears it. (Before, the switch had to be LEFT OFF for a date to fire,
+      // and the hint said so: "leave it off and set a Publish Date below".)
+      expect(String(published.hint || "").toLowerCase()).toMatch(/to show it automatically later.*publish date/);
+      const dateHint = String(publishDate.hint || "").toLowerCase();
+      expect(dateHint).toMatch(/hidden turns on until then/);
+      expect(dateHint).toMatch(/turning hidden off clears it/);
     });
 
     test(`${label}: posts.body hint does not send writers to a raw /preview/ path`, () => {

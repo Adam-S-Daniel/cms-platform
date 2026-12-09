@@ -113,7 +113,7 @@ test.describe("entry-status-model — what the publish will do", () => {
   });
 });
 
-test.describe("A — a new post saved with “Show on site” off", () => {
+test.describe("A — a new post saved with “Hidden” on", () => {
   const A = { ...HIDDEN, entryIsNew: true };
 
   test("the Draft bar says it will stay hidden and how to show it", () => {
@@ -122,8 +122,8 @@ test.describe("A — a new post saved with “Show on site” off", () => {
     expect(got.badge).toBe(m.BADGE.DRAFT);
     expect(got.label, "one word; the sentence says it will stay hidden").toBe("Draft");
     expect(got.detail).toBe(
-      "This is saved, but it will stay hidden even after you publish, because “Show on site” is off. " +
-        "Turn on “Show on site” and Save to show it on example.com.",
+      "This is saved, but it will stay off example.com even after you publish, because “Hidden” is on. " +
+        "Turn off “Hidden” and Save to show it.",
     );
   });
 
@@ -131,8 +131,8 @@ test.describe("A — a new post saved with “Show on site” off", () => {
     const m = loadEntryStatusModel();
     const note = m.confirmNote(facts({ ...STATES.draft, ...A }), HOST);
     expect(note).toBe(
-      "This will be saved but stay hidden — “Show on site” is off. " +
-        "Turn on “Show on site” and Save to show it on example.com. Publish it hidden?",
+      "“Hidden” is on, so this will be saved but stay off example.com. " +
+        "Turn off “Hidden” and Save to show it. Publish it hidden?",
     );
   });
 
@@ -141,12 +141,12 @@ test.describe("A — a new post saved with “Show on site” off", () => {
     const flight = m.derive(facts({ ...STATES.armed, ...A }), HOST);
     expect(flight.badge).toBe(m.BADGE.GOING_LIVE);
     expect(flight.label).toMatch(/^Publishing… \(about \d+ minutes? left\)$/);
-    expect(flight.detail).toMatch(/^This is being saved to example\.com, but it will stay hidden because “Show on site” is off\./);
+    expect(flight.detail).toMatch(/^This is being saved to example\.com, but it will stay off the site because “Hidden” is on\./);
     const done = m.derive(facts({ ...STATES.done, ...A }), HOST);
     expect(done.badge).toBe(m.BADGE.LIVE);
     expect(done.status).toBe(m.STATUS.HIDDEN);
     expect(done.label).toBe("Hidden");
-    expect(done.detail).toMatch(/Turn on “Show on site”, Save and publish to show it\.$/);
+    expect(done.detail).toMatch(/Turn off “Hidden”, Save and publish to show it\.$/);
   });
 });
 
@@ -156,7 +156,7 @@ test.describe("B — switching a live post off is a take-down", () => {
     const got = m.derive(facts({ ...STATES.draft, ...TAKEDOWN }), HOST);
     expect(got.label).toBe("Draft");
     expect(got.detail).toBe(
-      "“Show on site” is now off, but this is still on example.com. Click Publish to take it off example.com.",
+      "“Hidden” is now on, but this is still on example.com. Click Publish to take it off example.com.",
     );
   });
 
@@ -401,7 +401,9 @@ function findAll(node, pred, out = []) {
 
 // The production shell's editor: the bar, the button, the model, and
 // live-url-derive.js's switch reader over a fake `published` switch.
-function loadEditor(barFacts, { toggle, unsaved = false } = {}) {
+// `toggle` is whether the entry shows; `hiddenSwitch` makes the switch the
+// inverted Hidden one (hidden-switch.js's wrapper, aria-checked = hidden).
+function loadEditor(barFacts, { toggle, unsaved = false, hiddenSwitch = false } = {}) {
   const intervals = [];
   const root = new FakeNode("div");
   const toolbar = new FakeNode("div");
@@ -411,7 +413,8 @@ function loadEditor(barFacts, { toggle, unsaved = false } = {}) {
   const sw = new FakeNode("button");
   sw.id = "published-field-3";
   sw.setAttribute("role", "switch");
-  sw.setAttribute("aria-checked", String(toggle));
+  sw.setAttribute("aria-checked", String(hiddenSwitch ? !toggle : toggle));
+  if (hiddenSwitch) sw.closest = (sel) => (sel === "[data-cms-hidden-switch]" ? root : null);
   const doc = {
     readyState: "complete",
     body: {},
@@ -487,16 +490,16 @@ function loadEditor(barFacts, { toggle, unsaved = false } = {}) {
 test.describe("the editor — bar and confirmation follow the saved toggle", () => {
   test("A: a saved hidden draft (toggle off) says it stays hidden, and so does the question", () => {
     const ed = loadEditor(facts({ hasOpenPr: true }), { toggle: false });
-    expect(ed.text()).toMatch(/^DraftThis is saved, but it will stay hidden even after you publish/);
+    expect(ed.text()).toMatch(/^DraftThis is saved, but it will stay off example\.com even after you publish/);
     expect(ed.text()).not.toMatch(/put it on/i);
     const asked = ed.confirm();
-    expect(asked).toMatch(/^This will be saved but stay hidden — “Show on site” is off\./);
+    expect(asked).toMatch(/^“Hidden” is on, so this will be saved but stay off example\.com\./);
     expect(asked).not.toMatch(/Put this on/);
   });
 
   test("B: a take-down the poller reported asks “Take this off …?”", () => {
     const ed = loadEditor(facts({ hasOpenPr: true, ...TAKEDOWN }), { toggle: false });
-    expect(ed.text()).toMatch(/^Draft“Show on site” is now off, but this is still on example\.com\./);
+    expect(ed.text()).toMatch(/^Draft“Hidden” is now on, but this is still on example\.com\./);
     const asked = ed.confirm();
     expect(asked).toMatch(/^Take this off example\.com\? It will disappear in about 5 minutes\./);
     expect(asked).not.toMatch(/Put this on/);
@@ -510,9 +513,17 @@ test.describe("the editor — bar and confirmation follow the saved toggle", () 
 
   test("A, after the merge: a hidden entry is not Live and not said to be going live", () => {
     const ed = loadEditor(facts({ merged: true, deployState: "pending", startedAt: NOW - MIN }), { toggle: false });
-    expect(ed.text()).toMatch(/^Publishing… \([^)]*\)This is being saved to example\.com, but it will stay hidden/);
+    expect(ed.text()).toMatch(/^Publishing… \([^)]*\)This is being saved to example\.com, but it will stay off the site/);
     const done = loadEditor(facts(), { toggle: false });
-    expect(done.text()).toMatch(/^HiddenThis is not on example\.com, because “Show on site” is off\./);
+    expect(done.text()).toMatch(/^HiddenThis is not on example\.com, because “Hidden” is on\./);
+  });
+
+  test("the Hidden switch is read inverted: on is a hidden draft, off an ordinary one", () => {
+    const hidden = loadEditor(facts({ hasOpenPr: true }), { toggle: false, hiddenSwitch: true });
+    expect(hidden.text()).toMatch(/^DraftThis is saved, but it will stay off example\.com even after you publish/);
+    const shown = loadEditor(facts({ hasOpenPr: true }), { toggle: true, hiddenSwitch: true });
+    expect(shown.text()).toMatch(/^DraftThis is saved, but it is not on example\.com yet\./);
+    expect(shown.confirm()).toMatch(/^Put this on example\.com\?/);
   });
 
   test("C: an unsaved edit claims nothing about the entry being unpublished", () => {
@@ -522,14 +533,14 @@ test.describe("the editor — bar and confirmation follow the saved toggle", () 
   });
 });
 
-test.describe("#1177 — the bar's mention of Show on site is a link to the switch", () => {
-  const LINK = { text: "Show on site", action: "focus-published" };
+test.describe("#1177 — the bar's mention of Hidden is a link to the switch", () => {
+  const LINK = { text: "Hidden", action: "focus-published" };
 
   test("hidden and take-down sentences link the switch; an ordinary publish does not", () => {
     const m = loadEntryStatusModel();
     const hiddenDraft = m.derive(facts({ hasOpenPr: true, published: false }), HOST);
     expect(hiddenDraft.detailLink).toEqual(LINK);
-    expect(hiddenDraft.detail).toContain("“Show on site”");
+    expect(hiddenDraft.detail).toContain("“Hidden”");
     expect(m.derive(facts({ hasOpenPr: true, ...TAKEDOWN }), HOST).detailLink).toEqual(LINK);
     expect(m.derive(facts({ published: false }), HOST).detailLink).toEqual(LINK);
     expect(m.derive(facts(TAKEDOWN), HOST).detailLink).toEqual(LINK);
@@ -549,7 +560,7 @@ test.describe("#1177 — the bar's mention of Show on site is a link to the swit
     const ed = loadEditor(facts({ hasOpenPr: true }), { toggle: false });
     const link = findAll(ed.doc.getElementById("cms-publish-state"), (n) => n.getAttribute && n.getAttribute("data-cms-focus-switch") !== null)[0];
     expect(link).toBeTruthy();
-    expect(link.textContent).toBe("Show on site");
+    expect(link.textContent).toBe("Hidden");
     expect(link.getAttribute("target")).toBeNull();
   });
 });

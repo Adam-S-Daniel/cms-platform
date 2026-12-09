@@ -1,6 +1,7 @@
 // @lane: local — pure-Node behavioral test for switch-state-line.js (vm sandbox), cms-platform#1177.
 /*
- * The "Show on site" switch and the archived-PDF switch each get one line of
+ * The Hidden switch (or a seam's plain "Show on site" boolean over the same
+ * `published` key) and the archived-PDF switch each get one line of
  * text that says their state in words. This drives the shim's paint() over a
  * minimal fake DOM: the words for each state, the accessible description,
  * the update on a flip, that nothing is re-parented and that a form with no
@@ -37,6 +38,13 @@ function makeEl(tag, attrs = {}) {
       sibs.splice(sibs.indexOf(this), 1);
       this.parentElement = null;
     },
+    // Only the one selector shape the shim uses: "[<attribute>]".
+    closest(sel) {
+      const m = /^\[([^\]=]+)\]$/.exec(sel);
+      if (!m) throw new Error("unsupported selector " + sel);
+      for (let n = this; n; n = n.parentElement) if (n.hasAttribute && n.hasAttribute(m[1])) return n;
+      return null;
+    },
     scrollIntoView(o) { this.scrolled = o || true; },
     focus() { this.focused = true; },
   };
@@ -58,7 +66,9 @@ function sandbox({ hash = "#/collections/media/entries/x", switches = [] } = {})
   const body = makeEl("body");
   const toggles = {};
   for (const s of switches) {
-    const wrap = body.appendChild(makeEl("div"));
+    // `hidden: true` is hidden-switch.js's widget: its wrapper holds Decap's own.
+    const outer = s.hidden ? body.appendChild(makeEl("div", { "data-cms-hidden-switch": "" })) : body;
+    const wrap = outer.appendChild(makeEl("div"));
     toggles[s.id] = wrap.appendChild(makeEl("button", { role: "switch", id: s.id, "aria-checked": String(s.on) }));
   }
   const document = {
@@ -95,10 +105,29 @@ test.describe("switch-state-line.js (#1177)", () => {
     expect(api.stateText("pdf_public", true, "media")).toBe("On: visitors can download this PDF once you publish.");
     expect(api.stateText("pdf_public", false, "media")).toBe("Off: the PDF stays private.");
     expect(api.stateText("weight", true, "media")).toBeNull();
+    // The Hidden switch: on keeps the entry off the site.
+    expect(api.stateText("hidden", true, "media")).toBe("On: visitors never see this item, even after you publish.");
+    expect(api.stateText("hidden", false, "posts")).toBe("Off: visitors see this post once you publish.");
     // The model's words: no "draft", and "publish" only as the button's verb.
     for (const on of [true, false]) {
       expect(api.stateText("published", on, "media")).not.toMatch(/draft/i);
+      expect(api.stateText("hidden", on, "media")).not.toMatch(/draft/i);
     }
+  });
+
+  test("the Hidden switch reads inverted: checked means kept off the site", () => {
+    const { api, toggles } = sandbox({
+      hash: "#/collections/posts/entries/x",
+      switches: [{ id: "published-field-5", on: true, hidden: true }],
+    });
+    api.paint();
+    const pub = toggles["published-field-5"];
+    expect(lineOf(pub).textContent).toBe("On: visitors never see this post, even after you publish.");
+    pub.setAttribute("aria-checked", "false");
+    api.paint();
+    expect(lineOf(pub).textContent).toBe("Off: visitors see this post once you publish.");
+    expect(api.focusPublished()).toBe(true);
+    expect(pub.focused).toBe(true);
   });
 
   test("paints a described, polite line beside each switch and follows a flip", () => {
@@ -142,7 +171,7 @@ test.describe("switch-state-line.js (#1177)", () => {
     expect(api.focusPublished()).toBe(false);
   });
 
-  test("focusPublished scrolls to and focuses the Show on site switch", () => {
+  test("focusPublished scrolls to and focuses a plain Show on site switch too", () => {
     const { api, toggles } = sandbox({ switches: [{ id: "published-field-4", on: false }] });
     expect(api.focusPublished()).toBe(true);
     expect(toggles["published-field-4"].focused).toBe(true);

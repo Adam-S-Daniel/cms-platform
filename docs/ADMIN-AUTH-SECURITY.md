@@ -1474,7 +1474,7 @@ Checklist, all on that preview:
 | 3 | Console: `fetch('https://api.github.com/repos/<owner>/<another-private-repo>', {headers: {Authorization: 'token ' + u.token}}).then(r => r.status)` | `404`: the token cannot see a repo the App is not installed on |
 | 4 | New entry → Save | a `cms/…` PR opens against `spike/github-app-signin` with `decap-cms/draft` |
 | 5 | Add an image to it → Save | the image is in the PR's diff |
-| 6 | Turn on *Show on site* → Save | the PR keeps `decap-cms/draft`; no error toast. (The editor has one Publish button and no Status menu, so there is no separate "move to Ready".) |
+| 6 | Turn on *Hidden* → Save | the PR keeps `decap-cms/draft`; no error toast. (The editor has one Publish button and no Status menu, so there is no separate "move to Ready".) |
 | 7 | Publish | the PR merges into the spike branch, or is labeled `cms/ready` by the shim; no *workflows* refusal anywhere |
 | 8 | Posts list and the deploy pill; then in the console: `fetch('https://api.github.com/graphql', {method: 'POST', headers: {Authorization: 'bearer ' + u.token}, body: JSON.stringify({query: '{repository(owner:"<owner>",name:"<repo>"){ref(qualifiedName:"refs/heads/main"){target{... on Commit{history(first:1){nodes{committedDate associatedPullRequests(first:1){nodes{number}}}}}}}}}'})}).then(r => r.json())` | dates, PR links and a pill state render, and the response has `data` and no `errors` key. GraphQL reports a permission gap as HTTP 200 with `errors`, not as a 401, so the status code alone proves nothing. |
 | 9 | `/admin/reviews/` and `/admin/reviews/health.html` → sign in | waiting runs and the health table load |

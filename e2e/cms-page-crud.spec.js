@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { pruneSitemapUrls } = require("./sitemap-prune");
 const { contentOrEmpty } = require("./fs-poll");
 const { jekyllBuild } = require("./jekyll-build");
@@ -83,11 +84,8 @@ test.describe(
       const permalinkField = page.getByLabel(/^Permalink$/);
       await permalinkField.fill(SMOKE_PERMALINK);
 
-      // Flip Published on so Jekyll includes the page in the build.
-      await page
-        .getByLabel(/^(Show on site|Published)$/)
-        .first()
-        .click();
+      // Make sure the page is shown (Hidden off) so Jekyll builds it.
+      await setPublished(page, true);
 
       const bodyEditor = page.locator('[role="textbox"][contenteditable="true"]').last();
       await bodyEditor.waitFor({ timeout: 30_000 });

@@ -7,7 +7,7 @@
  * "Add and show on site" and "Add, but keep it hidden" open the same kind of
  * pull request the website editor's own "new entry" flow opens, already
  * marked for publishing, so it merges once the checks pass; the two differ
- * only in the entry's `published` key (the site's "Show on site" switch).
+ * only in the entry's `published` key (the site's Hidden switch, inverted).
  * "Not for the site" only records the decision.
  *
  * ── Shape ──────────────────────────────────────────────────────────────
@@ -628,7 +628,7 @@
   }
 
   // The find as it will be added: its entry for the chosen type, with the
-  // site's "Show on site" switch (Jekyll's own `published` key) on or off.
+  // site's Hidden switch (Jekyll's own `published` key, inverted) off or on.
   // Within media only the category changes, so the slug, path and the
   // search's own wording stay as they were. On a site that orders media by
   // date (`orderBy`, default the injected setting), a media entry the search
@@ -802,7 +802,7 @@
       "",
       "Found by the weekly search for new mentions and added from the New mentions page: " + safeMd(finding.title, 300) +
         ", " + safeMd(finding.outlet, 300) + ", " + safeMd(finding.date, 300) +
-        ". " + (live ? "It is added with Show on site on." : "It is added but kept hidden, with Show on site off.") +
+        ". " + (live ? "It is added and shown on the site." : "It is added but kept hidden, with the Hidden switch on.") +
         " This pull request merges on its own once the checks pass.",
       "",
       "## Sources",
@@ -1043,7 +1043,7 @@
     }
 
     // `added` is { kind, live } for an add: the type it was added as and
-    // whether Show on site was on.
+    // whether it was shown (the Hidden switch off).
     function recordDecision(finding, decision, by, now, draft, added) {
       var record = { decision: decision, at: now, by: by || "" };
       if (draft) record.draft = draft;
@@ -1595,7 +1595,7 @@
         if (decision === "added") {
           say(already ? "That one was already added." : live
             ? "Added. It shows on the site in about 5 minutes, once the automatic checks pass."
-            : "Added, kept hidden. Turn on \u201cShow on site\u201d in the website editor when you want it shown.",
+            : "Added, kept hidden. Turn off \u201cHidden\u201d in the website editor when you want it shown.",
           entry ? { href: editorEntryPath(entry), text: "Open it in the website editor" } : null);
         } else {
           say("Skipped. You can undo this on the Skipped tab.");

@@ -37,8 +37,8 @@ meets at least five of them in a normal afternoon.
 | 1 | Workflow **status** — Draft / In review / Ready | Decap toolbar dropdown; stored as a `decap-cms/<status>` PR label | On this platform, **Ready publishes the entry** (see §2.1) | Yes — as a dropdown that looks like metadata |
 | 2 | **Publish → Publish now** | Decap toolbar split button | Merges the entry's PR → deploy → live | Yes, once the entry is saved clean |
 | 3 | The **Workflow board** (`#/workflow`) | Decap nav | The same three statuses again, as a kanban, with the same Ready gate worded differently (§2.1) | Yes, and it repeats the editor's unexplained rule |
-| 4 | `published:` front matter | The entry's own fields (adamdaniel.ai posts/pages) | Whether Jekyll renders the page at all | Yes — as a toggle labelled "Published", next to a button labelled "Publish" (renamed "Show on site" in #636, §3.7) |
-| 5 | `publish_date` | The entry's own fields | A future date `publish-scheduled-posts.yml` flips `published` on | Yes |
+| 4 | `published:` front matter | The entry's own fields (adamdaniel.ai posts/pages) | Whether Jekyll renders the page at all | Yes — as a toggle labelled "Published", next to a button labelled "Publish" (renamed "Show on site" in #636, then "Hidden", inverted, on 2026-12-09; §2.6, §3.7) |
+| 5 | `publish_date` | The entry's own fields | A future date `publish-scheduled-posts.yml` flips `published` on (choosing one turns Hidden on since 2026-12-09) | Yes |
 | 6 | Site-level gate — `site_live` (jodidaniel.com) | `_data/settings.yml`, one collection | Hides **every** bio section on the live site | Only if she opens that one collection |
 | 7 | Six **required status checks** | The consumer's branch ruleset | Whether the merge is allowed to happen at all | **No** |
 | 8 | The manual **`regression-review`** environment gate | GitHub Environments | Parks the publish indefinitely, awaiting a human with repo access | **No** |
@@ -130,8 +130,8 @@ which `deploy-production` registers only **after the merge**.
 ### 2.6 "Published" the toggle and "Publish" the button are different things
 
 On adamdaniel.ai an entry can be merged and deployed yet render nowhere,
-because its front matter says `published: false` (the toggle is now labeled
-"Show on site", §3.7). jodidaniel.com has the site-level version:
+because its front matter says `published: false` (the switch is now labeled
+"Hidden" and is on for such an entry, §3.7). jodidaniel.com has the site-level version:
 `site_live: false` hides every section, discoverable only inside one
 collection.
 
@@ -147,13 +147,63 @@ hint, filter or summary that says "draft":
 |---|---|---|
 | **Publish** | The button. It sends saved changes to the site. | A field label, a list filter, the PDF switch ("Let visitors download this PDF") |
 | **Draft** | Saved changes that have not been published. | An item with the switch off |
-| **Hidden** / **shown** | The state of the "Show on site" switch. | Unpublished changes |
+| **Hidden** / **shown** | The state of the Hidden switch (`published`, inverted). | Unpublished changes |
 
-So the posts summary marks a switched-off post " — Hidden" (it said
+So the posts summary marks a hidden post " — Hidden" (it said
 " — DRAFT"), the posts filters are "Shown on site" / "Hidden", every list's
-chip reads "Hidden" for a switched-off entry with nothing waiting to publish
+chip reads "Hidden" for a hidden entry with nothing waiting to publish
 (and only "Draft" when it also has unpublished changes, §3.1), and the New
 mentions page offers "Add and show on site" / "Add, but keep it hidden".
+
+**The switch is called Hidden (2026-12-09).** With the switch labeled "Show
+on site", one state had two names: the list said "Hidden" and the switch said
+"Show on site, off". The owner asked for one word. The `hidden-switch` widget
+(`hidden-switch.js`) is Decap's own switch with the value inverted on the way
+in and out: on writes `published: false`, off writes `published: true`, and
+only an explicit `false` reads as on, so an entry without the key (which
+Jekyll renders) shows it off. The stored key stays Jekyll's own, so no
+content file changed and Jekyll still leaves hidden entries out of the build.
+`default: true` in a field is the stored value: posts and pages now start
+shown, like every site collection (they started hidden, so Publish looked
+like it did nothing). The widget wraps Decap's switch in an element carrying
+`data-cms-hidden-switch`, which `switch-state-line.js`, `live-url-derive.js`
+and `e2e/cms-editor-ui.js` read to know that `aria-checked="true"` means
+hidden; a seam that still declares `{ name: published, widget: boolean }`
+reads straight, as before. Seam usage:
+`{ name: published, label: Hidden, widget: hidden-switch, default: true }`.
+A seam can name the widget only once its site runs a release that has it, so
+a site renames its switch in a pull request right after that bump.
+
+**Hidden and Publish Date never disagree (2026-12-09).** A post's Publish
+Date means "hidden until then, shown from then on", and two states
+contradicted it: a future date with Hidden off put the post on the site
+early, and the date left in the file after the daily job showed the post
+made the next run show it again whenever someone hid it. `publish-date-rules.js`
+(posts only; the job scans `_posts/`) applies four rules: choosing a future
+date turns Hidden on; turning Hidden off clears the date; turning Hidden on
+clears a date that has passed; and every save (a Decap `preSave` listener)
+hides a post with a future date and drops a passed or empty date from a shown
+one. A hidden post whose date has passed keeps it until the job runs. Rule 1
+takes back its own hide: if the date is cleared or moved into the past before
+anyone touches the switch or the post is saved, Hidden goes back off (after a
+save or a reload, Hidden is the saved state and only the switch changes it),
+and the script does not read that change as the editor turning Hidden off
+(rule 2 would wipe the date being typed). Decap does not reload the form
+after a save, so on a post that already existed the form shows what the save
+check changed only after a reload; the file is right either way. Rules 1-3
+change the open entry through Decap's `CMS.editor`
+(`onEditorChange`/`applyFieldPatch`), which upstream marks experimental; the
+bundle is pinned by version and SRI hash, and `e2e/publish-date-rules.test.js`
+fails if a re-pinned bundle drops it. Without it only the save check runs.
+When `scripts/publish_scheduled_posts.py` shows a post it also moves the
+Publish Date into `date` (the date the site shows, so a scheduled post is
+dated the day it went live; owner decision 2026-12-09) and removes
+`publish_date`. The browser check is in `cms-editorial-workflow.spec.js`.
+Hidden is the first field of posts and pages, as in both sites' own
+collections; on posts, Publish Date sits right after Date, never above it:
+Decap names a new file after the first datetime field called `date`,
+`publishDate` or `publish_date`, so an empty Publish Date above Date named
+every post after today (`e2e/publish-date-rules.test.js` locks the order).
 
 **The switch is the one way to take an entry off the site (2026-12-09).**
 Decap's "Published ▾ → Unpublish" was a second way, and it did not do what
@@ -168,7 +218,9 @@ stays. Every content collection on both sites carries the switch, so no
 entry type loses a way to hide an item without deleting it.
 
 The switch also says its own state in words. `switch-state-line.js` appends
-one line inside each `published` and `pdf_public` switch's wrapper ("On:
+one line inside each `published` and `pdf_public` switch's wrapper (Hidden:
+"On: visitors never see this item, even after you publish." / "Off: visitors
+see this item once you publish."; a plain `published` boolean keeps "On:
 visitors see this item once you publish." / "Off: hidden. Visitors never see
 this item, even after you publish."; "On: visitors can download this PDF
 once you publish." / "Off: the PDF stays private."), as the switch's
@@ -301,16 +353,16 @@ bar, has exactly one status, said in one word and one color
 | **Draft** | Saved changes that are not on the site yet | Open `cms/*` PR, auto-merge not armed (Decap's Draft, In review and Ready alike) | Draft |
 | **Publishing… (about N minutes left)** | Publish pressed, on its way | PR armed or merged, deploy not finished | Publishing… |
 | **Needs attention** | Something stopped it | A required check failed, a merge conflict, a stall, or a park on the review gate | Needs attention |
-| **Live** | On the site | Nothing pending, and the switch is on (or the collection has no switch) | none |
-| **Hidden** | Kept off the site on purpose | Nothing pending, and "Show on site" is off | Hidden |
-| **Scheduled for &lt;date&gt;** | Appears on its own on that date | Nothing pending, the switch off, a future `publish_date` (posts only: `scripts/publish_scheduled_posts.py` scans `_posts/`) | Scheduled for &lt;date&gt; |
+| **Live** | On the site | Nothing pending, and Hidden is off (or the collection has no switch) | none |
+| **Hidden** | Kept off the site on purpose | Nothing pending, and Hidden is on | Hidden |
+| **Scheduled for &lt;date&gt;** | Appears on its own on that date | Nothing pending, Hidden on, a future `publish_date` (posts only: `scripts/publish_scheduled_posts.py` scans `_posts/`) | Scheduled for &lt;date&gt; |
 
-Pending work outranks the switch: a switched-off entry with saved changes is
+Pending work outranks the switch: a hidden entry with saved changes is
 **Draft**, and the bar's sentence says it will stay hidden. Only once nothing
 is pending does the switch decide between Live, Hidden and Scheduled
 (`statusFor`). There are no modifiers: an earlier version showed Hidden and
 Scheduled as extra chips beside the badge, which put two or three statuses on
-one card and called a switched-off post "Live". The badge keys
+one card and called a hidden post "Live". The badge keys
 (`live`/`draft`/`going-live`/`needs-attention`) stay as the pipeline state
 behind the status, in the bar's `data-state`; `data-status` carries the
 status.
@@ -510,8 +562,8 @@ Publishing…, then Live, Hidden or Scheduled.
 | Intent | When | Draft sentence | In-flight sentence | Done | Confirmation |
 |---|---|---|---|---|---|
 | show | `published` is not `false` | This is saved, but it is not on <site> yet. (an edit: "Your changes are saved, but they are not on <site> yet.") | This is on its way to <site>. | Live | Put this on <site>? |
-| takedown | saved `false`, live version `true` | "Show on site" is now off, but this is still on <site>. | This is on its way off <site>. | Hidden | Take this off <site>? It will disappear in about 5 minutes. |
-| hidden | saved `false` otherwise | This is saved, but it will stay hidden even after you publish … | This is being saved to <site>, but it will stay hidden … | Hidden | This will be saved but stay hidden — "Show on site" is off. … Publish it hidden? |
+| takedown | saved `false`, live version `true` | "Hidden" is now on, but this is still on <site>. | This is on its way off <site>. | Hidden | Take this off <site>? It will disappear in about 5 minutes. |
+| hidden | saved `false` otherwise | This is saved, but it will stay off <site> even after you publish … | This is being saved to <site>, but it will stay off the site … | Hidden | "Hidden" is on, so this will be saved but stay off <site>. … Publish it hidden? |
 | scheduled | saved `false`, a future `publish_date`, never shown | This is saved. Click Publish, and it appears on <site> automatically on <date>. | This is being saved to <site>. It appears there automatically on <date>. | Scheduled for <date> | This will appear on <site> automatically on <date>. Publish it now? |
 
 Where the facts come from: `publish-progress.js` reads the PR's own file list
@@ -524,22 +576,25 @@ read only while nothing is unsaved, so it is the saved value). An unknown
 `publishedBefore` is never a take-down: "stays hidden" is still true of a
 take-down, while take-down wording on a never-shown entry would not be.
 
-**Publishing with the toggle off says so; it does not flip the toggle.**
+**Publishing with Hidden on says so; it does not flip the switch.**
 Flipping it would make Publish commit to the PR mid-publish (new head sha,
 every check rerun). The button keeps its names ("Publish", "Yes, publish") in
 every intent, because `publishViaUi()` and every loop spec select them by
 name ([Two shim hazards](#two-shim-hazards-recorded-after-the-phases-shipped-v0197)).
 
-The toggle is labeled **Show on site** (the key stays `published`); specs
-find it by `/^(Show on site|Published)$/`, so a site using the old label still
-works. Publish Date's hint says "your computer's own time zone", not UTC:
+The switch is labeled **Hidden** (the `hidden-switch` widget; the key stays
+`published`, inverted). Specs reach it only through `e2e/cms-editor-ui.js`,
+which finds it by `/^(Hidden|Show on site|Published)$/` and reads the
+`data-cms-hidden-switch` wrapper to know which way is shown, so a seam still
+declaring a plain boolean works too; `e2e/cms-editor-ui.test.js` fails a spec
+that clicks it by its label instead. Publish Date's hint says "your computer's own time zone", not UTC:
 Decap's datetime widget stores local time with its offset (`format:
 "YYYY-MM-DD HH:mm:ss ZZ"`), which `scripts/publish_scheduled_posts.py` parses
 with `%z`.
 
 In the hidden and takedown intents (draft and done states), the bar's
-mention of "Show on site" is a link that scrolls to the switch and focuses it
-(#1177): the model returns `detailLink: { text: "Show on site", action:
+mention of "Hidden" is a link that scrolls to the switch and focuses it
+(#1177): the model returns `detailLink: { text: "Hidden", action:
 "focus-published" }`, and `publish-step-hint.js` renders it as an in-page
 link calling `window.CMSSwitchState.focusPublished()`. A failed check still
 links its run instead. "Draft" in the bar's labels means saved changes not yet

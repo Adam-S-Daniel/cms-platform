@@ -240,7 +240,7 @@ test.describe("entry-status-model — the ETA", () => {
 });
 
 test.describe("entry-status-model — the switch decides a settled entry's status", () => {
-  // The §2.6 trap: "Show on site" the switch and "Publish" the button are
+  // The §2.6 trap: "Hidden" the switch and "Publish" the button are
   // different things. Once nothing is waiting to publish, the switch alone
   // says whether the entry is on the site, so a switched-off entry is never
   // called Live, and pending work always outranks the switch.
@@ -251,9 +251,9 @@ test.describe("entry-status-model — the switch decides a settled entry's statu
     expect(got.status).toBe(m.STATUS.HIDDEN);
     expect(got.label).toBe("Hidden");
     expect(got.detail).toBe(
-      "This is not on example.com, because “Show on site” is off. Turn on “Show on site”, Save and publish to show it.",
+      "This is not on example.com, because “Hidden” is on. Turn off “Hidden”, Save and publish to show it.",
     );
-    expect(got.detailLink).toEqual({ text: "Show on site", action: m.FOCUS_TOGGLE });
+    expect(got.detailLink).toEqual({ text: "Hidden", action: m.FOCUS_TOGGLE });
   });
 
   test("a collection with no published field is Live, never Hidden", () => {

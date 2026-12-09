@@ -3,7 +3,7 @@
  * The model (docs/PUBLISHING-UX.md §2.6):
  *   Publish          the button only. It sends saved changes to the site.
  *   Draft            saved changes that have not been published.
- *   Hidden / shown   the state of the "Show on site" switch (`published`).
+ *   Hidden / shown   the state of the Hidden switch (`published`, inverted).
  *
  * Two rules, over every Decap YAML file under theme/admin/, parsed with
  * `yaml` (never a regex over the text):
@@ -82,7 +82,7 @@ function check(text) {
 
 test.describe("Publish and Draft each mean one thing (#1177)", () => {
   for (const f of FILES) {
-    test(`${f}: no "publish" label but Publish Date, no "draft" on the Show on site switch`, () => {
+    test(`${f}: no "publish" label but Publish Date, no "draft" on the Hidden switch`, () => {
       const bad = check(fs.readFileSync(path.join(ADMIN, f), "utf8"));
       expect(bad, bad.join("\n")).toEqual([]);
     });

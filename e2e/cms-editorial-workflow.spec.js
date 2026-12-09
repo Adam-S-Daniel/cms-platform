@@ -1,7 +1,7 @@
 // @lane: local — drives the in-browser test-repo backend; never touches real GitHub
 const { test, expect } = require("./base");
 const { captureStep } = require("./manual-capture");
-const { publishedSwitch, markEphemeralTestPost, setPublished } = require("./cms-editor-ui");
+const { publishedSwitch, markEphemeralTestPost, setPublished, expectPublished } = require("./cms-editor-ui");
 const { EPHEMERAL_DATE, TEST_POST_MARKERS } = require("./prod-mutate-fixture");
 const YAML = require("yaml");
 const path = require("node:path");
@@ -490,14 +490,16 @@ test.describe(
         'xpath=ancestor::div[contains(@class,"ControlContainer")][1]',
       );
       await expect(publishedControl).toContainText(
-        `Turn this on and the post appears on ${currentHost} once you publish.`,
+        `Turn this on to keep the post off ${currentHost}, even after you publish, without deleting it.`,
       );
+      // The posts form's switch is the Hidden switch (on = kept off the site).
+      await expect(published).toHaveAccessibleName("Hidden");
       // #1177: the switch says its state in words, as its accessible description.
       const stateLine = publishedControl.locator("[data-cms-switch-state]");
       await expect(stateLine).toHaveText(
         (await published.getAttribute("aria-checked")) === "true"
-          ? "On: visitors see this post once you publish."
-          : "Off: hidden. Visitors never see this post, even after you publish.",
+          ? "On: visitors never see this post, even after you publish."
+          : "Off: visitors see this post once you publish.",
       );
       await expect(published).toHaveAttribute("aria-describedby", new RegExp(`(^| )${await stateLine.getAttribute("id")}($| )`));
 
@@ -608,6 +610,74 @@ test.describe(
         path: screenshot,
         contentType: "image/png",
       });
+    });
+
+    // ── The Hidden switch and Publish Date never disagree ─────────────
+    //
+    // publish-date-rules.js: a future Publish Date turns Hidden on (and a
+    // past one before the switch is touched turns it back off), turning
+    // Hidden off clears the date, and a save drops a date that has passed
+    // on a shown post. The decisions are publish-date-rules.test.js; this
+    // checks they reach the real form and the saved file.
+    test("a future Publish Date turns Hidden on, turning Hidden off clears it, and a save drops a passed date", async ({
+      page,
+    }) => {
+      await loadAdmin(page, { route: "#/collections/posts/new" });
+      const title = "E2E Publish Date Rules";
+      const titleField = page.getByRole("textbox", { name: /^Title$/i });
+      await expect(titleField).toBeVisible({ timeout: 60_000 });
+      await titleField.fill(title);
+      await page.getByLabel(/^URL Slug/).fill("e2e-publish-date-rules");
+      const bodyEditor = page.locator('[role="textbox"][contenteditable="true"]').last();
+      await bodyEditor.click();
+      await bodyEditor.pressSequentially("Publish date rules probe.");
+
+      // A new post starts shown; choosing a future date hides it.
+      await expectPublished(page, true);
+      const publishDate = page.getByLabel(/^Publish Date/);
+      await publishDate.fill("2099-01-15T09:00");
+      await expectPublished(page, false, { timeout: 10_000 });
+
+      // Moving the date into the past before touching the switch shows it
+      // again, and that is not read as turning Hidden off: the date stays.
+      // The store read settles it, since a wrongly cleared date lands a
+      // microtask after the switch moves.
+      await publishDate.fill("2000-01-15T09:00");
+      await expectPublished(page, true, { timeout: 10_000 });
+      await expect(publishDate).toHaveValue("2000-01-15T09:00");
+      expect(await page.evaluate(() => window.CMS.editor.getCurrentEntry().data.publish_date)).toBeTruthy();
+      await publishDate.fill("2099-01-15T09:00");
+      await expectPublished(page, false, { timeout: 10_000 });
+
+      // Turning Hidden off clears the date: the post shows when published.
+      await setPublished(page, true);
+      await expect(publishDate).toHaveValue("", { timeout: 10_000 });
+
+      // A passed date on a shown post changes nothing in the form, and the
+      // save drops it.
+      await publishDate.fill("2000-01-15T09:00");
+      await expectPublished(page, true);
+      await page.getByRole("button", { name: /^save$/i }).first().click();
+
+      let saved = null;
+      await expect
+        .poll(
+          async () => {
+            saved = await page.evaluate(
+              (t) =>
+                Object.values(window.repoFilesUnpublished || {})
+                  .map((entry) => entry?.diffs?.[0]?.content || "")
+                  .find((content) => content.includes(`title: ${t}`)) || null,
+              title,
+            );
+            return saved;
+          },
+          { timeout: 30_000 },
+        )
+        .not.toBeNull();
+      const frontMatter = YAML.parse(saved.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1]);
+      expect(frontMatter.published).toBe(true);
+      expect(frontMatter).not.toHaveProperty("publish_date");
     });
 
     // ── #531: the UI-created disposable post's OWN front matter ─────────

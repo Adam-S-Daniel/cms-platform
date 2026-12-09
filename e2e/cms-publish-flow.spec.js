@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { setPublished } = require("./cms-editor-ui");
 const { fileReady } = require("./fs-poll");
 const { jekyllBuild } = require("./jekyll-build");
 const { guard } = require("./base-collections-guards");
@@ -161,17 +162,14 @@ test.describe(
       await tagsInput.fill(SMOKE_TAG_LABEL);
       await page.keyboard.press("Enter");
 
-      // Flip Published on so this post is part of `site.posts` immediately.
-      // (Default in the schema is OFF, which would route the post into the
-      // scheduled-publish bucket and skip Jekyll's _posts/ rendering for the
-      // immediate build.)
-      const publishedToggle = page.getByLabel(/^(Show on site|Published)$/).first();
-      await publishedToggle.click();
+      // Make sure the post is shown (Hidden off) so it is part of
+      // `site.posts` immediately; a hidden post is left out of the build.
+      await setPublished(page, true);
       await captureStep(page, {
         section: "Marking ready and publishing",
         step: "6.1",
         title: "Filled-out post ready to publish",
-        body: "Title, URL Slug, body, tags, and the Show on site toggle are all set. In production, select **Save**, then select **Publish** to put the post on the configured website.",
+        body: "Title, URL Slug, body and tags are set, and the Hidden switch is off. In production, select **Save**, then select **Publish** to put the post on the configured website.",
       });
 
       // Decap's split publish button: open menu, pick "Publish now".

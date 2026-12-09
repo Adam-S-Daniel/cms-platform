@@ -642,8 +642,9 @@ on site" and "Add, but keep it hidden" open the same pull request shape as
 marker first in the body), but labeled `decap-cms/pending_publish` +
 `cms/ready` + `media-discovery`, the labels the editor's own Publish leaves, so
 the site's `auto-merge-when-ready` job merges it once the checks pass. The two
-buttons differ only in the entry's `published` key, which a site shows as a
-"Show on site" switch; a site that uses the hidden-draft button needs that
-switch in its seam for each collection, or the editor cannot turn the item on.
+buttons differ only in the entry's `published` key, which a site shows as the
+Hidden switch (`widget: hidden-switch`); a site that uses the hidden-draft button
+needs that switch in its seam for each collection, or the editor cannot show
+the item.
 Keep `normalizeUrl`, `safeMd`, `slugify` and `renderEntry` in step with
 `domains.py` and `render.py`.

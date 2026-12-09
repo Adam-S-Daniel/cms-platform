@@ -75,12 +75,21 @@ field_library:
   # The published toggle + publish_date pair — a LIST of TWO fields. A `$ref`
   # to this name splices BOTH fields into the surrounding `fields:` list. The
   # datetime `format:` token matches posts.publish_date in config.base.yml.
+  # Two cautions. Scheduling works only for posts: the daily job scans
+  # `_posts/` and publish-date-rules.js acts on the `posts` collection, so on
+  # any other collection the date does nothing, and the hints say so (the
+  # posts collection declares its own pair inline). And splice it AFTER any `date`
+  # field: Decap names a new file after the first datetime field called
+  # date, publishDate or publish_date, so publish_date first would name a
+  # dated file after an empty Publish Date (today) instead of its Date.
   published_pair:
+    # The Hidden switch (hidden-switch.js): Jekyll's own `published` key,
+    # inverted. `default: true` is the stored value: a new entry starts shown.
     - name: published
-      label: Show on site
-      widget: boolean
-      default: false
-      hint: "Turn this on and it appears on {{CMS_CURRENT_HOST}} once you publish. Turn it off to hide it without deleting it. To show it automatically later, leave it off and set a Publish Date below."
+      label: Hidden
+      widget: hidden-switch
+      default: true
+      hint: "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it."
     - name: publish_date
       label: Publish Date
       widget: datetime
@@ -88,7 +97,7 @@ field_library:
       date_format: "YYYY-MM-DD"
       time_format: "HH:mm"
       format: "YYYY-MM-DD HH:mm:ss ZZ"
-      hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically. Only used while Show on site is off."
+      hint: "Optional, and used only on blog posts: the site's daily check shows a hidden post once this date has passed. On other content nothing acts on it."
 
   # A private-archive file name, its explicit publishing-permission gate, and
   # the optional public button label — a LIST of THREE fields. Uploading or
