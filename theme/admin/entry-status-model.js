@@ -392,15 +392,46 @@
     return label;
   }
 
-  // Tolerant of the three shapes Decap writes: an ISO datetime, a bare
-  // YYYY-MM-DD, and the empty string that means "unset". Anything
-  // unparseable is treated as unset — never as an epoch-0 date, which would
-  // silently read as "scheduled in the past" and drop the modifier for the
-  // wrong reason.
+  // Tolerant of the shapes Decap writes: the datetime widget's configured
+  // `YYYY-MM-DD HH:mm:ss ZZ` ("2099-01-15 09:00:00 -0500"), an ISO datetime,
+  // the input's own `YYYY-MM-DDTHH:mm`, a bare YYYY-MM-DD, and the empty
+  // string that means "unset". Those shapes are read here by hand, because
+  // Safari's Date.parse returns NaN for the first one: on an iPhone every
+  // scheduled post read "Hidden". Date.parse only sees anything else.
+  // Anything unparseable is treated as unset — never as an epoch-0 date,
+  // which would silently read as "scheduled in the past" and drop the
+  // status for the wrong reason. A bare date is UTC midnight and a time
+  // with no zone is local, as Date.parse reads them.
+  var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+
+  function parseKnownDate(m) {
+    var y = Number(m[1]);
+    var mo = Number(m[2]) - 1;
+    var d = Number(m[3]);
+    var timed = m[4] !== undefined;
+    var h = timed ? Number(m[4]) : 0;
+    var mi = timed ? Number(m[5]) : 0;
+    var sec = m[6] !== undefined ? Number(m[6]) : 0;
+    var msec = m[7] !== undefined ? Number((m[7] + "00").slice(0, 3)) : 0;
+    if (mo > 11 || d < 1 || h > 23 || mi > 59 || sec > 59) return null;
+    var utc = Date.UTC(y, mo, d, h, mi, sec, msec);
+    // Date.UTC rolls February 30 over into March; that is not a date.
+    var check = new Date(utc);
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo || check.getUTCDate() !== d) return null;
+    var zone = m[8];
+    if (!zone) return timed ? new Date(y, mo, d, h, mi, sec, msec).getTime() : utc;
+    if (/^z$/i.test(zone)) return utc;
+    var digits = zone.replace(":", "");
+    var offset = (Number(digits.slice(1, 3)) * 60 + Number(digits.slice(3, 5))) * 60 * 1000;
+    return digits.charAt(0) === "-" ? utc + offset : utc - offset;
+  }
+
   function parseDate(value) {
     if (value === null || value === undefined) return null;
     var s = String(value).trim();
     if (!s) return null;
+    var m = DATE_RE.exec(s);
+    if (m) return parseKnownDate(m);
     var ms = Date.parse(s);
     return isFiniteNumber(ms) && !isNaN(ms) ? ms : null;
   }

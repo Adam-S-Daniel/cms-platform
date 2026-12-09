@@ -23,7 +23,7 @@
  * at load is the `window.CMSEntryStatus = api` assignment.
  */
 const { test, expect } = require("./base");
-const { loadEntryStatusModel } = require("./test-support");
+const { loadEntryStatusModel, readAdmin, runInSandbox } = require("./test-support");
 
 function loadModel() {
   const api = loadEntryStatusModel();
@@ -581,5 +581,50 @@ test.describe("entry-status-model — the destination (#371)", () => {
     });
     expect(dest.preview).toBe(true);
     expect(dest.noun).toBe("the preview for this branch");
+  });
+});
+
+test.describe("entry-status-model — dates on every browser", () => {
+  // Safari's Date.parse returns NaN for the datetime widget's saved format
+  // ("YYYY-MM-DD HH:mm:ss ZZ"), so a scheduled post read "Hidden" on an
+  // iPhone (fixture-e2e webkit-iphone16, 2026-12-09). This Date accepts only
+  // strict ISO-8601, as Safari does; the model must not need more.
+  const STRICT_ISO = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+  function loadWithStrictDate() {
+    const StrictDate = function (...args) {
+      return new Date(...args);
+    };
+    StrictDate.parse = (s) => (STRICT_ISO.test(String(s)) ? Date.parse(s) : NaN);
+    StrictDate.UTC = Date.UTC;
+    StrictDate.now = Date.now;
+    StrictDate.prototype = Date.prototype;
+    const src = readAdmin("entry-status-model.js");
+    return runInSandbox(src, { window: {}, Date: StrictDate, isFinite, Math, JSON }).window.CMSEntryStatus;
+  }
+
+  test("the saved widget format parses without the browser's lenient parser", () => {
+    const model = loadWithStrictDate();
+    expect(model.parseDate("2099-01-15 09:00:00 -0500")).toBe(Date.UTC(2099, 0, 15, 14, 0, 0));
+    expect(model.parseDate("2099-01-15 09:00:00 +05:30")).toBe(Date.UTC(2099, 0, 15, 3, 30, 0));
+    expect(model.parseDate("2099-01-15T14:00:00Z")).toBe(Date.UTC(2099, 0, 15, 14, 0, 0));
+    expect(model.parseDate("2099-01-15")).toBe(Date.UTC(2099, 0, 15));
+    // A time with no zone is local, as every browser reads it.
+    expect(model.parseDate("2099-01-15T09:00")).toBe(new Date(2099, 0, 15, 9, 0).getTime());
+  });
+
+  test("a switched-off post with that date is Scheduled, not Hidden", () => {
+    const model = loadWithStrictDate();
+    const settled = facts({ published: false, publishDate: "2099-01-15 09:00:00 -0500" });
+    const derived = model.derive(settled, { now: NOW });
+    expect(derived.status).toBe("scheduled");
+    expect(derived.label).toMatch(/^Scheduled for /);
+  });
+
+  test("an impossible or unreadable date is unset, not epoch 0", () => {
+    const model = loadWithStrictDate();
+    expect(model.parseDate("2026-02-30")).toBeNull();
+    expect(model.parseDate("2026-13-01 09:00:00 -0500")).toBeNull();
+    expect(model.parseDate("2026-01-01 24:00:00 -0500")).toBeNull();
+    expect(model.parseDate("not a date")).toBeNull();
   });
 });
