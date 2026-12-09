@@ -141,6 +141,15 @@ the release: another release's bump, an editor's publish, a loop's fixture PR (v
 failed twice this way with two sessions releasing at once). It fails safe (no tag);
 dispatch again.
 
+A merge to THIS repo's `main` that changes `.github/workflows/` in that window fails it
+too, at the very end: "Create the release" gets `HTTP 403: Resource not accessible by
+integration`. The job's token has `contents: write` but no `workflows` permission, and
+the tag it creates sits at the dispatched commit, whose workflow files no longer match
+`main`'s. v0.1.213's first run ([48412475496](https://github.com/Adam-S-Daniel/cms-platform/actions/runs/48412475496))
+passed both candidates and then hit this, because Dependabot's action-pin bump #1243
+auto-merged nine minutes after the dispatch; the same version dispatched again on the
+new `main` tagged cleanly. No tag is made; dispatch again on the current `main`.
+
 Before dispatching:
 
 - No other `release.yml` run is in progress, and the previous release's bump has merged
@@ -149,6 +158,9 @@ Before dispatching:
   (`gh run list --repo <site> --json status --jq '[.[]|select(.status!="completed")]|length'`);
   a bump's push starts the real-prod loops, which merge fixture PRs for minutes after.
 - Convert your own armed `cms/` PRs to drafts until the release finishes.
+- No open pull request here that touches `.github/workflows/` is about to merge,
+  Dependabot's auto-merged action bumps included
+  (`gh api "repos/<owner>/cms-platform/pulls?state=open" --jq '.[]|"\(.number) \(.auto_merge != null) \(.title)"'`).
 - If `main` carries a release PR whose dispatch failed and whose session went quiet, say
   so on that PR before taking it over, so two sessions don't dispatch one version.
 
