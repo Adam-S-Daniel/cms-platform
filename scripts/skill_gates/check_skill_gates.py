@@ -77,6 +77,22 @@ does not name the skill, a touch whose Eval line carries no evidence is a
 warning, not a failure: a missing census must not wedge every skill PR. The
 create and remove gates never consult it (a brand-new skill is never in it).
 
+The explorer, and removals of a `retire-pending` skill
+-------------------------------------------------------
+skills-evals retires one skill per evaluation; a skill whose evidence says
+retire but is queued behind another removal has the verdict `retire-pending`,
+not `retire` (https://github.com/Adam-S-Daniel/skills-evals/blob/main/docs/rules.md).
+A removal opened by hand while the verdict is `retire-pending` jumps that
+queue, so the remove gate reads the `skills` list of skills-evals' explorer
+data, `explorer/latest.json` on its `persistent/eval-results` branch
+(`--explorer` overrides the source; `none` disables it), matches the removed
+skill by registry `cms-platform` + name (the bundle is ignored), and FAILS
+on `retire-pending` unless the new `remove` entry carries an `Override:` bullet
+containing an https URL (the owner's recorded decision), which passes with a
+warning. Any other verdict, and unreadable or missing data, never blocks
+(unreadable data is one warning). The explorer is fetched only when a skill is
+removed, with a 32 MiB size cap (the file is a few MiB and growing).
+
 Accepted Eval forms
 --------------------
 - RAN: a pass count such as `21/21` or a routine run id such as
@@ -103,7 +119,9 @@ Accepted Eval forms
 
 touch: WORDING_ONLY within its bounds, at any census status; otherwise
 census `covered`: RAN. `skipped`: RAN or EXEMPT. `gap`: RAN or
-FIRST_FIXTURE. create: GREEN. remove: a `remove` entry.
+FIRST_FIXTURE. create: GREEN. remove: a `remove` entry, and, when the
+explorer's verdict for the skill is `retire-pending`, an `Override:` bullet (see
+above).
 
 skills-evals' retirement pull requests (`retire-skill/<skill>`,
 scripts/retire_skill.py) write a `remove` entry and pass as written; the
@@ -119,7 +137,7 @@ also written there as Markdown, in both modes.
 
 Usage:
   python3 scripts/skill_gates/check_skill_gates.py --base <rev> --head <rev> \\
-      [--census <path|https-url|none>] [--warn-only]
+      [--census <path|https-url|none>] [--explorer <path|https-url|none>] [--warn-only]
 
 Exit 0: every rule met (warnings may print), or `--warn-only`. Exit 1: one or
 more failures, all listed. Exit 2: the check could not run (git error,
@@ -144,6 +162,10 @@ DEFAULT_CENSUS = ("https://raw.githubusercontent.com/Adam-S-Daniel/skills-evals/
                   "persistent/eval-results/coverage/latest.json")
 CENSUS_TIMEOUT_SECONDS = 15
 CENSUS_MAX_BYTES = 5 * 1024 * 1024
+DEFAULT_EXPLORER = ("https://raw.githubusercontent.com/Adam-S-Daniel/skills-evals/"
+                    "persistent/eval-results/explorer/latest.json")
+EXPLORER_MAX_BYTES = 32 * 1024 * 1024
+RULES_URL = "https://github.com/Adam-S-Daniel/skills-evals/blob/main/docs/rules.md"
 REGISTRY_NAME = "cms-platform"
 BUNDLE = "cms-platform"
 IMPACT_FILE = "docs/skill-impact.md"
@@ -177,6 +199,7 @@ _NEGATION = re.compile(
     r"|(?<!judge )\bskipped\b",
     re.IGNORECASE)
 _EVALS_PR = re.compile(r"skills-evals/pull/\d+")
+_HTTPS_URL = re.compile(r"https://\S+")
 _EXEMPT = re.compile(r"\bexempt\b", re.IGNORECASE)
 _WORDING_ONLY = re.compile(r"^[\s`*]*wording-only\b", re.IGNORECASE)
 _RESULTS_LINK = re.compile(r"https://\S*eval-results\S*")
@@ -284,7 +307,7 @@ def _parse_heading(heading: str) -> Tuple[Optional[dict], Optional[str]]:
 
 def parse_entries(src: str) -> Tuple[List[dict], List[dict]]:
     """(entries, malformed), both in document order. An entry is
-    {heading, date, bundle, skills, kind, body, eval}; a malformed one is a
+    {heading, date, bundle, skills, kind, body, eval, override}; a malformed one is a
     dated h2 of the wrong shape, {heading, body, why}."""
     if not src:
         return [], []
@@ -313,6 +336,7 @@ def parse_entries(src: str) -> Tuple[List[dict], List[dict]]:
             continue
         token_end = h2[n + 1][0] if n + 1 < len(h2) else len(tokens)
         eval_text = None
+        override_text = None
         depth = 0
         for t in tokens[i + 2:token_end]:
             if t.type == "list_item_open":
@@ -322,7 +346,11 @@ def parse_entries(src: str) -> Tuple[List[dict], List[dict]]:
             elif (t.type == "inline" and depth > 0 and eval_text is None
                   and t.content.lstrip().startswith("Eval:")):
                 eval_text = t.content.strip()[len("Eval:"):].strip()
-        entries.append(dict(fields, heading=heading, body=body, eval=eval_text or ""))
+            elif (t.type == "inline" and depth > 0 and override_text is None
+                  and t.content.lstrip().startswith("Override:")):
+                override_text = t.content.strip()[len("Override:"):].strip()
+        entries.append(dict(fields, heading=heading, body=body, eval=eval_text or "",
+                            override=override_text or ""))
     return entries, malformed
 
 
@@ -445,6 +473,34 @@ def load_census(source: str) -> Tuple[Optional[Dict[str, List[dict]]], Optional[
     return None, f"no `{REGISTRY_NAME}` registry"
 
 
+def load_explorer(source: str) -> Tuple[Optional[List[dict]], Optional[str]]:
+    """(skills-evals' explorer `skills` rows, None) or (None, why)."""
+    try:
+        if source.startswith("https://"):
+            with urllib.request.urlopen(source, timeout=CENSUS_TIMEOUT_SECONDS) as resp:
+                raw = resp.read(EXPLORER_MAX_BYTES + 1)
+        else:
+            with open(source, "rb") as fh:
+                raw = fh.read(EXPLORER_MAX_BYTES + 1)
+        if len(raw) > EXPLORER_MAX_BYTES:
+            return None, "larger than the size cap"
+        doc = json.loads(raw.decode("utf-8"))
+    except Exception as exc:  # any fetch or parse failure is "unreadable"
+        return None, type(exc).__name__
+    rows = doc.get("skills") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        return None, "no `skills` list"
+    return [r for r in rows if isinstance(r, dict)], None
+
+
+def explorer_verdict(rows: Optional[List[dict]], skill: str) -> Optional[str]:
+    if rows is None:
+        return None
+    mine = [r for r in rows if r.get("registry") == REGISTRY_NAME and r.get("name") == skill]
+    verdict = mine[0].get("verdict") if mine else None
+    return verdict if isinstance(verdict, str) else None
+
+
 def census_status(census, skill: str) -> Optional[str]:
     if census is None:
         return None
@@ -486,12 +542,26 @@ def _entries_for(entries, skill, kinds=None, exclude=None):
             and (exclude is None or e["kind"] not in exclude)]
 
 
-def check_remove(rep, added, skill):
+def check_remove(rep, added, skill, explorer=None):
     who = f"{BUNDLE}/{skill}"
-    if not _entries_for(added, skill, kinds={"remove"}):
+    entries = _entries_for(added, skill, kinds={"remove"})
+    if not entries:
         rep.fail(who, f"SKILL.md was removed with no new `remove` entry in {IMPACT_FILE}",
                  f"{IMPACT_FILE} records every removal, with its motivation",
                  f"Add `## <date> — {who} — remove` with Motivation, Change, Eval and Outcome lines")
+        return
+    if explorer_verdict(explorer, skill) != "retire-pending":
+        return
+    if any(_HTTPS_URL.search(e["override"]) for e in entries):
+        rep.warn(who, "the explorer's verdict is retire-pending (queued behind another "
+                 "removal); the `remove` entry's Override bullet records the owner's decision "
+                 "to remove it now")
+        return
+    rep.fail(who, "the skills-evals verdict for this skill is retire-pending, not retire",
+             "retire-pending means the removal is queued behind another one (only one skill "
+             f"retires per evaluation; see {RULES_URL}), and a hand-opened removal jumps that queue",
+             "Wait for the verdict `retire`, or add an `- Override: <https URL>` bullet to the "
+             "`remove` entry linking the owner's recorded decision")
 
 
 def check_create(rep, added, skill):
@@ -570,7 +640,8 @@ def check_touch(rep, added, skill, census, census_why, point, head):
                  "so the touch gate could not decide it; missing data never blocks")
 
 
-def run(base: str, head: str, census_source: str) -> Tuple[int, List[str], Report]:
+def run(base: str, head: str, census_source: str,
+        explorer_source: str = DEFAULT_EXPLORER) -> Tuple[int, List[str], Report]:
     out: List[str] = []
     point = merge_base(base, head)
     created, removed, touched = skill_changes(skill_blobs(point), skill_blobs(head))
@@ -613,8 +684,15 @@ def run(base: str, head: str, census_source: str) -> Tuple[int, List[str], Repor
         else:
             census_why = "--census none"
 
+    explorer = None
+    if removed and explorer_source != "none":
+        explorer, why = load_explorer(explorer_source)
+        if explorer is None:
+            rep.warn("explorer", f"could not read the explorer at {explorer_source} ({why}); "
+                     "the retire-pending check could not run; missing data never blocks")
+
     for skill in removed:
-        check_remove(rep, added, skill)
+        check_remove(rep, added, skill, explorer)
     for skill in created:
         check_create(rep, added, skill)
     for skill in touched:
@@ -663,6 +741,8 @@ def main(argv=None) -> int:
     ap.add_argument("--head", required=True)
     ap.add_argument("--census", default=DEFAULT_CENSUS,
                     help="path or https URL of the coverage census, or `none`")
+    ap.add_argument("--explorer", default=DEFAULT_EXPLORER,
+                    help="path or https URL of skills-evals' explorer data, or `none`")
     ap.add_argument("--warn-only", action="store_true",
                     help="report failures and errors as warnings and always exit 0")
     args = ap.parse_args(argv)
@@ -672,7 +752,7 @@ def main(argv=None) -> int:
         print(_annotation(text) if annotate else f"skill-gates (warning): {text}")
 
     try:
-        code, lines, rep = run(args.base, args.head, args.census)
+        code, lines, rep = run(args.base, args.head, args.census, args.explorer)
     except GateError as exc:
         error = f"the check could not run: {exc}"
     except Exception as exc:  # a crash; enforcing mode lets the traceback show

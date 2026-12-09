@@ -120,13 +120,14 @@ def census_file(tmp_path: Path, status: str, skill: str = SKILL) -> Path:
     return path
 
 
-def gate(repo: Path, census="none", base="main", head="pr", env=None, extra=()):
+def gate(repo: Path, census="none", base="main", head="pr", env=None, extra=(),
+         explorer="none"):
     full_env = {k: v for k, v in os.environ.items()
                 if k not in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY")}
     full_env.update(env or {})
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "--base", base, "--head", head, "--census", str(census),
-         *extra],
+         "--explorer", str(explorer), *extra],
         cwd=repo, capture_output=True, text=True, env=full_env)
     return proc.returncode, proc.stdout + proc.stderr
 
@@ -728,6 +729,89 @@ def test_remove_without_entry_fails(tmp_path):
     code, out = gate(repo)
     assert code == 1, out
     assert "no new `remove` entry" in out
+
+
+def explorer_file(tmp_path: Path, verdict, registry: str = "cms-platform",
+                  name: str = SKILL) -> Path:
+    path = tmp_path / "explorer.json"
+    path.write_text(json.dumps({"skills": [
+        {"name": name, "registry": registry, "bundle": None, "verdict": verdict}]}),
+        encoding="utf-8")
+    return path
+
+
+def removal_with(repo: Path, extra: str = "") -> None:
+    remove_skill(repo)
+    impact(repo, entry("remove", "n=12 pooled arm runs") + extra, OLD_ENTRY, OTHER_OLD)
+    commit(repo)
+
+
+def test_remove_retire_pending_fails(tmp_path):
+    repo = make_repo(tmp_path)
+    removal_with(repo)
+    code, out = gate(repo, explorer=explorer_file(tmp_path, "retire-pending"))
+    assert code == 1, out
+    assert "retire-pending" in out and "docs/rules.md" in out, out
+
+
+def test_remove_retire_pending_with_override_url_warns_and_passes(tmp_path):
+    repo = make_repo(tmp_path)
+    removal_with(repo, "- Override: owner decision at https://example.com/decision/1\n")
+    code, out = gate(repo, explorer=explorer_file(tmp_path, "retire-pending"))
+    assert code == 0, out
+    assert "skill-gates (warning)" in out and "Override" in out, out
+
+
+def test_remove_retire_pending_override_without_url_fails(tmp_path):
+    repo = make_repo(tmp_path)
+    removal_with(repo, "- Override: because I said so\n")
+    code, out = gate(repo, explorer=explorer_file(tmp_path, "retire-pending"))
+    assert code == 1, out
+
+
+def test_remove_retire_and_keep_verdicts_pass(tmp_path):
+    for verdict in ("retire", "keep", None):
+        root = tmp_path / str(verdict)
+        root.mkdir()
+        repo = make_repo(root)
+        removal_with(repo)
+        code, out = gate(repo, explorer=explorer_file(root, verdict))
+        assert code == 0, (verdict, out)
+        assert "warning" not in out, (verdict, out)
+
+
+def test_remove_other_skills_or_registrys_verdict_is_ignored(tmp_path):
+    for name, kwargs in (("other-skill", {"name": OTHER}),
+                         ("other-registry", {"registry": "adam-agentskills"})):
+        root = tmp_path / name
+        root.mkdir()
+        repo = make_repo(root)
+        removal_with(repo)
+        code, out = gate(repo, explorer=explorer_file(root, "retire-pending", **kwargs))
+        assert code == 0, (name, out)
+
+
+def test_unreadable_explorer_warns_and_passes(tmp_path):
+    for name, content in (("missing.json", None), ("bad.json", "{not json"),
+                          ("noskills.json", json.dumps({"skills": "x"}))):
+        root = tmp_path / name
+        root.mkdir()
+        repo = make_repo(root)
+        removal_with(repo)
+        path = root / name
+        if content is not None:
+            path.write_text(content, encoding="utf-8")
+        code, out = gate(repo, explorer=path)
+        assert code == 0, (name, out)
+        assert "skill-gates (warning): explorer: could not read the explorer" in out, out
+
+
+def test_explorer_none_disables_the_check(tmp_path):
+    repo = make_repo(tmp_path)
+    removal_with(repo)
+    code, out = gate(repo, explorer="none")
+    assert code == 0, out
+    assert "explorer" not in out, out
 
 
 def test_renamed_skill_dir_is_a_create_and_a_remove(tmp_path):
