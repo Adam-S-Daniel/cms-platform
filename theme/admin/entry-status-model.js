@@ -16,25 +16,27 @@
  * saying different things about the same entry.
  *
  * ── The model (docs/PUBLISHING-UX.md §3.1) ─────────────────────────────
- * FOUR badges, exactly one of which applies at a time:
+ * An entry has exactly ONE status, and every surface says it in the same
+ * word: the collection list's chip, the editor's bar, their colors.
  *
- *   live            On the public site right now.
- *   draft           Saved, not on the site yet.
- *   going-live      Publish requested, in flight.
- *   needs-attention Something stopped it.
+ *   draft            Saved changes that are not on the site yet.
+ *   publishing       Publish clicked, on its way.
+ *   needs-attention  Something stopped the publish.
+ *   live             On the site.
+ *   hidden           Published, but “Show on site” is off.
+ *   scheduled        Hidden until its Publish Date, then shown by the
+ *                    scheduled-posts job (posts only: it scans `_posts/`).
  *
- * plus TWO modifiers, which sit ALONGSIDE the badge and are never folded
- * into it, because they are the editor's own choice rather than the
- * system's state:
+ * Underneath sits the pipeline `badge` (live / draft / going-live /
+ * needs-attention), which the poller's facts decide and the tests key on;
+ * `status` splits its `live` by the entry's own `published` and
+ * `publish_date`. Those two used to be "modifiers" shown BESIDE the badge,
+ * which put "Draft", "Hidden" and a third line saying the same thing on one
+ * card. Pending changes outrank the switch: a draft of a hidden entry
+ * is a Draft, and the sentence says what publishing it will do.
  *
- *   hidden          `published: false` in the entry's front matter.
- *   scheduled       a future `publish_date`.
- *
- * Keeping those two out of the badge is the whole point of the split. "Live"
- * and "Hidden" are simultaneously true for an entry that is merged, deployed
- * and rendering nowhere — the §2.6 trap, where "Published" the toggle and
- * "Publish" the button differ by one letter and sit a screen apart. Merging
- * them into one word is what made that unreadable.
+ * "Live" is the ordinary state, so the list marks only the others (an entry
+ * with no chip is on the site) and the bar stays out of the way.
  *
  * ── Two additions from #371, both about not spinning forever ───────────
  * 1. THE STALL. `armed` meant "queued to merge itself", and the going-live
@@ -102,29 +104,42 @@
   // one as in flight, and this module's whole job is to tell neither.
   var STALL_GRACE_MIN = 3;
 
-  // The two modifier words, exported so the collection list and the editor
-  // bar cannot drift into two spellings of the same thing — which is the
-  // §2.9 defect this whole module exists to end. posts-list-enhance.js reads
-  // these rather than repeating the strings.
-  var MODIFIER_LABELS = { hidden: "Hidden", scheduled: "Scheduled" };
+  // The six statuses (see the header). Their words are exported so the list
+  // and the editor bar cannot drift into two spellings of one thing — the
+  // §2.9 defect this module exists to end. Nobody else repeats the strings.
+  var STATUS = {
+    DRAFT: "draft",
+    PUBLISHING: "publishing",
+    NEEDS_ATTENTION: "needs-attention",
+    LIVE: "live",
+    HIDDEN: "hidden",
+    SCHEDULED: "scheduled",
+  };
+  var STATUS_LABELS = {};
+  STATUS_LABELS[STATUS.DRAFT] = "Draft";
+  STATUS_LABELS[STATUS.PUBLISHING] = "Publishing…";
+  STATUS_LABELS[STATUS.NEEDS_ATTENTION] = "Needs attention";
+  STATUS_LABELS[STATUS.LIVE] = "Live";
+  STATUS_LABELS[STATUS.HIDDEN] = "Hidden";
+  STATUS_LABELS[STATUS.SCHEDULED] = "Scheduled";
 
-  // The same four states, in the two-or-three words a list row has space
-  // for. `derive().label` is the sentence form the editor bar renders; this
-  // is the chip form the collection list renders. Two renderings, ONE
-  // vocabulary — a list that said "Published" while the editor said "Live"
-  // would be §2.9 all over again.
-  var SHORT_LABELS = {};
-  SHORT_LABELS[BADGE.LIVE] = "Live";
-  SHORT_LABELS[BADGE.DRAFT] = "Draft";
-  SHORT_LABELS[BADGE.GOING_LIVE] = "Going live…";
-  SHORT_LABELS[BADGE.NEEDS_ATTENTION] = "Needs attention";
-
-  // One palette, shared by the bar's background and the list chip's fill.
-  var BADGE_COLORS = {};
-  BADGE_COLORS[BADGE.LIVE] = "var(--cms-ui-success, #1a7f37)";
-  BADGE_COLORS[BADGE.DRAFT] = "var(--cms-ui-muted, #57606a)";
-  BADGE_COLORS[BADGE.GOING_LIVE] = "var(--cms-ui-accent, #0969da)";
-  BADGE_COLORS[BADGE.NEEDS_ATTENTION] = "var(--cms-ui-danger, #cf222e)";
+  // One palette, shared by the bar and the list chip, so a glance at the
+  // color is the same information as a read of the word.
+  function tone(kind) {
+    return {
+      bg: "var(--cms-ui-" + kind + "-bg)",
+      fg: "var(--cms-ui-" + kind + "-text)",
+      rule: "var(--cms-ui-" + kind + "-line)",
+    };
+  }
+  var NEUTRAL = { bg: "var(--cms-ui-bg)", fg: "var(--cms-ui-muted)", rule: "var(--cms-ui-line)" };
+  var STATUS_TONES = {};
+  STATUS_TONES[STATUS.DRAFT] = tone("warn");
+  STATUS_TONES[STATUS.PUBLISHING] = tone("info");
+  STATUS_TONES[STATUS.NEEDS_ATTENTION] = tone("error");
+  STATUS_TONES[STATUS.LIVE] = tone("ok");
+  STATUS_TONES[STATUS.HIDDEN] = NEUTRAL;
+  STATUS_TONES[STATUS.SCHEDULED] = NEUTRAL;
 
   // ── What a publish of THIS entry will do (#636) ───────────────────────
   // The four badges say where the edit is in the pipeline. They said
@@ -141,6 +156,9 @@
   //             `published: true` — publishing takes the page down.
   //   hidden    saved `published: false` otherwise — publishing saves the
   //             entry and it stays hidden.
+  //   scheduled saved `published: false` with a future `publish_date`, never
+  //             shown before — publishing saves it, and it appears on that
+  //             date. Only posts carry the date (the job scans `_posts/`).
   //
   // `publishedBefore` is read by publish-progress.js off the PR's own diff
   // (a `-published: true` line). Unknown is NOT a takedown: the hidden
@@ -155,7 +173,7 @@
   function toggleLink() {
     return { text: TOGGLE_LABEL, action: FOCUS_TOGGLE };
   }
-  var INTENT = { SHOW: "show", TAKEDOWN: "takedown", HIDDEN: "hidden" };
+  var INTENT = { SHOW: "show", TAKEDOWN: "takedown", HIDDEN: "hidden", SCHEDULED: "scheduled" };
   var INTENT_WORDS = {
     show: {
       gerund: "going live",
@@ -179,25 +197,37 @@
       before: "it is saved",
     },
   };
+  INTENT_WORDS.scheduled = INTENT_WORDS.hidden;
 
-  function intentFor(facts) {
-    var f = facts || {};
-    if (f.published !== false) return INTENT.SHOW;
-    return f.publishedBefore === true ? INTENT.TAKEDOWN : INTENT.HIDDEN;
+  // A `publish_date` still ahead of `now`. Unknown `now` is not the future.
+  function isFuture(publishDate, now) {
+    var when = parseDate(publishDate);
+    return when !== null && isFiniteNumber(now) && when > now;
   }
 
-  // The SAVED toggle, merged in by the surfaces that can read it (the
-  // editor's own switch while nothing is unsaved). A value the poller read
-  // off the PR's diff wins, because that is what was actually committed;
-  // anything that is not a boolean leaves the facts untouched.
-  function withSavedToggle(facts, toggle) {
+  function intentFor(facts, now) {
     var f = facts || {};
-    if (typeof f.published === "boolean" || typeof toggle !== "boolean") return f;
+    if (f.published !== false) return INTENT.SHOW;
+    if (f.publishedBefore === true) return INTENT.TAKEDOWN;
+    return isFuture(f.publishDate, now) ? INTENT.SCHEDULED : INTENT.HIDDEN;
+  }
+
+  // The SAVED toggle (and Publish Date), merged in by the surfaces that can
+  // read them (the editor's own fields while nothing is unsaved). A value
+  // the poller read off the PR's diff wins, because that is what was
+  // actually committed; anything of the wrong type leaves the facts as they
+  // are.
+  function withSavedToggle(facts, toggle, publishDate) {
+    var f = facts || {};
+    var setToggle = typeof f.published !== "boolean" && typeof toggle === "boolean";
+    var setDate = f.publishDate === undefined && typeof publishDate === "string";
+    if (!setToggle && !setDate) return f;
     var out = {};
     for (var k in f) {
       if (Object.prototype.hasOwnProperty.call(f, k)) out[k] = f[k];
     }
-    out.published = toggle;
+    if (setToggle) out.published = toggle;
+    if (setDate) out.publishDate = publishDate;
     return out;
   }
 
@@ -206,7 +236,7 @@
   // question changes — the buttons keep their names, because the
   // shared publishViaUi() helper and every loop spec select them by name.
   function confirmNote(facts, options) {
-    var intent = intentFor(facts);
+    var intent = intentFor(facts, (options || {}).now);
     if (intent === INTENT.SHOW) return null;
     var dest = destination(facts, options);
     var later = dest.preview ? " " + dest.laterNote : "";
@@ -214,6 +244,12 @@
       return (
         "Take this off " + dest.noun + "? It will disappear " + (dest.preview ? "there " : "") +
         "in about 5 minutes." + later
+      );
+    }
+    if (intent === INTENT.SCHEDULED) {
+      return (
+        "This will appear on " + dest.noun + " automatically on " +
+        formatDate(parseDate((facts || {}).publishDate)) + ". Publish it now?" + later
       );
     }
     return (
@@ -331,44 +367,71 @@
     return subject + " passed; now " + (words || INTENT_WORDS.show).finish;
   }
 
-  // ── Modifiers ─────────────────────────────────────────────────────────
-  // `published === false` is Hidden. `undefined` is NOT hidden: collections
-  // without a `published` field (jodidaniel.com's nine section collections,
-  // every file collection) must not acquire a modifier they have no control
-  // over.
-  function modifiersFor(facts, now, options) {
+  // ── The status ────────────────────────────────────────────────────────
+  // The pipeline badge, split by the entry's own switch when nothing is
+  // pending. `published === false` is Hidden; `undefined` is NOT: collections
+  // without a `published` field (jodidaniel.com's section collections, every
+  // file collection) must not acquire a state they have no control over. A
+  // future `publish_date` on a hidden entry is Scheduled.
+  function statusFor(badge, facts, now) {
+    if (badge === BADGE.DRAFT) return STATUS.DRAFT;
+    if (badge === BADGE.GOING_LIVE) return STATUS.PUBLISHING;
+    if (badge === BADGE.NEEDS_ATTENTION) return STATUS.NEEDS_ATTENTION;
     var f = facts || {};
-    var host = (options && options.currentHostname) || "this address";
-    var out = [];
-    if (f.published === false) {
-      out.push({
-        key: "hidden",
-        label: MODIFIER_LABELS.hidden,
-        detail:
-          "You have “" + TOGGLE_LABEL + "” switched off, so it will not show on " + host +
-          " even after you publish it. Turn “" + TOGGLE_LABEL + "” on and Save to show it.",
-      });
-    }
-    var when = parseDate(f.publishDate);
-    if (when !== null && isFiniteNumber(now) && when > now) {
-      out.push({
-        key: "scheduled",
-        label: MODIFIER_LABELS.scheduled + " for " + formatDate(when),
-        detail: "This appears on " + host + " automatically on " + formatDate(when) + ".",
-      });
-    }
-    return out;
+    if (f.published !== false) return STATUS.LIVE;
+    return isFuture(f.publishDate, now) ? STATUS.SCHEDULED : STATUS.HIDDEN;
   }
 
-  // Tolerant of the three shapes Decap writes: an ISO datetime, a bare
-  // YYYY-MM-DD, and the empty string that means "unset". Anything
-  // unparseable is treated as unset — never as an epoch-0 date, which would
-  // silently read as "scheduled in the past" and drop the modifier for the
-  // wrong reason.
+  // The status word with what belongs beside it: the date a scheduled entry
+  // appears. Exactly what the list chip shows; the bar adds the sentence.
+  function statusLabel(status, facts) {
+    var label = STATUS_LABELS[status] || "";
+    if (status === STATUS.SCHEDULED) {
+      label += " for " + formatDate(parseDate((facts || {}).publishDate));
+    }
+    return label;
+  }
+
+  // Tolerant of the shapes Decap writes: the datetime widget's configured
+  // `YYYY-MM-DD HH:mm:ss ZZ` ("2099-01-15 09:00:00 -0500"), an ISO datetime,
+  // the input's own `YYYY-MM-DDTHH:mm`, a bare YYYY-MM-DD, and the empty
+  // string that means "unset". Those shapes are read here by hand, because
+  // Safari's Date.parse returns NaN for the first one: on an iPhone every
+  // scheduled post read "Hidden". Date.parse only sees anything else.
+  // Anything unparseable is treated as unset — never as an epoch-0 date,
+  // which would silently read as "scheduled in the past" and drop the
+  // status for the wrong reason. A bare date is UTC midnight and a time
+  // with no zone is local, as Date.parse reads them.
+  var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+
+  function parseKnownDate(m) {
+    var y = Number(m[1]);
+    var mo = Number(m[2]) - 1;
+    var d = Number(m[3]);
+    var timed = m[4] !== undefined;
+    var h = timed ? Number(m[4]) : 0;
+    var mi = timed ? Number(m[5]) : 0;
+    var sec = m[6] !== undefined ? Number(m[6]) : 0;
+    var msec = m[7] !== undefined ? Number((m[7] + "00").slice(0, 3)) : 0;
+    if (mo > 11 || d < 1 || h > 23 || mi > 59 || sec > 59) return null;
+    var utc = Date.UTC(y, mo, d, h, mi, sec, msec);
+    // Date.UTC rolls February 30 over into March; that is not a date.
+    var check = new Date(utc);
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo || check.getUTCDate() !== d) return null;
+    var zone = m[8];
+    if (!zone) return timed ? new Date(y, mo, d, h, mi, sec, msec).getTime() : utc;
+    if (/^z$/i.test(zone)) return utc;
+    var digits = zone.replace(":", "");
+    var offset = (Number(digits.slice(1, 3)) * 60 + Number(digits.slice(3, 5))) * 60 * 1000;
+    return digits.charAt(0) === "-" ? utc + offset : utc - offset;
+  }
+
   function parseDate(value) {
     if (value === null || value === undefined) return null;
     var s = String(value).trim();
     if (!s) return null;
+    var m = DATE_RE.exec(s);
+    if (m) return parseKnownDate(m);
     var ms = Date.parse(s);
     return isFiniteNumber(ms) && !isNaN(ms) ? ms : null;
   }
@@ -548,12 +611,12 @@
     var opts = options || {};
     var now = isFiniteNumber(opts.now) ? opts.now : null;
     var contact = opts.contact || null;
-    var modifiers = modifiersFor(f, now, opts);
     var dest = destination(f, opts);
     var later = dest.preview ? " " + dest.laterNote : "";
     // See "What a publish of THIS entry will do" above.
-    var intent = intentFor(f);
+    var intent = intentFor(f, now);
     var words = INTENT_WORDS[intent];
+    var showOn = intent === INTENT.SCHEDULED ? formatDate(parseDate(f.publishDate)) : null;
     var toggleOff = "because “" + TOGGLE_LABEL + "” is off";
 
     // A stall is a stopped publish (see the header): the merge had everything
@@ -577,12 +640,12 @@
       var copy = attentionCopy(f, contact, stalled, dest, words);
       return {
         badge: BADGE.NEEDS_ATTENTION,
-        label: "Needs attention",
+        status: STATUS.NEEDS_ATTENTION,
+        label: STATUS_LABELS[STATUS.NEEDS_ATTENTION],
         detail: copy.detail,
         detailLink: copy.link || null,
         waitingOn: copy.waitingOn,
         minutesLeft: null,
-        modifiers: modifiers,
       };
     }
 
@@ -606,20 +669,20 @@
           : overran(f, now)
             ? "taking a little longer than usual"
             : TYPICAL_PHRASE;
-      var flightLabel = {
-        show: "Going live… (" + when + ")",
-        takedown: "Taking down… (" + when + ")",
-        hidden: "Saving, stays hidden (" + when + ")",
-      }[intent];
+      // One word for every publish, whatever it will do; the sentence says
+      // whether the entry will show, stay hidden or come off.
       var flightLead = {
         show: "This is on its way to " + dest.noun + ".",
         takedown: "This is on its way off " + dest.noun + ".",
         hidden:
           "This is being saved to " + dest.noun + ", but it will stay hidden " + toggleOff + ".",
+        scheduled:
+          "This is being saved to " + dest.noun + ". It appears there automatically on " + showOn + ".",
       }[intent];
       return {
         badge: BADGE.GOING_LIVE,
-        label: flightLabel,
+        status: STATUS.PUBLISHING,
+        label: STATUS_LABELS[STATUS.PUBLISHING] + " (" + when + ")",
         detail:
           flightLead + " " + (passed ? "" : "It is waiting for ") + waiting + ". " +
           "You can close this tab — it carries on without you." + later,
@@ -630,27 +693,26 @@
         detailLink: f.merged ? null : checksLink(f.checksUrl, waiting),
         waitingOn: waiting,
         minutesLeft: mins,
-        modifiers: modifiers,
       };
     }
 
     if (f.hasOpenPr) {
-      var draftLabel = "Draft — not on the site yet";
       var draftDetail;
       if (intent === INTENT.TAKEDOWN) {
-        draftLabel = "Draft — still on the site";
         draftDetail =
           "“" + TOGGLE_LABEL + "” is now off, but this is still on " + dest.noun +
           ". Click Publish to take it off " + dest.noun + "." + later;
       } else if (intent === INTENT.HIDDEN) {
-        draftLabel = "Draft — will stay hidden";
         draftDetail =
           "This is saved, but it will stay hidden even after you publish, " + toggleOff +
           ". Turn on “" + TOGGLE_LABEL + "” and Save to show it on " + dest.noun + "." + later;
+      } else if (intent === INTENT.SCHEDULED) {
+        draftDetail =
+          "This is saved. Click Publish, and it appears on " + dest.noun + " automatically on " +
+          showOn + "." + later;
       } else if (f.entryIsNew === false) {
         // An edit to an entry that already exists: the entry may well be on
         // the site; what is not there yet is this edit.
-        draftLabel = "Draft — changes not on the site yet";
         draftDetail = opts.gated
           ? "Your changes are saved, but they are not on " + dest.noun + " yet. Click Publish " +
             "to add them to the site — " + GATED_NOTE + "."
@@ -663,7 +725,7 @@
           : "This is saved, but it is not on " + dest.noun + " yet. Click Publish to " +
             "put it on " + dest.noun + "." + later;
       }
-      var draftLink = intent === INTENT.SHOW ? null : toggleLink();
+      var draftLink = intent === INTENT.TAKEDOWN || intent === INTENT.HIDDEN ? toggleLink() : null;
       if (f.checksFailed) {
         draftDetail =
           "This draft is saved. One of the automatic safety checks did not pass on it, so it " +
@@ -673,51 +735,50 @@
       }
       return {
         badge: BADGE.DRAFT,
-        label: draftLabel,
+        status: STATUS.DRAFT,
+        label: STATUS_LABELS[STATUS.DRAFT],
         detail: draftDetail,
         detailLink: draftLink,
         waitingOn: null,
         minutesLeft: null,
-        modifiers: modifiers,
       };
     }
 
-    // The pipeline is done. For the two hidden intents "Live" would be the
-    // lie this block exists to stop: the page is not on the site.
-    var doneLabel = "Live";
+    // The pipeline is done, and the entry's own switch decides what that
+    // means. For a switched-off entry "Live" would be the lie this block
+    // exists to stop: the page is not on the site.
+    var doneStatus = statusFor(BADGE.LIVE, f, now);
     var doneLink = null;
     var doneDetail = opts.gated
       ? "This is saved on " + dest.noun + ", but " + GATED_NOTE + "."
       : "This is on " + dest.noun + " now." + later;
-    if (intent === INTENT.TAKEDOWN) {
-      doneLabel = "Off the site";
+    if (doneStatus === STATUS.SCHEDULED) {
+      doneDetail = "This appears on " + dest.noun + " automatically on " + formatDate(parseDate(f.publishDate)) +
+        "." + later;
+    } else if (doneStatus === STATUS.HIDDEN) {
       doneLink = toggleLink();
       doneDetail =
-        "This is no longer on " + dest.noun + ". Turn on “" + TOGGLE_LABEL + "”, Save and " +
-        "publish to show it again." + later;
-    } else if (intent === INTENT.HIDDEN) {
-      doneLabel = "Hidden — not on the site";
-      doneLink = toggleLink();
-      doneDetail =
-        "This is saved, but it is not shown on " + dest.noun + " " + toggleOff + ". Turn on “" +
-        TOGGLE_LABEL + "”, Save and publish to show it." + later;
+        "This is not on " + dest.noun + ", " + toggleOff + ". Turn on “" + TOGGLE_LABEL +
+        "”, Save and publish to show it." + later;
     }
     return {
       badge: BADGE.LIVE,
-      label: doneLabel,
+      status: doneStatus,
+      label: statusLabel(doneStatus, f),
       detail: doneDetail,
       detailLink: doneLink,
       waitingOn: null,
       minutesLeft: null,
-      modifiers: modifiers,
     };
   }
 
   var api = {
     BADGE: BADGE,
-    MODIFIER_LABELS: MODIFIER_LABELS,
-    SHORT_LABELS: SHORT_LABELS,
-    BADGE_COLORS: BADGE_COLORS,
+    STATUS: STATUS,
+    STATUS_LABELS: STATUS_LABELS,
+    STATUS_TONES: STATUS_TONES,
+    statusFor: statusFor,
+    statusLabel: statusLabel,
     CHECKS_NOMINAL_MIN: CHECKS_NOMINAL_MIN,
     CHECK_NAMES: CHECK_NAMES,
     TYPICAL_PHRASE: TYPICAL_PHRASE,
@@ -734,7 +795,6 @@
     GATED_NOTE: GATED_NOTE,
     isStalled: isStalled,
     destination: destination,
-    modifiersFor: modifiersFor,
     remainingMinutes: remainingMinutes,
     parseDate: parseDate,
     formatDate: formatDate,

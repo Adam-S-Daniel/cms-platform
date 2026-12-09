@@ -129,7 +129,7 @@ function findById(node, id) {
   return null;
 }
 
-function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled = false, hasOpenPr = true, settledLive = false, liveModifiers = [] } = {}) {
+function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled = false, hasOpenPr = true, settledLive = false, settledStatus = "live" } = {}) {
   const intervals = [];
   const doc = {
     readyState: "complete",
@@ -176,7 +176,13 @@ function loadEditorCopy({ hash = "#/collections/posts/entries/a", saveDisabled =
         subscribe() {},
       },
       ...(settledLive ? { CMSEntryStatus: {
-        derive: () => ({ badge: "live", modifiers: liveModifiers.map((label) => ({ label })), label: "Live", detail: "" }),
+        derive: () => ({
+          badge: "live",
+          status: settledStatus,
+          label: settledStatus === "hidden" ? "Hidden" : "Live",
+          detail: settledStatus === "hidden" ? "This is not on example.com, because “Show on site” is off." : "",
+        }),
+        STATUS_TONES: {},
       } } : {}),
     },
     document: doc,
@@ -312,12 +318,14 @@ test.describe("editor publishing copy", () => {
     expect(shown.style.getPropertyValue("visibility")).not.toBe("hidden");
   });
 
-  test("a Live entry with a modifier keeps the status row", () => {
-    const live = loadEditorCopy({ saveDisabled: true, settledLive: true, liveModifiers: ["Hidden"] });
-    const bar = live.doc.getElementById("cms-publish-state");
+  test("a settled Hidden entry keeps the status row and says Hidden", () => {
+    const hidden = loadEditorCopy({ saveDisabled: true, settledLive: true, settledStatus: "hidden" });
+    const bar = hidden.doc.getElementById("cms-publish-state");
     expect(bar.style.getPropertyValue("min-height")).toBe("calc(2.7rem + 3px)");
     expect(bar.style.getPropertyValue("visibility")).toBe("visible");
-    expect(live.doc.getElementById("cms-publish-state-modifiers").textContent).toBe("Hidden");
+    expect(bar.getAttribute("data-status")).toBe("hidden");
+    expect(hidden.doc.getElementById("cms-publish-state-badge").textContent).toBe("Hidden");
+    expect(hidden.doc.getElementById("cms-publish-state-modifiers"), "no second chip beside it").toBeNull();
   });
 });
 

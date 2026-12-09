@@ -230,20 +230,18 @@ test.describe("Issue #1042 — admin posts UI", () => {
   });
 });
 
-// ── Preview/PR link relabel + view-published-changes + the
-//    "Check for Preview" root-cause fix ────────────────────────────
+// ── The card's two links + the "Check for Preview" root-cause fix ───
 //
-// Locks the follow-up admin changes so a future edit can't silently
-// regress them (pure-fs, same lane as the suite above):
+// Locks the admin changes so a future edit can't silently regress them
+// (pure-fs, same lane as the suite above):
 //
-//   - posts-list-enhance.js renames the bare "preview-pr<N>" /
-//     "PR #<N>" links to "preview draft" / "view draft changes",
-//     points the change links at the GitHub Files-changed diff, and
-//     adds "view published changes" (the merged PR's diff) gated on a
-//     post actually being live on main and ordered before the draft
-//     links;
+//   - posts-list-enhance.js gives a card at most two plain links, "View ↗"
+//     (the live post) and "Preview ↗" (the per-PR preview of a draft); the
+//     GitHub diff links and their Advanced disclosure are gone from the
+//     card, because the list is for the site's owner (#649);
 //   - live-url-banner.js swaps the host to the per-PR preview env for
-//     an unmerged editorial-workflow draft (the reported prod-404);
+//     an unmerged editorial-workflow draft (the reported prod-404), and
+//     shows nothing for a switched-off entry;
 //   - deploy-preview.yml publishes a `deploy/preview` commit status
 //     and admin/config*.yml pin `backend.preview_context` to it —
 //     together the actual fix for the editor's perpetual
@@ -268,35 +266,23 @@ test.describe("Admin preview/PR links + Check-for-Preview fix", () => {
     );
   });
 
-  test("posts-list-enhance.js: relabelled links, diff URLs, view-published-changes", () => {
+  test("posts-list-enhance.js: a card has at most View and Preview, no GitHub links", () => {
     const src = read(PLE);
-    // New human labels.
-    expect(src).toContain("See how your draft will look");
-    expect(src).toContain("view draft changes on GitHub");
-    expect(src).toContain("view published changes on GitHub");
-    // The GitHub links sit behind the Advanced disclosure (#649).
-    expect(src).toContain("advancedLinks.push(");
-    // Old bare labels gone (distinctive source fragments) so a
-    // regression can't silently restore them.
-    expect(src, 'the bare "preview-pr<N>" link label was renamed').not.toContain(">preview-pr");
-    expect(src, 'the bare "PR #<N>" link label was renamed').not.toContain(">PR #");
-    // Both change links resolve to the GitHub Files-changed diff.
-    expect(src, "draft-changes link must be the PR /files diff").toMatch(
-      /esc\(pr\.url\)[\s\S]{0,40}\/files/,
-    );
-    expect(src, "published-changes link must be the PR /files diff").toMatch(
-      /esc\(publishedPr\.url\)[\s\S]{0,40}\/files/,
-    );
-    // preview-draft link still targets the per-PR preview host.
+    expect(src).toContain(">View ↗</a>");
+    expect(src).toContain(">Preview ↗</a>");
+    // The preview link still targets the per-PR preview host.
     expect(src).toContain("https://preview-pr");
-    // Published PR derived from the last main commit's PR — one
-    // batched GraphQL query, not a per-row call.
-    expect(src).toContain("associatedPullRequests");
-    expect(src).toMatch(/var publishedPr = le && le\.pr/);
-    // Gated on a merged PR existing — an unpublished draft (no main
-    // history → no le.pr) must not show "view published changes".
-    const block = src.slice(src.indexOf("var publishedPr"), src.indexOf("var pr ="));
-    expect(block).toMatch(/if \(publishedPr\)/);
+    // Developer links stay off the card, and so does their history read.
+    for (const gone of [
+      "view draft changes on GitHub",
+      "view published changes on GitHub",
+      "advancedLinks.push(",
+      "associatedPullRequests",
+      ">preview-pr",
+      ">PR #",
+    ]) {
+      expect(src, `${gone} is gone from the card`).not.toContain(gone);
+    }
   });
 
   test("live-url-banner.js: preview-aware origin for unmerged drafts", () => {
@@ -313,9 +299,10 @@ test.describe("Admin preview/PR links + Check-for-Preview fix", () => {
     // surface); reuses posts-list-enhance's cache when warm.
     expect(src).toContain('localStorage.getItem("decap-cms-user")');
     expect(src).toContain("cms-ple-remote-cache-v1");
-    // Degrade-safe: the published===false placeholder is untouched, so
-    // cms-link-crawler's known-bug allowlist still holds.
-    expect(src).toContain("Hidden — “Show on site” is off.");
+    // A switched-off entry has no page, so the banner shows nothing: the
+    // status bar already says Hidden.
+    expect(src).toMatch(/data\.published === false\)\s*\{\s*if \(banner\.style\.display !== "none"\)/);
+    expect(src).not.toContain("Hidden — “Show on site” is off.");
   });
 
   test("deploy-preview.yml: publishes the deploy/preview commit status", () => {

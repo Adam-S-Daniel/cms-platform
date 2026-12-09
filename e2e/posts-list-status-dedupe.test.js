@@ -17,7 +17,7 @@ const { readAdmin, runInSandbox } = require("./test-support");
 const SRC = readAdmin("posts-list-enhance.js");
 const MODEL = readAdmin("entry-status-model.js");
 
-function load({ fetch } = {}) {
+function load({ fetch, localStorage } = {}) {
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
@@ -31,7 +31,7 @@ function load({ fetch } = {}) {
     MutationObserver: class {
       observe() {}
     },
-    localStorage: { getItem: () => null },
+    localStorage: localStorage || { getItem: () => null },
     sessionStorage: { getItem: () => null, setItem() {} },
     fetch: fetch || (() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) })),
     console: { info() {}, warn() {} },
@@ -48,7 +48,7 @@ function card(over = {}) {
     filePath: `_posts/${slug}.md`,
     isFixture: false,
     postDate: "2026-05-12",
-    state: { label: "Published", color: "#1a7f37", live: true },
+    state: { live: true },
     ...over,
   };
 }
@@ -81,31 +81,54 @@ test.describe("one status per card (#650 problem 1)", () => {
   test("a title that merely contains the word Hidden is neither hidden nor trimmed (#1177)", () => {
     const hook = load();
     expect(hook.stripSummarySuffix("Travel — Hidden gems of Lisbon")).toBe("Travel — Hidden gems of Lisbon");
-    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon").label).toBe("Published");
-    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon — Hidden").label).toBe("Hidden");
+    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon").live).toBe(true);
+    expect(hook.stateFromSummary("Travel — Hidden gems of Lisbon — Hidden").live).toBe(false);
   });
 
-  test("a hidden entry with nothing in flight shows one Hidden pill: not Live, not Draft (#650, #1177)", () => {
+  test("a set publish_date alone does not take a post off the site", () => {
     const hook = load();
-    const hidden = card({ state: { label: "Hidden", color: "#57606a", live: false } });
+    // The summary adds " — Scheduled" for ANY publish_date, so only Hidden
+    // means the switch is off.
+    expect(hook.stateFromSummary("Hello — Scheduled").live).toBe(true);
+    expect(hook.stateFromSummary("Hello — Hidden — Scheduled").live).toBe(false);
+  });
+
+  test("a hidden entry with nothing in flight shows one Hidden chip: not Live, not Draft (#650, #1177)", () => {
+    const hook = load();
+    const hidden = card({ state: { live: false } });
     const badge = hook.badgeFor(hidden, ON_MAIN("2026-05-12"));
+    expect(badge.status).toBe("hidden");
     expect(badge.label).toBe("Hidden");
-    expect(badge.modifiers).toEqual([]);
+    const html = hook.metaHTML(hidden, ON_MAIN("2026-05-12"));
+    expect(html.match(/cms-ple-pill/g)).toHaveLength(1);
+    expect(html).not.toContain("View ↗");
   });
 
-  test("a hidden entry with saved, unpublished changes says Draft and adds the Hidden chip (#1177)", () => {
+  test("a hidden entry with saved, unpublished changes says Draft, and only Draft", () => {
     const hook = load();
-    const hidden = card({ state: { label: "Hidden", color: "#57606a", live: false } });
+    const hidden = card({ state: { live: false } });
     const remote = { ...ON_MAIN("2026-05-12"), prBySlug: { [hidden.slug]: { number: 9, sha: "abc", armed: false } } };
-    const badge = hook.badgeFor(hidden, remote);
-    expect(badge.label).toBe("Draft");
-    expect(badge.modifiers).toEqual(["Hidden"]);
+    expect(hook.badgeFor(hidden, remote).label).toBe("Draft");
+    const html = hook.metaHTML(hidden, remote);
+    expect(html.match(/cms-ple-pill/g)).toHaveLength(1);
+    expect(html).not.toContain("Hidden");
   });
 
-  test("a Scheduled entry keeps its Scheduled modifier", () => {
+  test("a switched-off post with a future date read from its entry is Scheduled, with the date", () => {
     const hook = load();
-    const sched = card({ state: { label: "Scheduled", color: "#9a6700", live: false } });
-    expect(hook.badgeFor(sched, ON_MAIN("2026-05-12")).modifiers).toEqual(["Scheduled"]);
+    const sched = card({
+      state: { live: false },
+      entry: { collection: "posts", slug: "2026-05-12-hello", draft: false, onMain: true, published: false, publishDate: "2099-01-15T09:00" },
+    });
+    expect(hook.badgeFor(sched, ON_MAIN("2026-05-12")).label).toBe("Scheduled for January 15, 2099");
+  });
+
+  test("a live entry has a status but no chip", () => {
+    const hook = load();
+    const badge = hook.badgeFor(card(), ON_MAIN("2026-05-12"));
+    expect(badge.status).toBe("live");
+    expect(badge.label).toBe("");
+    expect(hook.metaHTML(card(), ON_MAIN("2026-05-12"))).not.toContain("cms-ple-pill");
   });
 });
 
@@ -135,15 +158,16 @@ test.describe("live post link and tooltip (#650 problem 3)", () => {
     expect(html).not.toContain("once published");
   });
 
-  test("a post whose edit is still in an open PR keeps the honest tooltip", () => {
+  test("a post whose only version is still in an open PR is a Draft with no View link", () => {
     const remote = {
       lastEdited: {},
       prBySlug: { "2026-05-12-hello": { number: 7, url: "https://github.com/owner/repo/pull/7" } },
       checksFailedBySha: {},
     };
     const html = load().metaHTML(card(), remote);
-    expect(html).toContain("once published");
+    expect(html).toContain(">Draft</span>");
     expect(html).not.toContain("View ↗");
+    expect(html, "no grey not-yet-live address").not.toContain("once published");
   });
 });
 
@@ -226,4 +250,138 @@ test.describe("default sort is newest first (#650 problem 4)", () => {
       expect(posts.fields.map((x) => x.name)).toEqual(expect.arrayContaining(["date", "title"]));
     });
   }
+});
+
+// ── The card's entry, read off React (one status per entry, 2026-12-09) ──
+//
+// A Decap entry record: `get(key)` and `getIn(["data", key])`, as Immutable
+// gives them.
+function decapEntry({ collection = "posts", slug = "2026-05-12-hello", data = {}, status, isModification } = {}) {
+  const fields = { collection, slug, status, isModification };
+  return {
+    get: (k) => fields[k],
+    getIn: (path) => (path[0] === "data" ? data[path[1]] : undefined),
+  };
+}
+// A card <li> whose React fiber props carry `entry` and `workflowStatus`,
+// with the card link Decap renders inside it.
+function cardLi({ fiberProps, currentProps, alternateProps, href }) {
+  const fiber = { memoizedProps: fiberProps, return: null, alternate: null };
+  if (alternateProps) fiber.alternate = { memoizedProps: alternateProps, return: null, alternate: fiber };
+  const li = {
+    "__reactFiber$abc": fiber,
+    querySelector: (sel) => (sel === 'a[href*="/entries/"]' && href ? { getAttribute: () => href } : null),
+  };
+  if (currentProps) li["__reactProps$abc"] = currentProps;
+  return li;
+}
+
+test.describe("the card's entry comes from the current render", () => {
+  // Global search keys its cards by index and reuses the <li>s, and React
+  // sets __reactFiber$ only when it creates the node, so after every other
+  // commit that fiber holds the PREVIOUS search's props.
+  test("a stale fiber yields to its alternate, whose props are the node's current ones", () => {
+    const hook = load();
+    const old = { entry: decapEntry({ slug: "old-entry" }), workflowStatus: "draft" };
+    const cur = { entry: decapEntry({ slug: "new-entry", data: { published: true } }), workflowStatus: null };
+    const li = cardLi({
+      fiberProps: old,
+      alternateProps: cur,
+      currentProps: cur,
+      href: "#/collections/posts/entries/new-entry",
+    });
+    const got = hook.entryFromCard(li);
+    expect(got && got.slug).toBe("new-entry");
+    expect(got.draft).toBe(false);
+  });
+
+  test("an entry that is not the one the card links to lends no status", () => {
+    const hook = load();
+    const old = { entry: decapEntry({ slug: "old-entry" }), workflowStatus: "draft" };
+    const li = cardLi({ fiberProps: old, href: "#/collections/posts/entries/new-entry" });
+    expect(hook.entryFromCard(li)).toBeNull();
+    const elsewhere = cardLi({ fiberProps: old, href: "#/collections/pages/entries/old-entry" });
+    expect(hook.entryFromCard(elsewhere), "same slug, another collection").toBeNull();
+  });
+
+  test("the matching entry is read, with Decap's workflow status kept", () => {
+    const hook = load();
+    const props = { entry: decapEntry({ slug: "hello", data: { published: false } }), workflowStatus: "pending_publish" };
+    const got = hook.entryFromCard(cardLi({ fiberProps: props, href: "#/collections/posts/entries/hello" }));
+    expect(got).toMatchObject({ slug: "hello", draft: true, workflowStatus: "pending_publish", published: false });
+  });
+});
+
+test.describe("Decap's draft record vs the open-PR map", () => {
+  // publish-button.js publishes over REST and auto-merge merges, so Decap's
+  // own list of drafts still names an entry after it went live, until a
+  // reload. A PR map asked for after the editor reached this list decides.
+  const published = (over = {}) => ({
+    slug: "hello",
+    collection: "pages",
+    entry: { collection: "pages", slug: "hello", draft: true, workflowStatus: "draft", published: true, ...over },
+  });
+
+  test("a fresh PR map with no PR for the entry reads it live, whatever Decap remembers", () => {
+    const hook = load();
+    const fresh = { prByKey: {}, prBySlug: {}, prsAskedAt: Number.MAX_SAFE_INTEGER };
+    expect(hook.chipFacts(published(), fresh).hasOpenPr).toBe(false);
+    expect(hook.badgeFor(published(), fresh).status).toBe("live");
+    expect(hook.badgeFor(published(), fresh).label).toBe("");
+  });
+
+  test("a PR map from before this visit, or none yet, lets Decap's draft stand", () => {
+    const hook = load();
+    const stale = { prByKey: {}, prBySlug: {}, prsAskedAt: 0 };
+    expect(hook.badgeFor(published(), stale).label).toBe("Draft");
+    expect(hook.badgeFor(published(), null).label).toBe("Draft");
+    const legacyCache = { prByKey: {}, prBySlug: {} };
+    expect(hook.badgeFor(published(), legacyCache).label, "a cache written before prsAskedAt").toBe("Draft");
+  });
+
+  test("an open PR in a fresh map still reads Draft", () => {
+    const hook = load();
+    const fresh = { prByKey: { "pages/hello": { number: 7, sha: "abc" } }, prBySlug: {}, prsAskedAt: Number.MAX_SAFE_INTEGER };
+    expect(hook.badgeFor(published({ draft: false, workflowStatus: null }), fresh).label).toBe("Draft");
+  });
+
+  test("with no GitHub data, Decap's Ready (pending_publish) reads Publishing…, not Draft", () => {
+    const hook = load();
+    const ready = published({ workflowStatus: "pending_publish" });
+    expect(hook.chipFacts(ready, null).armed).toBe(true);
+    expect(hook.badgeFor(ready, null).status).toBe("publishing");
+  });
+});
+
+test.describe("a failed open-PR read is not an empty one", () => {
+  const signedIn = { getItem: (k) => (k === "decap-cms-user" ? JSON.stringify({ token: "t0k3n" }) : null) };
+  const draftEntry = {
+    slug: "hello",
+    collection: "pages",
+    entry: { collection: "pages", slug: "hello", draft: true, workflowStatus: "draft", published: true },
+  };
+
+  test("GitHub refusing the read leaves no fresh map, so a draft still reads Draft", async () => {
+    const refused = () => Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({}) });
+    const hook = load({ fetch: refused, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(remote.prsAskedAt, "no time is recorded for a read that failed").toBeUndefined();
+    expect(hook.badgeFor(draftEntry, remote).label).toBe("Draft");
+  });
+
+  test("a network error does the same", async () => {
+    const offline = () => Promise.reject(new Error("offline"));
+    const hook = load({ fetch: offline, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(hook.badgeFor(draftEntry, remote).label).toBe("Draft");
+  });
+
+  test("a read that answers with a list is fresh and decides", async () => {
+    const answered = (url) =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(/\/pulls\?/.test(url) ? [] : []) });
+    const hook = load({ fetch: answered, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(typeof remote.prsAskedAt).toBe("number");
+    expect(hook.badgeFor(draftEntry, remote).label, "no open PR: Decap's stale draft record is overruled").toBe("");
+  });
 });

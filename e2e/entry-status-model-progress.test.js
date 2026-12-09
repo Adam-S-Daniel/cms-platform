@@ -158,7 +158,7 @@ test.describe("entry-status-model — the ETA counts to LIVE, from measured dura
     const m = loadEntryStatusModel();
     const got = m.derive(armed({ startedAt: NOW }), { now: NOW });
     expect(got.minutesLeft).toBe(5);
-    expect(got.label).toBe("Going live… (about 5 minutes left)");
+    expect(got.label).toBe("Publishing… (about 5 minutes left)");
   });
 
   test("counts down through the checks", () => {
@@ -170,21 +170,21 @@ test.describe("entry-status-model — the ETA counts to LIVE, from measured dura
     const m = loadEntryStatusModel();
     const got = m.derive({ merged: true, startedAt: NOW, deployState: "pending" }, { now: NOW });
     expect(got.minutesLeft).toBe(1);
-    expect(got.label).toBe("Going live… (about 1 minute left)");
+    expect(got.label).toBe("Publishing… (about 1 minute left)");
   });
 
   test("past the estimate it says so, rather than sitting on '1 minute left'", () => {
     const m = loadEntryStatusModel();
     const got = m.derive(armed({ startedAt: NOW - 9 * MIN }), { now: NOW });
     expect(got.minutesLeft).toBeNull();
-    expect(got.label).toBe("Going live… (taking a little longer than usual)");
+    expect(got.label).toBe("Publishing… (taking a little longer than usual)");
   });
 
   test("with no start time it gives the typical duration, not a made-up countdown", () => {
     const m = loadEntryStatusModel();
     const got = m.derive(armed({}), { now: NOW });
     expect(got.minutesLeft).toBeNull();
-    expect(got.label).toBe("Going live… (about 5 minutes)");
+    expect(got.label).toBe("Publishing… (about 5 minutes)");
   });
 });
 
@@ -200,7 +200,7 @@ test.describe("entry-status-model — the ETA never goes back up and never runs 
     const m = loadEntryStatusModel();
     const got = m.derive(merged({ startedAt: NOW - 45 * 1000 }), { now: NOW });
     expect(got.minutesLeft).toBe(1);
-    expect(got.label).toBe("Going live… (about 1 minute left)");
+    expect(got.label).toBe("Publishing… (about 1 minute left)");
   });
 
   test("4.75 minutes into the checks there is still about 1 minute, not an overrun", () => {
@@ -211,10 +211,10 @@ test.describe("entry-status-model — the ETA never goes back up and never runs 
   test("checks that overran stay 'longer than usual' after the merge", () => {
     const m = loadEntryStatusModel();
     const before = m.derive(armed({ startedAt: NOW - 6 * MIN, checks: { total: 2, pending: [] } }), { now: NOW });
-    expect(before.label).toBe("Going live… (taking a little longer than usual)");
+    expect(before.label).toBe("Publishing… (taking a little longer than usual)");
     const after = m.derive(merged({ startedAt: NOW, checksStartedAt: NOW - 6 * MIN }), { now: NOW });
     expect(after.minutesLeft).toBeNull();
-    expect(after.label).toBe("Going live… (taking a little longer than usual)");
+    expect(after.label).toBe("Publishing… (taking a little longer than usual)");
   });
 
   test("sampled every 15 s across a merge, the reading only ever goes down", () => {

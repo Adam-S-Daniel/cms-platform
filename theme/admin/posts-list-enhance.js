@@ -12,29 +12,27 @@
  * (it never replaces the `<a>`, so every existing e2e selector
  * `a[href*="#/collections/posts/entries/"]` keeps working) and adds:
  *
- *   - a status pill (Published / Draft / Scheduled), derived from the
- *     summary text the `summary:` template already encodes;
+ *   - the entry's status chip, the same word the editor's bar uses
+ *     (entry-status-model.js): Draft, Publishing…, Needs attention, Hidden
+ *     or Scheduled. A Live entry has no chip. EVERY collection list and
+ *     search result gets the chip (see "One status chip on every list"),
+ *     and it replaces Decap's own Draft / In review / Ready badge;
  *   - the post's date, parsed from its file name's `YYYY-MM-DD-` prefix
  *     (the summary template can no longer safely carry it on WebKit —
  *     see config.base.yml's summary comment);
  *   - a one-click "View ↗" link to the live post URL (computed
  *     from the slug, mirroring admin/live-url-derive.js's math);
  *   - "edited <ago>" — the last commit that touched the post's file
- *     on `main`, plus the PR that commit was merged in (one batched
- *     GitHub GraphQL query, `history` + `associatedPullRequests`, for
- *     every visible post);
- *   - "view published changes" — the GitHub diff (Files-changed tab)
- *     of that merged PR. Shown only when the post is actually live on
- *     `main` (an unpublished draft has no merged PR, so it is omitted
- *     there); rendered BEFORE "preview draft" when both are present;
- *   - "preview draft ↗" — the per-PR preview environment for the
- *     post's open editorial-workflow PR, if any (GitHub REST, one
- *     `pulls` call) — `https://preview-pr<N>.adamdaniel.ai/blog/<slug>/`.
- *     Only a PR into the default branch gets one: a draft saved on a
- *     preview admin (`cms/preview-only`) gets a pointer to Live Preview
- *     instead of a link to a host that is never built (#642);
- *   - "view draft changes" — the GitHub diff (Files-changed tab) of
- *     that same open editorial-workflow PR;
+ *     on `main` (one batched GitHub GraphQL query, `history`, for every
+ *     visible post);
+ *   - "Preview ↗" — the per-PR preview environment for the post's open
+ *     editorial-workflow PR, if any (GitHub REST, one `pulls` call) —
+ *     `https://preview-pr<N>.adamdaniel.ai/blog/<slug>/`. Only a PR into
+ *     the default branch gets one (a draft saved on a preview admin,
+ *     `cms/preview-only`, has none, #642), and only a draft that is shown
+ *     on the site: a preview follows the site's rules, so a switched-off
+ *     draft renders nowhere and gets no link. Developer links to GitHub
+ *     diffs are not on the card: the list is for the site's owner (#649).
  *   - a control bar showing when the site itself last deployed
  *     (GitHub REST, one `deployments` call) plus a manual ↻ Refresh.
  *     On a preview admin (served branch ≠ window.CMS_PRODUCTION_BRANCH,
@@ -227,13 +225,112 @@
   // before #1177 keeps working beside this script.
   var SUMMARY_SUFFIX_RE = /\s*—\s*(?:(?:Hidden|DRAFT)(?:\s*—\s*Scheduled)?|Scheduled)\s*$/;
   var HIDDEN_SUFFIX_RE = /—\s*(?:Hidden|DRAFT)(?:\s*—\s*Scheduled)?\s*$/;
-  var SCHEDULED_SUFFIX_RE = /—\s*Scheduled\s*$/;
 
+  // The switch as the summary carries it: a FALLBACK for when the card's own
+  // entry cannot be read (entryFromCard). Only " — Hidden" means the switch
+  // is off. " — Scheduled" follows ANY set publish_date, past dates and
+  // switched-on posts included, so it says nothing about whether the post is
+  // on the site, and without the date a scheduled post read this way is
+  // only Hidden.
   function stateFromSummary(text) {
-    var t = splitSummary(text).text;
-    if (SCHEDULED_SUFFIX_RE.test(t)) return { label: "Scheduled", color: "var(--cms-ui-warning, #9a6700)", live: false };
-    if (HIDDEN_SUFFIX_RE.test(t)) return { label: "Hidden", color: "var(--cms-ui-muted, #57606a)", live: false };
-    return { label: "Published", color: "var(--cms-ui-success, #1a7f37)", live: true };
+    return { live: !HIDDEN_SUFFIX_RE.test(splitSummary(text).text) };
+  }
+
+  // ── The card's own entry ─────────────────────────────────────────
+  // Decap hands each card its entry (front matter included) and its
+  // editorial `workflowStatus` as React props, and exposes neither any
+  // other way. React keeps a node's fiber on the node under
+  // `__reactFiber$<random>`; the card component's props are a few `return`
+  // hops up from the card's <li>. Measured on decap-cms 3.17.3 (React 19):
+  // two hops, props `entry` (an Immutable Map) and `workflowStatus` (null,
+  // "draft", "pending_review" or "pending_publish"). The bundle is pinned by
+  // SRI, so this changes only with a deliberate Decap bump, and
+  // e2e/cms-list-status-chip.spec.js drives the real bundle to catch that.
+  // Anything unexpected returns null and the card keeps Decap's own badge.
+  //
+  // `draft` is true when the entry has saved changes not yet published: an
+  // open editorial PR, which Decap knows without a GitHub call. `onMain` is
+  // false only for an entry that exists solely as a draft (Decap lists those
+  // apart, as unpublished entries carrying their own `status`). `published`
+  // and `publishDate` are the card's front matter: the draft's own for a new
+  // entry, the site's version for an entry already published.
+  var FIBER_KEY_PREFIX = "__reactFiber$";
+  var FIBER_HOPS = 8;
+
+  function frontMatterValue(entry, key) {
+    var v = entry.getIn(["data", key]);
+    if (v instanceof Date) return isNaN(v.getTime()) ? undefined : v.toISOString();
+    return v === null ? undefined : v;
+  }
+
+  // React sets `__reactFiber$` once, when it creates the node, and then
+  // flips between that fiber and its `alternate` on every commit. A list that
+  // reuses its <li>s (global search keys its cards by index) therefore hands
+  // back the PREVIOUS render's props after every other commit. The node's
+  // `__reactProps$` is rewritten on each commit, so the fiber whose props
+  // match it is the current one.
+  var PROPS_KEY_PREFIX = "__reactProps$";
+
+  function currentFiber(el) {
+    var fiberKey = null;
+    var propsKey = null;
+    for (var k in el) {
+      if (fiberKey === null && k.indexOf(FIBER_KEY_PREFIX) === 0) fiberKey = k;
+      else if (propsKey === null && k.indexOf(PROPS_KEY_PREFIX) === 0) propsKey = k;
+    }
+    var fiber = fiberKey ? el[fiberKey] : null;
+    if (!fiber || !propsKey) return fiber;
+    var props = el[propsKey];
+    if (fiber.memoizedProps === props) return fiber;
+    if (fiber.alternate && fiber.alternate.memoizedProps === props) return fiber.alternate;
+    return fiber;
+  }
+
+  // The card's own link names the entry it opens; an entry read off the
+  // fiber that names another one is stale and must not lend its status.
+  function cardRoute(el) {
+    if (typeof el.querySelector !== "function") return null;
+    var a = el.querySelector('a[href*="/entries/"]');
+    var href = a && typeof a.getAttribute === "function" ? a.getAttribute("href") : null;
+    var m = href ? /#\/collections\/([^/]+)\/entries\/(.+)$/.exec(href) : null;
+    if (!m) return null;
+    var slug = m[2];
+    try {
+      slug = decodeURIComponent(slug);
+    } catch {
+      /* keep it as written */
+    }
+    return { collection: m[1], slug: slug, raw: m[2] };
+  }
+
+  function entryFromCard(el) {
+    try {
+      if (!el) return null;
+      var route = cardRoute(el);
+      var fiber = currentFiber(el);
+      for (var hop = 0; fiber && hop < FIBER_HOPS; hop++, fiber = fiber.return) {
+        var props = fiber.memoizedProps;
+        var entry = props && props.entry;
+        if (!entry || typeof entry.getIn !== "function" || typeof entry.get !== "function") continue;
+        var collection = String(entry.get("collection") || "");
+        var slug = String(entry.get("slug") || "");
+        if (route && (route.collection !== collection || (route.slug !== slug && route.raw !== slug))) return null;
+        var published = frontMatterValue(entry, "published");
+        var publishDate = frontMatterValue(entry, "publish_date");
+        return {
+          collection: collection,
+          slug: slug,
+          draft: Boolean(props.workflowStatus),
+          workflowStatus: props.workflowStatus ? String(props.workflowStatus) : null,
+          onMain: !(entry.get("status") && entry.get("isModification") !== true),
+          published: typeof published === "boolean" ? published : undefined,
+          publishDate: typeof publishDate === "string" ? publishDate : undefined,
+        };
+      }
+    } catch (e) {
+      console.warn("[posts-list-enhance] could not read a card's entry: " + (e && e.message ? e.message : e));
+    }
+    return null;
   }
 
   // The summary template's " — Hidden" / " — Scheduled" clauses are a DATA
@@ -298,16 +395,22 @@
   }
 
   // Every other route that lists posts — Decap's global search
-  // (`#/search/<q>`) renders the same cards — gets no dashboard, so there
-  // the status suffix stays (nothing else says Hidden) and only the carried
-  // front matter, which is data and not copy, comes off.
+  // (`#/search/<q>`) renders the same cards — gets no dashboard. The carried
+  // front matter, which is data and not copy, always comes off; the status
+  // suffix comes off a card whose chip says it (`data-cms-status`, set by
+  // decorateStatusOnly), and stays on one whose entry could not be read,
+  // where nothing else says Hidden.
   function hideCarrierOutsideList() {
     var anchors = document.querySelectorAll('a[href*="#/collections/posts/entries/"]');
     for (var i = 0; i < anchors.length; i++) {
       var node = summaryNode(titleHeading(anchors[i]));
       if (!node) continue;
-      var at = node.nodeValue.indexOf(CARRIER);
-      if (at !== -1) node.nodeValue = node.nodeValue.slice(0, at).replace(/\s+$/, "");
+      var text = node.nodeValue;
+      var at = text.indexOf(CARRIER);
+      if (at !== -1) text = text.slice(0, at).replace(/\s+$/, "");
+      var li = anchors[i].closest ? anchors[i].closest("li") : null;
+      if (li && li.getAttribute("data-cms-status")) text = stripSummarySuffix(text);
+      if (text !== node.nodeValue) node.nodeValue = text;
     }
   }
 
@@ -378,6 +481,7 @@
         title: title,
         summaryText: summaryText,
         state: stateFromSummary(summaryText),
+        entry: entryFromCard(li),
         isFixture: isFixture,
         postDate: dm ? dm[1] : null,
       });
@@ -437,8 +541,7 @@
         idx +
         ": history(first: 1, path: " +
         JSON.stringify(fp) +
-        ") { nodes { committedDate url" +
-        " associatedPullRequests(first: 1) { nodes { number url } } } }"
+        ") { nodes { committedDate } }"
       );
     });
     // The front-matter `date:` is the date the site prints; the file name's
@@ -482,21 +585,10 @@
         files.forEach(function (fp, idx) {
           var node = commit["f" + idx] && commit["f" + idx].nodes && commit["f" + idx].nodes[0];
           if (!node) return;
-          // associatedPullRequests(first:1) on the last main commit =
-          // the PR whose merge published the current live version of
-          // this file. GraphQL `PullRequest.url` is the html URL
-          // (https://github.com/<repo>/pull/<n>); appending `/files`
-          // in decorate() yields its Files-changed diff.
-          var prNode =
-            node.associatedPullRequests &&
-            node.associatedPullRequests.nodes &&
-            node.associatedPullRequests.nodes[0];
           var blob = j.data.repository["b" + idx];
           out[fp] = {
             fmDate: frontMatterDate(blob && blob.text),
             date: node.committedDate,
-            url: node.url,
-            pr: prNode ? { number: prNode.number, url: prNode.url } : null,
           };
         });
       }
@@ -590,7 +682,7 @@
   async function fetchBranchTips(token) {
     var tips = {};
     try {
-      var res = await fetch(REST + "/git/matching-refs/heads/cms/posts/", {
+      var res = await fetch(REST + "/git/matching-refs/heads/cms/", {
         cache: "no-cache",
         headers: {
           Authorization: "token " + token,
@@ -612,9 +704,18 @@
   // decodeURIComponent-safe: a ref with a stray `%` is kept as written.
   var POSTS_BRANCH_PREFIX = "cms/posts/";
   function branchSlug(ref) {
+    var key = branchKey(ref);
+    return key.indexOf("posts/") === 0 ? key.slice("posts/".length) : "";
+  }
+
+  // `<collection>/<slug>` for any editorial branch `cms/<collection>/<slug>`,
+  // or "" for any other ref: the key every collection's status chip reads.
+  var BRANCH_PREFIX = "cms/";
+  function branchKey(ref) {
     ref = String(ref || "");
-    if (ref.indexOf(POSTS_BRANCH_PREFIX) !== 0) return "";
-    var tail = ref.slice(POSTS_BRANCH_PREFIX.length);
+    if (ref.indexOf(BRANCH_PREFIX) !== 0) return "";
+    var tail = ref.slice(BRANCH_PREFIX.length);
+    if (tail.indexOf("/") <= 0) return "";
     try {
       return decodeURIComponent(tail);
     } catch {
@@ -622,8 +723,19 @@
     }
   }
 
+  // Every open editorial PR, keyed `<collection>/<slug>` (`byKey`, what every
+  // list's chip reads) and, for posts, by slug alone (`bySlug`, the shape
+  // live-url-banner.js reads from the shared cache).
   async function fetchOpenPrBySlug(token) {
+    return (await fetchOpenPrs(token)).bySlug;
+  }
+
+  // `ok` is false when GitHub did not answer with a list (refused, rate
+  // limited, offline): that is not "no open PRs", and must not be read as one.
+  async function fetchOpenPrs(token) {
     var map = {};
+    var byKey = {};
+    var ok = false;
     // In parallel with the /pulls read below; awaited only once it is needed.
     var tipsReady = fetchBranchTips(token);
     try {
@@ -635,7 +747,8 @@
         },
       });
       var prs = await safeJson(res);
-      if (!Array.isArray(prs)) return map;
+      if (!Array.isArray(prs)) return { bySlug: map, byKey: byKey, ok: false };
+      ok = true;
       var tips = await tipsReady;
       prs.forEach(function (pr) {
         var ref = (pr.head && pr.head.ref) || "";
@@ -647,8 +760,8 @@
         // whose name kept an em dash, curly quotes or an emoji, and a draft
         // with no PR found reads as Live (#635); branches saved before
         // config.base.yml's `slug: {encoding: ascii}` still carry such names.
-        var slug = branchSlug(ref);
-        if (slug) {
+        var key = branchKey(ref);
+        if (key) {
           // `labels`, `auto_merge` and the head sha come free in this same
           // response — they are what entry-status-model.js needs to tell a
           // Draft from a publish that is already on its way, so reading them
@@ -660,7 +773,7 @@
           // default branch — publish-progress.js's `previewOnly` signal.
           var baseRef = (pr.base && pr.base.ref) || null;
           var defaultBranch = (pr.base && pr.base.repo && pr.base.repo.default_branch) || null;
-          map[slug] = {
+          byKey[key] = {
             number: pr.number,
             url: pr.html_url,
             sha: tips["refs/heads/" + ref] || (pr.head && pr.head.sha) || null,
@@ -672,12 +785,15 @@
               labels.indexOf("cms/preview-only") !== -1 ||
               Boolean(baseRef && defaultBranch && baseRef !== defaultBranch),
           };
+          var slug = branchSlug(ref);
+          if (slug) map[slug] = byKey[key];
         }
       });
-    } catch {
-      /* degrade */
+    } catch (e) {
+      console.warn("[posts-list-enhance] open pull requests unread: " + (e && e.message ? e.message : e));
+      ok = false;
     }
-    return map;
+    return { bySlug: map, byKey: byKey, ok: ok };
   }
 
   // Whether each open editorial PR's checks have already FAILED. Without
@@ -694,6 +810,7 @@
   // button, never on a timer, so this is a handful of requests per session.
   var CHECK_FETCH_CAP = 10;
   async function fetchChecksForPrs(token, prBySlug) {
+    // Any map of PRs: `byKey` covers every collection, `bySlug` only posts.
     var out = {};
     var seen = {};
     var slugs = Object.keys(prBySlug || {}).filter(function (slug) {
@@ -737,9 +854,13 @@
   // lands. A partial result is shown only once the open-PR map is known
   // (fresh, or from the previous refresh): without it badgeFor would call an
   // unpublished draft Live. The final result is the same as before.
-  async function refreshRemote(cards) {
+  // Off the posts list only the open-PR reads run: they are all any other
+  // list's chips need, and the post history and deploy reads are the posts
+  // list's own.
+  async function refreshRemote(cards, options) {
     var token = getToken();
     if (!token) return null;
+    var postsList = !(options && options.chipsOnly);
     var data = Object.assign({}, memCache || (readCache() ? readCache().data : null) || {});
     function land(fields) {
       Object.assign(data, fields);
@@ -748,27 +869,39 @@
         scheduleAugment();
       }
     }
-    await Promise.all([
-      fetchOpenPrBySlug(token).then(function (prBySlug) {
-        land({ prBySlug: prBySlug });
-        return fetchChecksForPrs(token, prBySlug).then(function (checksFailedBySha) {
+    var prsAskedAt = Date.now();
+    var reads = [
+      fetchOpenPrs(token).then(function (prs) {
+        // A failed read keeps the last map, which is not fresh, so Decap's
+        // own draft record still counts; an empty one would call every
+        // draft live.
+        if (!prs.ok) return;
+        land({ prBySlug: prs.bySlug, prByKey: prs.byKey, prsAskedAt: prsAskedAt });
+        return fetchChecksForPrs(token, prs.byKey).then(function (checksFailedBySha) {
           land({ checksFailedBySha: checksFailedBySha });
         });
       }),
-      fetchLastEdited(token, cards).then(function (lastEdited) {
-        land({ lastEdited: lastEdited });
-      }),
-      deployTarget(token).then(function (target) {
-        return fetchSiteDeploy(token, target.environment).then(function (siteDeploy) {
-          land({ siteDeploy: siteDeploy, onPreview: target.onPreview });
-        });
-      }),
-    ]);
+    ];
+    if (postsList) {
+      reads.push(
+        fetchLastEdited(token, cards).then(function (lastEdited) {
+          land({ lastEdited: lastEdited });
+        }),
+        deployTarget(token).then(function (target) {
+          return fetchSiteDeploy(token, target.environment).then(function (siteDeploy) {
+            land({ siteDeploy: siteDeploy, onPreview: target.onPreview });
+          });
+        }),
+      );
+    }
+    await Promise.all(reads);
     data = {
       lastEdited: data.lastEdited,
       siteDeploy: data.siteDeploy,
       onPreview: data.onPreview,
       prBySlug: data.prBySlug,
+      prByKey: data.prByKey,
+      prsAskedAt: data.prsAskedAt,
       checksFailedBySha: data.checksFailedBySha,
     };
     memCache = data;
@@ -790,15 +923,14 @@
       "align-items:center;margin:calc(-1 * var(--cms-ui-space-2)) 0 0;",
       "padding:0 20px var(--cms-ui-space-3);font-size:var(--cms-ui-text-sm);",
       "font-family:var(--cms-ui-font);color:var(--cms-ui-muted);}",
-      ".cms-ple-pill{display:inline-block;padding:0.125rem var(--cms-ui-space-2);",
-      "border-radius:999px;font-weight:600;font-size:var(--cms-ui-text-xs);",
-      "letter-spacing:0.02em;color:var(--cms-ui-on-accent, #fff);}",
-      // A modifier is the editor's OWN choice, not the system's state, so it
-      // reads as an outlined chip rather than a second filled pill — one
-      // filled pill per row keeps "which one is the status" unambiguous.
-      ".cms-ple-modifier{display:inline-block;padding:0.0625rem var(--cms-ui-space-2);",
-      "border-radius:999px;font-weight:600;font-size:var(--cms-ui-text-xs);",
-      "letter-spacing:0.02em;color:var(--cms-ui-muted);border:1px solid var(--cms-ui-line);}",
+      // The status chip: the editor bar's own tint, word and rule, small.
+      ".cms-ple-pill{display:inline-block;padding:0.0625rem var(--cms-ui-space-2);",
+      "border:1px solid;border-radius:999px;font-weight:600;font-size:var(--cms-ui-text-xs);",
+      "line-height:1.5;letter-spacing:0.01em;white-space:nowrap;}",
+      // A card whose entry was read says its status in that chip, so Decap's
+      // Draft / In review / Ready badge on the same card goes (see
+      // "One status chip on every list").
+      "li[data-cms-status] [class*='WorkflowBadge']{display:none !important;}",
       ".cms-ple-meta a{color:var(--cms-ui-accent);text-decoration:none;}",
       ".cms-ple-meta a:hover{text-decoration:underline;}",
       ".cms-ple-fixture-tag{color:#8250df;font-weight:600;}",
@@ -841,13 +973,11 @@
       "div:has(>[class*='SectionSeparator'])>#cms-ple-bar,",
       "div:has(>[class*='SectionSeparator'])>#cms-ple-empty{order:-3;}",
       "div:has(>[class*='SectionSeparator'])>[class*='CardsGrid']{order:1;}",
-      "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{order:-2;}",
       "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']~[class*='CardsGrid']",
       "{order:-1;}",
-      // Decap gives the published grid no heading of its own; below the
-      // drafts it needs one, or published cards read as more drafts.
-      "div:has(>[class*='SectionSeparator'])::after{content:'Published';order:0;",
-      "font-size:16px;font-weight:600;margin:24px 0 8px 12px;}",
+      // No group headings: Decap's "Unpublished Entries" was a fourth word
+      // for Draft, and every card in that group says Draft already.
+      "div:has(>[class*='SectionSeparator'])>[class*='SectionSeparator']{display:none;}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -1029,50 +1159,80 @@
     }
   }
 
-  // ── ONE vocabulary (docs/PUBLISHING-UX.md §3.1, phase 5) ────────────────
+  // ── ONE vocabulary (docs/PUBLISHING-UX.md §3.1) ────────────────────────
   //
-  // The pill used to read Published / Draft / Scheduled, derived from the
-  // summary text alone — which is the FRONT-MATTER axis (`published`,
-  // `publish_date`), not the "is it on the website" axis. Two different
-  // questions sharing one word is exactly the §2.6 trap: an entry can be
-  // published in Decap's sense (merged, deployed) and render nowhere
-  // because `published: false`, and the old pill called that "Draft" —
-  // the same word it used for an entry that had never left its branch.
+  // A card says its status once, in the word the editor's bar uses for the
+  // same entry: entry-status-model.js derives it from the card's own entry
+  // (entryFromCard: has it a draft, is it switched off, is it scheduled) and
+  // the open-PR facts fetchOpenPrs + fetchChecksForPrs carry (is a publish
+  // on its way, did a check fail). Decap's Draft / In review / Ready badge
+  // and a separate Hidden chip used to sit beside it; both are gone.
   //
-  // So the pill is now the BADGE (Live / Draft / Going live… / Needs
-  // attention), derived by the shared entry-status-model.js from the PR
-  // facts fetchOpenPrBySlug + fetchChecksForPrs already carry, and the
-  // front-matter axis renders BESIDE it as the two modifiers (Hidden,
-  // Scheduled). Same component, same words, same colours as the editor
-  // bar — see publish-step-hint.js.
+  // A Live entry gets no chip: it is the ordinary state, and a list where
+  // every row says "Live" hides the rows that need something.
   //
-  // With no remote data at all (signed out, or the batched fetch has not
-  // landed) there is no way to tell Live from Draft, so the legacy
-  // summary-only pill is kept for that case rather than guessing. Guessing
-  // "Live" for an entry that never left its branch is the one wrong answer
-  // that would actively mislead.
+  // With no entry (the card could not be read) the summary's Hidden suffix
+  // is the fallback for posts, and nothing at all is claimed otherwise; the
+  // card then keeps Decap's own badge (`data-cms-status` stays unset).
+  //
+  // Only posts are ever Scheduled: scripts/publish_scheduled_posts.py scans
+  // `_posts/` alone, so a date on any other collection shows nothing.
+  var SCHEDULABLE = "posts";
+
+  // When the editor last arrived on a list or search (page load counts).
+  var visitStartedAt = Date.now();
+
+  function prMapIsFresh(remote) {
+    return Boolean(
+      remote && remote.prByKey && typeof remote.prsAskedAt === "number" && remote.prsAskedAt >= visitStartedAt,
+    );
+  }
+
+  function chipFacts(card, remote) {
+    var entry = card.entry;
+    var collection = (entry && entry.collection) || card.collection || "posts";
+    var slug = (entry && entry.slug) || card.slug;
+    var pr = null;
+    if (remote) {
+      pr = (remote.prByKey && remote.prByKey[collection + "/" + slug]) || null;
+      if (!pr && collection === "posts" && remote.prBySlug) {
+        pr = remote.prBySlug[slug] || remote.prBySlug[urlSlug(slug)] || null;
+      }
+    }
+    var published = entry ? entry.published : card.state && card.state.live === false ? false : undefined;
+    // Decap's own list of drafts is read once per page load and never hears
+    // of a publish: publish-button.js arms the PR over REST and auto-merge
+    // merges it, so Decap still calls the entry a draft until a reload. A PR
+    // map asked for after the editor came back to this list is newer than
+    // any save, so it alone decides. Until one lands (a cold load, the
+    // moment back from the editor, the local backend) Decap's word counts
+    // too, or a draft saved a moment ago would read live.
+    var fresh = prMapIsFresh(remote);
+    var draft = Boolean(entry && entry.draft);
+    return {
+      hasOpenPr: fresh ? Boolean(pr) : Boolean(pr) || draft,
+      armed: pr ? Boolean(pr.armed) : !fresh && Boolean(entry && entry.workflowStatus === "pending_publish"),
+      merged: false,
+      checksFailed: Boolean(pr && pr.sha && remote.checksFailedBySha && remote.checksFailedBySha[pr.sha]),
+      mergeConflict: false,
+      awaitingReviewGate: false,
+      deployState: null,
+      startedAt: null,
+      published: published,
+      publishDate: entry && collection === SCHEDULABLE ? entry.publishDate : undefined,
+    };
+  }
+
+  // { status, label, tone } for the card, or null when nothing is known.
+  // `label` is "" for a Live entry: it has a status but no chip.
   function badgeFor(card, remote) {
     var model = window.CMSEntryStatus;
-    if (!model || !remote) {
-      return { label: card.state.label, color: card.state.color, modifiers: [] };
-    }
-    var pr =
-      remote.prBySlug && (remote.prBySlug[card.slug] || remote.prBySlug[urlSlug(card.slug)]);
-    var checksFailed = Boolean(
-      pr && pr.sha && remote.checksFailedBySha && remote.checksFailedBySha[pr.sha],
-    );
-    var derived = model.derive(
-      {
-        hasOpenPr: Boolean(pr),
-        armed: Boolean(pr && pr.armed),
-        merged: false,
-        checksFailed: checksFailed,
-        mergeConflict: false,
-        awaitingReviewGate: false,
-        deployState: null,
-        waitingOn: null,
-        startedAt: null,
-      },
+    if (!model || (!card.entry && !card.state)) return null;
+    var facts = chipFacts(card, remote);
+    // The publication host, so every sentence derive() builds names the site
+    // this admin publishes to, like the editor bar's.
+    var status = model.derive(
+      facts,
       Object.assign(
         { now: Date.now(), contact: window.CMS_SUPPORT_CONTACT || null },
         window.CMSHostname
@@ -1082,46 +1242,35 @@
             }
           : {},
       ),
-    );
-    // The modifiers come from the summary text, which is the only place
-    // this list can read the entry's own front matter from — Decap exposes
-    // no supported path to it (see this file's header).
-    var modifiers = [];
-    var badge = derived.badge;
-    // `published: false` with nothing in flight is Hidden, full stop. The
-    // derived badge reads "Live" for an entry that merged long ago and was
-    // later hidden, which beside a "Hidden" chip said two things about one
-    // card (#650), so the pill itself says "Hidden" and there is no chip.
-    // With changes in flight the pill keeps the pipeline word ("Draft" is
-    // saved changes not yet published, #1177) and the chip adds "Hidden".
-    if (card.state.label === "Hidden") {
-      if (badge === model.BADGE.LIVE) {
-        return { label: model.MODIFIER_LABELS.hidden, color: card.state.color, modifiers: [] };
-      }
-      modifiers.push(model.MODIFIER_LABELS.hidden);
-    }
-    if (card.state.label === "Scheduled") modifiers.push(model.MODIFIER_LABELS.scheduled);
+    ).status;
     return {
-      label: model.SHORT_LABELS[badge] || derived.label,
-      color: model.BADGE_COLORS[badge] || card.state.color,
-      modifiers: modifiers,
+      status: status,
+      label: status === model.STATUS.LIVE ? "" : model.statusLabel(status, facts),
+      tone: model.STATUS_TONES[status],
     };
+  }
+
+  function chipHTML(badge) {
+    if (!badge || !badge.label) return "";
+    var t = badge.tone || {};
+    return (
+      '<span class="cms-ple-pill" data-status="' + esc(badge.status) + '" style="background:' + t.bg +
+      ";color:" + t.fg + ";border-color:" + t.rule + '">' + esc(badge.label) + "</span>"
+    );
+  }
+
+  // Is the card's entry shown on the site once its changes are published?
+  // The card's own entry when it could be read, the summary otherwise.
+  function shownOnSite(card) {
+    if (card.entry) return card.entry.published !== false;
+    return Boolean(card.state && card.state.live);
   }
 
   // The card's meta-row markup. Pure (no DOM), so the unit test can pin it.
   function metaHTML(card, remote) {
     var bits = [];
-    var badge = badgeFor(card, remote);
-    bits.push(
-      '<span class="cms-ple-pill" style="background:' +
-        badge.color +
-        '">' +
-        esc(badge.label) +
-        "</span>",
-    );
-    badge.modifiers.forEach(function (m) {
-      bits.push('<span class="cms-ple-modifier">' + esc(m) + "</span>");
-    });
+    var chip = chipHTML(badgeFor(card, remote));
+    if (chip) bits.push(chip);
     // Prefer the front-matter date (what the site prints); the file name's
     // prefix is only the fallback while that has not been read yet.
     var fmDate = remote && remote.lastEdited && remote.lastEdited[card.filePath];
@@ -1135,29 +1284,21 @@
       bits.push('<span class="cms-ple-fixture-tag">automated test</span>');
     }
     var pub = publicUrl(card);
-    // `card.state.live` alone is NOT "is it live on prod": a post can carry
-    // `published: true` while its edit still sits in an unmerged editorial
-    // PR (never reached `main`), the same summary-state-vs-reality mismatch
-    // live-url-banner.js's preview-vs-prod origin fix addresses (see that
-    // file's "Preview-aware origin" header) and the "accurate is-it-live
-    // test" comment below on `publishedPr`. `le` — this file's entry in
-    // remote.lastEdited — is the on-main confirmation: it only exists once
-    // GraphQL's `history` finds a commit for this path on `main`. With no
-    // remote data yet (signed out, or the batched fetch hasn't landed) we
-    // can't compute `le` at all, so fall back to the summary-only signal
-    // (the pre-existing degraded view) rather than treating every card as
-    // unconfirmed.
+    var shown = shownOnSite(card);
+    // A post can carry `published: true` while its only version still sits
+    // in an unmerged editorial PR (never reached `main`), and a View link
+    // there would 404. The card's own entry knows (`onMain`); without it,
+    // `le` — this file's entry in remote.lastEdited, which exists only once
+    // GraphQL's `history` finds a commit for this path on `main` — confirms
+    // a post that has an open PR, and with no remote data at all the
+    // pre-existing summary-only view is kept.
     var le = remote && remote.lastEdited && remote.lastEdited[card.filePath];
     var pr =
       remote &&
       remote.prBySlug &&
       (remote.prBySlug[card.slug] || remote.prBySlug[urlSlug(card.slug)]);
-    // A live-per-summary post with NO open editorial PR is on `main` whether
-    // or not the (capped, best-effort) history lookup answered, so it keeps
-    // its link and never gets the "once published" tooltip, which is only
-    // true of a post whose edit is still in an open PR (#650).
-    var confirmedOnMain = !remote || le || !pr;
-    if (pub && card.state.live && confirmedOnMain) {
+    var onMain = card.entry ? card.entry.onMain : !remote || le || !pr;
+    if (pub && shown && onMain) {
       bits.push(
         '<a href="' +
           esc(pub) +
@@ -1166,111 +1307,39 @@
           esc(destinationName()) +
           '">View ↗</a>',
       );
-    } else if (pub) {
-      bits.push(
-        '<span title="Available on ' +
-          esc(destinationName()) +
-          ' once published" style="color:var(--cms-ui-subtle)">' +
-          esc(urlPath(card)) +
-          "</span>",
-      );
     }
-    // Developer links (GitHub change views, the commit behind "edited") are
-    // collected here and rendered once, behind "Advanced" (#649).
-    var advancedLinks = [];
     if (le && le.date) {
       bits.push(
         '<span title="When this post was last changed">edited ' +
           esc(timeAgo(le.date)) +
           "</span>",
       );
-      if (le.url) {
-        advancedLinks.push(
-          '<a href="' + esc(le.url) + '" target="_blank" rel="noopener">view last change on GitHub</a>',
-        );
-      }
     }
-    // "view published changes" — the GitHub diff (Files-changed tab)
-    // of the PR whose merge put the current live version of this post
-    // on the production site (`le.pr`, the PR associated with the last
-    // commit to the file on `main`; see fetchLastEdited). Visibility:
-    //   - unpublished draft (never merged → no `main` history → no
-    //     `le.pr`): omitted — nothing has been published yet;
-    //   - published, no open draft: shown;
-    //   - published + open draft changes: shown, and — because this
-    //     block precedes the open-PR block below — it renders BEFORE
-    //     "preview draft".
-    // The merged-PR-on-`main` signal is deliberately used instead of
-    // the frontmatter `published` flag the summary encodes: a post can
-    // carry `published: true` while still sitting in an unmerged
-    // editorial PR (not on production at all — the same mismatch the
-    // live-url-banner preview fix addresses), so "does a merged PR for
-    // this file exist on main" is the accurate "is it live" test.
-    var publishedPr = le && le.pr;
-    if (publishedPr) {
-      advancedLinks.push(
-        '<a href="' +
-          esc(publishedPr.url) +
-          '/files" target="_blank" rel="noopener" title="Opens GitHub to show exactly what changed when this version went live on ' +
-          esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") +
-          '">view published changes on GitHub</a>',
+    // The per-PR preview build mirrors production's publish semantics (see
+    // e2e/cms-unpublish-republish-preview.spec.js): a `published: false`
+    // entry is built at NEITHER prod NOR the preview env, so a switched-off
+    // draft gets no link. A preview-only PR has no preview-pr<N> at all
+    // (#642): Live Preview in the editor is its preview. An address the list
+    // cannot work out (urlPath → null) gets no link either.
+    var previewPath = urlPath(card);
+    if (pr && !pr.previewOnly && shown && previewPath) {
+      bits.push(
+        '<a href="https://preview-pr' +
+          esc(pr.number) +
+          "." +
+          window.CMS_APEX +
+          esc(previewPath) +
+          '" target="_blank" rel="noopener" title="Opens a preview of ' +
+          'your unpublished changes">Preview ↗</a>',
       );
     }
-
-    if (pr) {
-      // The per-PR preview build mirrors production's publish semantics
-      // (see this file's header + e2e/cms-unpublish-republish-preview.spec.js):
-      // a `published: false` entry is built at NEITHER prod NOR the preview
-      // env. `card.state.live` is exactly "published: true" for THIS PR's
-      // content (the summary is rendered from the entry as Decap has it
-      // open), so it's the correct gate for whether preview-pr<N> actually
-      // serves this slug — unlike the "View ↗" gate above (which needs
-      // the separate on-main confirmation), there's no unmerged-PR ambiguity
-      // here: `pr` IS that PR. A preview-only PR has no preview-pr<N> at all
-      // (#642), so it points at Live Preview, which renders it on Save.
-      if (pr.previewOnly) {
-        bits.push(
-          '<span style="color:var(--cms-ui-subtle)" title="Drafts saved here have no preview link. ' +
-            "Open the post and use Live Preview; publishing puts it on " +
-            esc(destinationName()) +
-            '">draft — open to preview</span>',
-        );
-      } else if (card.state.live) {
-        // An address the list cannot work out (urlPath → null) gets no link.
-        var previewPath = urlPath(card);
-        if (previewPath) {
-          bits.push(
-            '<a href="https://preview-pr' +
-              esc(pr.number) +
-              "." +
-              window.CMS_APEX +
-              esc(previewPath) +
-              '" target="_blank" rel="noopener" title="Opens a private preview of ' +
-              'your unpublished changes">See how your draft will look ↗</a>',
-          );
-        }
-      } else {
-        bits.push(
-          '<span style="color:var(--cms-ui-subtle)" title="Turn on “Show on site” to preview this draft. ' +
-            "A preview follows the same rules as " +
-            esc(window.CMSHostname ? window.CMSHostname.canonical() : "the published destination") + ", so " +
-            'with it off the entry shows nowhere">draft — Show on site off</span>',
-        );
-      }
-      advancedLinks.push(
-        '<a href="' +
-          esc(pr.url) +
-          '/files" target="_blank" rel="noopener" title="Opens GitHub to show exactly ' +
-          'what changed in your draft">view draft changes on GitHub</a>',
-      );
-    }
-    if (advancedLinks.length) bits.push(advancedHTML(advancedLinks.join("")));
     return bits.join("");
   }
 
   function decorate(card, remote) {
     var li = card.li;
     if (!li) return;
+    markStatus(li, card.entry);
     var meta = li.querySelector(":scope > .cms-ple-meta");
     if (!meta) {
       meta = document.createElement("div");
@@ -1280,6 +1349,44 @@
     var next = metaHTML(card, remote);
     // eslint-disable-next-line no-unsanitized/property -- every dynamic value in `metaHTML`'s markup (PR numbers, URLs, slugs, dates, timestamps) is run through the HTML-escaping `esc()` helper; the rest is static markup.
     if (meta.innerHTML !== next) meta.innerHTML = next;
+  }
+
+  // ── One status chip on every list ───────────────────────────────────
+  // Every other collection list, and global search, gets the same chip in
+  // the same place (a row under the title), so a Page, a Tag or a jodidaniel
+  // .com Event says its status in the same word as a Post. A card whose
+  // entry was read is marked `data-cms-status`, which is what hides Decap's
+  // own badge on it (ensureStyle); an unread card keeps that badge.
+  function markStatus(li, entry) {
+    var want = entry ? "1" : null;
+    if (li.getAttribute("data-cms-status") !== want) {
+      if (want) li.setAttribute("data-cms-status", want);
+      else li.removeAttribute("data-cms-status");
+    }
+  }
+
+  function decorateStatusOnly(remote) {
+    var anchors = document.querySelectorAll('a[href*="#/collections/"][href*="/entries/"]');
+    for (var i = 0; i < anchors.length; i++) {
+      var a = anchors[i];
+      var li = a.closest("li");
+      if (!li) continue;
+      var entry = entryFromCard(li);
+      markStatus(li, entry);
+      var next = entry ? chipHTML(badgeFor({ entry: entry, slug: entry.slug, collection: entry.collection }, remote)) : "";
+      var row = li.querySelector(":scope > .cms-ple-meta");
+      if (!next) {
+        if (row) row.parentNode.removeChild(row);
+        continue;
+      }
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "cms-ple-meta";
+        li.appendChild(row);
+      }
+      // eslint-disable-next-line no-unsanitized/property -- chipHTML escapes the status and label with `esc()`; the tone values are fixed CSS variables from entry-status-model.js.
+      if (row.innerHTML !== next) row.innerHTML = next;
+    }
   }
 
   // The list's own empty state. Every card is a hidden automated-test
@@ -1444,11 +1551,27 @@
     if (document.hidden) runAugment();
   });
 
+  // Any route that lists entry cards: a collection's list, its filtered or
+  // searched list, and global search.
+  function isAnyListRoute() {
+    var h = window.location.hash || "";
+    return /^#\/collections\/[^/]+(\/?$|\/filter\/|\/search\/)/.test(h) || /^#\/search\//.test(h);
+  }
+
   function augment() {
     hideE2EQuickAdd();
-    // Every collection list gets the drafts-first rule (see ensureStyle).
-    if (/^#\/collections\/[^/]+(\/?$|\/filter\/)/.test(window.location.hash || "")) ensureStyle();
     if (!isPostsListRoute()) {
+      if (isAnyListRoute()) {
+        // Every list gets the drafts-first order and the chip styles.
+        ensureStyle();
+        // A chip that cannot be drawn must not stop the carrier trim and the
+        // search-fixture tagging below.
+        try {
+          decorateStatusOnly(memCache || (readCache() ? readCache().data : null));
+        } catch (e) {
+          console.warn("[posts-list-enhance] could not draw the status chips: " + (e && e.message ? e.message : e));
+        }
+      }
       hideCarrierOutsideList();
       if (/^#\/search\//.test(window.location.hash || "")) tagSearchFixtures();
       return;
@@ -1492,14 +1615,30 @@
       })
       .then(scheduleAugment);
   }
+  // Any other list needs only the open-PR facts for its chips, read once on
+  // the way in (from an entry, or on first load); moving between lists
+  // reuses them.
+  var lastWasAnyList = false;
+  function refreshChips() {
+    refreshRemote([], { chipsOnly: true })
+      .catch(function (e) {
+        console.warn("[posts-list-enhance] status refresh failed: " + (e && e.message ? e.message : e));
+      })
+      .then(scheduleAugment);
+  }
   function onRoute() {
     var nowList = isPostsListRoute();
+    var nowAnyList = isAnyListRoute();
+    if (nowAnyList && !lastWasAnyList) visitStartedAt = Date.now();
     if (nowList && !lastWasList) {
       // entered the list — kick a remote refresh, then re-render.
       refreshWhenCards();
+    } else if (nowAnyList && !nowList && !lastWasAnyList) {
+      refreshChips();
     }
     if (!nowList) refreshArmed = false;
     lastWasList = nowList;
+    lastWasAnyList = nowAnyList;
     scheduleAugment();
   }
 
@@ -1530,6 +1669,12 @@
   // publish-button.js's window.__publishButton.
   window.__postsListEnhance = {
     badgeFor: badgeFor,
+    chipFacts: chipFacts,
+    chipHTML: chipHTML,
+    entryFromCard: entryFromCard,
+    decorateStatusOnly: decorateStatusOnly,
+    branchKey: branchKey,
+    fetchOpenPrs: fetchOpenPrs,
     metaHTML: metaHTML,
     emptyStateText: emptyStateText,
     stripSummarySuffix: stripSummarySuffix,

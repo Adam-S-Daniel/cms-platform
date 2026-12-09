@@ -54,7 +54,7 @@ const KNOWN_BUGS = [
   // pages/about.md ships with `published: false` but the live-url banner
   // still computes /pages/about/ from its frontmatter `permalink`. The
   // banner's "published === false" branch already guards the URL surface
-  // (renders "Hidden — “Show on site” is off.") — so this 404 means the banner state
+  // (it hides the banner) — so this 404 means the banner state
   // is detached from the rendered DOM. Belongs to the same A1 / banner
   // code path; remove this entry once `data.published` is plumbed
   // correctly for Pages.

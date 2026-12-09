@@ -105,6 +105,24 @@
       : null;
   }
 
+  // The Publish Date field's value, as the datetime widget's input holds it
+  // (`2027-01-15T09:00`, the browser's local time, which Date.parse reads as
+  // local). Posts only: scripts/publish_scheduled_posts.py scans `_posts/`
+  // alone, so a date on any other collection schedules nothing. "" when the
+  // field is empty, null when there is no such field.
+  var PUBLISH_DATE_INPUT = 'input[id^="publish_date-field-"]';
+
+  function readPublishDate() {
+    if (!/^#\/collections\/posts\//.test(String(window.location && window.location.hash))) return null;
+    var input = null;
+    try {
+      input = document.querySelector(PUBLISH_DATE_INPUT);
+    } catch (e) {
+      return null;
+    }
+    return input && typeof input.value === "string" ? input.value : null;
+  }
+
   // null = no Published toggle in this schema → treat as always live.
   // true / false = current toggle state.
   function readPublished() {
@@ -181,6 +199,7 @@
     readField: readField,
     readPublished: readPublished,
     readPublishedSwitch: readPublishedSwitch,
+    readPublishDate: readPublishDate,
     getCollection: getCollection,
   };
 })();

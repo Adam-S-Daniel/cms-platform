@@ -358,11 +358,16 @@ test.describe("publish-button — Decap's Publish menu goes through the cms/read
 
   test("other dropdowns and other keys pass through to Decap untouched", async () => {
     const { dom, fire, fetchCalls, api } = load([PR_42]);
-    for (const item of [...dom.published.items, ...dom.status.items]) {
+    const [unpublish, ...passThrough] = dom.published.items;
+    for (const item of [...passThrough, ...dom.status.items]) {
       const ev = fire("click", item);
       expect(ev.stopped || ev.defaultPrevented, "not Decap's Publish dropdown").toBe(false);
       expect(api.decapPublishMenuItem(item)).toBeNull();
     }
+    // Unpublish is hidden (publish-button-hides-unpublish.test.js): a
+    // selection that still reaches it is swallowed, and never publishes.
+    expect(api.decapPublishMenuItem(unpublish)).toBeNull();
+    expect(fire("click", unpublish).stopped, "hidden Unpublish is swallowed").toBe(true);
     const ev = fire("keydown", dom.publish.items[0], { key: "ArrowDown" });
     expect(ev.stopped, "menu navigation keys are Decap's").toBe(false);
     const trigger = dom.publish.wrapper.querySelector('[aria-haspopup="true"]');
@@ -406,7 +411,7 @@ test.describe("publish-button — Decap's Publish menu goes through the cms/read
     expect(api.lastError()).toContain("could not be published right now");
   });
 
-  test("the 'create new' and 'duplicate' items are hidden, 'Publish now' is not, and the published dropdown is untouched", async () => {
+  test("the 'create new' and 'duplicate' items are hidden, 'Publish now' is not, and the published dropdown keeps Duplicate", async () => {
     const { dom, remount } = load([PR_42]);
     // Menu items mount only while open: nothing is hidden until the observer
     // sees them, so deliver the record the way the page would.
@@ -420,11 +425,13 @@ test.describe("publish-button — Decap's Publish menu goes through the cms/read
     }
     expect(now.style.getPropertyValue("display"), "'Publish now' stays visible").toBe("");
     expect(now.getAttribute("aria-hidden")).toBeNull();
-    for (const item of [...dom.published.items, ...dom.status.items]) {
+    remount(dom.published, ["Unpublish", "Duplicate"]);
+    for (const item of [dom.published.items[1], ...dom.status.items]) {
       expect(item.style.getPropertyValue("display"), item.textContent).toBe("");
       expect(item.getAttribute("aria-hidden"), item.textContent).toBeNull();
     }
     expect(dom.published.items.map((i) => i.textContent)).toEqual(["Unpublish", "Duplicate"]);
+    expect(dom.published.items[0].style.getPropertyValue("display"), "Unpublish").toBe("none");
   });
 
   test("the hide is re-applied when Decap re-renders the menu with new nodes", async () => {

@@ -150,10 +150,22 @@ hint, filter or summary that says "draft":
 | **Hidden** / **shown** | The state of the "Show on site" switch. | Unpublished changes |
 
 So the posts summary marks a switched-off post " — Hidden" (it said
-" — DRAFT"), the posts filters are "Shown on site" / "Hidden", the posts-list
-pill reads "Hidden" for a switched-off post with nothing in flight (and
-"Draft" plus a Hidden chip when it also has unpublished changes), and the New
+" — DRAFT"), the posts filters are "Shown on site" / "Hidden", every list's
+chip reads "Hidden" for a switched-off entry with nothing waiting to publish
+(and only "Draft" when it also has unpublished changes, §3.1), and the New
 mentions page offers "Add and show on site" / "Add, but keep it hidden".
+
+**The switch is the one way to take an entry off the site (2026-12-09).**
+Decap's "Published ▾ → Unpublish" was a second way, and it did not do what
+its tooltip said: decap-cms-core's `unpublishPublishedEntry` deletes the
+entry and re-files it with status `pending_publish`, which is the
+`decap-cms/pending_publish` label `cms-editorial-workflow.yml`'s
+auto-merge-when-ready arms on, so the "unpublished" entry publishes itself
+again. It also left the entry reading "Draft" for what was really "Hidden".
+`publish-button.js` CSS-hides the item and swallows a selection that arrow
+keys still reach (`e2e/publish-button-hides-unpublish.test.js`); Duplicate
+stays. Every content collection on both sites carries the switch, so no
+entry type loses a way to hide an item without deleting it.
 
 The switch also says its own state in words. `switch-state-line.js` appends
 one line inside each `published` and `pdf_public` switch's wrapper ("On:
@@ -278,21 +290,43 @@ Three principles, then the model.
    status that is really a publish trigger, a board with a different rule, a
    gate only a maintainer can clear — each is worse than absent.
 
-### 3.1 Four states, one vocabulary, everywhere
+### 3.1 One status per entry, one word each, everywhere (2026-12-09)
 
-Every entry, in the list and in the editor, carries exactly one badge:
+Every entry, in every collection list, in search results and in the editor
+bar, has exactly one status, said in one word and one color
+(`STATUS`, `STATUS_LABELS`, `STATUS_TONES` in `entry-status-model.js`):
 
-| Badge | Means | Derived from |
-|---|---|---|
-| **Live** | On the public site right now | No open `cms/*` PR for it, and the last deploy carrying it succeeded |
-| **Draft — not on the site yet** | Saved, not on the site | Open `cms/*` PR, auto-merge not armed |
-| **Going live… (about 5 minutes)** | Publish requested, in flight | PR armed or merged, deploy not finished |
-| **Needs attention** | Something stopped it | A required check failed, a merge conflict, or a park on the review gate |
+| Status | Means | Derived from | List chip |
+|---|---|---|---|
+| **Draft** | Saved changes that are not on the site yet | Open `cms/*` PR, auto-merge not armed (Decap's Draft, In review and Ready alike) | Draft |
+| **Publishing… (about N minutes left)** | Publish pressed, on its way | PR armed or merged, deploy not finished | Publishing… |
+| **Needs attention** | Something stopped it | A required check failed, a merge conflict, a stall, or a park on the review gate | Needs attention |
+| **Live** | On the site | Nothing pending, and the switch is on (or the collection has no switch) | none |
+| **Hidden** | Kept off the site on purpose | Nothing pending, and "Show on site" is off | Hidden |
+| **Scheduled for &lt;date&gt;** | Appears on its own on that date | Nothing pending, the switch off, a future `publish_date` (posts only: `scripts/publish_scheduled_posts.py` scans `_posts/`) | Scheduled for &lt;date&gt; |
 
-Two **modifiers** sit alongside the badge and are never merged into it,
-because they are the editor's own choice rather than the system's state:
-**Hidden** (`published: false`) and **Scheduled for &lt;date&gt;**
-(`publish_date`).
+Pending work outranks the switch: a switched-off entry with saved changes is
+**Draft**, and the bar's sentence says it will stay hidden. Only once nothing
+is pending does the switch decide between Live, Hidden and Scheduled
+(`statusFor`). There are no modifiers: an earlier version showed Hidden and
+Scheduled as extra chips beside the badge, which put two or three statuses on
+one card and called a switched-off post "Live". The badge keys
+(`live`/`draft`/`going-live`/`needs-attention`) stay as the pipeline state
+behind the status, in the bar's `data-state`; `data-status` carries the
+status.
+
+Draft and Hidden stay two words because they are two situations with two
+fixes. Draft is unfinished work: press Publish. Hidden is a finished item kept
+off the site: turn the switch on. jodidaniel.com keeps dozens of media items
+hidden on purpose; calling them Draft would make the list read like that many
+pending tasks.
+
+The list draws the chip from the card's own entry, read off the React props
+on the card's `<li>` (`entryFromCard`), so it knows Draft and the switch
+without a GitHub call, on every collection of every site with no
+configuration. A card whose entry cannot be read keeps Decap's own badge.
+Decap's "Unpublished Entries" heading is hidden: the chip already says Draft.
+`e2e/cms-list-status-chip.spec.js` drives the real bundle to prove it.
 
 And one **site-level banner**, permanent while it applies, on every screen of
 the admin: *"The whole site is in coming-soon mode — nothing you publish is
@@ -469,14 +503,16 @@ were worded the same:
 - a saved edit to a post already on the site said it was "not on the site yet".
 
 `entry-status-model.js` derives an **intent** from the SAVED `published`
-value and words every state with it; badge keys, colors and list chips do
-not change.
+value (and, for posts, `publish_date`) and words every SENTENCE with it. The
+status word does not change with the intent (§3.1): Draft, then
+Publishing…, then Live, Hidden or Scheduled.
 
-| Intent | When | Draft | In flight | Done | Confirmation |
+| Intent | When | Draft sentence | In-flight sentence | Done | Confirmation |
 |---|---|---|---|---|---|
-| show | `published` is not `false` | Draft — not on the site yet (an edit: "changes not on the site yet") | Going live… | Live | Put this on <site>? |
-| takedown | saved `false`, live version `true` | Draft — still on the site | Taking down… | Off the site | Take this off <site>? It will disappear in about 5 minutes. |
-| hidden | saved `false` otherwise | Draft — will stay hidden | Saving, stays hidden | Hidden — not on the site | This will be saved but stay hidden — "Show on site" is off. … Publish it hidden? |
+| show | `published` is not `false` | This is saved, but it is not on <site> yet. (an edit: "Your changes are saved, but they are not on <site> yet.") | This is on its way to <site>. | Live | Put this on <site>? |
+| takedown | saved `false`, live version `true` | "Show on site" is now off, but this is still on <site>. | This is on its way off <site>. | Hidden | Take this off <site>? It will disappear in about 5 minutes. |
+| hidden | saved `false` otherwise | This is saved, but it will stay hidden even after you publish … | This is being saved to <site>, but it will stay hidden … | Hidden | This will be saved but stay hidden — "Show on site" is off. … Publish it hidden? |
+| scheduled | saved `false`, a future `publish_date`, never shown | This is saved. Click Publish, and it appears on <site> automatically on <date>. | This is being saved to <site>. It appears there automatically on <date>. | Scheduled for <date> | This will appear on <site> automatically on <date>. Publish it now? |
 
 Where the facts come from: `publish-progress.js` reads the PR's own file list
 (`/pulls/<n>/files`, once per PR and head sha) for the front matter's
@@ -509,9 +545,13 @@ link calling `window.CMSSwitchState.focusPublished()`. A failed check still
 links its run instead. "Draft" in the bar's labels means saved changes not yet
 published, the §2.6 meaning, in every intent.
 
-Unchanged: Decap's toolbar "Published ▾" control (React-owned) and the
-collection list chip (its facts carry no `publishedBefore`). The posts list's
-filters are now "Shown on site" / "Hidden" (§2.6).
+The editor reads `publish_date` from its own field (`LiveURL.readPublishDate`,
+posts only). The collection list chip carries no `publishedBefore`, so it never
+says a take-down; it needs none, because its word is the same in every
+intent. Decap's toolbar "Published ▾" keeps Duplicate and loses Unpublish
+(§2.6). The address banner under the title shows nothing for a switched-off
+entry: there is no page to view, and the bar already says Hidden. The posts
+list's filters are "Shown on site" / "Hidden" (§2.6).
 `e2e/entry-status-model-intent.test.js` locks the rest.
 
 ## 4. Staged plan
@@ -608,7 +648,8 @@ desktop and a fifth control squeezes the others at 1024 wide (§5).
 ### Phase 4 — a progress state that outlives the operation — SHIPPED (v0.1.96)
 
 `theme/admin/publish-progress.js` polls the entry's own PR (it exists from
-Save) and the bar says **Going live… (about N minutes left)** with what it
+Save) and the bar says **Publishing… (about N minutes left)** (it said
+"Going live…" until 2026-12-09) with what it
 waits on, **Live**, or **Needs attention** with the failure in plain English
 and one action a non-technical person can take.
 
@@ -647,15 +688,16 @@ and one action a non-technical person can take.
     automatically and by Save and nothing reaches the site until Publish;
     bottom-right, narrow, 7 s.
   - *Draft label:* "Draft — not on the site yet" (a draft is a public PR, so
-    "only you can see this" was false).
+    "only you can see this" was false). Since 2026-12-09 the label is the
+    one word "Draft" and the sentence says the rest (§3.1).
   - *No layout shift* ([#658](https://github.com/Adam-S-Daniel/cms-platform/issues/658)):
     the bar reserves its row (`min-height`) on new entries and while state is
     unresolved; it collapses for a confirmed, unmodified Live entry with no
-    modifier or action, and returns on edit (bar and actions node stay
+    action, and returns on edit (bar and actions node stay
     mounted).
-  - *Unpublish explained:* the published-entry "Unpublish" item has a
-    `title` saying it takes the entry off the site and back to Drafts
-    (`e2e/publish-button-unpublish-hint.test.js`).
+  - *Unpublish explained:* the published-entry "Unpublish" item had a
+    `title` saying it takes the entry off the site and back to Drafts.
+    Superseded 2026-12-09: the item is hidden (§2.6).
 
 Decap's false post-publish error toast (provoked by the shim's deliberate
 422) is suppressed only when it carries BOTH Decap's failure wording AND the
@@ -664,8 +706,8 @@ move together; `e2e/admin-publishing-ux.test.js` catches drift.
 
 ### Phase 5 — collapse the vocabularies — SHIPPED (v0.1.96)
 
-`theme/admin/entry-status-model.js` is the one derivation (four states, two
-modifiers, §3.1), rendered as a sentence by the editor bar
+`theme/admin/entry-status-model.js` is the one derivation (one status per
+entry since 2026-12-09, §3.1), rendered as a sentence by the editor bar
 (`publish-step-hint.js`) and as a chip by the collection list
 (`posts-list-enhance.js`); the old `Published / Draft / Scheduled` pill is
 retired. **Keep it pure** (no DOM, no network, `now` a parameter): that is
