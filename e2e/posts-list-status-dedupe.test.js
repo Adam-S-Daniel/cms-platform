@@ -251,3 +251,104 @@ test.describe("default sort is newest first (#650 problem 4)", () => {
     });
   }
 });
+
+// ── The card's entry, read off React (one status per entry, 2026-12-09) ──
+//
+// A Decap entry record: `get(key)` and `getIn(["data", key])`, as Immutable
+// gives them.
+function decapEntry({ collection = "posts", slug = "2026-05-12-hello", data = {}, status, isModification } = {}) {
+  const fields = { collection, slug, status, isModification };
+  return {
+    get: (k) => fields[k],
+    getIn: (path) => (path[0] === "data" ? data[path[1]] : undefined),
+  };
+}
+// A card <li> whose React fiber props carry `entry` and `workflowStatus`,
+// with the card link Decap renders inside it.
+function cardLi({ fiberProps, currentProps, alternateProps, href }) {
+  const fiber = { memoizedProps: fiberProps, return: null, alternate: null };
+  if (alternateProps) fiber.alternate = { memoizedProps: alternateProps, return: null, alternate: fiber };
+  const li = {
+    "__reactFiber$abc": fiber,
+    querySelector: (sel) => (sel === 'a[href*="/entries/"]' && href ? { getAttribute: () => href } : null),
+  };
+  if (currentProps) li["__reactProps$abc"] = currentProps;
+  return li;
+}
+
+test.describe("the card's entry comes from the current render", () => {
+  // Global search keys its cards by index and reuses the <li>s, and React
+  // sets __reactFiber$ only when it creates the node, so after every other
+  // commit that fiber holds the PREVIOUS search's props.
+  test("a stale fiber yields to its alternate, whose props are the node's current ones", () => {
+    const hook = load();
+    const old = { entry: decapEntry({ slug: "old-entry" }), workflowStatus: "draft" };
+    const cur = { entry: decapEntry({ slug: "new-entry", data: { published: true } }), workflowStatus: null };
+    const li = cardLi({
+      fiberProps: old,
+      alternateProps: cur,
+      currentProps: cur,
+      href: "#/collections/posts/entries/new-entry",
+    });
+    const got = hook.entryFromCard(li);
+    expect(got && got.slug).toBe("new-entry");
+    expect(got.draft).toBe(false);
+  });
+
+  test("an entry that is not the one the card links to lends no status", () => {
+    const hook = load();
+    const old = { entry: decapEntry({ slug: "old-entry" }), workflowStatus: "draft" };
+    const li = cardLi({ fiberProps: old, href: "#/collections/posts/entries/new-entry" });
+    expect(hook.entryFromCard(li)).toBeNull();
+    const elsewhere = cardLi({ fiberProps: old, href: "#/collections/pages/entries/old-entry" });
+    expect(hook.entryFromCard(elsewhere), "same slug, another collection").toBeNull();
+  });
+
+  test("the matching entry is read, with Decap's workflow status kept", () => {
+    const hook = load();
+    const props = { entry: decapEntry({ slug: "hello", data: { published: false } }), workflowStatus: "pending_publish" };
+    const got = hook.entryFromCard(cardLi({ fiberProps: props, href: "#/collections/posts/entries/hello" }));
+    expect(got).toMatchObject({ slug: "hello", draft: true, workflowStatus: "pending_publish", published: false });
+  });
+});
+
+test.describe("Decap's draft record vs the open-PR map", () => {
+  // publish-button.js publishes over REST and auto-merge merges, so Decap's
+  // own list of drafts still names an entry after it went live, until a
+  // reload. A PR map asked for after the editor reached this list decides.
+  const published = (over = {}) => ({
+    slug: "hello",
+    collection: "pages",
+    entry: { collection: "pages", slug: "hello", draft: true, workflowStatus: "draft", published: true, ...over },
+  });
+
+  test("a fresh PR map with no PR for the entry reads it live, whatever Decap remembers", () => {
+    const hook = load();
+    const fresh = { prByKey: {}, prBySlug: {}, prsAskedAt: Number.MAX_SAFE_INTEGER };
+    expect(hook.chipFacts(published(), fresh).hasOpenPr).toBe(false);
+    expect(hook.badgeFor(published(), fresh).status).toBe("live");
+    expect(hook.badgeFor(published(), fresh).label).toBe("");
+  });
+
+  test("a PR map from before this visit, or none yet, lets Decap's draft stand", () => {
+    const hook = load();
+    const stale = { prByKey: {}, prBySlug: {}, prsAskedAt: 0 };
+    expect(hook.badgeFor(published(), stale).label).toBe("Draft");
+    expect(hook.badgeFor(published(), null).label).toBe("Draft");
+    const legacyCache = { prByKey: {}, prBySlug: {} };
+    expect(hook.badgeFor(published(), legacyCache).label, "a cache written before prsAskedAt").toBe("Draft");
+  });
+
+  test("an open PR in a fresh map still reads Draft", () => {
+    const hook = load();
+    const fresh = { prByKey: { "pages/hello": { number: 7, sha: "abc" } }, prBySlug: {}, prsAskedAt: Number.MAX_SAFE_INTEGER };
+    expect(hook.badgeFor(published({ draft: false, workflowStatus: null }), fresh).label).toBe("Draft");
+  });
+
+  test("with no GitHub data, Decap's Ready (pending_publish) reads Publishing…, not Draft", () => {
+    const hook = load();
+    const ready = published({ workflowStatus: "pending_publish" });
+    expect(hook.chipFacts(ready, null).armed).toBe(true);
+    expect(hook.badgeFor(ready, null).status).toBe("publishing");
+  });
+});

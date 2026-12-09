@@ -263,27 +263,65 @@
     return v === null ? undefined : v;
   }
 
+  // React sets `__reactFiber$` once, when it creates the node, and then
+  // flips between that fiber and its `alternate` on every commit. A list that
+  // reuses its <li>s (global search keys its cards by index) therefore hands
+  // back the PREVIOUS render's props after every other commit. The node's
+  // `__reactProps$` is rewritten on each commit, so the fiber whose props
+  // match it is the current one.
+  var PROPS_KEY_PREFIX = "__reactProps$";
+
+  function currentFiber(el) {
+    var fiberKey = null;
+    var propsKey = null;
+    for (var k in el) {
+      if (fiberKey === null && k.indexOf(FIBER_KEY_PREFIX) === 0) fiberKey = k;
+      else if (propsKey === null && k.indexOf(PROPS_KEY_PREFIX) === 0) propsKey = k;
+    }
+    var fiber = fiberKey ? el[fiberKey] : null;
+    if (!fiber || !propsKey) return fiber;
+    var props = el[propsKey];
+    if (fiber.memoizedProps === props) return fiber;
+    if (fiber.alternate && fiber.alternate.memoizedProps === props) return fiber.alternate;
+    return fiber;
+  }
+
+  // The card's own link names the entry it opens; an entry read off the
+  // fiber that names another one is stale and must not lend its status.
+  function cardRoute(el) {
+    if (typeof el.querySelector !== "function") return null;
+    var a = el.querySelector('a[href*="/entries/"]');
+    var href = a && typeof a.getAttribute === "function" ? a.getAttribute("href") : null;
+    var m = href ? /#\/collections\/([^/]+)\/entries\/(.+)$/.exec(href) : null;
+    if (!m) return null;
+    var slug = m[2];
+    try {
+      slug = decodeURIComponent(slug);
+    } catch {
+      /* keep it as written */
+    }
+    return { collection: m[1], slug: slug, raw: m[2] };
+  }
+
   function entryFromCard(el) {
     try {
       if (!el) return null;
-      var key = null;
-      for (var k in el) {
-        if (k.indexOf(FIBER_KEY_PREFIX) === 0) {
-          key = k;
-          break;
-        }
-      }
-      var fiber = key ? el[key] : null;
+      var route = cardRoute(el);
+      var fiber = currentFiber(el);
       for (var hop = 0; fiber && hop < FIBER_HOPS; hop++, fiber = fiber.return) {
         var props = fiber.memoizedProps;
         var entry = props && props.entry;
         if (!entry || typeof entry.getIn !== "function" || typeof entry.get !== "function") continue;
+        var collection = String(entry.get("collection") || "");
+        var slug = String(entry.get("slug") || "");
+        if (route && (route.collection !== collection || (route.slug !== slug && route.raw !== slug))) return null;
         var published = frontMatterValue(entry, "published");
         var publishDate = frontMatterValue(entry, "publish_date");
         return {
-          collection: String(entry.get("collection") || ""),
-          slug: String(entry.get("slug") || ""),
+          collection: collection,
+          slug: slug,
           draft: Boolean(props.workflowStatus),
+          workflowStatus: props.workflowStatus ? String(props.workflowStatus) : null,
           onMain: !(entry.get("status") && entry.get("isModification") !== true),
           published: typeof published === "boolean" ? published : undefined,
           publishDate: typeof publishDate === "string" ? publishDate : undefined,
@@ -826,9 +864,10 @@
         scheduleAugment();
       }
     }
+    var prsAskedAt = Date.now();
     var reads = [
       fetchOpenPrs(token).then(function (prs) {
-        land({ prBySlug: prs.bySlug, prByKey: prs.byKey });
+        land({ prBySlug: prs.bySlug, prByKey: prs.byKey, prsAskedAt: prsAskedAt });
         return fetchChecksForPrs(token, prs.byKey).then(function (checksFailedBySha) {
           land({ checksFailedBySha: checksFailedBySha });
         });
@@ -853,6 +892,7 @@
       onPreview: data.onPreview,
       prBySlug: data.prBySlug,
       prByKey: data.prByKey,
+      prsAskedAt: data.prsAskedAt,
       checksFailedBySha: data.checksFailedBySha,
     };
     memCache = data;
@@ -1130,6 +1170,15 @@
   // `_posts/` alone, so a date on any other collection shows nothing.
   var SCHEDULABLE = "posts";
 
+  // When the editor last arrived on a list or search (page load counts).
+  var visitStartedAt = Date.now();
+
+  function prMapIsFresh(remote) {
+    return Boolean(
+      remote && remote.prByKey && typeof remote.prsAskedAt === "number" && remote.prsAskedAt >= visitStartedAt,
+    );
+  }
+
   function chipFacts(card, remote) {
     var entry = card.entry;
     var collection = (entry && entry.collection) || card.collection || "posts";
@@ -1142,9 +1191,18 @@
       }
     }
     var published = entry ? entry.published : card.state && card.state.live === false ? false : undefined;
+    // Decap's own list of drafts is read once per page load and never hears
+    // of a publish: publish-button.js arms the PR over REST and auto-merge
+    // merges it, so Decap still calls the entry a draft until a reload. A PR
+    // map asked for after the editor came back to this list is newer than
+    // any save, so it alone decides. Until one lands (a cold load, the
+    // moment back from the editor, the local backend) Decap's word counts
+    // too, or a draft saved a moment ago would read live.
+    var fresh = prMapIsFresh(remote);
+    var draft = Boolean(entry && entry.draft);
     return {
-      hasOpenPr: Boolean(pr) || Boolean(entry && entry.draft),
-      armed: Boolean(pr && pr.armed),
+      hasOpenPr: fresh ? Boolean(pr) : Boolean(pr) || draft,
+      armed: pr ? Boolean(pr.armed) : !fresh && Boolean(entry && entry.workflowStatus === "pending_publish"),
       merged: false,
       checksFailed: Boolean(pr && pr.sha && remote.checksFailedBySha && remote.checksFailedBySha[pr.sha]),
       mergeConflict: false,
@@ -1562,6 +1620,7 @@
   function onRoute() {
     var nowList = isPostsListRoute();
     var nowAnyList = isAnyListRoute();
+    if (nowAnyList && !lastWasAnyList) visitStartedAt = Date.now();
     if (nowList && !lastWasList) {
       // entered the list — kick a remote refresh, then re-render.
       refreshWhenCards();
@@ -1601,6 +1660,7 @@
   // publish-button.js's window.__publishButton.
   window.__postsListEnhance = {
     badgeFor: badgeFor,
+    chipFacts: chipFacts,
     chipHTML: chipHTML,
     entryFromCard: entryFromCard,
     decorateStatusOnly: decorateStatusOnly,

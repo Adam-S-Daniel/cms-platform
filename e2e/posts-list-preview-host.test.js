@@ -522,8 +522,12 @@ test.describe("posts-list-enhance.js refresh runs its reads in parallel", () => 
       "onPreview",
       "prByKey",
       "prBySlug",
+      "prsAskedAt",
       "siteDeploy",
     ]);
+    // When the open-PR read was ASKED, so a map asked before the editor came
+    // back to the list never overrules Decap's record of a just-saved draft.
+    expect(typeof done.prsAskedAt).toBe("number");
     expect(done.checksFailedBySha).toEqual({
       [String(1).repeat(40)]: false,
       [String(2).repeat(40)]: true,

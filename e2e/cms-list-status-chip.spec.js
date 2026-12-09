@@ -150,5 +150,30 @@ test.describe(
       await expect(li.locator(".cms-ple-pill")).toHaveText(["Hidden"], { timeout: 60_000 });
       await expect(li).not.toContainText("— Hidden");
     });
+
+    // Search keys its cards by index, so a second search reuses the first
+    // one's <li>s; React's fiber on a reused node can still hold the
+    // previous result's entry. Each card must say its OWN entry's status.
+    test("a second search does not carry the first one's statuses", async ({ page: pg }) => {
+      await loadTestAdmin(pg, { seed: SEED, route: "#/search/Chip%20hidden" });
+      const hidden = pg.locator('li:has(a[href$="#/collections/posts/entries/2026-03-02-chip-hidden"])');
+      await expect(hidden.locator(".cms-ple-pill")).toHaveText(["Hidden"], { timeout: 60_000 });
+      for (const [term, slug, word] of [
+        ["Chip%20live", "2026-03-01-chip-live", null],
+        ["Chip", "2026-03-02-chip-hidden", "Hidden"],
+        ["Chip%20post", "2026-03-01-chip-live", null],
+        ["Chip%20scheduled", "2026-03-03-chip-scheduled", "Scheduled for January 15, 2099"],
+        ["Chip", "2026-03-01-chip-live", null],
+        ["Chip%20page", "chip-uses", "Hidden"],
+      ]) {
+        await pg.evaluate((h) => {
+          location.hash = h;
+        }, `#/search/${term}`);
+        const li = pg.locator(`li:has(a[href$="/entries/${slug}"])`);
+        await expect(li).toBeVisible({ timeout: 60_000 });
+        if (word === null) await expect(li.locator(".cms-ple-pill")).toHaveCount(0);
+        else await expect(li.locator(".cms-ple-pill")).toHaveText([word]);
+      }
+    });
   },
 );

@@ -5,7 +5,8 @@
  *
  * ── What it removes ────────────────────────────────────────────────────
  *   1. The "Sort by" dropdown.
- *   2. The list/grid view-style toggle.
+ *   2. The list/grid view-style toggle, after switching an editor still on
+ *      the grid back to the list (see restoreListView).
  *   3. The row itself — `CollectionControlsContainer` — but ONLY when those
  *      two were the whole of it. The container also carries the Filter and
  *      Group dropdowns, which config.base.yml really does configure (posts
@@ -163,12 +164,46 @@
     }
   }
 
+  // Hiding the toggle must not strand an editor who picked the grid before
+  // it was hidden: Decap reads that choice from localStorage on every load,
+  // and a grid card's fixed height clips the status row that
+  // posts-list-enhance.js adds under each entry, so a grid shows no status
+  // at all. The hidden toggle's first button is "View as List"; pressing it
+  // saves List. It is pressed at most once per load, so a save that does
+  // not stick cannot turn the observer into a press-render-press loop.
+  var VIEW_STYLE_KEY = "decap-cms.entries.viewStyle";
+  var VIEW_STYLE_GRID = "VIEW_STYLE_GRID";
+  var listRestored = false;
+  function restoreListView(section) {
+    if (listRestored) return;
+    var saved = null;
+    try {
+      saved = window.localStorage.getItem(VIEW_STYLE_KEY);
+    } catch (e) {
+      return; // storage blocked: Decap could not have saved a grid either
+    }
+    if (saved !== VIEW_STYLE_GRID) return;
+    var list = null;
+    try {
+      list = section.querySelector("button");
+    } catch (e) {
+      return;
+    }
+    if (list && typeof list.click === "function") {
+      listRestored = true;
+      list.click();
+    }
+  }
+
   function trim(container) {
     var kids = container.children || [];
     var keptSomething = false;
     for (var i = 0; i < kids.length; i++) {
       var kid = kids[i];
-      if (isViewStyleControl(kid) || isSortControlLabel(controlLabel(kid))) {
+      if (isViewStyleControl(kid)) {
+        restoreListView(kid);
+        setHidden(kid, true);
+      } else if (isSortControlLabel(controlLabel(kid))) {
         setHidden(kid, true);
       } else {
         keptSomething = true;

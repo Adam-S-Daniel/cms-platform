@@ -111,6 +111,7 @@ function el(className, opts) {
       return m ? className.includes(m[1]) : false;
     },
     querySelector(sel) {
+      if (sel === "button") return (o.buttons || [])[0] || null;
       // Decap renders the dropdown trigger as <span role="button">, so the
       // shim's fallback selector has to match on the ROLE, not the tag.
       if (sel === '[role="button"], button') return this._button;
@@ -146,7 +147,7 @@ const groupDropdown = () => withText(dropdown(), "Group by");
 
 // Run the shim over a set of containers, returning a re-run hook so a second
 // pass can be driven the way Decap drives one (a route change).
-function runShimOver(containers) {
+function runShimOver(containers, storage) {
   const src = readAdmin(SHIM);
   const listeners = [];
   const sandbox = {
@@ -154,6 +155,7 @@ function runShimOver(containers) {
       addEventListener(type, fn) {
         listeners.push([type, fn]);
       },
+      localStorage: storage || { getItem: () => null },
     },
     document: {
       readyState: "complete",
@@ -364,5 +366,51 @@ test.describe("collection-list controls trim (sort dropdown + list/grid toggle)"
         `${JSON.stringify(no)} must NOT match`,
       ).toBe(false);
     }
+  });
+});
+
+test.describe("collection-list controls trim: an editor left on the grid", () => {
+  // Decap 3.17.3 renders the toggle as two buttons, "View as List" first
+  // and "View as Grid" second, and saves the choice under this key.
+  function toggleWithButtons() {
+    const clicks = [];
+    const list = { click: () => clicks.push("list") };
+    const grid = { click: () => clicks.push("grid") };
+    const view = el("css-1abc-ViewControlsSection", { buttons: [list, grid] });
+    return { view, clicks };
+  }
+  const saved = (value) => ({ getItem: (k) => (k === "decap-cms.entries.viewStyle" ? value : null) });
+
+  test("a saved grid is switched back to the list before the toggle hides", () => {
+    const { view, clicks } = toggleWithButtons();
+    const container = el("css-4jkl-CollectionControlsContainer", { children: [view] });
+    const rerun = runShimOver([container], saved("VIEW_STYLE_GRID"));
+    expect(clicks, "the hidden toggle's List button is pressed once").toEqual(["list"]);
+    expect(view.hidden).toBe(true);
+    // Storage still says grid (a save that did not stick): a later pass must
+    // not press again, or each press re-renders and re-runs the observer.
+    rerun();
+    expect(clicks).toEqual(["list"]);
+  });
+
+  test("a saved list, or nothing saved, presses nothing", () => {
+    for (const value of ["VIEW_STYLE_LIST", null]) {
+      const { view, clicks } = toggleWithButtons();
+      const container = el("css-4jkl-CollectionControlsContainer", { children: [view] });
+      runShimOver([container], saved(value));
+      expect(clicks, `saved ${value}`).toEqual([]);
+    }
+  });
+
+  test("blocked storage presses nothing and still hides the toggle", () => {
+    const { view, clicks } = toggleWithButtons();
+    const container = el("css-4jkl-CollectionControlsContainer", { children: [view] });
+    runShimOver([container], {
+      getItem() {
+        throw new Error("SecurityError");
+      },
+    });
+    expect(clicks).toEqual([]);
+    expect(view.hidden).toBe(true);
   });
 });
