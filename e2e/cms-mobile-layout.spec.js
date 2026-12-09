@@ -1021,7 +1021,7 @@ test.describe(
 // The item exists only on the PRODUCTION shell (admin/index.html), which
 // needs GitHub sign-in, so the shell's own pieces are lifted into the
 // test-repo shell over HTTP, the #757.1 idiom above: the floating links, their
-// styles and the inline script that keeps their hrefs (Reviews' ?return=),
+// styles and shell-floating-links.js, which keeps their hrefs (Reviews' ?return=),
 // then the deferred shims the shell loads that shape the header
 // (one-door-publish.js hides Workflow there, so the production order is
 // Contents, Reviews, Media). Everything is
@@ -1030,26 +1030,20 @@ async function liftProductionReviews(page) {
   const lifted = await page.evaluate(async () => {
     const html = await (await fetch("/admin/index.html")).text();
     const doc = new DOMParser().parseFromString(html, "text/html");
-    // The inline script syncs Live Preview first and needs its anchor too.
+    // shell-floating-links.js syncs Live Preview first and needs its anchor too.
     const links = ["live-preview-link", "reviews-link"].map((id) => doc.getElementById(id));
-    const sync = [...doc.querySelectorAll("script:not([src])")].find((s) =>
-      s.textContent.includes("syncReviewsReturn"),
-    );
     const srcs = [...doc.querySelectorAll("script[src]")].map((s) => s.getAttribute("src"));
-    if (links.includes(null) || !sync) return { ok: false, srcs };
+    if (links.includes(null) || !srcs.includes("shell-floating-links.js")) return { ok: false, srcs };
     for (const style of doc.querySelectorAll("style")) {
       if (style.textContent.includes(".floating-link")) {
         document.head.appendChild(document.importNode(style, true));
       }
     }
     for (const link of links) document.body.appendChild(document.importNode(link, true));
-    const run = document.createElement("script");
-    run.textContent = sync.textContent;
-    document.body.appendChild(run);
     return { ok: true, srcs };
   });
   expect(lifted.ok, "admin/index.html must carry #reviews-link and its ?return= sync").toBe(true);
-  for (const shim of ["one-door-publish.js", "reviews-nav-link.js"]) {
+  for (const shim of ["shell-floating-links.js", "one-door-publish.js", "reviews-nav-link.js"]) {
     expect(lifted.srcs, `admin/index.html must load ${shim}`).toContain(shim);
     await page.addScriptTag({ url: `/admin/${shim}` });
   }

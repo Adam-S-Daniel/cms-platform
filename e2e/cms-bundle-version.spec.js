@@ -12,7 +12,7 @@ const { test, expect } = require("./base");
 
 // SITE_ROOT-aware resolution. The pinned decap-cms version is read from the
 // BUILT/served admin shell `<site>/_site/admin/index.html` (the shell the
-// `page.goto("/admin/index.html")` half below actually loads), not the
+// `page.goto("/admin/")` half below actually loads), not the
 // source `admin/index.html`. The render hook copies the shell into
 // `_site/admin/` during the local-lane build; reading the served bytes keeps
 // the static pin and the runtime version probe in lockstep.
@@ -66,7 +66,10 @@ test.describe(
         if (/^decap-cms\s+\d+\.\d+\.\d+/.test(text)) versionMessages.push(text);
       });
 
-      await page.goto("/admin/index.html", { waitUntil: "domcontentloaded" });
+      // "/admin/", as editors load it: the harness's static server redirects
+      // /admin/index.html to /admin (a clean URL), where the shell's relative
+      // script paths, the vendored Decap bundle's among them, miss.
+      await page.goto("/admin/", { waitUntil: "domcontentloaded" });
       // Wait for the announce log to land. The bundle pushes it shortly
       // after the script tag parses, well before any backend call.
       await page.waitForFunction(() => !!(window.CMS || window.decapCms || window.DecapCms), null, {
