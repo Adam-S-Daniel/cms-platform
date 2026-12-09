@@ -11,7 +11,7 @@ When a run "gets stuck" it almost never means the workflow is misbehaving. The d
 
 > A *prior* run opened a `cms/<col>/<slug>` PR, that PR's required checks fail or hang, auto-merge can't fire, the spec waits up to 13–40 minutes, and times out with `Timed out waiting for PR #N to merge`. The current run then opens a *new* PR (or pushes onto the same one) — same fate.
 
-Most user-facing symptoms ("stuck for 30 min", "cancelled and restarted three times", "Docker config warning at top of log") are not the bug. The bug is in the open-PR queue.
+Most user-facing symptoms ("stuck for 30 min", "cancelled and restarted three times", "Docker config warning at top of log") are not the bug. Read the loop's own verdict first (its failure-summary comment, below); when it points at a PR, the bug is usually in the open-PR queue.
 
 ## When to invoke
 
@@ -160,7 +160,7 @@ gh pr view <N> --json mergeStateStatus,autoMergeRequest,statusCheckRollup \
          non_green: [.statusCheckRollup[] | select(.conclusion=="FAILURE" or .conclusion=="CANCELLED" or .status=="IN_PROGRESS") | .name]}'
 ```
 
-`cms-automerge-nudge.yml` handles this automatically. The platform file is `workflow_call` only; each site's thin caller declares the `*/5` cron, and GitHub throttles scheduled workflows under load — in practice it fires roughly every 45-90 min, not every 5, so worst-case time-to-merge drops from "until the sweep closes it" to that ~45-90 min window. Its recovery mechanism is an explicit synchronous `pulls.merge` (SQUASH) against any `automated-test`-labelled PR matching exactly this pattern — a real merge forces GitHub to re-evaluate mergeability fresh, dislodging the stale BLOCKED snapshot that a no-op `enablePullRequestAutoMerge` re-call was observed NOT to reliably dislodge. Re-enabling auto-merge is kept only as a **fallback**, tried when the explicit merge momentarily 405s. It only touches PRs that (1) carry `automated-test`, (2) already have auto-merge enabled OR have a non-`main` base (`basePreviewOnly` — since v0.1.52: a `cms/preview-only` PR can never get `autoMergeRequest` populated in the first place, since its base branch has no required-status-check protection for GitHub's auto-merge to key off, so the null-`autoMergeRequest` check alone would skip it forever), (3) are BLOCKED-or-unevaluated, and (4) have all required checks green — so it never re-enables auto-merge a human disabled on a main-based PR and never touches a real editor's draft.
+`cms-automerge-nudge.yml` handles this automatically. The platform file is `workflow_call` only; each site's thin caller declares the `*/5` cron, and GitHub throttles scheduled workflows far harder than that: runs land hours apart in practice (4 to 26 hours measured), so treat it as a slow backstop, never as minutes away. Its recovery mechanism is an explicit synchronous `pulls.merge` (SQUASH) against any `automated-test`-labelled PR matching exactly this pattern — a real merge forces GitHub to re-evaluate mergeability fresh, dislodging the stale BLOCKED snapshot that a no-op `enablePullRequestAutoMerge` re-call was observed NOT to reliably dislodge. Re-enabling auto-merge is kept only as a **fallback**, tried when the explicit merge momentarily 405s. It only touches PRs that (1) carry `automated-test`, (2) already have auto-merge enabled OR have a non-`main` base (`basePreviewOnly` — since v0.1.52: a `cms/preview-only` PR can never get `autoMergeRequest` populated in the first place, since its base branch has no required-status-check protection for GitHub's auto-merge to key off, so the null-`autoMergeRequest` check alone would skip it forever), (3) are BLOCKED-or-unevaluated, and (4) have all required checks green — so it never re-enables auto-merge a human disabled on a main-based PR and never touches a real editor's draft.
 
 As a manual fallback (or if you don't want to wait for the next cron pass), nudge the stuck PR by hand — re-enabling auto-merge re-evaluates the merge state:
 
@@ -170,7 +170,7 @@ gh pr merge <N> --auto --merge   # no-op re-enable; re-triggers GitHub's merge-s
 
 ### 4. Decide: rebase, close, nudge, or wait
 
-- **Stale-base, fix is on main**: the cleanest move is to *close* the stale PR (Decap will open a fresh one on the next workflow run, on top of current main):
+- **Stale-base, fix is on main**: for a loop-owned PR only (the ownership test under "Stale Decap workflow state" below; never an editor's PR), the cleanest move is to *close* the stale PR (Decap will open a fresh one on the next workflow run, on top of current main):
   ```bash
   gh pr close <N> --delete-branch --comment "closing stale CMS PR; CI ran on pre-fix tree, next workflow run opens a fresh one"
   ```
@@ -217,7 +217,7 @@ The new run opens a fresh `cms/<col>/<slug>` PR on top of current main; with the
 
 `cms-delete-published-preview.yml`'s delete spec clicks the Decap UI's "Delete published entry" menuitem. Decap renders that menuitem ONLY when the entry's collection has `delete: true` in `admin/config.yml`. If the collection is `delete: false` the status menu opens but renders an empty list, the menuitem never appears, and `getByRole("menuitem", { name: /delete (published )?entry/i }).click()` times out at the action-timeout.
 
-When triaging a stuck delete-spec, before chasing infrastructure, check the `delete:` flag for the relevant collection: `grep -A1 "name: e2e\|name: posts\|name: <collection>" admin/config.yml`. NOTE (v0.1.4+): the live `config.yml` is **rendered** by the theme gem at build time — there is no hand-authored source `admin/config.yml` in a consuming site. Grep the **rendered** output `_site/admin/config.yml` (or fetch the served `/admin/config.yml`), or the platform's template `theme/admin/config.base.yml`.
+When triaging a stuck delete-spec, before chasing infrastructure, check the `delete:` flag for the relevant collection: `grep -A1 "name: e2e\|name: posts\|name: <collection>" _site/admin/config.yml`. NOTE (v0.1.4+): the live `config.yml` is **rendered** by the theme gem at build time — there is no hand-authored source `admin/config.yml` in a consuming site. Grep the **rendered** output `_site/admin/config.yml` (or fetch the served `/admin/config.yml`), or the platform's template `theme/admin/config.base.yml`.
 
 ### 7. Empty status-menu pattern (Published button opens, nothing inside)
 
@@ -239,7 +239,7 @@ This is the same `delete: false` symptom from §6 — the menu rendered, but Dec
 
 ## Why this matters
 
-The publish-loop is the only test that exercises the live Decap → editorial-workflow → auto-merge → deploy-production chain. When it's broken, the only pre-prod safety net for the actual publish flow is broken. Every minute spent restarting cancelled runs without diagnosing the open PR queue is a minute the canary is silently red. The first action when one of these workflows looks "stuck" is *always* `gh pr list --state open --search "head:cms"`.
+The publish-loop is the only test that exercises the live Decap → editorial-workflow → auto-merge → deploy-production chain. When it's broken, the only pre-prod safety net for the actual publish flow is broken. Every minute spent restarting cancelled runs without diagnosing the open PR queue is a minute the canary is silently red. When one of these workflows looks "stuck", read its verdict first, then list the queue with `gh pr list --state open --search "head:cms"`.
 
 ## Cleanup vs triage
 
@@ -251,7 +251,7 @@ The sweep has three tiers: branch-prefix safelist (closes + deletes), `automated
 
 ## Reference
 
-- Triage workflows the platform ships: `.github/workflows/sweep-stale-cms-prs.yml` (nightly cleanup), `.github/workflows/auto-resolve-newline-conflict.yml` (re-resolves newline-only `cms/*` conflicts), `.github/workflows/cms-automerge-nudge.yml` (recovers green-but-BLOCKED CMS PRs via an explicit merge; the `*/5` cron in each site's caller is throttled to roughly 45-90 min in practice).
+- Triage workflows the platform ships: `.github/workflows/sweep-stale-cms-prs.yml` (nightly cleanup), `.github/workflows/auto-resolve-newline-conflict.yml` (re-resolves newline-only `cms/*` conflicts), `.github/workflows/cms-automerge-nudge.yml` (recovers green-but-BLOCKED CMS PRs via an explicit merge; the `*/5` cron in each site's caller runs hours apart in practice).
 - Loop workflows: `.github/workflows/cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`, `cms-preview-loops.yml`.
 - Failure surfacing: `post-failure-comment` composite action (markers `host-loop-failure-summary`, `prod-mutate-failure-summary`, `preview-loop-failure-summary`); inline error augmentation by `e2e/with-stuck-pr-diagnostic.js`.
 - Spec-helper that owns the timeout: `e2e/github-actions-poll.js` (the `Timed out waiting for PR #N to merge` error originates in its `waitForMerge`).

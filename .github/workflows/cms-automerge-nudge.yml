@@ -97,10 +97,10 @@
 #
 # The intersection above is exactly the #1812/#1815 stuck pattern. The
 # caller declares a `*/5` cron, but GitHub throttles scheduled workflows
-# under load — in practice this fires roughly every 45-90 min, not every 5
-# (the same empirical throttle cms-editorial-workflow.yml's inline poll
-# comment documents), so worst-case time-to-merge drops from "until the
-# daily sweep closes it" to that ~45-90 min window.
+# far harder than that: on both sites, 2026-11-25 to 2026-12-09, runs came
+# 4 to 26 HOURS apart. Treat this as a slow backstop, hours away, never
+# minutes; anything that must merge soon needs an event-triggered path
+# (cms-editorial-workflow.yml's in-job poll is that path).
 #
 # Out of scope:
 #

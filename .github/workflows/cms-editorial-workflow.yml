@@ -709,7 +709,7 @@ jobs:
               // is the PRIMARY recovery mechanism here, not a nice-to-have:
               // without it, this run throws, the PR's rollup goes UNSTABLE, and
               // the PR sits waiting only on cms-automerge-nudge.yml's `*/5` cron
-              // (throttled to ~45-90 min in practice) or the eventual e2e spec's
+              // (throttled to hours apart in practice) or the eventual e2e spec's
               // last-ditch recoverer. PR #2466 sat 26+ minutes green-but-unmerged
               // this way.
               if (/unstable status/i.test(msg)) {
@@ -728,8 +728,8 @@ jobs:
                 // up polling after 10 min without reaching clean/mergeable" at
                 // 01:29:36 — the ONLY pending check run that whole time was this
                 // job's own (completed 01:29:38, two seconds after the give-up).
-                // The PR was then left to cms-automerge-nudge.yml's cron (~45-90
-                // min effective cadence), which is what actually blew the preview
+                // The PR was then left to cms-automerge-nudge.yml's cron (hours
+                // apart in practice), which is what actually blew the preview
                 // spec's 25-min waitForMerge budget.
                 //
                 // So judge readiness per-check, excluding ourselves:

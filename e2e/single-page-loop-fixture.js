@@ -23,8 +23,9 @@ const YAML = require("yaml");
 
 const SINGLE_PAGE_SLUG_PREFIX = "e2e-publish-loop";
 
-// The `weight` the throw-away media item carries. Decap's media slug template
-// is `{{weight}}-{{slug}}`, so it is also the file name's prefix.
+// The `weight` the throw-away media item carries when the site's media
+// collection still has a `weight` field. A slug template of
+// `{{weight}}-{{slug}}` makes it the file name's prefix too.
 const MEDIA_WEIGHT = 0;
 
 // Month and year as the editor field's hint asks ("April 2025"). Far-future so
@@ -71,12 +72,69 @@ function slugifyTitle(title) {
     .replace(/^-+|-+$/g, "");
 }
 
-// Everything Leg A needs, a pure function of `runId`.
-function buildSinglePageMedia({ runId } = {}) {
+// The site's media collection as its editor shows it, read from the site's own
+// seam (`admin/collections.site.yml`, a bare YAML sequence): the slug template
+// and each field's label by name. The spec fills fields by these labels, so a
+// label or slug the owner changes on the site is followed, not hard-coded
+// (jodidaniel.com moved media to date order on 2026-12-04: `{{slug}}` names,
+// no `weight`, and the date field relabeled, which failed every run).
+function mediaEditorShape(seamText) {
+  let doc;
+  try {
+    doc = YAML.parse(String(seamText));
+  } catch (e) {
+    throw new Error(`mediaEditorShape: the seam does not parse: ${e.message}`);
+  }
+  const media = Array.isArray(doc) ? doc.find((c) => c && c.name === "media") : null;
+  if (!media || !Array.isArray(media.fields)) {
+    throw new Error("mediaEditorShape: the seam declares no `media` folder collection with fields.");
+  }
+  const labels = {};
+  for (const f of media.fields) {
+    if (f && typeof f.name === "string") labels[f.name] = String(f.label ?? f.name);
+  }
+  return Object.freeze({
+    slugTemplate: String(media.slug ?? "{{slug}}"),
+    labels: Object.freeze(labels),
+  });
+}
+
+// The fields the spec types, by name. Always: category, source, date_display,
+// article_url. `weight` only when the collection still has that field.
+const MEDIA_TYPED_FIELDS = Object.freeze(["category", "source", "date_display", "article_url"]);
+
+function renderSlug(template, values) {
+  const out = template.replace(/\{\{\s*([A-Za-z_]+)\s*\}\}/g, (whole, key) => {
+    if (!(key in values)) {
+      throw new Error(`buildSinglePageMedia: slug template ${JSON.stringify(template)} uses {{${key}}}, which the loop does not set.`);
+    }
+    return String(values[key]);
+  });
+  return out;
+}
+
+// Everything Leg A needs, a pure function of `runId` and the site's media shape.
+function buildSinglePageMedia({ runId, shape } = {}) {
   const id = requireRunId(runId, "buildSinglePageMedia");
+  if (!shape || typeof shape.slugTemplate !== "string" || !shape.labels) {
+    throw new Error("buildSinglePageMedia requires the site's media shape (mediaEditorShape).");
+  }
+  for (const name of ["title", ...MEDIA_TYPED_FIELDS]) {
+    if (!(name in shape.labels)) {
+      throw new Error(`buildSinglePageMedia: the site's media collection has no \`${name}\` field.`);
+    }
+  }
+  const hasWeight = "weight" in shape.labels;
   const title = `E2E publish loop ${id}`;
   const slug = slugifyTitle(title);
-  const fileSlug = `${MEDIA_WEIGHT}-${slug}`;
+  const fileSlug = renderSlug(shape.slugTemplate, hasWeight ? { slug, weight: MEDIA_WEIGHT } : { slug });
+  const fields = {
+    category: MEDIA_CATEGORY,
+    source: MEDIA_SOURCE,
+    date_display: MEDIA_DATE_DISPLAY,
+    article_url: `https://example.com/e2e-publish-loop/${id}`,
+  };
+  if (hasWeight) fields.weight = MEDIA_WEIGHT;
   return {
     runId: id,
     title,
@@ -88,13 +146,8 @@ function buildSinglePageMedia({ runId } = {}) {
     entryPath: `/collections/media/entries/${fileSlug}`,
     // _config.yml: media is `output: true` with permalink /media/:slug/.
     publicPath: `/media/${fileSlug}/`,
-    fields: {
-      category: MEDIA_CATEGORY,
-      source: MEDIA_SOURCE,
-      date_display: MEDIA_DATE_DISPLAY,
-      article_url: `https://example.com/e2e-publish-loop/${id}`,
-      weight: MEDIA_WEIGHT,
-    },
+    fields,
+    labels: shape.labels,
   };
 }
 
@@ -165,11 +218,16 @@ function sameData(a, b) {
 }
 
 // The loop's own self-churn globs (cms-recursion-churn.js `host`).
-const SELF_CHURN_GLOBS = Object.freeze([`_media/${MEDIA_WEIGHT}-${SINGLE_PAGE_SLUG_PREFIX}-*.md`]);
+const SELF_CHURN_GLOBS = Object.freeze([
+  `_media/${SINGLE_PAGE_SLUG_PREFIX}-*.md`,
+  `_media/${MEDIA_WEIGHT}-${SINGLE_PAGE_SLUG_PREFIX}-*.md`,
+]);
 
 module.exports = {
   SINGLE_PAGE_SLUG_PREFIX,
   MEDIA_WEIGHT,
+  MEDIA_TYPED_FIELDS,
+  mediaEditorShape,
   MEDIA_DATE_DISPLAY,
   MEDIA_CATEGORY,
   MEDIA_SOURCE,
