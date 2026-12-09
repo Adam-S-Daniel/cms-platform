@@ -25,12 +25,13 @@ const POST_DATE_HINT =
 const PAGE_PUBLISHED_HINT =
   "Turn this on to keep the page off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it.";
 const CONTENT_PUBLISHED_HINT =
-  "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it. " +
-  "To show it automatically later, set a Publish Date below.";
+  "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it.";
+// Only posts are scheduled (the job scans `_posts/`), and the posts
+// collection declares its own pair, so the library's says it does nothing
+// elsewhere rather than promise what no other collection gets.
 const CONTENT_DATE_HINT =
-  "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically: " +
-  "Hidden turns on until then, and it appears at the site's next daily check after that time, with this as its date. " +
-  "Turning Hidden off clears it.";
+  "Optional, and used only on blog posts: the site's daily check shows a hidden post once this date has passed. " +
+  "On other content nothing acts on it.";
 
 class FakeStyle {
   constructor() {

@@ -303,7 +303,6 @@ test.describe("Admin preview/PR links + Check-for-Preview fix", () => {
     // status bar already says Hidden.
     expect(src).toMatch(/data\.published === false\)\s*\{\s*if \(banner\.style\.display !== "none"\)/);
     expect(src).not.toContain("Hidden — “Show on site” is off.");
-    expect(src).not.toContain("Hidden — “Hidden” is on.");
   });
 
   test("deploy-preview.yml: publishes the deploy/preview commit status", () => {

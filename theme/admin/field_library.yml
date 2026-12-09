@@ -77,7 +77,8 @@ field_library:
   # datetime `format:` token matches posts.publish_date in config.base.yml.
   # Two cautions. Scheduling works only for posts: the daily job scans
   # `_posts/` and publish-date-rules.js acts on the `posts` collection, so on
-  # any other collection the date does nothing. And splice it AFTER any `date`
+  # any other collection the date does nothing, and the hints say so (the
+  # posts collection declares its own pair inline). And splice it AFTER any `date`
   # field: Decap names a new file after the first datetime field called
   # date, publishDate or publish_date, so publish_date first would name a
   # dated file after an empty Publish Date (today) instead of its Date.
@@ -88,7 +89,7 @@ field_library:
       label: Hidden
       widget: hidden-switch
       default: true
-      hint: "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it. To show it automatically later, set a Publish Date below."
+      hint: "Turn this on to keep it off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it."
     - name: publish_date
       label: Publish Date
       widget: datetime
@@ -96,7 +97,7 @@ field_library:
       date_format: "YYYY-MM-DD"
       time_format: "HH:mm"
       format: "YYYY-MM-DD HH:mm:ss ZZ"
-      hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this content on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and it appears at the site's next daily check after that time, with this as its date. Turning Hidden off clears it."
+      hint: "Optional, and used only on blog posts: the site's daily check shows a hidden post once this date has passed. On other content nothing acts on it."
 
   # A private-archive file name, its explicit publishing-permission gate, and
   # the optional public button label — a LIST of THREE fields. Uploading or

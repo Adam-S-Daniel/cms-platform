@@ -246,7 +246,7 @@ test.describe(
           section: "First post walkthrough",
           step: "C3.2",
           title: "Open the New Post form",
-          body: "Click **Posts** in the left sidebar, then **New Post**. The form mounts with empty fields for Title, URL Slug, Date, Excerpt, Body, Tags, Featured Image, Hidden, and Publish Date.",
+          body: "Click **Posts** in the left sidebar, then **New Post**. The form opens with the **Hidden** switch at the top (off, so the post shows once you publish), then Title, Body, Date, Publish Date, Excerpt, Tags, Featured Image and URL Slug.",
         });
       });
 

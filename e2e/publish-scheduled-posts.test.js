@@ -16,8 +16,14 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const SCRIPT = path.join(REPO_ROOT, "scripts", "publish_scheduled_posts.py");
 const NOW = "2026-12-09T14:00:00+00:00";
 
+const dirs = [];
+test.afterAll(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function site(posts) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scheduled-posts-"));
+  dirs.push(dir);
   fs.mkdirSync(path.join(dir, "_posts"));
   for (const [name, body] of Object.entries(posts)) fs.writeFileSync(path.join(dir, "_posts", name), body);
   return dir;
