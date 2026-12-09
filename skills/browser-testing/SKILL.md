@@ -171,18 +171,18 @@ They ignore the `page` fixture and don't need Jekyll to be running — treat the
 The current CMS is Decap, which talks to GitHub directly via the OAuth Lambda proxy and to `decap-server` locally. Specs don't need a `FileSystemDirectoryHandle` mock — Decap's local backend is just an HTTP server pointed at the on-disk repo, which Playwright's webServer config already starts. The CMS specs in tree:
 
 - `e2e/cms-smoke.spec.js` — boots `decap-server` + a static fileserver and asserts the admin shell loads, sign-in works, and at least one collection's entry list renders.
-- `e2e/cms-config.spec.js` — pure YAML invariants on `admin/config*.yml` (editorial workflow on, every folder collection has explicit `create: true` AND `delete: true`, all required fields). Runs as part of the always-run baseline. Pinned because Decap's defaults can drift between major versions.
+- `e2e/cms-config.spec.js` — pure YAML invariants on the rendered `admin/config*.yml` (editorial workflow on, every folder collection has explicit `create: true` AND `delete: true`, all required fields). Runs as part of the always-run baseline. Pinned because Decap's defaults can drift between major versions.
 - `e2e/cms-publish-flow.spec.js` — exercises the editor's status pill (Draft → In Review → Ready) and asserts each transition produces the expected GitHub label-change request via a mocked OAuth proxy.
 - `e2e/cms-preview-url.spec.js` — verifies the preview-bridge's `/preview/` URL is opened with the right collection and slug for each entry type.
 - `e2e/admin-reviews-auth.spec.js` / `-stats.spec.js` — drive the visual-regression reviews dashboard at `/admin/reviews/`. Mock the GitHub OAuth handshake using `ghp_test_token_abc123` / `ghp_fake_token_for_test` (allowlisted in `.gitleaks.toml`).
 
-Heavy CMS specs are tagged `@admin-write` (mutating) or `@admin-read` (read-only) rather than restricted by project name — the tag routes them to the admin lane (`chromium-desktop-3k` for both tags; `webkit-iphone16` for `@admin-read` only). The assertion is about app behaviour, not browser quirks, so a single desktop-Chromium project is sufficient for `@admin-write` specs; booting decap-server + Playwright on the 8 public-lane projects too would be wasted minutes.
+Heavy CMS specs are tagged `@admin-write` (mutating) or `@admin-read` (read-only) rather than restricted by project name — the tag routes them to the admin lane (`chromium-desktop-3k` for both tags; `webkit-iphone16` for `@admin-read` only). The assertion is about app behavior, not browser quirks, so a single desktop-Chromium project is sufficient for `@admin-write` specs; booting decap-server + Playwright on the 8 public-lane projects too would be wasted minutes.
 
 ### Decap config gotcha
 
-Folder collections need **explicit** `create: true` AND `delete: true` in `admin/config*.yml`. Decap defaults both to true, but the explicit form keeps editor capabilities visible in the YAML and survives major-version default changes. `files:` collections never expose create/delete in the UI — convert to `folder:` if editors need to add or remove entries. `cms-config.spec.js` locks this in structurally. NOTE (v0.1.4+): the live config is **rendered** from `theme/admin/config.base.yml` by the theme gem (no source `admin/config.yml` in a consumer); edit the `.base.yml` template, and in a consumer-mode spec read the **served** bytes (`/admin/config.yml`) or `_site/admin/config.yml`, never `theme/admin` — see `e2e/admin-spec-source-read-lint.test.js`.
+Folder collections need **explicit** `create: true` AND `delete: true` in `theme/admin/config.base.yml` (rendered to `_site/admin/config.yml`). Decap defaults both to true, but the explicit form keeps editor capabilities visible in the YAML and survives major-version default changes. `files:` collections never expose create/delete in the UI — convert to `folder:` if editors need to add or remove entries. `cms-config.spec.js` locks this in structurally. NOTE (v0.1.4+): the live config is **rendered** from `theme/admin/config.base.yml` by the theme gem (no source `admin/config.yml` in a consumer); edit the `.base.yml` template, and in a consumer-mode spec read the **served** bytes (`/admin/config.yml`) or `_site/admin/config.yml`, never `theme/admin` — see `e2e/admin-spec-source-read-lint.test.js`.
 
-If a UI-driven delete spec on a collection ever stops "doing anything" silently, check the collection's `delete:` flag first — Decap renders the delete menuitem only when `delete: true`. (This bit `cms-delete-published.spec.js` until PR #302 flipped the e2e collection's flag.)
+If a UI-driven delete spec on a collection ever stops "doing anything" silently, check the collection's `delete:` flag first — Decap renders the delete menuitem only when `delete: true`.
 
 ### Native window.confirm() in delete / unpublish flows
 
@@ -220,7 +220,7 @@ Navigating by hash straight from one ENTRY route to another and then publishing 
 
 - **Give each publish its own page:** a separate `test()` (the `page` fixture is per-test) or an explicit `browser.newContext()`. Never publish two entries through one page object.
 - **If one test must touch two entries, go via the collection route** (or the "← Writing in …" back link) between them — never entry → entry.
-- **Recognise the symptom:** a publish that "did nothing" and a downstream wait that times out. Read the console before debugging the publish path; this produced two spurious failures in the #329 acceptance suite before it was isolated, and the fix was one session per scenario.
+- **Recognize the symptom:** a publish that "did nothing" and a downstream wait that times out. Read the console before debugging the publish path; it has produced spurious failures before it was isolated, and the fix was one session per scenario.
 
 No lint enforces this yet. If it bites again, the publish-path AST lint from https://github.com/Adam-S-Daniel/cms-platform/issues/382 (`e2e/status-dropdown-selector.test.js`) is where a detector belongs.
 

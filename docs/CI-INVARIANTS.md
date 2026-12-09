@@ -161,10 +161,11 @@ the caller repo's last `window_hours` (default **48h**):
   new issue, the audit drops findings that a tracking issue closed inside the
   window already reported (a `Closes #n` fix PR closes it while its runs are
   still in the window).
-- **Why 48h:** crons here run late (`*/5` fires every 45-90 min; daily crons
-  4-5h late), so two daily audits can be ~29h apart. Run-id dedupe prevents
-  double reports. **Never depend on cron cadence**: anything that must happen
-  within minutes needs an event trigger.
+- **Why 48h:** crons here run late. Measured on both sites from 2026-11-25 to
+  2026-12-09, a `*/5` cron ran 4 to 26 hours apart and two daily audits up to
+  ~33h apart; 48h still covers that. Run-id dedupe prevents double reports.
+  **Never depend on cron cadence**: treat a cron backstop as hours away, never
+  minutes; anything that must happen soon needs an event trigger.
 
 **Runner-starvation carve-out (v0.1.76).** GitHub reports a run `failure` when
 its jobs were cancelled before any runner was assigned. `partitionStarvedRuns`
