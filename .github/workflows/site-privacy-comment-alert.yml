@@ -64,8 +64,13 @@ jobs:
     steps:
       # The CALLER's tree: the scan script and the matcher it imports are the
       # sync-delivered copies in the site's own .githooks/.
+      # The DEFAULT BRANCH's scanner, never a pull request's (#1197): on a
+      # `pull_request_review` event the checkout's default ref is the pull
+      # request's merge commit, whose .githooks/privacy-comment-scan.py would
+      # run with the denylist and send the alert.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .githooks
           persist-credentials: false
       # The scan is Python; pin it rather than inherit the runner image's

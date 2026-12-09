@@ -483,7 +483,7 @@ from an unkillable gate**, not a bigger number:
 `detect-changed-pages.js` marks every page changed on a `_config.yml`, layout,
 include or CSS edit, and the spec captured every page twice: about 25 minutes
 on jodidaniel.com (515 pages) for PR 716, which changed only a PDF-capture key
-and rendered nothing differently. `scripts/visual-regression-prefilter.sh` now
+and rendered nothing differently. The `build-base` job now
 builds the merge base too (its own `Gemfile.lock`, so a theme bump is compared
 against the old gem; both builds with one `time:` taken once, or Jekyll's build
 time leaks into page metadata; not a fixed past date, which hides every post
@@ -497,8 +497,8 @@ added about 5 seconds.
 
 **The before side is the merge-base build, served on the runner; pages run in
 parallel and stop early (2026-12-08).** `e2e/visreg-sides.js`: once the
-prefilter has written its `ready` marker, the spec compares the prefilter's
-HEAD build (port 4000) against its merge-base build (port 4001) instead of
+prefilter has written its `ready` marker, the spec compares the
+HEAD build (port 4000) against the merge-base build (port 4001) instead of
 `_site` against production, with production as the fallback. That removes the
 CloudFront round trip and its timing flukes, and keeps changes merged to main
 after the branch started out of this PR's review. Each test captures one page
@@ -514,6 +514,25 @@ after 12 differing, 23 s). A shared change that alters nothing still checks
 every page (about 4.5 minutes for 514 pages at 8 workers). Worker processes
 share state only through append-only line files (`different.txt`,
 `not-checked.txt`, `prod-missing.txt`).
+
+**The pull request's code never runs where the verdict is made (#1197).** A
+same-repository branch's Gemfile and `_plugins/*.rb` run during its Jekyll
+build. When that build shared a job with the screenshots and
+`compute-visual-diffs.js`, a plugin could write a clean `diffs.json` (or copy
+its own build over the "before" side) and the required
+`visual-regression / approve-regression` gate auto-passed. Now `build-head`
+builds the pull request with a read-only token and no secrets, `build-base`
+builds the merge base from main's own code, and `generate` downloads both as
+artifacts and screenshots, compares and decides without running any file of
+the pull request: its site checkout sits in `site/`, off the platform scripts'
+module path, and it restores no cache (`build-head` can write the pull
+request's cache scope, so a cached browser or bundle could be planted). The
+compute step fails on a missing, empty or malformed `diffs.json` and on a
+capture that compared no page, and `approve-regression` fails when the head
+build failed or `generate` did not run after it. What this does not stop: a
+page's own JavaScript, served in the screenshot browser, can still choose what
+to render; review of the diff is the guard for that. Locked by
+`e2e/visual-regression-step-order.test.js`.
 
 **The comparison video shows only visually different pages, and new pages are not regressions.**
 A page is "new" only when the before side (the merge-base build, or production in the fallback) confirms absence (HTTP 404/410, recorded in `prod-missing.txt` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Before Version Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. A failed after-side capture leaves no after picture, which also scores `different`. Only a test that dies outright on both sides leaves `no-baseline`.

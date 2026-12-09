@@ -51,8 +51,12 @@ function npmChromiumBuild() {
   return browsers.find((b) => b.name === "chromium-headless-shell").revision;
 }
 
-// Every `playwright==<version>` token in any workflow's run: scripts, as
-// { file, line, version }. A lexical token, so a regex is the right tool.
+// Every `playwright==<version>` token in any workflow's run: scripts, and in
+// any hashed requirements file under scripts/requirements/ that a workflow
+// installs with `--require-hashes -r` (#1197), as { file, line, version }. A
+// lexical token, so a regex is the right tool. A requirements file counts as
+// the workflow that installs it.
+const REQ_DIR = path.join(__dirname, "..", "scripts", "requirements");
 function pythonPins() {
   const out = [];
   for (const file of listWorkflows()) {
@@ -60,6 +64,12 @@ function pythonPins() {
     for (const { script, line } of runScripts(text)) {
       for (const m of script.matchAll(/(?<![\w-])playwright==([^\s'"]+)/g)) {
         out.push({ file: path.basename(file), line, version: m[1] });
+      }
+      for (const m of script.matchAll(/scripts\/requirements\/([\w.-]+\.txt)/g)) {
+        const req = fs.readFileSync(path.join(REQ_DIR, m[1]), "utf8");
+        for (const p of req.matchAll(/^playwright==([^\s\\]+)/gm)) {
+          out.push({ file: path.basename(file), line, version: p[1], via: m[1] });
+        }
       }
     }
   }

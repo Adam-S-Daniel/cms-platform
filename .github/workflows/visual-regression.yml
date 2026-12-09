@@ -149,6 +149,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       salient: ${{ steps.salience.outputs.salient }}
+      base-sha: ${{ steps.pin.outputs.base-sha }}
+      build-time: ${{ steps.pin.outputs.build-time }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -254,8 +256,29 @@ jobs:
           salient=$(node .cms-platform/e2e/visual-regression-salient.js --status --base-rev "$merge_base" < "$changed_paths")
           echo "salient=${salient}"
           echo "salient=${salient}" >> "$GITHUB_OUTPUT"
+      # The merge base both builds compare against, and the one `time:` both
+      # builds get (so build-time metadata cannot differ), fixed here so the
+      # two build jobs below agree without talking to each other.
+      - name: Pin the merge base and the build time
+        id: pin
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          echo "base-sha=$(git merge-base "origin/${BASE}" HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build-time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-  generate:
+  # ── The two builds ───────────────────────────────────────────────────
+  # The pull request's own code (its Gemfile, _plugins/*.rb, any gem it pins)
+  # runs ONLY in `build-head`, which holds no secret, no AWS role and a
+  # read-only token, and hands `generate` nothing but the built HTML. The
+  # merge base is built by `build-base` from main's own reviewed code. So the
+  # job that screenshots, compares and decides the required gate's verdict
+  # runs no pull request code: a branch's plugin cannot write a clean
+  # diffs.json or a fake "before" side (#1197). Neither build restores a cache
+  # `generate` restores, and `generate` restores none: a job running pull
+  # request code can write the pull request's cache scope.
+  build-head:
     needs: detect
     # Build + screenshot only when the diff can shift rendered output
     # (detect.salient) AND the actor can produce a meaningful diff. Bundler
@@ -266,6 +289,102 @@ jobs:
       needs.detect.outputs.salient == 'true' &&
       (github.actor != 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/bundler/'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The Jekyll build reads no git history (cms-platform#541).
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+
+      - name: Build Jekyll site
+        # The consuming repo must provide a buildable Jekyll site +
+        # Gemfile; the platform itself is a theme gem (see header). Built
+        # BEFORE "Detect changed pages" in `generate`: the detector's
+        # canonical page universe is a scan of the built site (which
+        # discovers site-owned collections its hardcoded fallback has never
+        # heard of — the /tools/ pages on adamdaniel.ai were invisible to the
+        # regression gate when this ran the other way around). Locked by
+        # e2e/visual-regression-step-order.test.js.
+        env:
+          BUILD_TIME: ${{ needs.detect.outputs.build-time }}
+        run: |
+          set -euo pipefail
+          printf 'time: "%s"\n' "$BUILD_TIME" > "$RUNNER_TEMP/fixed-time.yml"
+          bundle exec jekyll build --quiet \
+            --config "_config.yml,$RUNNER_TEMP/fixed-time.yml" \
+            --destination "$RUNNER_TEMP/head-site"
+
+      - name: Hand the built site to generate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: visreg-head-site
+          path: ${{ runner.temp }}/head-site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  build-base:
+    needs: detect
+    if: >-
+      needs.detect.outputs.salient == 'true' &&
+      (github.actor != 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/bundler/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the merge base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.detect.outputs.base-sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # No bundler cache: `build-head` runs pull request code that can write
+      # this run's cache scope, and this build must be main's own.
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
+        with:
+          ruby-version: '3.2'
+          bundler-cache: false
+
+      - name: Build the merge base
+        env:
+          BUILD_TIME: ${{ needs.detect.outputs.build-time }}
+          BUNDLE_FROZEN: "true"
+        run: |
+          set -euo pipefail
+          bundle install --quiet
+          printf 'time: "%s"\n' "$BUILD_TIME" > "$RUNNER_TEMP/fixed-time.yml"
+          bundle exec jekyll build --quiet \
+            --config "_config.yml,$RUNNER_TEMP/fixed-time.yml" \
+            --destination "$RUNNER_TEMP/base-site"
+
+      - name: Hand the merge-base build to generate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: visreg-base-site
+          path: ${{ runner.temp }}/base-site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # ── Screenshot, compare, decide: no pull request code runs here ──────
+  generate:
+    needs: [detect, build-head, build-base]
+    # A failed merge-base build is not fatal: the screenshots then compare
+    # against production, as before the two-build comparison. A failed or
+    # skipped head build means there is nothing to screenshot.
+    if: ${{ !cancelled() && needs.build-head.result == 'success' }}
+    runs-on: ubuntu-latest
     outputs:
       visually-different: ${{ steps.compute.outputs.visually-different }}
     env:
@@ -274,15 +393,20 @@ jobs:
       APEX_DOMAIN: ${{ vars.CMS_APEX }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.PREVIEW_CLOUDFRONT_ID }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      # The site checkout sits in a SUB-directory, never the workspace root,
+      # so no `node_modules/` a pull request commits sits on the module path
+      # of the platform scripts under .cms-platform/e2e (e2e/trusted-yaml.js).
+      SITE_ROOT: ${{ github.workspace }}/site
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # Not full history (cms-platform#541): "Detect changed pages" runs
-          # ensure-merge-base.js for origin/main itself, and the Jekyll build
-          # reads no git history.
+          # ensure-merge-base.js for origin/main itself. Read as DATA only:
+          # nothing in this job runs a file from this tree.
           fetch-depth: 2
+          path: site
 
       - name: Checkout platform (e2e video-regression pipeline)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -291,66 +415,38 @@ jobs:
           ref: ${{ inputs.platform_ref }}
           path: .cms-platform
 
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
-        with:
-          ruby-version: '3.2'
-          bundler-cache: true
-
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: .cms-platform/e2e/package-lock.json
 
       - name: Install npm dependencies
         working-directory: .cms-platform/e2e
         run: npm ci
 
-      # Playwright downloads a separate browser build per OS release, but the
-      # browser directory name carries only the revision, so a build cached on
-      # one runner image looks installed on another and the download is
-      # skipped. The image's OS release (ubuntu24, ubuntu26...) goes in the key.
-      - name: Name the runner image for the browser cache key
-        id: image
-        run: echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.image.outputs.os }}-${{ hashFiles('.cms-platform/e2e/package-lock.json') }}
-
+      # No browser cache: see the note above `build-head`. A cached browser
+      # is an executable a pull request's build could have planted.
       - name: Install Playwright browsers
-        if: steps.pw-cache.outputs.cache-hit != 'true'
         uses: ./.cms-platform/.github/actions/install-playwright-browsers
         with:
           browser: chromium
-
-      # Browsers came from the cache, so only the apt half is missing.
-      - name: Install Playwright OS deps (browsers cached)
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        uses: ./.cms-platform/.github/actions/install-playwright-browsers
-        with:
-          browser: chromium
-          deps-only: "true"
 
       - name: Install ffmpeg
         if: ${{ inputs.comparison_video }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
-      - name: Build Jekyll site
-        # The consuming repo must provide a buildable Jekyll site +
-        # Gemfile; the platform itself is a theme gem (see header).
-        # MUST run BEFORE "Detect changed pages": the detector's canonical
-        # page universe is a scan of the built _site (which discovers
-        # site-owned collections its hardcoded fallback has never heard
-        # of — the /tools/ pages on adamdaniel.ai were invisible to the
-        # regression gate when this ran the other way around). Locked by
-        # e2e/visual-regression-step-order.test.js.
-        run: bundle exec jekyll build --quiet
+      - name: Fetch the pull request's build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: visreg-head-site
+          path: site/_site
+
+      - name: Fetch the merge-base build
+        if: ${{ needs.build-base.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: visreg-base-site
+          path: ${{ runner.temp }}/visreg-prefilter/base-site
 
       - name: Detect changed pages
         run: node .cms-platform/e2e/detect-changed-pages.js > /tmp/page-changes.json
@@ -359,14 +455,22 @@ jobs:
         # A _config.yml, layout, include or CSS edit marks EVERY page changed,
         # and the screenshot step captures all of them twice (~25 min for
         # jodidaniel.com's 515 pages, on a PR that rendered nothing
-        # differently: jodidaniel.com PR 716). This builds the merge base
-        # too and drops pages whose built HTML is byte-identical, unless a
-        # shared file (CSS, JS, an image) changed. Rules and why:
-        # e2e/build-identical-pages.js. Fails open: on any error
-        # page-changes.json is untouched and every page is captured.
+        # differently: jodidaniel.com PR 716). This drops pages whose built
+        # HTML is byte-identical at the merge base, unless a shared file
+        # (CSS, JS, an image) changed. Rules and why:
+        # e2e/build-identical-pages.js. Fails open: with no merge-base build,
+        # or on any error, page-changes.json is untouched and every page is
+        # captured against production.
+        if: ${{ needs.build-base.result == 'success' }}
         continue-on-error: true
-        timeout-minutes: 10
-        run: bash .cms-platform/scripts/visual-regression-prefilter.sh /tmp/page-changes.json "$RUNNER_TEMP/visreg-prefilter"
+        env:
+          PREFILTER_DIR: ${{ runner.temp }}/visreg-prefilter
+        run: |
+          set -euo pipefail
+          ln -s "$SITE_ROOT/_site" "$PREFILTER_DIR/head-site"
+          node .cms-platform/e2e/build-identical-pages.js \
+            /tmp/page-changes.json "$PREFILTER_DIR/head-site" "$PREFILTER_DIR/base-site"
+          touch "$PREFILTER_DIR/ready"
 
       - name: Show page changes
         run: cat /tmp/page-changes.json
@@ -382,7 +486,7 @@ jobs:
           # regression-video.spec.js doesn't read it today, but the rule is uniform
           # and future-proofs a later guard. Locked by
           # e2e/loop-site-root-lint.test.js.
-          SITE_ROOT: ${{ github.workspace }}
+          SITE_ROOT: ${{ github.workspace }}/site
           PAGE_CHANGES_PATH: /tmp/page-changes.json
           # The prefilter's two builds: when it finished, the spec compares
           # this PR's build against the merge-base build, both served on the
@@ -404,33 +508,33 @@ jobs:
             .cms-platform/screenshots/regression/pr \
             .cms-platform/screenshots/regression/prod \
             .cms-platform/screenshots/regression/diffs.json
-          cat .cms-platform/screenshots/regression/diffs.json || true
-          # Robust read of the visuallyDifferent total. A MISSING/EMPTY
-          # diffs.json is tolerated as 0; a PRESENT-but-malformed one
-          # fails LOUD with an actionable message instead of a cryptic
-          # SyntaxError.
+          cat .cms-platform/screenshots/regression/diffs.json
+          # FAIL CLOSED (#1197): the verdict below decides whether the
+          # required gate asks a human. A missing, empty or malformed
+          # diffs.json, or a capture that compared no page at all (the
+          # screenshot step crashed before writing one), is an unknown
+          # result, never "0 different".
           VD=$(node -e '
             const fs = require("fs");
             const p = ".cms-platform/screenshots/regression/diffs.json";
-            if (!fs.existsSync(p)) {
-              console.error("[visreg] " + p + " not written — treating as 0 visually-different.");
-              process.stdout.write("0");
-              process.exit(0);
-            }
+            const fail = (m) => { console.error("::error::[visreg] " + m); process.exit(1); };
+            if (!fs.existsSync(p)) fail(p + " was not written; the regression result is unknown.");
             const raw = fs.readFileSync(p, "utf8").trim();
-            if (!raw) {
-              console.error("[visreg] " + p + " is empty — treating as 0 visually-different.");
-              process.stdout.write("0");
-              process.exit(0);
-            }
+            if (!raw) fail(p + " is empty; the regression result is unknown.");
             let j;
             try {
               j = JSON.parse(raw);
             } catch (e) {
-              console.error("::error::[visreg] " + p + " is present but not valid JSON (" + e.message + "). First 200 chars: " + raw.slice(0, 200));
-              process.exit(1);
+              fail(p + " is not valid JSON (" + e.message + "). First 200 chars: " + raw.slice(0, 200));
             }
-            const vd = (j && j.totals && j.totals.visuallyDifferent) || 0;
+            const t = j && j.totals;
+            const vd = t && t.visuallyDifferent;
+            if (!Number.isInteger(vd) || vd < 0) fail(p + " has no visually-different count.");
+            const pages = Array.isArray(j.pages) ? j.pages : [];
+            const judged = pages.filter((x) => ["identical", "different", "new", "not-checked"].includes(x.status));
+            if (pages.length > 0 && judged.length === 0) {
+              fail("no page of " + pages.length + " was compared (no screenshot on either side); the capture failed.");
+            }
             process.stdout.write(String(vd));
           ')
           echo "visually-different=$VD" >> "$GITHUB_OUTPUT"
@@ -452,15 +556,34 @@ jobs:
       # AWS / S3 / CloudFront / PR-comment steps are skipped for
       # Dependabot PRs (no OIDC role access) and no-op when the AWS
       # vars/secrets are unset on the consuming repo.
-      - name: Configure AWS credentials
+      # A run that finishes after the pull request closed must not upload:
+      # deploy-preview.yml's teardown already emptied pr-<N>/, and pictures
+      # uploaded now would outlive it (#1197). Checked again after the upload,
+      # which deletes what it wrote if the pull request closed meanwhile.
+      - name: Is the pull request still open
+        id: open
         if: github.actor != 'dependabot[bot]' && env.PREVIEW_BUCKET != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          state=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq .state)
+          echo "state=${state}"
+          echo "open=$([ "$state" = open ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials
+        if: github.actor != 'dependabot[bot]' && env.PREVIEW_BUCKET != '' && steps.open.outputs.open == 'true'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Upload video, screenshots and diffs JSON to S3
-        if: github.actor != 'dependabot[bot]' && env.PREVIEW_BUCKET != ''
+        if: github.actor != 'dependabot[bot]' && env.PREVIEW_BUCKET != '' && steps.open.outputs.open == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           # The capture's own PNGs, for the dashboard's before/after viewer
           # (theme/admin/reviews/compare.js). Before regression.json, which
@@ -481,6 +604,13 @@ jobs:
             "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.json" \
             --cache-control "no-cache, must-revalidate" \
             --content-type "application/json"
+          # Closed while uploading: take back what this run wrote.
+          if [ "$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq .state)" != open ]; then
+            echo "::notice::pull request closed during the upload; removing this run's pictures"
+            aws s3 rm "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression/" --recursive --only-show-errors
+            aws s3 rm "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.mp4" --only-show-errors
+            aws s3 rm "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/regression.json" --only-show-errors
+          fi
 
       - name: Post regression video comment
         if: github.actor != 'dependabot[bot]'
@@ -613,7 +743,7 @@ jobs:
           retention-days: 14
 
   approve-regression:
-    needs: [detect, generate]
+    needs: [detect, build-head, build-base, generate]
     # ALWAYS runs so this (required) check always reports a status — even
     # when `generate` was skipped (a non-salient PR, or a non-bundler
     # Dependabot bump). It enters the manual `regression-review` environment
@@ -634,6 +764,7 @@ jobs:
         # must not read as "nothing salient".
         env:
           DETECT_RESULT: ${{ needs.detect.result }}
+          HEAD_RESULT: ${{ needs.build-head.result }}
           GENERATE_RESULT: ${{ needs.generate.result }}
           # Via env, never `${{ }}` in run: text: the output derives from the
           # PR's built tree, so interpolating it would run PR-controlled shell
@@ -643,8 +774,14 @@ jobs:
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "::error::detect did not succeed (${DETECT_RESULT}); cannot decide whether a render change needs review."
             exit 1
+          elif [ "$HEAD_RESULT" = "failure" ] || [ "$HEAD_RESULT" = "cancelled" ]; then
+            echo "::error::build-head did not complete (${HEAD_RESULT}); regression result is unknown."
+            exit 1
           elif [ "$GENERATE_RESULT" = "failure" ] || [ "$GENERATE_RESULT" = "cancelled" ]; then
             echo "::error::generate did not complete (${GENERATE_RESULT}); regression result is unknown."
+            exit 1
+          elif [ "$HEAD_RESULT" = "success" ] && [ "$GENERATE_RESULT" != "success" ]; then
+            echo "::error::the pull request built but generate did not run (${GENERATE_RESULT}); regression result is unknown."
             exit 1
           elif [ "$GENERATE_RESULT" != "success" ]; then
             echo "Auto-approved: no salient render change to review (generate: ${GENERATE_RESULT})."

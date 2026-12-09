@@ -421,8 +421,11 @@ class TestCrossPostReusable:
         setup = _step_named(self.data, "Set up Python")
         assert setup["uses"].startswith("actions/setup-python@")
         install = _step_named(self.data, "Install cross-post dependencies")
-        for pin in ("'markdown-it-py==4.2.0'", "'mdurl==0.1.2'", "'pyyaml==6.0.3'"):
-            assert pin in install["run"], pin
+        # Hashed, transitive pins included (#1197).
+        assert "--require-hashes -r .cms-platform/scripts/requirements/cross-post.txt" in install["run"]
+        req = (REPO_ROOT / "scripts" / "requirements" / "cross-post.txt").read_text()
+        for pin in ("markdown-it-py==4.2.0", "mdurl==0.1.2", "pyyaml==6.0.3"):
+            assert pin in req, pin
         assert "if" not in install and "if" not in setup
         detect = names.index("Detect newly published posts")
         assert names.index("Set up Python") < names.index("Install cross-post dependencies") < detect

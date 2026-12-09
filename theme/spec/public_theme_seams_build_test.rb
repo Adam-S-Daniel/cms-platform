@@ -16,6 +16,7 @@ require_relative '../lib/cms-platform-theme/auto_tag_pages'
 require_relative '../lib/cms-platform-theme/cachebust_filter'
 require_relative '../lib/cms-platform-theme/rel_me_filter'
 require_relative '../lib/cms-platform-theme/listing_excerpt'
+require_relative '../lib/cms-platform-theme/safe_link_url'
 
 # jekyll-seo-tag is unrelated to these checks and is not a test dependency.
 class ThemeSeamsSeoStandIn < Liquid::Tag
@@ -118,6 +119,14 @@ class PublicThemeSeamsBuildTest < Minitest::Test
                  nav(parse(out, 'index.html'))
     assert_equal [['Home', '/sub/', nil, nil], ['Ext', '//example.net/x/', nil, nil]],
                  nav(parse(out, 'about/index.html'))
+  end
+
+  def test_a_script_scheme_nav_link_is_not_rendered
+    links = [{ 'label' => 'Bad', 'url' => 'javascript:alert(1)' }, { 'label' => 'Bad2', 'url' => " java\tscript:x" },
+             { 'label' => 'Mail', 'url' => 'mailto:someone@example.com' }]
+    out = build(config: { 'cms' => { 'nav_links' => links } })
+    assert_equal [['Mail', 'mailto:someone@example.com', nil, nil]], nav(parse(out, 'about/index.html'))
+    refute_includes File.read(File.join(out, 'about/index.html')), 'script:'
   end
 
   def test_nav_links_render_the_nav_on_a_site_without_a_blog

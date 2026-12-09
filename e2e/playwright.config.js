@@ -732,6 +732,10 @@ const PLATFORM_META_SPECS = [
   // definition + playwright.config.js to lock `matrix.project` against the
   // real project list. Platform-internal, self-CI only.
   "ci-matrix.test.js",
+  // #1197: lint the e2e reusable (local lane never sees CMS_E2E_PAT) and unit-test
+  // the shard-union check the e2e gate runs; both read platform-only files.
+  "e2e-local-lane-no-pat.test.js",
+  "shard-union-check.test.js",
   // Reads EVERY platform reusable workflow DEFINITION to assert each
   // harness-running step declares the PW_PROJECT its --project flags imply (so
   // the browser self-heal can't re-download engines the step never installed).

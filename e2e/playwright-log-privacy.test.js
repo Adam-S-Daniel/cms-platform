@@ -53,8 +53,11 @@ function browserAndUpload(workflow, stem) {
   const steps = Object.values(parseYaml(readWorkflow(workflow)).jobs)
     .flatMap((job) => job.steps || []);
   const runs = steps.filter(runsBrowser);
+  // The upload that carries this run's log: a workflow may also upload other
+  // artifacts (a shard's spec list, a build handed to the next job).
   const uploads = steps.filter((step) =>
-    String(step.uses || "").startsWith("actions/upload-artifact@"));
+    String(step.uses || "").startsWith("actions/upload-artifact@") &&
+    String((step.with || {}).path || "").split("\n").map((l) => l.trim()).includes(`/tmp/${stem}.log`));
   expect(runs, workflow).toHaveLength([].concat(RUNS.get(workflow)).length);
   expect(uploads, workflow).toHaveLength(1);
   const selected = runs.filter((step) => String(step.run).includes(`/tmp/${stem}.log`));

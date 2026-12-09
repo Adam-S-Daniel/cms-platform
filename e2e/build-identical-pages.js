@@ -10,7 +10,7 @@
 // built HTML is byte-identical at the merge base cannot have been changed by
 // it.
 //
-// How: scripts/visual-regression-prefilter.sh builds the site twice with one
+// How: visual-regression.yml builds the site twice (build-head, build-base) with one
 // `time:` taken once (Jekyll's build time otherwise leaks into
 // article:published_time and feed dates), once at HEAD and once at the merge
 // base with the base's own Gemfile.lock, so a theme-gem bump is compared
