@@ -129,7 +129,7 @@ function loadEntryStatus() {
 function cardFor(fileSlug) {
   const href = `#/collections/posts/entries/${encodeURIComponent(fileSlug)}`;
   const slug = decodeURIComponent(/#\/collections\/posts\/entries\/([^?#]+)/.exec(href)[1]);
-  return { slug, state: { label: "Published", color: "#1a7f37", live: true } };
+  return { slug, state: { live: true } };
 }
 
 const DRAFT_PR = { ...PR, labels: [] };
@@ -159,7 +159,7 @@ test.describe("posts-list-enhance.js maps a draft to its PR whatever its branch 
 
       const badge = hook.badgeFor(cardFor(fileSlug), { prBySlug: map });
       expect(badge.label).toBe(model.STATUS_LABELS.draft);
-      expect(badge.label).not.toBe(model.SHORT_LABELS.live);
+      expect(badge.status).not.toBe(model.STATUS.LIVE);
     });
   }
 
