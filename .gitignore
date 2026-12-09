@@ -22,6 +22,8 @@ _site/
 .jekyll-cache/
 .sass-cache/
 vendor/
+# ...but not the Decap bundle the admin serves from its own origin (#1197).
+!/theme/admin/vendor/
 .bundle/
 
 # e2e local-lane self-test fixture (e2e/fixture-site/): its SOURCE is

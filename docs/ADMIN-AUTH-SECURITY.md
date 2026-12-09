@@ -570,8 +570,8 @@ is therefore expensive. What was weighed:
 
 | Measure | Status | Why |
 |---|---|---|
-| Subresource Integrity on the Decap bundle | **Shipped.** All three shells load `decap-cms` from unpkg with `integrity` + `crossorigin`; `e2e/admin-pin-invariant.test.js` locks it. | It is the only third-party script in the admin, and it runs with the token in reach. The browser now refuses a bundle whose bytes differ from the release that was reviewed. |
-| Security headers | **Deployed and enforced on both consumer sites** — [#515](https://github.com/Adam-S-Daniel/cms-platform/issues/515). Measured 2026-10-06 over HTTPS with TLS verification on: `/`, `/admin/` and `/admin/reviews/` on adamdaniel.ai and jodidaniel.com answer HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options` and `frame-ancestors 'self'`; the `/admin/` pages carry the full policy in the enforcing `Content-Security-Policy` header and no `Content-Security-Policy-Report-Only` header. The template default for a NEW site is still `AdminCspMode=report-only` | Both distributions send HSTS, `nosniff`, `Referrer-Policy` and same-origin framing once a site redeploys its bootstrap stack; `/admin/*` adds a CSP, Report-Only until `AdminCspMode=enforce`. Decap's `new Function` and the per-site inline scripts keep `script-src` loose; the gain is `connect-src`, `object-src`, `base-uri` and `frame-ancestors`. See [Security headers](#security-headers) below. |
+| Subresource Integrity on the Decap bundle | **Shipped.** All three shells load `decap-cms` with `integrity` + `crossorigin`; `e2e/admin-pin-invariant.test.js` locks it. Since #1197 the bundle is vendored in the gem (`theme/admin/vendor/decap-cms@<v>/`) and served from the admin origin, not unpkg. | It is the only third-party script in the admin, and it runs with the token in reach. The browser refuses a bundle whose bytes differ from the release that was reviewed, and the admin policy names no CDN. |
+| Security headers | **Deployed and enforced on both consumer sites** — [#515](https://github.com/Adam-S-Daniel/cms-platform/issues/515). Measured 2026-10-06 over HTTPS with TLS verification on: `/`, `/admin/` and `/admin/reviews/` on adamdaniel.ai and jodidaniel.com answer HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options` and `frame-ancestors 'self'`; the `/admin/` pages carry the full policy in the enforcing `Content-Security-Policy` header and no `Content-Security-Policy-Report-Only` header. The template default for a NEW site is still `AdminCspMode=report-only` | Both distributions send HSTS, `nosniff`, `Referrer-Policy` and same-origin framing once a site redeploys its bootstrap stack; `/admin/*` adds a CSP, Report-Only until `AdminCspMode=enforce`. Since #1197 `script-src` is `'self' 'unsafe-eval'` (Decap's `new Function`): no inline script, no CDN. See [Security headers](#security-headers) below. |
 | Narrower permissions | Evaluated, spike pending — [#516](https://github.com/Adam-S-Daniel/cms-platform/issues/516); `read:user` replaces `user` in the proxy's default scope (platform default since #548). **Unverified: the live proxies' `GITHUB_SCOPE`** — the proxies were redeployed 2026-10-04 at v0.1.126, after #548, so `read:user` is probable, but nobody has observed it; the check is [below](#the-interim-step-readuser-instead-of-user) | An OAuth App cannot be limited to one repository. The real narrowing is a GitHub App user token (site repo only, fine-grained, optionally expiring), which changes how every editor signs in. The source evaluation, the minimal permission set and the spike kit are in [GitHub App sign-in](#github-app-sign-in-516) below. |
 | A separate origin for the editor | **Opt-in, per site** — [#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517); own-origin distribution/router shipped in [#549](https://github.com/Adam-S-Daniel/cms-platform/pull/549) and exact same-origin vendored RUM shipped in [#551](https://github.com/Adam-S-Daniel/cms-platform/pull/551). Neither consumer has opted in as of 2026-10-07: both public admin routes answer 200 with no redirect (see [rollout status](#rollout-status-and-owner-decision)); off until a site follows the [per-site runbook](#runbook-per-site). | Public pages share the origin, and so do their scripts. The CloudWatch RUM client is no longer fetched from AWS: the gem ships the exact release and pages load it from the site's own origin (rule below), which takes the RUM CDN out of the page but not the client out of the token's reach. Opted in, the editor is served by a distribution of its own that never returns a page with public-page script, and the apex only redirects to it. That closes public-page scripts' reach to the tokens once the old ones are revoked; content rendered inside the editor and the per-PR preview admins are not covered (see "What it closes, and what it does not"). |
 | Dashboards keeping their own copy (`gh_reviews_token`) | **Shipped** — [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196). The dashboards read their own `sessionStorage` token first, then `decap-cms-user`; their own sign-in always writes `sessionStorage`, so a failing Decap token can be replaced; a legacy `localStorage` copy is moved to `sessionStorage` and deleted on load; a 401 clears the copy that held the rejected token. **A 401 on a Decap-session token removes `decap-cms-user`, which signs the editor out of Decap in that browser** (the token is dead anyway), but only if it still holds that exact token: a newer sign-in is kept. | The old `localStorage` copy survived Decap's sign-out, so a signed-out browser still held a live token. It was never extra exposure while signed in (`decap-cms-user` sits beside it), but it outlived the session. Locked by `e2e/admin-reviews-auth.spec.js`. |
@@ -726,9 +726,9 @@ admin origin.
 - **Framing and CSP need the bootstrap redeploy.** `frame-ancestors 'self'`
   and the admin CSP reach `admin.<apex>` only once the stack carrying #515 is
   deployed (it is, on both consumer sites, 2026-10-06), and the CSP only
-  reports until `AdminCspMode=enforce` (both sites enforce); with its
-  `'unsafe-inline'` and `'unsafe-eval'` it would not stop an
-  event-handler attribute that got past the preview sanitizer above.
+  reports until `AdminCspMode=enforce` (both sites enforce). Since #1197
+  it has no `'unsafe-inline'`, so an event-handler attribute that got past
+  the preview sanitizer above does not run; `'unsafe-eval'` remains.
 - **Tokens issued before the cut-over.** They stay in the apex's
   `localStorage` (`decap-cms-user`, and `gh_reviews_token` until a dashboard loaded after #1196 moved it), readable by every
   apex script, and the editor on its new origin cannot clear another origin's
@@ -916,9 +916,15 @@ origin to embed its pages has to widen `frame-ancestors` first.
 
 The full `/admin` policy, and why each part is there:
 
-- `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com` — Decap
-  (SRI-pinned) calls `new Function`; the shells' inline scripts carry
-  per-site `window.CMS_*`, so a hash would differ per site and render path.
+- `script-src 'self' 'unsafe-eval'` — Decap calls `new Function`. No
+  `'unsafe-inline'` and no CDN (#1197): the shells carry no inline script and
+  no `on*=` attribute (`theme/spec/decap_config_hook_render_test.rb` checks the
+  built shells), the per-site `window.CMS_*` globals are a generated file,
+  `admin/cms-globals.js`, written by both render paths and loaded first by
+  every shell, and the SRI-pinned Decap bundle with its lazily loaded chunks
+  is vendored under `admin/vendor/decap-cms@<v>/dist/`. A Decap bump therefore
+  needs no bootstrap redeploy.
+- `form-action 'none'` — nothing in the admin submits a form.
 - `style-src 'self' 'unsafe-inline' https://<apex>` — Decap injects inline styles, and its preview pane links the site's own `/assets/css/main.css`, which on `admin.<apex>` redirects to the apex. A policy is checked against the redirect target, so without the apex the pane renders unstyled.
 - `connect-src 'self' blob: https://<apex> https://*.<apex> https://api.github.com
   https://www.githubstatus.com` — no bare `https:`. The subdomains cover the
@@ -1111,17 +1117,22 @@ updated, and the first update only reports.
 
 ## Rules that follow
 
-- **Bumping Decap means recomputing the hash**, in all three shells, from the
-  exact file the tag will load, cross-checked against the npm tarball:
+- **Bumping Decap means re-vendoring it and recomputing the hash.** Set the
+  exact version in `e2e/package.json` (and the lockfile, `npm install` in
+  `e2e/`), then put the new hash and `vendor/decap-cms@<v>/` path in all three
+  shells, and copy the bundle with `node scripts/vendor-decap.js`, which
+  refuses a file whose sha384 differs from the shells' pin:
 
   ```bash
   v=X.Y.Z
-  curl -s "https://unpkg.com/decap-cms@$v/dist/decap-cms.js" | openssl dgst -sha384 -binary | openssl base64 -A
-  npm pack "decap-cms@$v" && tar xzf "decap-cms-$v.tgz" package/dist/decap-cms.js \
-    && openssl dgst -sha384 -binary package/dist/decap-cms.js | openssl base64 -A
+  (cd e2e && npm ci)
+  openssl dgst -sha384 -binary e2e/node_modules/decap-cms/dist/decap-cms.js | openssl base64 -A
+  node scripts/vendor-decap.js
   ```
 
   A wrong hash does not degrade: Decap does not load at all.
+  `e2e/admin-pin-invariant.test.js` checks the version, path, hash and chunk
+  set agree.
 - **Bumping the CloudWatch RUM client means re-vendoring it**, never pointing
   `theme/_includes/analytics/cloudwatch-rum.html` back at AWS. The gem ships it
   as `theme/assets/js/aws-rum-web/cwr-<version>.js`; the version is in the file

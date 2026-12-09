@@ -19,6 +19,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { readAdminInlined } = require("./test-support");
 const { readWorkflow, runScripts } = require("./workflow-yaml-utils");
 
 const REPO_ROOT = path.join(__dirname, "..");
@@ -194,7 +195,7 @@ function platformPillBlock(src) {
 test.describe("admin shells: platform-release pill gated on platform_repo + platform_ref", () => {
   for (const shell of ["theme/admin/index.html", "theme/admin/index-local.html"]) {
     test(`${shell}: pill only renders when BOTH fields are non-empty, dynamic value escaped`, () => {
-      const src = fs.readFileSync(path.join(REPO_ROOT, shell), "utf8");
+      const src = readAdminInlined(shell.slice("theme/admin/".length));
       expect(src, `${shell} must create the platform pill`).toContain("cms-platform-pill");
       const block = platformPillBlock(src);
       expect(block, `${shell}: platform-pill construction block not found`).not.toBe("");
@@ -216,7 +217,7 @@ test.describe("admin shells: platform-release pill gated on platform_repo + plat
 
   test("both shells define an escapeHTML helper reachable by the platform-pill code", () => {
     for (const shell of ["theme/admin/index.html", "theme/admin/index-local.html"]) {
-      const src = fs.readFileSync(path.join(REPO_ROOT, shell), "utf8");
+      const src = readAdminInlined(shell.slice("theme/admin/".length));
       expect(src, `${shell} must define escapeHTML`).toMatch(/function escapeHTML\(s\)/);
     }
   });

@@ -170,7 +170,7 @@ async function loadPreviewPdfEditor(page, baseURL, configSource, collection) {
           response,
           body: asTestRepoConfig(configSource, shellOrigin),
         });
-      } else if (requested.pathname === "/admin/index.html") {
+      } else if (requested.pathname === "/admin/cms-globals.js") {
         await route.fulfill({ response, body: replaceInjectedCanonicalHost(await response.text()) });
       } else {
         await route.fulfill({ response });
@@ -205,8 +205,9 @@ async function loadPreviewPdfEditor(page, baseURL, configSource, collection) {
   return { currentHost: new URL(shellOrigin).hostname };
 }
 
-function replaceInjectedCanonicalHost(html) {
-  return html
+// The site identity is admin/cms-globals.js (#1197), not an inline block.
+function replaceInjectedCanonicalHost(globalsJs) {
+  return globalsJs
     .replace(
       /window\.CMS_SITE_ORIGIN=(?:"(?:[^"\\]|\\.)*"|null);/,
       'window.CMS_SITE_ORIGIN="https://example.com";',
@@ -231,7 +232,7 @@ async function loadPreviewProductionAdmin(page, baseURL) {
       if (requested.pathname === "/admin/config.yml") {
         const body = asTestRepoConfig(await response.text(), shellOrigin);
         await route.fulfill({ response, body });
-      } else if (requested.pathname === "/admin/index.html") {
+      } else if (requested.pathname === "/admin/cms-globals.js") {
         const body = replaceInjectedCanonicalHost(await response.text());
         await route.fulfill({ response, body });
       } else {

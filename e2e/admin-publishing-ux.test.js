@@ -386,8 +386,8 @@ test.describe("publishing UX phase 5 — coming-soon mode", () => {
     ]) {
       const rel = path.relative(REPO_ROOT, p);
       const src = fs.readFileSync(p, "utf8");
-      const lines = src.split("\n").filter((l) => /^\s*js = %\{<script>window\.CMS_REPO=/.test(l));
-      expect(lines, `${rel}: exactly one injected <script> line`).toHaveLength(1);
+      const lines = src.split("\n").filter((l) => /^\s*js = %\{window\.CMS_REPO=/.test(l));
+      expect(lines, `${rel}: exactly one injected globals line`).toHaveLength(1);
       const values = [...lines[0].matchAll(/window\.CMS_[A-Z0-9_]+=#\{([^}]*)\}/g)].map((m) => m[1]);
       expect(values.length, `${rel}: injected globals found`).toBeGreaterThan(5);
       for (const value of values) {

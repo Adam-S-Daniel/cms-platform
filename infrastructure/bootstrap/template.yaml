@@ -661,11 +661,13 @@ Resources:
                 Override: true
 
   # The admin CSP, built from what theme/admin actually loads:
-  #   script-src  Decap from unpkg (SRI-pinned in the shells); 'unsafe-eval'
-  #               because the bundle calls `new Function`; 'unsafe-inline'
-  #               because both render paths inject per-site window.CMS_*
-  #               into inline scripts, so a hash would differ per site and
-  #               per render and would have to be redeployed on every bump.
+  #   script-src  'self' only, plus 'unsafe-eval' because the Decap bundle
+  #               calls `new Function`. Decap is vendored into the gem and
+  #               served from the admin origin (SRI-pinned in the shells), so
+  #               no CDN is named and a Decap bump needs no redeploy. No
+  #               'unsafe-inline': the shells carry no inline script or
+  #               on*= handler, and the per-site window.CMS_* globals are a
+  #               generated file, admin/cms-globals.js (#1197).
   #   style-src   Decap injects inline styles. The apex, because Decap's
   #               preview pane links the site's own /assets/css/main.css
   #               (preview-pane.js); on admin.<apex> that path redirects to
@@ -688,6 +690,7 @@ Resources:
   #               site sets no frame-src, so a third-party embed still
   #               previews blank once enforced (no bare https: here, the
   #               invariant e2e/cloudfront-security-headers.test.js locks).
+  #   form-action 'none': nothing in the admin submits a form.
   # The Report-Only copy leaves out frame-ancestors only because it is
   # already enforced by the Content-Security-Policy header in both modes, so
   # reporting it as well would add nothing.
@@ -714,7 +717,7 @@ Resources:
           ContentSecurityPolicy:
             ContentSecurityPolicy: !If
               - AdminCspEnforced
-              - !Sub "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com; style-src 'self' 'unsafe-inline' https://${ProductionDomainName}; img-src 'self' data: blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://avatars.githubusercontent.com; media-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName}; connect-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://api.github.com https://www.githubstatus.com; font-src 'self' data:; frame-src 'self' https://${ProductionDomainName} https://*.${ProductionDomainName}; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+              - !Sub "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://${ProductionDomainName}; img-src 'self' data: blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://avatars.githubusercontent.com; media-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName}; connect-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://api.github.com https://www.githubstatus.com; font-src 'self' data:; frame-src 'self' https://${ProductionDomainName} https://*.${ProductionDomainName}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
               - "frame-ancestors 'self'"
             Override: true
         CustomHeadersConfig: !If
@@ -722,7 +725,7 @@ Resources:
           - !Ref AWS::NoValue
           - Items:
               - Header: Content-Security-Policy-Report-Only
-                Value: !Sub "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com; style-src 'self' 'unsafe-inline' https://${ProductionDomainName}; img-src 'self' data: blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://avatars.githubusercontent.com; media-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName}; connect-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://api.github.com https://www.githubstatus.com; font-src 'self' data:; frame-src 'self' https://${ProductionDomainName} https://*.${ProductionDomainName}; object-src 'none'; base-uri 'none'"
+                Value: !Sub "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://${ProductionDomainName}; img-src 'self' data: blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://avatars.githubusercontent.com; media-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName}; connect-src 'self' blob: https://${ProductionDomainName} https://*.${ProductionDomainName} https://api.github.com https://www.githubstatus.com; font-src 'self' data:; frame-src 'self' https://${ProductionDomainName} https://*.${ProductionDomainName}; object-src 'none'; base-uri 'none'; form-action 'none'"
                 Override: true
 
   # CORS for the visual-regression stats (cms-platform#789). The /admin/reviews

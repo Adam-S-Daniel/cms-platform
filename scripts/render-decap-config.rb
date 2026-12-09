@@ -90,7 +90,7 @@ FileUtils.mkdir_p(admin_out)
 
 # When the machinery comes from the gem, the site tree didn't supply it — copy
 # it into <build>/admin (skip base templates, the site-owned seam, and docs).
-# NB: copies depth-1 files + the reviews/ subdir only. If you add another
+# NB: copies depth-1 files + the reviews/ and vendor/ subdirs only. If you add another
 # subdirectory under theme/admin, extend this copy AND its parity sibling
 # theme/lib/cms-platform-theme/decap_config_hook.rb (locked by decap-config-render-parity.test.js).
 if from_gem
@@ -106,6 +106,10 @@ if from_gem
     FileUtils.cp(f, tmp)
     File.rename(tmp, dst)
   end
+  # vendor/: the Decap bundle, served from the admin origin so the admin
+  # Content-Security-Policy names no CDN (#1197). Copied whole.
+  vendor = File.join(admin_src, 'vendor')
+  FileUtils.cp_r(File.join(vendor, '.'), File.join(admin_out, 'vendor')) if Dir.exist?(vendor)
   rev = File.join(admin_src, 'reviews')
   if Dir.exist?(rev)
     FileUtils.mkdir_p(File.join(admin_out, 'reviews'))
@@ -201,22 +205,12 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    instead of hardcoding it, so the platform stays site-agnostic.
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
-js = %{<script>window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};</script>}
-# e2e/admin-bundle-parity.js isInjectedShell() mirrors this glob list; change both.
-shells = Dir.glob(File.join(admin_out, 'index*.html')) +
-         Dir.glob(File.join(admin_out, 'reviews', '*.html')) +
-         Dir.glob(File.join(admin_out, 'media-search.html'))
-shells.each do |h|
-  s = File.read(h)
-  # Skip only if the file already DEFINES the identity (a prior render, or a
-  # self-defining shell) — NOT if it merely USES window.CMS_REPO (the
-  # commit-pill + reviews dashboards read it; matching a use would wrongly
-  # skip injecting the definition they depend on).
-  next if s =~ /window\.CMS_REPO\s*=\s*["']/
-  # Block form: a replacement STRING would read the backslashes in `js`
-  # (two become one), undoing the escape in front of a quote.
-  File.write(h, s.sub(/<head>/i) { "<head>\n#{js}" })
-end
+js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};}
+# Written to admin/cms-globals.js, which every shell (index*.html,
+# reviews/*.html, media-search.html) loads with a <script src> as its first
+# script, so the admin Content-Security-Policy needs no 'unsafe-inline'
+# (#1197). Overwritten on every render, so a rerun is idempotent.
+File.write(File.join(admin_out, 'cms-globals.js'), "#{js}\n")
 
 # 3. don't publish the templates themselves.
 Dir.glob(File.join(admin_out, '*.base.yml')).each { |f| File.delete(f) }

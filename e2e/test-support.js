@@ -18,6 +18,23 @@ function readAdmin(name) {
   return fs.readFileSync(path.join(REPO_ROOT, "theme", "admin", name), "utf8");
 }
 
+// An admin shell (e.g. "index.html", "reviews/index.html") with each of its
+// own platform scripts, `<script src="x.js">`, replaced in place by an inline
+// <script> holding that file's source. The shells carry no inline script
+// since #1197 (the admin Content-Security-Policy has no 'unsafe-inline'), so
+// a lint that reads a shell's code reads it this way. The vendored Decap
+// bundle and the generated cms-globals.js are left as they are.
+function readAdminInlined(name) {
+  const dir = path.dirname(path.join(REPO_ROOT, "theme", "admin", name));
+  return readAdmin(name).replace(
+    /<script src="([^":]+\.js)"( defer)?><\/script>/g,
+    (tag, src) => {
+      if (src.startsWith("vendor/") || path.basename(src) === "cms-globals.js") return tag;
+      return `<script>\n${fs.readFileSync(path.join(dir, src), "utf8")}</script>`;
+    },
+  );
+}
+
 // The theme's public stylesheet, parsed by postcss.
 function mainCss() {
   const css = fs.readFileSync(path.join(REPO_ROOT, "theme", "assets", "css", "main.css"), "utf8");
@@ -73,6 +90,7 @@ const HOST_PAIRS = [
 
 module.exports = {
   readAdmin,
+  readAdminInlined,
   runInSandbox,
   flush,
   loadEntryStatusModel,

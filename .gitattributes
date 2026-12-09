@@ -28,3 +28,7 @@ oauth-proxy/lambda.py text eol=lf
 # so Dependabot must not bump them and the language-fit check exempts them.
 e2e/fixture-site/** linguist-vendored
 e2e/fixture-site-singlepage/** linguist-vendored
+
+# The vendored Decap bundle is SRI-locked against the shells' integrity hash
+# (e2e/admin-pin-invariant.test.js); keep its bytes exact and out of diffs.
+theme/admin/vendor/** -text -diff linguist-vendored

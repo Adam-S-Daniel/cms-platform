@@ -4,6 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test, expect } = require("./base");
 const { parse } = require("./spec-ast");
+const { readAdminInlined } = require("./test-support");
 
 // The admin shell's Reviews link carries the hash route the owner left as
 // ?return=<hash>; each dashboard turns it into its "Back to CMS" href. The
@@ -13,8 +14,10 @@ const { parse } = require("./spec-ast");
 const REVIEWS_DIR = path.join(__dirname, "..", "theme", "admin", "reviews");
 const SHELL = path.join(__dirname, "..", "theme", "admin", "index.html");
 
+// The shells carry no inline script since #1197, so read each with its own
+// scripts inlined.
 function scriptsOf(file) {
-  const html = fs.readFileSync(file, "utf8");
+  const html = readAdminInlined(path.relative(path.join(__dirname, "..", "theme", "admin"), file));
   return [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1]);
 }
 
@@ -66,7 +69,7 @@ for (const page of ["index.html", "health.html"]) {
     });
 
     test("the Back to CMS anchor is wired to it", () => {
-      const html = fs.readFileSync(path.join(REVIEWS_DIR, page), "utf8");
+      const html = readAdminInlined(`reviews/${page}`);
       expect(html).toMatch(/<a id="back-to-cms" href="\/admin\/"/);
       expect(html).toContain("wireCmsReturnLinks");
     });
@@ -74,7 +77,7 @@ for (const page of ["index.html", "health.html"]) {
 }
 
 test("the admin shell's Reviews link is re-pointed at the current hash on every route change", () => {
-  const html = fs.readFileSync(SHELL, "utf8");
+  const html = readAdminInlined("index.html");
   expect(html).toContain("syncReviewsReturn");
   expect(html).toMatch(/addEventListener\('hashchange', syncReviewsReturn\)/);
   expect(html).toContain("'?return=' + encodeURIComponent(h)");

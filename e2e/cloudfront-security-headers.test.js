@@ -161,7 +161,7 @@ const PUBLIC_DIRECTIVES =
   "default-src script-src style-src img-src font-src connect-src media-src frame-src object-src base-uri form-action".split(" ");
 const CSP_HEADERS = ["content-security-policy", "content-security-policy-report-only"];
 const FULL_ADMIN_DIRECTIVES =
-  "default-src script-src style-src img-src media-src connect-src font-src frame-src object-src base-uri".split(" ");
+  "default-src script-src style-src img-src media-src connect-src font-src frame-src object-src base-uri form-action".split(" ");
 
 test.describe("CloudFront security headers (cms-platform#515)", () => {
   const template = TEMPLATE;
@@ -272,7 +272,10 @@ test.describe("CloudFront security headers (cms-platform#515)", () => {
     expect(d.get("frame-src")).toEqual(["'self'", `https://${APEX}`, `https://*.${APEX}`]);
     const apexes = [`https://${APEX}`, `https://*.${APEX}`];
     expect(d.get("connect-src")).toEqual(["'self'", "blob:", ...apexes, "https://api.github.com", "https://www.githubstatus.com"]);
-    expect(d.get("script-src")).toContain("https://unpkg.com");
+    // #1197: scripts only from the admin origin (Decap is vendored there), no
+    // 'unsafe-inline'; 'unsafe-eval' because the Decap bundle calls new Function.
+    expect(d.get("script-src")).toEqual(["'self'", "'unsafe-eval'"]);
+    expect(d.get("form-action")).toEqual(["'none'"]);
     // Decap's preview pane links the site's /assets/css/main.css; on the
     // admin host that path redirects to the apex.
     expect(d.get("style-src")).toEqual(["'self'", "'unsafe-inline'", `https://${APEX}`]);

@@ -51,7 +51,7 @@ hook) does, after every build:
   vendored `site.source/admin` (the platform's own e2e fixture). No-op if
   neither has a `config.base.yml`.
 - **Copy the machinery into `_site/admin`**: depth-1 files plus the `reviews/`
-  subdir only, skipping `*.base.yml`, the seam, its `.example` and
+  and `vendor/` (the Decap bundle, #1197) subdirs only, skipping `*.base.yml`, the seam, its `.example` and
   `README.md`. **A new subdirectory under `theme/admin/` must be added to this
   copy AND to `scripts/render-decap-config.rb`.**
 - **Render `config.yml` and `config-local.yml` from their `.base.yml`
@@ -62,9 +62,10 @@ hook) does, after every build:
   read from the SITE source, never the gem; its `$ref`s are expanded first
   (see [field_library + `$ref` reuse](#field_library--ref-reuse-5-goal-2)).
   The base config stays text, spliced byte-for-byte.
-- **Inject `window.CMS_*` globals** into `index*.html`, `reviews/*.html` and
-  `media-search.html`, skipping a file only if it already *defines*
-  `CMS_REPO` (not merely uses it):
+- **Write `window.CMS_*` globals** to `admin/cms-globals.js`, which
+  `index*.html`, `reviews/*.html` and `media-search.html` each load as their
+  first `<script src>` (#1197; until then they were spliced into each shell as
+  an inline `<script>`, which the admin Content-Security-Policy would block):
   - Strings, via `.inspect`: `CMS_REPO`, `CMS_SITE_ORIGIN`,
     `CMS_ADMIN_ORIGIN` (#517, `""` unless `cms.admin_origin` is set),
     `CMS_APEX`, `CMS_OAUTH_BASE_URL`, `CMS_SITE_TITLE`.
@@ -98,8 +99,8 @@ hook) does, after every build:
 `scripts/render-decap-config.rb` is the **deploy-time CLI mirror** (same copy,
 render, inject and cleanup; finds the gem via
 `Gem.loaded_specs['cms-platform-theme']`). `e2e/decap-config-render-parity.test.js`
-fails unless the injected globals and the `index*` / `reviews/*` /
-`media-search.html` globs are **identical** in both.
+fails unless the injected globals, the `cms-globals.js` write and the
+`vendor/` copy are **identical** in both.
 
 ### In-editor content previews and Liquid (#726)
 

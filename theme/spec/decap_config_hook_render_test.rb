@@ -42,6 +42,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "nokogiri"
 
 # decap_config_hook.rb calls Jekyll::Hooks.register at the BOTTOM of the file,
 # unguarded — unlike sibling plugins (exclude_e2e_posts.rb,
@@ -140,6 +141,18 @@ class DecapConfigHookRenderTest < Minitest::Test
     YAML.load_file(File.join(@dest, "admin", name))
   end
 
+  # The generated admin/cms-globals.js (#1197).
+  def globals
+    File.read(File.join(@dest, "admin", "cms-globals.js"), encoding: "utf-8")
+  end
+
+  def assert_loads_globals_first(shell)
+    doc = Nokogiri::HTML(File.read(File.join(@dest, "admin", shell), encoding: "utf-8"))
+    first = doc.css("script").first
+    want = shell.include?("/") ? "../cms-globals.js" : "cms-globals.js"
+    assert_equal want, first && first["src"], "#{shell}: the first <script> must load #{want}"
+  end
+
   def collection_names(cfg)
     (cfg["collections"] || []).map { |c| c["name"] }
   end
@@ -185,12 +198,10 @@ class DecapConfigHookRenderTest < Minitest::Test
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
     expected = rendered("config.yml").dig("backend", "branch")
     refute_nil expected, "the rendered config.yml must carry backend.branch"
+    assert_includes globals, "window.CMS_PRODUCTION_BRANCH=#{expected.inspect};",
+                    "cms-globals.js must carry the branch the config was rendered with"
     %w[index.html index-test.html index-local.html reviews/index.html].each do |shell|
-      html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
-      block = html[/<script>window\.CMS_REPO=.*?<\/script>/m]
-      refute_nil block, "#{shell} must carry the injected identity block"
-      assert_includes block, "window.CMS_PRODUCTION_BRANCH=#{expected.inspect};",
-                      "#{shell} must inject the branch the config was rendered with"
+      assert_loads_globals_first(shell)
     end
   end
 
@@ -201,46 +212,41 @@ class DecapConfigHookRenderTest < Minitest::Test
       "profiles" => { "mastodon" => "https://example.test/@a", "substack" => "https://example.test/s" },
     }
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, 'window.CMS_CROSS_POST=["mastodon","substack"];'
+    assert_includes globals, 'window.CMS_CROSS_POST=["mastodon","substack"];'
   end
 
   def test_injects_an_empty_cross_post_list_when_the_site_has_none
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, "window.CMS_CROSS_POST=[];"
+    assert_includes globals, "window.CMS_CROSS_POST=[];"
   end
 
   # "New mentions" shows only on a site that runs the search, i.e. one with
   # `.github/media-discovery.yml`.
   def test_injects_media_search_false_without_the_site_config_file
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, "window.CMS_MEDIA_SEARCH=false;"
+    assert_includes globals, "window.CMS_MEDIA_SEARCH=false;"
   end
 
   def test_injects_media_search_true_with_the_site_config_file
     FileUtils.mkdir_p(File.join(@site.source, ".github"))
     File.write(File.join(@site.source, ".github", "media-discovery.yml"), "name: Example\n")
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, "window.CMS_MEDIA_SEARCH=true;"
+    assert_includes globals, "window.CMS_MEDIA_SEARCH=true;"
   end
 
   # #1192 — the Archived PDF status line shows only on a site that saves PDF
   # copies automatically (`cms.pdf_archive`); a non-mapping value is not on.
   def test_injects_pdf_archive_false_without_the_setting
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, "window.CMS_PDF_ARCHIVE=false;"
+    assert_includes globals, "window.CMS_PDF_ARCHIVE=false;"
   end
 
   def test_injects_pdf_archive_true_with_the_setting
     @site.config["cms"]["pdf_archive"] = { "bucket" => "example-media-archive" }
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    assert_includes globals, "window.CMS_PDF_ARCHIVE=true;"
     %w[index.html index-local.html index-test.html].each do |shell|
       html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
-      assert_includes html, "window.CMS_PDF_ARCHIVE=true;", shell
       assert_includes html, '<script src="pdf-archive-status.js" defer></script>', shell
     end
   end
@@ -248,8 +254,7 @@ class DecapConfigHookRenderTest < Minitest::Test
   def test_a_pdf_archive_that_is_not_a_mapping_is_off
     @site.config["cms"]["pdf_archive"] = "yes"
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "index.html"), encoding: "utf-8")
-    assert_includes html, "window.CMS_PDF_ARCHIVE=false;"
+    assert_includes globals, "window.CMS_PDF_ARCHIVE=false;"
   end
 
   # #1178 — a site that orders media by date names the key in
@@ -258,8 +263,7 @@ class DecapConfigHookRenderTest < Minitest::Test
     FileUtils.mkdir_p(File.join(@site.source, ".github"))
     File.write(File.join(@site.source, ".github", "media-discovery.yml"), "name: Example\n")
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "media-search.html"), encoding: "utf-8")
-    assert_includes html, 'window.CMS_MEDIA_ORDER_BY="";'
+    assert_includes globals, 'window.CMS_MEDIA_ORDER_BY="";'
   end
 
   def test_injects_the_media_order_key_from_the_setting
@@ -267,8 +271,7 @@ class DecapConfigHookRenderTest < Minitest::Test
     File.write(File.join(@site.source, ".github", "media-discovery.yml"),
                "collections:\n  media:\n    order_by: sort_date\n")
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "media-search.html"), encoding: "utf-8")
-    assert_includes html, 'window.CMS_MEDIA_ORDER_BY="sort_date";'
+    assert_includes globals, 'window.CMS_MEDIA_ORDER_BY="sort_date";'
   end
 
   def test_a_media_order_that_is_not_a_plain_key_injects_nothing
@@ -276,30 +279,45 @@ class DecapConfigHookRenderTest < Minitest::Test
     File.write(File.join(@site.source, ".github", "media-discovery.yml"),
                "collections:\n  media:\n    order_by: \"</script><b>\"\n")
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    html = File.read(File.join(@dest, "admin", "media-search.html"), encoding: "utf-8")
-    assert_includes html, 'window.CMS_MEDIA_ORDER_BY="";'
+    assert_includes globals, 'window.CMS_MEDIA_ORDER_BY="";'
   end
 
   # #517 — `cms.admin_origin` reaches every shell as window.CMS_ADMIN_ORIGIN,
   # lowercased with any trailing slash dropped so admin/site-hostname.js can compare it to
   # location.origin. Unset (every site that has not opted in) injects "".
-  def injected_block(shell)
-    html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
-    html[/<script>window\.CMS_REPO=.*?<\/script>/m]
-  end
-
   def test_injects_an_empty_admin_origin_when_unset
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    %w[index.html index-test.html index-local.html reviews/index.html reviews/health.html].each do |shell|
-      assert_includes injected_block(shell), 'window.CMS_ADMIN_ORIGIN="";', shell
-    end
+    assert_includes globals, 'window.CMS_ADMIN_ORIGIN="";'
   end
 
   def test_injects_the_configured_admin_origin_lowercased_without_a_trailing_slash
     @site.config["cms"]["admin_origin"] = "https://Admin.example.test/"
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    %w[index.html reviews/index.html].each do |shell|
-      assert_includes injected_block(shell), 'window.CMS_ADMIN_ORIGIN="https://admin.example.test";', shell
+    assert_includes globals, 'window.CMS_ADMIN_ORIGIN="https://admin.example.test";'
+  end
+
+  # #1197 — the globals are a file, not an inline <script>, so the admin
+  # Content-Security-Policy needs no 'unsafe-inline'. Every shell loads it as
+  # its FIRST script (the others read window.CMS_* as they run), and no shell
+  # keeps an inline script or an on*= handler attribute.
+  SHELLS = %w[index.html index-test.html index-local.html reviews/index.html reviews/health.html
+              media-search.html].freeze
+
+  def test_every_shell_loads_the_globals_file_first
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    SHELLS.each { |shell| assert_loads_globals_first(shell) }
+  end
+
+  def test_served_shells_carry_no_inline_script_or_handler_attribute
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    # index-local.html and index-test.html are never deployed (the deploy
+    # excludes them), so they never run under the policy.
+    (SHELLS - %w[index-local.html index-test.html]).each do |shell|
+      doc = Nokogiri::HTML(File.read(File.join(@dest, "admin", shell), encoding: "utf-8"))
+      inline = doc.css("script").reject { |el| el["src"] }
+      assert_empty inline.map { |el| el.text.strip[0, 60] }, "#{shell}: inline <script>"
+      handlers = doc.xpath("//@*").select { |a| a.name.downcase.start_with?("on") }
+      assert_empty handlers.map { |a| "#{a.parent.name}[#{a.name}]" }, "#{shell}: on*= attribute"
     end
   end
 
@@ -319,17 +337,11 @@ class DecapConfigHookRenderTest < Minitest::Test
     @site.config["cms"]["site_gate"] = { "label" => HOSTILE }
     @site.config["cross_post"] = { "profiles" => { HOSTILE => "https://example.test/@a" } }
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    %w[index.html index-test.html index-local.html reviews/index.html reviews/health.html
-       media-search.html].each do |shell|
-      html = File.read(File.join(@dest, "admin", shell), encoding: "utf-8")
-      start = html.index("<script>window.CMS_REPO=")
-      refute_nil start, "#{shell} must carry the injected identity block"
-      body = html[(start + "<script>".length)...html.index("</script>", start)]
-      assert_includes body, "window.CMS_CROSS_POST=", "#{shell}: the block ended before its last global"
-      refute_match(/[<>&\u2028\u2029]/, body, "#{shell}: a raw <, >, &, U+2028 or U+2029 reached the block")
-      title = body[/window\.CMS_SITE_TITLE=(".*?");window\.CMS_SITE_GATE=/m, 1]
-      assert_equal HOSTILE, JSON.parse(title), "#{shell}: the title must survive the round trip"
-    end
+    body = globals
+    assert_includes body, "window.CMS_PDF_ARCHIVE=", "the file ended before its last global"
+    refute_match(/[<>&\u2028\u2029]/, body, "a raw <, >, &, U+2028 or U+2029 reached cms-globals.js")
+    title = body[/window\.CMS_SITE_TITLE=(".*?");window\.CMS_SITE_GATE=/m, 1]
+    assert_equal HOSTILE, JSON.parse(title), "the title must survive the round trip"
   end
 
   # The deploy-time script must write the same block, byte for byte, as the
@@ -338,7 +350,7 @@ class DecapConfigHookRenderTest < Minitest::Test
     @site.config["title"] = HOSTILE
     @site.config["cms"]["site_gate"] = { "label" => HOSTILE }
     with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
-    from_hook = injected_block("index.html")
+    from_hook = globals
 
     Dir.mktmpdir("decap-script-") do |dir|
       FileUtils.cp_r(File.join(THEME_ROOT, "admin"), File.join(dir, "admin"))
@@ -352,8 +364,7 @@ class DecapConfigHookRenderTest < Minitest::Test
       script = File.expand_path("../../scripts/render-decap-config.rb", __dir__)
       log, status = Open3.capture2e(RbConfig.ruby, script, dir, out)
       assert status.success?, log
-      html = File.read(File.join(out, "admin", "index.html"), encoding: "utf-8")
-      assert_equal from_hook, html[/<script>window\.CMS_REPO=.*?<\/script>/m]
+      assert_equal from_hook, File.read(File.join(out, "admin", "cms-globals.js"), encoding: "utf-8")
     end
   end
 
