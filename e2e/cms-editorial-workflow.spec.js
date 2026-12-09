@@ -614,7 +614,8 @@ test.describe(
 
     // ── The Hidden switch and Publish Date never disagree ─────────────
     //
-    // publish-date-rules.js: a future Publish Date turns Hidden on, turning
+    // publish-date-rules.js: a future Publish Date turns Hidden on (and a
+    // past one before the switch is touched turns it back off), turning
     // Hidden off clears the date, and a save drops a date that has passed
     // on a shown post. The decisions are publish-date-rules.test.js; this
     // checks they reach the real form and the saved file.
@@ -634,6 +635,17 @@ test.describe(
       // A new post starts shown; choosing a future date hides it.
       await expectPublished(page, true);
       const publishDate = page.getByLabel(/^Publish Date/);
+      await publishDate.fill("2099-01-15T09:00");
+      await expectPublished(page, false, { timeout: 10_000 });
+
+      // Moving the date into the past before touching the switch shows it
+      // again, and that is not read as turning Hidden off: the date stays.
+      // The store read settles it, since a wrongly cleared date lands a
+      // microtask after the switch moves.
+      await publishDate.fill("2000-01-15T09:00");
+      await expectPublished(page, true, { timeout: 10_000 });
+      await expect(publishDate).toHaveValue("2000-01-15T09:00");
+      expect(await page.evaluate(() => window.CMS.editor.getCurrentEntry().data.publish_date)).toBeTruthy();
       await publishDate.fill("2099-01-15T09:00");
       await expectPublished(page, false, { timeout: 10_000 });
 

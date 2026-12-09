@@ -171,6 +171,8 @@ and `e2e/cms-editor-ui.js` read to know that `aria-checked="true"` means
 hidden; a seam that still declares `{ name: published, widget: boolean }`
 reads straight, as before. Seam usage:
 `{ name: published, label: Hidden, widget: hidden-switch, default: true }`.
+A seam can name the widget only once its site runs a release that has it, so
+a site renames its switch in a pull request right after that bump.
 
 **Hidden and Publish Date never disagree (2026-12-09).** A post's Publish
 Date means "hidden until then, shown from then on", and two states
@@ -181,7 +183,13 @@ made the next run show it again whenever someone hid it. `publish-date-rules.js`
 date turns Hidden on; turning Hidden off clears the date; turning Hidden on
 clears a date that has passed; and every save (a Decap `preSave` listener)
 hides a post with a future date and drops a passed or empty date from a shown
-one. A hidden post whose date has passed keeps it until the job runs. Rules
+one. A hidden post whose date has passed keeps it until the job runs. Rule 1
+takes back its own hide: if the date is cleared or moved into the past before
+anyone touches the switch, Hidden goes back off, and the script does not read
+that change as the editor turning Hidden off (rule 2 would wipe the date
+being typed). Decap does not reload the form after a save, so on a post that
+already existed the form shows what the save check changed only after a
+reload; the file is right either way. Rules
 1-3 change the open entry through Decap's `CMS.editor`
 (`onEditorChange`/`applyFieldPatch`), which upstream marks experimental; the
 bundle is pinned by version and SRI hash, and `e2e/publish-date-rules.test.js`

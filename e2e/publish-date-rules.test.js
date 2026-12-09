@@ -80,6 +80,41 @@ function load({ editor = true } = {}) {
 const post = (data, extra = {}) => ({ collection: "posts", newRecord: false, path: "_posts/2026-12-09-a.md", slug: "a", data, ...extra });
 const settle = () => new Promise((r) => setImmediate(r));
 
+// An open post driven the way Decap drives it: each edit is one snapshot, and
+// each patch the script applies lands later as a snapshot of its own.
+function openPost(initial) {
+  const t = load();
+  t.start();
+  let data = { ...initial };
+  let landed = 0;
+  t.emit(post(data));
+  const land = async () => {
+    await settle();
+    while (landed < t.patches.length) {
+      for (const p of t.patches[landed++]) data = { ...data, [p.path]: p.value };
+      t.emit(post(data));
+      await settle();
+    }
+  };
+  return {
+    patches: t.patches,
+    data: () => data,
+    // An edit whose patches have not landed yet.
+    type: (change) => {
+      data = { ...data, ...change };
+      t.emit(post(data));
+    },
+    edit: async (change) => {
+      data = { ...data, ...change };
+      t.emit(post(data));
+      await land();
+    },
+    // A draft change that is not to these fields (a highlight, validation).
+    other: () => t.emit(post(data)),
+    land,
+  };
+}
+
 test.describe("publish-date-rules.js", () => {
   test("rule 1: choosing a future Publish Date turns Hidden on", () => {
     const { api } = load();
@@ -111,6 +146,19 @@ test.describe("publish-date-rules.js", () => {
       { path: "publish_date", value: "" },
     ]);
     expect(api.patchesFor({ published: true, publish_date: FUTURE }, { published: false, publish_date: FUTURE }, NOW)).toEqual([]);
+  });
+
+  test("rule 1 takes back its own hide when the date stops being in the future", () => {
+    const { api } = load();
+    const hidden = { published: false, publish_date: FUTURE };
+    for (const date of ["", PAST, "not a date"]) {
+      expect(api.patchesFor(hidden, { published: false, publish_date: date }, NOW, true), date).toEqual([
+        { path: "published", value: true },
+      ]);
+      // Hidden that someone chose stays.
+      expect(api.patchesFor(hidden, { published: false, publish_date: date }, NOW, false), date).toEqual([]);
+    }
+    expect(api.patchesFor(hidden, { published: false, publish_date: "2098-01-01 09:00:00 -0500" }, NOW, true)).toEqual([]);
   });
 
   test("a change to both at once is a load, not an edit", () => {
@@ -152,6 +200,50 @@ test.describe("publish-date-rules.js", () => {
     expect(t.patches).toEqual([]);
     await settle();
     expect(t.patches).toEqual([[{ path: "published", value: false }]]);
+  });
+
+  test("a date cleared or moved into the past after rule 1 shows the post again", async () => {
+    for (const date of ["", PAST]) {
+      const p = openPost({ published: true });
+      await p.edit({ publish_date: FUTURE });
+      expect(p.data().published, date).toBe(false);
+      await p.edit({ publish_date: date });
+      // Shown again, and the undo did not count as turning Hidden off: the
+      // date stays for the save check to drop, rather than vanishing as typed.
+      expect(p.data(), date).toEqual({ published: true, publish_date: date });
+      expect(p.patches.length, date).toBe(2);
+    }
+  });
+
+  test("Hidden someone chose stays on when the date goes", async () => {
+    const chosen = openPost({ published: false });
+    await chosen.edit({ publish_date: FUTURE });
+    await chosen.edit({ publish_date: "" });
+    expect(chosen.data()).toEqual({ published: false, publish_date: "" });
+    expect(chosen.patches).toEqual([]);
+
+    // Rule 1 hid it, then the editor turned it off and on again: theirs now.
+    const moved = openPost({ published: true });
+    await moved.edit({ publish_date: FUTURE });
+    await moved.edit({ published: true });
+    expect(moved.data()).toEqual({ published: true, publish_date: "" });
+    await moved.edit({ published: false });
+    await moved.edit({ publish_date: FUTURE });
+    await moved.edit({ publish_date: "" });
+    expect(moved.data()).toEqual({ published: false, publish_date: "" });
+  });
+
+  test("other draft changes before a patch lands do not make it look like an edit", async () => {
+    const p = openPost({ published: true });
+    p.type({ publish_date: FUTURE });
+    p.other();
+    await p.land();
+    expect(p.data().published).toBe(false);
+    // The undo is queued; a highlight lands first, then the undo itself.
+    p.type({ publish_date: PAST });
+    p.other();
+    await p.land();
+    expect(p.data()).toEqual({ published: true, publish_date: PAST });
   });
 
   test("opening another entry or leaving posts patches nothing", async () => {

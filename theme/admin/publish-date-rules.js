@@ -8,13 +8,17 @@
  * post on the site early, and a date left behind after the post went live made
  * the job show it again the next time someone hid it. So:
  *
- *   1. Choosing a future Publish Date turns Hidden on.
+ *   1. Choosing a future Publish Date turns Hidden on. If the date is then
+ *      cleared or moved into the past before anyone touches the switch,
+ *      Hidden goes back off: rule 1 put it there, so rule 1 takes it away.
  *   2. Turning Hidden off clears the Publish Date: the post shows now.
  *   3. Turning Hidden on clears a Publish Date that has already passed.
  *   4. Every save checks again, as a backstop for an entry saved before these
  *      rules or edited where 1-3 could not run: a future date turns Hidden on,
  *      and a passed date on a shown post is dropped. An empty date is dropped
- *      too, so the file never carries `publish_date: ""`.
+ *      too, so the file never carries `publish_date: ""`. Decap keeps the
+ *      form it saved from, so on an entry that already existed the form
+ *      shows what rule 4 changed only after a reload; the file is right.
  *
  * A hidden post whose date has passed keeps it: the job has not run yet and
  * shows it next time (clearing the date itself as it does).
@@ -59,14 +63,19 @@
 
   // Rules 1-3: what to change after one edit, from the entry before and after
   // it. A change to both at once (loading another entry) changes nothing.
-  function patchesFor(before, after, now) {
+  // `autoHidden`: rule 1 turned Hidden on and nobody has moved the switch
+  // since, so a date that stops being in the future turns it back off.
+  function patchesFor(before, after, now, autoHidden) {
     if (!before || !after) return [];
     var dateChanged = before[DATE] !== after[DATE];
     var hiddenChanged = isHidden(before) !== isHidden(after);
     if (dateChanged === hiddenChanged) return [];
     var when = parseDate(after[DATE]);
     if (dateChanged) {
-      return when !== null && when > now && !isHidden(after) ? [{ path: TOGGLE, value: false }] : [];
+      var future = when !== null && when > now;
+      if (future && !isHidden(after)) return [{ path: TOGGLE, value: false }];
+      if (!future && autoHidden === true && isHidden(after)) return [{ path: TOGGLE, value: true }];
+      return [];
     }
     if (!hasDate(after[DATE])) return [];
     if (!isHidden(after)) return [{ path: DATE, value: "" }];
@@ -87,23 +96,62 @@
     return snapshot.collection + "\u0000" + (snapshot.newRecord ? "\u0000new" : snapshot.path || snapshot.slug);
   }
 
-  function watchEditor(editor) {
+  // Whether the change from `before` to `after` is exactly `patch` landing,
+  // and nothing else.
+  function isEcho(before, after, patch) {
+    if (patch.path === TOGGLE) {
+      return isHidden(after) === (patch.value === false) && before[DATE] === after[DATE];
+    }
+    return (after[DATE] === patch.value || !hasDate(after[DATE])) && isHidden(before) === isHidden(after);
+  }
+
+  // The open entry's edits, one store change at a time. A change this script
+  // made is not an edit: rule 2 must not clear the date because rule 1's undo
+  // turned Hidden off.
+  function makeWatcher(apply, now) {
     var last = null;
-    editor.onEditorChange(function (snapshot) {
+    var autoHidden = false;
+    var own = null;
+    return function onChange(snapshot) {
       if (!snapshot || snapshot.collection !== COLLECTION) {
         last = null;
+        autoHidden = false;
+        own = null;
         return;
       }
       var current = { key: keyOf(snapshot), data: snapshot.data || {} };
       var before = last && last.key === current.key ? last.data : null;
       last = current;
-      var patches = patchesFor(before, current.data, Date.now());
+      if (!before) {
+        autoHidden = false;
+        own = null;
+        return;
+      }
+      // Decap reports every draft change (highlights, validation, other
+      // fields); only a change to these two can be our patch landing.
+      if (before[DATE] === current.data[DATE] && isHidden(before) === isHidden(current.data)) return;
+      var mine = own;
+      own = null;
+      if (mine && isEcho(before, current.data, mine)) return;
+      var patches = patchesFor(before, current.data, now(), autoHidden);
+      // Someone moved the switch: what it says now is theirs.
+      if (isHidden(before) !== isHidden(current.data)) autoHidden = false;
       if (patches.length === 0) return;
-      // After the dispatch that called us has finished, not inside it.
-      Promise.resolve().then(function () {
-        editor.applyFieldPatch(patches);
-      });
-    });
+      if (patches[0].path === TOGGLE) autoHidden = patches[0].value === false;
+      own = patches[0];
+      apply(patches);
+    };
+  }
+
+  function watchEditor(editor) {
+    editor.onEditorChange(
+      makeWatcher(function (patches) {
+        // After the dispatch that called us has finished, not inside it.
+        Promise.resolve().then(function () {
+          editor.applyFieldPatch(patches);
+        });
+      }, Date.now),
+    );
   }
 
   function preSave(payload) {
@@ -138,7 +186,7 @@
     return true;
   }
 
-  window.CMSPublishDateRules = { patchesFor: patchesFor, saveFix: saveFix, preSave: preSave };
+  window.CMSPublishDateRules = { patchesFor: patchesFor, saveFix: saveFix, preSave: preSave, makeWatcher: makeWatcher };
 
   if (window.CMSAdminKit && typeof window.CMSAdminKit.whenCMS === "function") {
     window.CMSAdminKit.whenCMS(tryStart);
