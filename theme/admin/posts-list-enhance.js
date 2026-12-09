@@ -730,9 +730,12 @@
     return (await fetchOpenPrs(token)).bySlug;
   }
 
+  // `ok` is false when GitHub did not answer with a list (refused, rate
+  // limited, offline): that is not "no open PRs", and must not be read as one.
   async function fetchOpenPrs(token) {
     var map = {};
     var byKey = {};
+    var ok = false;
     // In parallel with the /pulls read below; awaited only once it is needed.
     var tipsReady = fetchBranchTips(token);
     try {
@@ -744,7 +747,8 @@
         },
       });
       var prs = await safeJson(res);
-      if (!Array.isArray(prs)) return { bySlug: map, byKey: byKey };
+      if (!Array.isArray(prs)) return { bySlug: map, byKey: byKey, ok: false };
+      ok = true;
       var tips = await tipsReady;
       prs.forEach(function (pr) {
         var ref = (pr.head && pr.head.ref) || "";
@@ -785,10 +789,11 @@
           if (slug) map[slug] = byKey[key];
         }
       });
-    } catch {
-      /* degrade */
+    } catch (e) {
+      console.warn("[posts-list-enhance] open pull requests unread: " + (e && e.message ? e.message : e));
+      ok = false;
     }
-    return { bySlug: map, byKey: byKey };
+    return { bySlug: map, byKey: byKey, ok: ok };
   }
 
   // Whether each open editorial PR's checks have already FAILED. Without
@@ -867,6 +872,10 @@
     var prsAskedAt = Date.now();
     var reads = [
       fetchOpenPrs(token).then(function (prs) {
+        // A failed read keeps the last map, which is not fresh, so Decap's
+        // own draft record still counts; an empty one would call every
+        // draft live.
+        if (!prs.ok) return;
         land({ prBySlug: prs.bySlug, prByKey: prs.byKey, prsAskedAt: prsAskedAt });
         return fetchChecksForPrs(token, prs.byKey).then(function (checksFailedBySha) {
           land({ checksFailedBySha: checksFailedBySha });

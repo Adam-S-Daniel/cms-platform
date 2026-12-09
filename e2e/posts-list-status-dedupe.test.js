@@ -17,7 +17,7 @@ const { readAdmin, runInSandbox } = require("./test-support");
 const SRC = readAdmin("posts-list-enhance.js");
 const MODEL = readAdmin("entry-status-model.js");
 
-function load({ fetch } = {}) {
+function load({ fetch, localStorage } = {}) {
   const sandbox = {
     window: {
       CMS_REPO: "owner/repo",
@@ -31,7 +31,7 @@ function load({ fetch } = {}) {
     MutationObserver: class {
       observe() {}
     },
-    localStorage: { getItem: () => null },
+    localStorage: localStorage || { getItem: () => null },
     sessionStorage: { getItem: () => null, setItem() {} },
     fetch: fetch || (() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) })),
     console: { info() {}, warn() {} },
@@ -350,5 +350,38 @@ test.describe("Decap's draft record vs the open-PR map", () => {
     const ready = published({ workflowStatus: "pending_publish" });
     expect(hook.chipFacts(ready, null).armed).toBe(true);
     expect(hook.badgeFor(ready, null).status).toBe("publishing");
+  });
+});
+
+test.describe("a failed open-PR read is not an empty one", () => {
+  const signedIn = { getItem: (k) => (k === "decap-cms-user" ? JSON.stringify({ token: "t0k3n" }) : null) };
+  const draftEntry = {
+    slug: "hello",
+    collection: "pages",
+    entry: { collection: "pages", slug: "hello", draft: true, workflowStatus: "draft", published: true },
+  };
+
+  test("GitHub refusing the read leaves no fresh map, so a draft still reads Draft", async () => {
+    const refused = () => Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({}) });
+    const hook = load({ fetch: refused, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(remote.prsAskedAt, "no time is recorded for a read that failed").toBeUndefined();
+    expect(hook.badgeFor(draftEntry, remote).label).toBe("Draft");
+  });
+
+  test("a network error does the same", async () => {
+    const offline = () => Promise.reject(new Error("offline"));
+    const hook = load({ fetch: offline, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(hook.badgeFor(draftEntry, remote).label).toBe("Draft");
+  });
+
+  test("a read that answers with a list is fresh and decides", async () => {
+    const answered = (url) =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(/\/pulls\?/.test(url) ? [] : []) });
+    const hook = load({ fetch: answered, localStorage: signedIn });
+    const remote = await hook.refreshRemote([], { chipsOnly: true });
+    expect(typeof remote.prsAskedAt).toBe("number");
+    expect(hook.badgeFor(draftEntry, remote).label, "no open PR: Decap's stale draft record is overruled").toBe("");
   });
 });
