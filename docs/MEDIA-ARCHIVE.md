@@ -247,9 +247,9 @@ copies nobody can see.
    a `::warning::` with their number. The third deferral in a row is charged
    as a failure with the live page's class, so an archive that refuses every
    run still lets each item reach "stopped" (jodidaniel.com run 48474188463
-   left all 25 due items deferred with nothing on record). An item that used up its own three
-   minutes is charged like any failure, even when its last archive request
-   was refused.
+   left all 25 due items deferred with nothing on record). An item that used
+   up its own three minutes is charged like any failure, even when its last
+   archive request was refused.
    An item whose live page already gave a copy (one that does
    not name the person) keeps that copy, and the run goes on. The log has one
    line per item tried, by number only, with its outcome and time.

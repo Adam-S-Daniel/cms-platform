@@ -5,9 +5,9 @@
  * A site that turns on automatic PDF copies (`cms.pdf_archive` in
  * _config.yml; docs/MEDIA-ARCHIVE.md "Automatic capture") saves a private
  * copy of each media item's linked page within a day of the item being
- * published (a daily job that GitHub can start hours late). Without a word in the editor, an empty "Archived PDF" field
- * reads as "nobody did this", and a page that turns automated readers away
- * fails silently.
+ * published (a daily job that GitHub can start hours late). Without a word in
+ * the editor, an empty "Archived PDF" field reads as "nobody did this", and a
+ * page that turns automated readers away fails silently.
  *
  * ── The fix ─────────────────────────────────────────────────────────────
  * One line of text under the Archived PDF field says what happened, from the

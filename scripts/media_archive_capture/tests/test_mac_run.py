@@ -222,6 +222,8 @@ def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
     assert "Item 1: archive refusing, left for later (deferral 1 in a row; 3 in a row is charged)" in printed
     assert "Left for a later run: the Internet Archive was refusing requests: 2" in printed
     assert "::warning::The Internet Archive refused requests, so 2 item(s)" in printed
+    assert ("An item the archive refuses 3 runs in a row is charged an attempt on the last "
+            "of them.") in printed
 
 
 def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):

@@ -321,7 +321,8 @@ def print_summary(out: Outcome) -> None:
         # this way DEFERRAL_LIMIT runs in a row is charged an attempt.
         print(f"::warning::The Internet Archive refused requests, so {out.counts['archive_busy']} "
               "item(s) were left for a later run without being charged an attempt. "
-              f"An item left this way {status.DEFERRAL_LIMIT} runs in a row is charged one.")
+              f"An item the archive refuses {status.DEFERRAL_LIMIT} runs in a row is charged an "
+              "attempt on the last of them.")
     for problem in sorted(set(out.problems)):
         print({
             "upload": "::error::The archive refused an upload; check the capture role and bucket.",
