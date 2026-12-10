@@ -246,10 +246,10 @@ def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):
     assert archive_clock.slept == [12]  # spacing only: a's 60 s retry would pass its 30 s
 
 
-def _refusing(gh, slug, archive=Raw(429)):
+def _refusing(gh, slug, archive=None):
     """Deps whose archive refuses (or, with archive=Raw(200, ...), answers)
     and whose live page for `slug` is gone (404)."""
-    return deps(gh, fetch_routes={cap.CDX + "?*": archive, url_for(slug): Raw(404)})
+    return deps(gh, fetch_routes={cap.CDX + "?*": archive or Raw(429), url_for(slug): Raw(404)})
 
 
 def test_the_third_archive_deferral_in_a_row_is_charged(tmp_path, capsys):
