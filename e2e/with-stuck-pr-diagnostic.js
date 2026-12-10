@@ -50,12 +50,19 @@ function shouldRunDiagnostic() {
   return true;
 }
 
+// The site under test. A hardcoded fallback once pointed jodidaniel.com's
+// loop diagnostics at adamdaniel.ai's PRs (#1068); with no repo the script
+// reports that it skipped instead.
+function diagnosticRepo(env) {
+  return env.GH_REPO || env.CMS_REPO || env.GITHUB_REPOSITORY || "";
+}
+
 function spawnDiagnosticAndCollect({ waitingFor, kind, waitPrNumber }) {
   return new Promise((resolve) => {
     const env = {
       ...process.env,
       GH_TOKEN: process.env.CMS_E2E_PAT || process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "",
-      GH_REPO: process.env.GH_REPO || "Adam-S-Daniel/adamdaniel.ai",
+      GH_REPO: diagnosticRepo(process.env),
       WAITING_FOR: waitingFor || "",
       WAITING_FOR_KIND: kind || "",
       WAIT_PR_NUMBER: waitPrNumber == null ? "" : String(waitPrNumber),
@@ -115,4 +122,5 @@ async function augmentTimeoutError(err, hint = {}) {
 
 module.exports = {
   augmentTimeoutError,
+  diagnosticRepo,
 };
