@@ -34,7 +34,7 @@
 // Live key as of Decap CMS 3.12.2. If a future major bump renames it
 // again, the cms-publish-loop specs will get stuck on Decap's login
 // screen — re-run e2e/debug-decap-auth.spec.js (or grep the bundle:
-// `cat theme/admin/vendor/decap-cms@<v>/dist/decap-cms.js |
+// `cat theme/admin/vendor/decap-cms-<v>/dist/decap-cms.js |
 //  grep -oE '"[a-z-]*[-._]user[a-z._-]*"' | sort -u`) to find the
 // new key.
 const DECAP_CMS_USER_KEY = "decap-cms-user";

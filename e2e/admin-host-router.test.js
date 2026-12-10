@@ -191,10 +191,13 @@ test.describe("AdminSiteFunction: the admin distribution (#517)", () => {
   });
 
   test("(a) every file the gem ships under admin/ passes the clean-key check", () => {
-    const shipped = [
-      ...fs.readdirSync(ADMIN_SRC).filter((f) => fs.statSync(path.join(ADMIN_SRC, f)).isFile()),
-      ...fs.readdirSync(path.join(ADMIN_SRC, "reviews")).map((f) => `reviews/${f}`),
-    ];
+    // Every file in every subdirectory (vendor/ included): a vendored path
+    // with an "@" in it was served 404 by this check and took the editor down.
+    const shipped = fs
+      .readdirSync(ADMIN_SRC, { recursive: true })
+      .filter((f) => fs.statSync(path.join(ADMIN_SRC, f)).isFile())
+      .map((f) => f.split(path.sep).join("/"));
+    expect(shipped.some((f) => f.startsWith("vendor/")), "the walk reaches vendor/").toBe(true);
     for (const file of shipped) {
       const evt = event(`/admin/${file}`);
       expect(served(site(evt), evt), file).toBe(`/admin/${file}`);

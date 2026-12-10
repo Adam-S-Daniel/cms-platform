@@ -302,7 +302,7 @@ test.describe("draft-media-fallback.js load order", () => {
   for (const shell of ["index.html", "index-local.html"]) {
     test(`theme/admin/${shell} loads it non-deferred, before decap-cms.js`, () => {
       const html = readAdmin(shell);
-      const decap = /<script\s+src="vendor\/decap-cms@[^"']+"[^>]*>/.exec(html);
+      const decap = /<script\s+src="vendor\/decap-cms-[^"']+"[^>]*>/.exec(html);
       expect(decap, `${shell} loads the decap-cms bundle`).not.toBeNull();
       const tag = scriptTag(html, "draft-media-fallback.js");
       expect(tag, `${shell} must load draft-media-fallback.js`).not.toBeNull();
