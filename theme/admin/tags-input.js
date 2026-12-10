@@ -198,7 +198,10 @@
           }
         });
       })
-      .catch(function () {});
+      .catch(function (e) {
+        // Suggestions are optional: the field still takes typed tags.
+        console.warn("[tags-input] could not load existing tags: " + (e && e.message ? e.message : e));
+      });
     return loading;
   }
 

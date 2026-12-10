@@ -1145,7 +1145,9 @@
         rb.disabled = true;
         rb.textContent = "↻ …";
         refreshRemote(collectCards())
-          .catch(function () {})
+          .catch(function (e) {
+            console.warn("[posts-list-enhance] refresh failed: " + (e && e.message ? e.message : e));
+          })
           .then(function () {
             rb.disabled = false;
             rb.textContent = "↻ Refresh";
