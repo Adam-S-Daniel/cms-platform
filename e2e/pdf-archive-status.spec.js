@@ -33,7 +33,7 @@ const STATES = [
     name: "waiting",
     record: null,
     file: "",
-    text: "A copy is saved automatically the morning after this is published.",
+    text: "A copy is saved automatically within a day of being published.",
   },
   {
     name: "gave-up",

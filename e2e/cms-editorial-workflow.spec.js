@@ -44,7 +44,7 @@ const PREVIEW_PROBE_BRANCH = "preview-hostname-browser-probe";
 const PDF_FIELD_NAMES = cap.ARCHIVED_PDF_FIELD_NAMES;
 const AUTHORED_HOST_TOKEN = "Authored {{CMS_CURRENT_HOST}}";
 const PDF_ARCHIVE_HINT =
-  'Optional. When the item has a link, a private copy of the linked page is saved automatically the morning after it is published, and its file name appears here. To add one by hand, enter the PDF file name from the private media archive, for example "example-article.pdf". Leave blank when there is no archived copy.';
+  'Optional. When the item has a link, a private copy of the linked page is saved automatically within a day of being published, and its file name appears here. To add one by hand, enter the PDF file name from the private media archive, for example "example-article.pdf". Leave blank when there is no archived copy.';
 
 // Front matter intentionally mirrors the real entry the bug was
 // reported against — empty-string `slug`, `excerpt`, `featured_image`,

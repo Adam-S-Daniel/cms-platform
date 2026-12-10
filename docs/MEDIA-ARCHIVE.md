@@ -119,7 +119,10 @@ at runtime; the reusable field stays site-neutral.)
 A site can have the archive filled for it. Once a day, the `pdf-archive` job in
 `publish-scheduled-posts.yml` saves a private copy of each new media item's
 linked page and opens one pull request that writes the file names back. An
-editor only adds the item and its link; the copy is there the next morning.
+editor only adds the item and its link; the copy is there within a day. (The
+job's cron is `0 14 * * *`, but GitHub starts scheduled runs late, by 7 to 15
+hours on jodidaniel.com in December 2026, so nothing promises "the next
+morning".)
 
 ### Turning it on (per site)
 
@@ -238,9 +241,13 @@ copies nobody can see.
    every item after it that needs a capture wait for the next run (copies
    saved on earlier runs are still named). An item left with no copy after
    the archive stopped answering (two refusals in a row, in this item or an
-   earlier one) is not charged either and waits for the next run, while the
+   earlier one) is not charged either: it is a deferral, recorded in the
+   status file with the live page's failure and the next day's date, and the
    items after it still get their live pages tried; the job log then carries
-   a `::warning::` with their number. An item that used up its own three
+   a `::warning::` with their number. The third deferral in a row is charged
+   as a failure with the live page's class, so an archive that refuses every
+   run still lets each item reach "stopped" (jodidaniel.com run 48474188463
+   left all 25 due items deferred with nothing on record). An item that used up its own three
    minutes is charged like any failure, even when its last archive request
    was refused.
    An item whose live page already gave a copy (one that does
@@ -280,7 +287,11 @@ Each attempt is recorded in `capture-status.json` on the site repo's
 deletion-only ruleset in repo-settings' `fleet.yml`). Per item: `state`
 (`saved`, `retrying` or `stopped`), `attempts`, `last_try`, `next_try`,
 `failure`, and for a saved copy its `file` and whether that name has `landed`
-on the default branch.
+on the default branch. A retrying item the archive's refusals put off also
+has `archive_deferrals`, the deferrals in a row (absent means 0); an item
+deferred before its first charged try has a `retrying` record with 0
+`attempts` and no `last_try`. A charged try or a saved copy clears the count.
+The file stays `version: 1`: the key is optional and older files read as 0.
 
 The file is written after every saved copy, not only at the end, so a run
 that is cancelled or killed later still leaves each uploaded copy on record
@@ -300,7 +311,7 @@ prints one `::error::`.
 
 - **In `/admin`**, under the **Archived PDF** field
   (`theme/admin/pdf-archive-status.js`), one line read from the status file:
-  a copy saved on a date; waiting for the morning after publish; trying again
+  a copy saved on a date; waiting for a copy within a day of publish; trying again
   on a date, with the reason; or stopped, with the reason and that a copy has
   to be added by hand. An item with no link says no copy is made
   automatically. A file name typed by hand gets no line. The file is read

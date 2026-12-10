@@ -11,6 +11,7 @@ never a title, a URL or page text.
         "attempts": 2, "last_try": "2026-12-05",
         "next_try": "2026-12-12",          # retrying only
         "failure": "blocked",              # retrying and stopped
+        "archive_deferrals": 1,            # retrying only; absent means 0
         "file": "<slug>.pdf",              # saved only
         "landed": true}}}                  # saved only: seen on the item
 
@@ -20,6 +21,15 @@ A saved copy whose name has not reached the item yet (its pull request closed
 or not merged) is reused instead of captured again. Once the name has been seen
 on the item, a later edit that clears it is an editor's choice and is left
 alone.
+
+A try cut short because the Internet Archive was refusing requests is not
+charged an attempt: it is a deferral. The record says "retrying" with the live
+page's failure and tomorrow's date (a never-tried item gets such a record with
+0 attempts, so /admin shows a truthful line), and `archive_deferrals` counts
+deferrals in a row. The DEFERRAL_LIMIT-th in a row is charged as a failed try
+instead, so an archive that refuses every run cannot keep an item from ever
+stopping (jodidaniel.com run 48474188463 deferred all 25 due items). A charged
+try or a saved copy writes a new record, which clears the count.
 """
 
 from __future__ import annotations
@@ -32,6 +42,8 @@ VERSION = 1
 # Days to wait after the first and the second failed try; the third failure stops.
 RETRY_WAIT_DAYS = (1, 7)
 MAX_ATTEMPTS = len(RETRY_WAIT_DAYS) + 1
+# The deferral that would be this many in a row is charged as a failed try.
+DEFERRAL_LIMIT = 3
 FAILURES = ("blocked", "paywall_or_sign_in", "not_found", "too_short", "name_not_found", "error")
 
 
@@ -93,16 +105,47 @@ def note_landed(doc: dict, slug: str, file_name: str) -> bool:
     return False
 
 
-def _attempts(rec: dict) -> int:
-    """The record's attempt count; a hand-edited value that is not a whole
-    number counts as 0 rather than stopping a run after its uploads."""
-    value = rec.get("attempts")
+def _count(rec: dict, key: str) -> int:
+    """A count in a record; a missing value, or a hand-edited one that is not
+    a whole number, counts as 0 rather than stopping a run after its uploads."""
+    value = rec.get(key)
     if isinstance(value, bool):
         return 0
     try:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _attempts(rec: dict) -> int:
+    return _count(rec, "attempts")
+
+
+def never_tried(doc: dict, slug: str) -> bool:
+    """No record, or one holding only deferrals: no attempt has been charged."""
+    rec = record(doc, slug)
+    return rec is None or (rec.get("state") == "retrying" and _attempts(rec) == 0)
+
+
+def note_deferred(doc: dict, slug: str, failure: str, today: date) -> bool:
+    """Record a try the archive's refusals cut short: the item stays (or
+    becomes) "retrying" with `failure` and tomorrow's date, its attempts
+    unchanged. Returns False, changing nothing, when this would be the
+    DEFERRAL_LIMIT-th deferral in a row: the caller charges it with
+    note_failed instead."""
+    if failure not in FAILURES:
+        failure = "error"
+    rec = record(doc, slug) or {}
+    deferrals = _count(rec, "archive_deferrals") + 1
+    if deferrals >= DEFERRAL_LIMIT:
+        return False
+    new = {"state": "retrying", "attempts": _attempts(rec)}
+    if rec.get("last_try"):
+        new["last_try"] = rec["last_try"]
+    new.update({"next_try": (today + timedelta(days=1)).isoformat(), "failure": failure,
+                "archive_deferrals": deferrals})
+    doc["items"][slug] = new
+    return True
 
 
 def note_saved(doc: dict, slug: str, file_name: str, today: date) -> None:

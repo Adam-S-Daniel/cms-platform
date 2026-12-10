@@ -196,7 +196,8 @@ def test_an_item_cut_short_by_the_budget_is_left_for_later_uncharged(tmp_path, c
 def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
     # jodidaniel.com run 48046677513 finished one item a day: the archive's
     # 429s took 1,707 s of the 1,800 s budget. Two refusals in a row now stop
-    # the archive for the run; items that needed it wait, uncharged.
+    # the archive for the run; items that needed it wait, uncharged, with a
+    # deferral on record (run 48474188463 left 25 items with no record at all).
     root = make_site(tmp_path)
     for slug, day in (("a", "2026-12-03"), ("b", "2026-12-02"), ("c", "2026-12-01")):
         add_item(root, slug, url_for(slug), sort_date=day)
@@ -213,9 +214,12 @@ def test_a_refusing_archive_is_dropped_and_live_pages_go_on(tmp_path, capsys):
     assert len([u for u in d.fetch.calls if u.startswith(cap.CDX)]) == 2  # a's, then its retry
     assert archive_clock.slept == [60]
     recorded = gh.writes[-1]["data"]["items"]
-    assert "a" not in recorded and "c" not in recorded
+    for slug in ("a", "c"):
+        assert recorded[slug] == {"state": "retrying", "attempts": 0, "next_try": "2026-12-06",
+                                  "failure": "error", "archive_deferrals": 1}
     cli.print_summary(out)
     printed = capsys.readouterr().out
+    assert "Item 1: archive refusing, left for later (deferral 1 in a row; 3 in a row is charged)" in printed
     assert "Left for a later run: the Internet Archive was refusing requests: 2" in printed
     assert "::warning::The Internet Archive refused requests, so 2 item(s)" in printed
 
@@ -236,8 +240,82 @@ def test_an_item_out_of_archive_time_is_charged(tmp_path, monkeypatch):
     assert sum(v for k, v in out.counts.items() if k.startswith("failed_")) == 1
     assert gh.writes[-1]["data"]["items"]["a"]["state"] == "retrying"
     # a's refusal carried over: b's first refusal is the second in a row.
-    assert out.counts["archive_busy"] == 1 and "b" not in gh.writes[-1]["data"]["items"]
+    assert out.counts["archive_busy"] == 1
+    assert gh.writes[-1]["data"]["items"]["b"]["archive_deferrals"] == 1
+    assert gh.writes[-1]["data"]["items"]["b"]["attempts"] == 0
     assert archive_clock.slept == [12]  # spacing only: a's 60 s retry would pass its 30 s
+
+
+def _refusing(gh, slug, archive=Raw(429)):
+    """Deps whose archive refuses (or, with archive=Raw(200, ...), answers)
+    and whose live page for `slug` is gone (404)."""
+    return deps(gh, fetch_routes={cap.CDX + "?*": archive, url_for(slug): Raw(404)})
+
+
+def test_the_third_archive_deferral_in_a_row_is_charged(tmp_path, capsys):
+    # jodidaniel.com run 48474188463: the archive refused on item 1 and all
+    # 25 due items were left for later with nothing recorded. An archive that
+    # refuses every run must not keep items from ever progressing.
+    root = make_site(tmp_path)
+    add_item(root, "a", url_for("a"))
+    gh = FakeGitHub()
+    for n, day in ((1, date(2026, 12, 5)), (2, date(2026, 12, 6))):
+        out = run(root, _refusing(gh, "a"), today=day)
+        assert out.counts["archive_busy"] == 1 and not out.counts["failed_not_found"]
+        rec = gh.writes[-1]["data"]["items"]["a"]
+        assert rec["archive_deferrals"] == n and rec["attempts"] == 0
+        assert rec["next_try"] == (day.replace(day=day.day + 1)).isoformat()
+    # Not due again the same day: a second run that day leaves it waiting.
+    assert run(root, _refusing(gh, "a"), today=date(2026, 12, 6)).counts["waiting"] == 1
+
+    capsys.readouterr()
+    out = run(root, _refusing(gh, "a"), today=date(2026, 12, 7))
+    assert out.counts["failed_not_found"] == 1 and out.counts["archive_busy_charged"] == 1
+    assert not out.counts["archive_busy"]
+    assert gh.writes[-1]["data"]["items"]["a"] == {
+        "state": "retrying", "attempts": 1, "last_try": "2026-12-07", "failure": "not_found",
+        "next_try": "2026-12-08"}
+    printed = capsys.readouterr().out
+    assert "Item 1: not_found, charged: archive refusing 3 runs in a row" in printed
+    cli.print_summary(out)
+    assert "Charged an attempt: the Internet Archive refused it 3 runs in a row: 1" in (
+        capsys.readouterr().out)
+
+
+def test_a_full_try_resets_the_deferral_count(tmp_path):
+    root = make_site(tmp_path)
+    add_item(root, "a", url_for("a"))
+    gh = FakeGitHub()
+    run(root, _refusing(gh, "a"), today=date(2026, 12, 5))
+    run(root, _refusing(gh, "a"), today=date(2026, 12, 6))
+    assert gh.writes[-1]["data"]["items"]["a"]["archive_deferrals"] == 2
+    # The archive answers (no captures): a full try, charged, count cleared.
+    out = run(root, _refusing(gh, "a", archive=Raw(200, "application/json", b"[]")),
+              today=date(2026, 12, 7))
+    assert out.counts["failed_not_found"] == 1 and not out.counts["archive_busy_charged"]
+    rec = gh.writes[-1]["data"]["items"]["a"]
+    assert rec["attempts"] == 1 and "archive_deferrals" not in rec
+    # Refusing again starts the count from one, attempts unchanged.
+    out = run(root, _refusing(gh, "a"), today=date(2026, 12, 8))
+    assert out.counts["archive_busy"] == 1
+    rec = gh.writes[-1]["data"]["items"]["a"]
+    assert rec["archive_deferrals"] == 1 and rec["attempts"] == 1
+    assert rec["last_try"] == "2026-12-07" and rec["next_try"] == "2026-12-09"
+
+
+def test_a_deferred_item_keeps_its_place_ahead_of_retries(tmp_path):
+    # Its deferral record has no charged attempt, so it still sorts with the
+    # never-tried items, ahead of an older item's retry.
+    root = make_site(tmp_path)
+    add_item(root, "new", url_for("new"), sort_date="2026-11-01")
+    add_item(root, "old", url_for("old"), sort_date="2026-12-01")
+    doc = {"version": 1, "items": {
+        "new": {"state": "retrying", "attempts": 0, "next_try": "2026-12-05",
+                "failure": "blocked", "archive_deferrals": 1},
+        "old": {"state": "retrying", "attempts": 1, "last_try": "2026-12-04",
+                "next_try": "2026-12-05", "failure": "blocked"}}}
+    items = cli.read_items(root / "_media")
+    assert [it.slug for it in cli._order(items, doc)] == ["new", "old"]
 
 
 def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):

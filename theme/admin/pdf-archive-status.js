@@ -4,8 +4,8 @@
  * ── The problem ─────────────────────────────────────────────────────────
  * A site that turns on automatic PDF copies (`cms.pdf_archive` in
  * _config.yml; docs/MEDIA-ARCHIVE.md "Automatic capture") saves a private
- * copy of each media item's linked page the morning after the item is
- * published. Without a word in the editor, an empty "Archived PDF" field
+ * copy of each media item's linked page within a day of the item being
+ * published (a daily job that GitHub can start hours late). Without a word in the editor, an empty "Archived PDF" field
  * reads as "nobody did this", and a page that turns automated readers away
  * fails silently.
  *
@@ -15,8 +15,11 @@
  * `persistent/media-archive` branch (scripts/media_archive_capture/status.py):
  *
  *   saved      "A private copy was saved automatically on Dec 5, 2026."
- *   waiting    "A copy is saved automatically the morning after this is published."
+ *   waiting    "A copy is saved automatically within a day of being published."
  *   retrying   "Couldn't save a copy yet: <reason>. It will try again on Dec 6, 2026."
+ *              (also a try the Internet Archive's refusals put off, which has
+ *              0 attempts and an `archive_deferrals` count; other keys are
+ *              ignored)
  *   gave up    "Couldn't save a copy: <reason>. It has stopped trying, so a copy
  *               has to be added by hand."
  *   no link    "No link, so no copy is made automatically."
@@ -103,7 +106,7 @@
       return "Couldn't save a copy: " + reasonFor(rec.failure) +
         ". It has stopped trying, so a copy has to be added by hand.";
     }
-    return "A copy is saved automatically the morning after this is published.";
+    return "A copy is saved automatically within a day of being published.";
   }
 
   // { collection, slug } from the editor route; slug "" on a new entry.
