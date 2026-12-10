@@ -381,8 +381,10 @@ test(
       for (const name of MEDIA_TYPED_FIELDS.filter((n) => n !== "category")) {
         await byLabel(name).fill(String(media.fields[name]));
       }
-      if ("weight" in media.fields) {
-        await byLabel("weight").fill(String(media.fields.weight));
+      // Optional fields the site's collection may have: the order number and
+      // the sort date (a native date input, which takes YYYY-MM-DD).
+      for (const name of ["weight", "sort_date"]) {
+        if (name in media.fields) await byLabel(name).fill(String(media.fields[name]));
       }
     });
 

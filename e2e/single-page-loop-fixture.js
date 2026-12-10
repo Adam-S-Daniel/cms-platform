@@ -31,6 +31,10 @@ const MEDIA_WEIGHT = 0;
 // Month and year as the editor field's hint asks ("April 2025"). Far-future so
 // it can never read as a real appearance if the page ever shows it.
 const MEDIA_DATE_DISPLAY = "December 2099";
+// The same day as a date, for a site whose media collection orders by a
+// `sort_date` date field: jodidaniel.com's verifier (test-content-copy.rb)
+// fails an undated item unless it is shown as "Ongoing".
+const MEDIA_SORT_DATE = "2099-12-01";
 const MEDIA_CATEGORY = "Articles & Commentary";
 const MEDIA_SOURCE = "E2E publish loop";
 
@@ -135,6 +139,7 @@ function buildSinglePageMedia({ runId, shape } = {}) {
     article_url: `https://example.com/e2e-publish-loop/${id}`,
   };
   if (hasWeight) fields.weight = MEDIA_WEIGHT;
+  if ("sort_date" in shape.labels) fields.sort_date = MEDIA_SORT_DATE;
   return {
     runId: id,
     title,
@@ -179,8 +184,13 @@ function missingMediaFields(fileText, media) {
   }
   const present = data && typeof data === "object" ? data : {};
   const want = { ...TEST_MEDIA_MARKERS, title: media.title, ...media.fields };
+  // A date picker may save the day with a time or as a YAML date; compare the day.
+  const same = (key, have, value) =>
+    key === "sort_date" && have != null
+      ? (have instanceof Date ? have.toISOString() : String(have)).slice(0, 10) === value
+      : have === value;
   return Object.entries(want)
-    .filter(([key, value]) => present[key] !== value)
+    .filter(([key, value]) => !same(key, present[key], value))
     .map(([key]) => key);
 }
 
@@ -229,6 +239,7 @@ module.exports = {
   MEDIA_TYPED_FIELDS,
   mediaEditorShape,
   MEDIA_DATE_DISPLAY,
+  MEDIA_SORT_DATE,
   MEDIA_CATEGORY,
   MEDIA_SOURCE,
   TEST_MEDIA_MARKERS,
