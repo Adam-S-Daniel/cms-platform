@@ -5,6 +5,7 @@ const { installTestEntryMarkers } = require("./cms-editor-ui");
 const { isSelfChurn } = require("./cms-recursion-churn");
 const {
   MEDIA_WEIGHT,
+  MEDIA_SORT_DATE,
   TEST_MEDIA_MARKERS,
   SELF_CHURN_GLOBS,
   DATA_TARGET,
@@ -64,6 +65,8 @@ test.describe("single-page publish loop fixture (#1068)", () => {
     expect(a.publicPath).toBe("/media/e2e-publish-loop-1790000000001/");
     expect(a.entryPath).toBe("/collections/media/entries/e2e-publish-loop-1790000000001");
     expect(a.fields).not.toHaveProperty("weight");
+    // The site orders media by date and fails an undated item, so it gets one.
+    expect(a.fields.sort_date).toBe(MEDIA_SORT_DATE);
     expect(buildSinglePageMedia({ runId: 2, shape: SHAPE }).filePath).not.toBe(a.filePath);
     expect(() => buildSinglePageMedia({ shape: SHAPE })).toThrow(/runId/);
     expect(() => buildSinglePageMedia({ runId: 1 })).toThrow(/media shape/);
@@ -75,6 +78,7 @@ test.describe("single-page publish loop fixture (#1068)", () => {
     expect(w.filePath).toBe("_media/0-e2e-publish-loop-1790000000001.md");
     expect(w.fields.weight).toBe(MEDIA_WEIGHT);
     expect(w.labels.date_display).toBe("When (month and year)");
+    expect(w.fields).not.toHaveProperty("sort_date");
   });
 
   test("mediaEditorShape reads labels and the slug template from the site's seam", () => {
@@ -160,9 +164,13 @@ test.describe("single-page publish loop fixture (#1068)", () => {
       `source: "${m.fields.source}"\n` +
       `date_display: "${m.fields.date_display}"\n` +
       `article_url: "${m.fields.article_url}"\n` +
+      `sort_date: ${m.fields.sort_date}\n` +
       "test_fixture: true\n" +
       "---\n";
     expect(missingMediaFields(good, m)).toEqual([]);
+    // The day counts, however the picker saved it.
+    expect(missingMediaFields(good.replace(/sort_date: .*\n/, `sort_date: ${m.fields.sort_date}T00:00:00Z\n`), m)).toEqual([]);
+    expect(missingMediaFields(good.replace(/sort_date: .*\n/, ""), m)).toEqual(["sort_date"]);
     expect(missingMediaFields(good.replace("test_fixture: true\n", ""), m)).toEqual([
       "test_fixture",
     ]);
