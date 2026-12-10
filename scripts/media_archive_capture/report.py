@@ -59,7 +59,7 @@ def body(rows: list[tuple[str, str, str]]) -> str:
         text = safe_md(label, cap=200)
         item = f"[{text}](<{link}>)" if link else text
         lines.append(f"- {item}: {reason(failure)}")
-    lines += ["", "This list updates itself each morning and the issue closes when it is empty."]
+    lines += ["", "This list updates itself once a day and the issue closes when it is empty."]
     return "\n".join(lines) + "\n"
 
 

@@ -113,7 +113,7 @@ def _order(items: list[MediaItem], doc: dict) -> list[MediaItem]:
     def group(it: MediaItem) -> int:
         if status.saved_file(doc, it.slug):
             return 0
-        return 1 if status.record(doc, it.slug) is None else 2
+        return 1 if status.never_tried(doc, it.slug) else 2
 
     ranked.sort(key=group)
     return ranked
@@ -223,14 +223,24 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
             out_of_time = True
             out.counts["later"] += 1
             continue
-        if got.pdf is None and deps.gate.down:
+        if (got.pdf is None and deps.gate.down
+                and status.note_deferred(doc, item.slug, got.failure or "error", today)):
             # The archive stopped answering, so this item never had its archive
-            # check: nothing is recorded, and live pages are still tried.
-            _progress(tried, "archive refusing, left for later", deps.clock() - began)
+            # check: no attempt is charged, the deferral is recorded (with the
+            # live page's failure, so /admin says why), and live pages are
+            # still tried. The DEFERRAL_LIMIT-th in a row falls through and is
+            # charged like any failure.
+            doc_changed = True
+            deferrals = status.record(doc, item.slug)["archive_deferrals"]
+            _progress(tried, f"archive refusing, left for later (deferral {deferrals} in a row; "
+                      f"{status.DEFERRAL_LIMIT} in a row is charged)", deps.clock() - began)
             out.counts["archive_busy"] += 1
             continue
-        _progress(tried, "copy made" if got.pdf is not None else (got.failure or "error"),
-                  deps.clock() - began)
+        what = "copy made" if got.pdf is not None else (got.failure or "error")
+        if got.pdf is None and deps.gate.down:
+            what += f", charged: archive refusing {status.DEFERRAL_LIMIT} runs in a row"
+            out.counts["archive_busy_charged"] += 1
+        _progress(tried, what, deps.clock() - began)
         if got.pdf is None:
             state = status.note_failed(doc, item.slug, got.failure or "error", today)
             doc_changed = True
@@ -294,6 +304,8 @@ MESSAGES = (
     ("stopped", "Stopped earlier"),
     ("later", "Left for a later run"),
     ("archive_busy", "Left for a later run: the Internet Archive was refusing requests"),
+    ("archive_busy_charged", "Charged an attempt: the Internet Archive refused it "
+     f"{status.DEFERRAL_LIMIT} runs in a row"),
     ("open_pull_request", "Skipped: an open pull request is changing the item"),
     ("download_switch_on", "Skipped: the download switch is already on"),
     ("edit_failed", "Could not set the file name on the item"),
@@ -305,10 +317,12 @@ def print_summary(out: Outcome) -> None:
         if out.counts.get(key):
             print(f"{text}: {out.counts[key]}")
     if out.counts.get("archive_busy"):
-        # Not a failure (followup_ok stays true), but an archive that refuses
-        # every run would leave these items untried for good: say so.
+        # Not a failure (followup_ok stays true), but say so: an item left
+        # this way DEFERRAL_LIMIT runs in a row is charged an attempt.
         print(f"::warning::The Internet Archive refused requests, so {out.counts['archive_busy']} "
-              "item(s) were left for a later run without being charged an attempt.")
+              "item(s) were left for a later run without being charged an attempt. "
+              f"An item the archive refuses {status.DEFERRAL_LIMIT} runs in a row is charged an "
+              "attempt on the last of them.")
     for problem in sorted(set(out.problems)):
         print({
             "upload": "::error::The archive refused an upload; check the capture role and bucket.",

@@ -83,3 +83,61 @@ def test_a_hand_edited_attempt_count_that_is_not_a_number_counts_as_zero():
     doc = status.empty()
     doc["items"]["a"] = {"state": "retrying", "attempts": "2"}
     assert status.note_failed(doc, "a", "blocked", date(2026, 12, 5)) == "stopped"
+
+
+def test_a_deferral_gives_a_never_tried_item_a_truthful_retrying_record():
+    doc = status.empty()
+    assert status.note_deferred(doc, "a", "blocked", D1)
+    assert doc["items"]["a"] == {"state": "retrying", "attempts": 0, "next_try": "2026-12-06",
+                                 "failure": "blocked", "archive_deferrals": 1}
+    assert status.never_tried(doc, "a")
+    assert not status.may_try(doc, "a", D1)
+    assert status.may_try(doc, "a", date(2026, 12, 6))
+    assert status.stopped(doc) == {}
+
+
+def test_a_deferral_keeps_the_attempts_and_last_try_of_a_due_retry():
+    doc = status.empty()
+    status.note_failed(doc, "a", "blocked", D1)
+    assert status.note_deferred(doc, "a", "not_found", date(2026, 12, 6))
+    assert doc["items"]["a"] == {"state": "retrying", "attempts": 1, "last_try": "2026-12-05",
+                                 "next_try": "2026-12-07", "failure": "not_found",
+                                 "archive_deferrals": 1}
+    assert not status.never_tried(doc, "a")
+
+
+def test_the_third_deferral_in_a_row_is_left_to_be_charged():
+    doc = status.empty()
+    assert status.note_deferred(doc, "a", "blocked", D1)
+    assert status.note_deferred(doc, "a", "blocked", date(2026, 12, 6))
+    before = dict(doc["items"]["a"])
+    assert before["archive_deferrals"] == status.DEFERRAL_LIMIT - 1
+    assert not status.note_deferred(doc, "a", "blocked", date(2026, 12, 7))
+    assert doc["items"]["a"] == before  # unchanged: the caller charges it
+    assert status.note_failed(doc, "a", "blocked", date(2026, 12, 7)) == "retrying"
+    assert doc["items"]["a"] == {"state": "retrying", "attempts": 1, "last_try": "2026-12-07",
+                                 "failure": "blocked", "next_try": "2026-12-08"}
+
+
+def test_a_save_clears_the_deferral_count():
+    doc = status.empty()
+    status.note_deferred(doc, "a", "blocked", D1)
+    status.note_saved(doc, "a", "a.pdf", date(2026, 12, 6))
+    assert "archive_deferrals" not in doc["items"]["a"]
+    assert doc["items"]["a"]["attempts"] == 1
+
+
+def test_a_deferral_count_that_is_missing_or_not_a_number_counts_as_zero():
+    doc = status.validate({"version": 1, "items": {
+        "old": {"state": "retrying", "attempts": 1, "next_try": "2026-12-05", "failure": "blocked"},
+        "bad": {"state": "retrying", "attempts": 1, "next_try": "2026-12-05", "failure": "blocked",
+                "archive_deferrals": "many"}}})
+    for slug in ("old", "bad"):
+        assert status.note_deferred(doc, slug, "blocked", D1)
+        assert doc["items"][slug]["archive_deferrals"] == 1
+
+
+def test_an_unknown_failure_is_deferred_as_error():
+    doc = status.empty()
+    status.note_deferred(doc, "a", "something new", D1)
+    assert doc["items"]["a"]["failure"] == "error"

@@ -110,7 +110,7 @@ field_library:
       widget: string
       required: false
       pattern: ['[.]pdf$', 'Must be a PDF file name (.pdf)']
-      hint: "Optional. When the item has a link, a private copy of the linked page is saved automatically the morning after it is published, and its file name appears here. To add one by hand, enter the PDF file name from the private media archive, for example \"example-article.pdf\". Leave blank when there is no archived copy."
+      hint: "Optional. When the item has a link, a private copy of the linked page is saved automatically within a day of being published, and its file name appears here. To add one by hand, enter the PDF file name from the private media archive, for example \"example-article.pdf\". Leave blank when there is no archived copy."
     - name: pdf_public
       label: "Let visitors download this PDF"
       widget: boolean

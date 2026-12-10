@@ -107,11 +107,15 @@ test.describe("pdf-archive-status.js (#1192)", () => {
       "A private copy was saved on Dec 5, 2026, but its file name was removed here, so no new copy is made.",
     );
     expect(api.sentence(saved, true, "typed-by-hand.pdf")).toBeNull();
-    expect(api.sentence(null, true, "")).toBe("A copy is saved automatically the morning after this is published.");
+    expect(api.sentence(null, true, "")).toBe("A copy is saved automatically within a day of being published.");
     expect(api.sentence(null, false, "")).toBe("No link, so no copy is made automatically.");
     expect(api.sentence(null, true, "by-hand.pdf")).toBeNull();
     expect(api.sentence({ state: "retrying", failure: "blocked", last_try: "2026-12-05", next_try: "2026-12-06" }, true, ""))
       .toBe("Couldn't save a copy yet: the site turns away automated readers. It will try again on Dec 6, 2026.");
+    // A try the Internet Archive's refusals put off (status.py note_deferred):
+    // 0 attempts, no last_try, and an archive_deferrals count, which is ignored.
+    expect(api.sentence({ state: "retrying", attempts: 0, failure: "not_found", next_try: "2026-12-11", archive_deferrals: 2 }, true, ""))
+      .toBe("Couldn't save a copy yet: the page is gone. It will try again on Dec 11, 2026.");
     expect(api.sentence({ state: "stopped", failure: "paywall_or_sign_in", last_try: "2026-12-13" }, true, ""))
       .toBe("Couldn't save a copy: the page is behind a paywall or sign-in. It has stopped trying, so a copy has to be added by hand.");
     expect(api.sentence({ state: "stopped", failure: "<b>made up</b>" }, true, ""))
@@ -125,7 +129,7 @@ test.describe("pdf-archive-status.js (#1192)", () => {
       expect(api.formatDay(bad)).toBe("");
     }
     expect(api.sentence({ state: "saved", last_try: "soon", file: "x.pdf" }, true, "")).toBe(
-      "A copy is saved automatically the morning after this is published.",
+      "A copy is saved automatically within a day of being published.",
     );
   });
 
@@ -228,7 +232,7 @@ test.describe("pdf-archive-status.js (#1192)", () => {
     api.paint();
     expect(calls).toHaveLength(1);
     expect(lineOf(inputs["pdf_archive_file-field-5"]).textContent).toBe(
-      "A copy is saved automatically the morning after this is published.",
+      "A copy is saved automatically within a day of being published.",
     );
   });
 
