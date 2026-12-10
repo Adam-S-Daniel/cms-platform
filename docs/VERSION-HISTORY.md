@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.218)
+## Version history (v0.1.0 → v0.1.219)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.219 — A publish loop that times out reports the site it was testing.**
+[#1257](https://github.com/Adam-S-Daniel/cms-platform/pull/1257) ([#1068](https://github.com/Adam-S-Daniel/cms-platform/issues/1068)). The in-spec stuck-PR hook (`e2e/with-stuck-pr-diagnostic.js`) defaulted `GH_REPO` to adamdaniel.ai and ignored `CMS_REPO`, so jodidaniel.com's [run 48661118877](https://github.com/jodidaniel/jodidaniel.com/actions/runs/48661118877) diagnosed its unmerged PR 753 with adamdaniel.ai's PRs. It now uses `GH_REPO`, then `CMS_REPO`, then `GITHUB_REPOSITORY`; with none the script says it skipped. The same day jodidaniel.com PR 749 stopped its site-verify crashing on a media date entered in /admin, and the site's daily publish loop passed both tests for real ([run 48668712703](https://github.com/jodidaniel/jodidaniel.com/actions/runs/48668712703)), closing #1068. **Consumer effect:** test harness only; no caller, secret or config change.
 
 **v0.1.218 — Cleanup sweep: platform-bump cannot retire a still-dictated caller through a pipe race; two admin failures are logged instead of swallowed.**
 [#1254](https://github.com/Adam-S-Daniel/cms-platform/pull/1254). `platform-bump`'s retire pass tested membership with `printf | grep -qxF`; under pipefail a writer killed by SIGPIPE reads a present member as absent, and here that would `git rm` a caller still in the canonical set. It now feeds the set as a here-string, and `e2e/platform-bump-atomic.test.js` forbids the pipe form. The tag-suggestion load (`tags-input.js`) and the posts-list Refresh button (`posts-list-enhance.js`) had empty `catch` blocks; both stay non-fatal and now `console.warn`. `docs/OPERATIONS.md` points at `scripts/live-admin-smoke.js`, the manual check through a real sign-in, which nothing referenced. The same sweep tidied both sites (adamdaniel.ai PR 5445 dropped stale copies of two platform scripts; jodidaniel.com PR 743 added LF line endings, `.editorconfig` and ignore rules).
