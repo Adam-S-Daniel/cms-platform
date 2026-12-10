@@ -100,6 +100,13 @@ Watching such a run outlasts one watcher (background Bash stops at its `timeout`
 checking `gh run view "$RUN" --json status,conclusion` first: a stop is not a
 completion. See `skills/ci-watcher-loops/SKILL.md`.
 
+## Check the live admin from your own signed-in browser
+
+The e2e suite seeds a token and skips the real sign-in, so a green run is not
+proof that the buttons work for an editor. `scripts/live-admin-smoke.js` is the
+manual check: open the site's `/admin/`, sign in, paste the file into the
+DevTools console. It is read-only and prints which layer is broken.
+
 ## Diagnose a failed loop run from its ARTIFACTS, not from the logs
 
 `gh run download <run-id>`, then read `test-failed-1.png` and `error-context.md` BEFORE

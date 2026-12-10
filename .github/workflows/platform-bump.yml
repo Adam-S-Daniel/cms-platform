@@ -529,8 +529,10 @@ jobs:
               if [ ! -f "$dest" ]; then continue; fi
               # `if` blocks, never `cmd && continue`: GitHub runs `run:` under
               # `bash -e`, so a false AND-list as a loop body's last command
-              # exits the step.
-              if printf '%s\n' "${DICTATED[@]}" | grep -qxF -- "$name"; then continue; fi
+              # exits the step. The set is fed as a here-string, not a pipe:
+              # `grep -q` exits at the first match, and under pipefail a
+              # writer killed by SIGPIPE would read a member as absent.
+              if grep -qxF -- "$name" <<<"$(printf '%s\n' "${DICTATED[@]}")"; then continue; fi
               git rm -q --ignore-unmatch -- "$dest" || rm -f "$dest"
               RETIRED+=("$name")
             done
