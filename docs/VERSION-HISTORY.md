@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.216)
+## Version history (v0.1.0 → v0.1.217)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.217 — jodidaniel.com's daily publish loop gives its test item a date.**
+[#1252](https://github.com/Adam-S-Daniel/cms-platform/pull/1252). jodidaniel.com's verifier fails a media item with no date unless it is shown as "Ongoing", so the loop's create pull request could not merge (jodidaniel.com run 48545227018). When the site's media collection has a `sort_date` field, the single-page loop fills it with the day its shown date names (2099-12-01) and checks the committed day ([#1068](https://github.com/Adam-S-Daniel/cms-platform/issues/1068)). **Consumer effect:** test harness only; no caller, secret or stack change.
 
 **v0.1.216 — The Decap editor loads again on the admin host.**
 v0.1.215 served the vendored Decap bundle from `admin/vendor/decap-cms@3.17.3/`, and the admin host's `AdminSiteFunction` answers 404 to any `/admin/` path with a character outside `[A-Za-z0-9._-]`, so the "@" left `/admin/` blank on both sites from their v0.1.215 bumps until this one (the reviews pages, which do not load Decap, kept working). The directory is now `vendor/decap-cms-3.17.3/` (`scripts/vendor-decap.js` writes `decap-cms-<version>`), and `e2e/admin-host-router.test.js` now runs the clean-key check on every file the gem ships under `admin/`, subdirectories included; it fails on the old name. **Consumer effect:** ships in the theme gem; no caller, secret or stack change. The v0.1.215 admin policy needs no redeploy.
