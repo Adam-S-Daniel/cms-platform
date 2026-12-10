@@ -82,7 +82,7 @@ test.describe("sortable_fields matches Decap's config schema (#650)", () => {
     expect(shells.length).toBeGreaterThan(0);
     for (const f of shells) {
       const html = fs.readFileSync(path.join(ADMIN, f), "utf8");
-      const versions = [...html.matchAll(/decap-cms@(\d[\w.]*)\/dist\/decap-cms\.js/g)].map(
+      const versions = [...html.matchAll(/decap-cms[@-](\d[\w.]*)\/dist\/decap-cms\.js/g)].map(
         (m) => m[1],
       );
       for (const v of versions) {

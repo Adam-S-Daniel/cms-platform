@@ -157,7 +157,7 @@ function parityShaForFile(rel, buf) {
 // Extract the pinned decap-cms X.Y.Z from an index.html string (or null).
 function decapPin(html) {
   if (typeof html !== "string") return null;
-  const m = html.match(/decap-cms@(\d+\.\d+\.\d+)\//);
+  const m = html.match(/decap-cms[@-](\d+\.\d+\.\d+)\//);
   return m ? m[1] : null;
 }
 

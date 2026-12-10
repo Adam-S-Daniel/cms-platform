@@ -442,7 +442,7 @@ test.describe("admin shells: sign-in-renewal load order", () => {
     expect(at("sign-in-renewal.js")).toBeGreaterThan(-1);
     expect(scripts[at("sign-in-renewal.js")].defer).toBe(false);
     expect(at("sign-in-renewal.js")).toBeLessThan(at("publish-via-auto-merge.js"));
-    expect(at("publish-via-auto-merge.js")).toBeLessThan(scripts.findIndex((s) => /decap-cms@/.test(s.src)));
+    expect(at("publish-via-auto-merge.js")).toBeLessThan(scripts.findIndex((s) => /vendor\/decap-cms-/.test(s.src)));
   });
 
   test("the toast clearance measures the sign-in notice too", () => {

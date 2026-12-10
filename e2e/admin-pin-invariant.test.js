@@ -5,9 +5,9 @@ const { test, expect } = require("./base");
 
 // Static guard against CDN drift in the admin bundle.
 //
-// Audit finding #11: every `<script src="vendor/decap-cms@…">` reference in
+// Audit finding #11: every `<script src="vendor/decap-cms-…">` reference in
 // admin/index*.html must carry a fully pinned, three-segment version
-// (`decap-cms@X.Y.Z`). (Until #1197 the bundle came from unpkg, where a `^`,
+// (`decap-cms-X.Y.Z`). (Until #1197 the bundle came from unpkg, where a `^`,
 // `~`, or floating major resolved to whatever release was latest; it is now
 // vendored under theme/admin/vendor/ and served from the admin origin, so the
 // admin Content-Security-Policy names no CDN.) The publish loop is built around the EXACT bundle the test
@@ -43,7 +43,7 @@ function decapScriptTags(html) {
     prev = live;
     live = live.replace(/<!--[\s\S]*?-->/g, "");
   }
-  return [...live.matchAll(/<script\b[^>]*\bsrc="vendor\/decap-cms@[^"]*"[^>]*>/g)].map(
+  return [...live.matchAll(/<script\b[^>]*\bsrc="vendor\/decap-cms-[^"]*"[^>]*>/g)].map(
     (m) => m[0],
   );
 }
@@ -64,17 +64,17 @@ test.describe("admin/index*.html bundle invariants", () => {
 
     test(`${label}: every vendored decap-cms URL is pinned to X.Y.Z`, () => {
       const html = fs.readFileSync(file, "utf8");
-      const decapMatches = [...html.matchAll(/vendor\/decap-cms@[^"']*/g)].map((m) => m[0]);
+      const decapMatches = [...html.matchAll(/vendor\/decap-cms-[^"']*/g)].map((m) => m[0]);
       expect(decapMatches.length, `${label} should load the vendored decap-cms bundle`).toBeGreaterThan(
         0,
       );
       for (const url of decapMatches) {
-        // Must contain `decap-cms@X.Y.Z/dist/` — exact three-segment semver,
+        // Must contain `decap-cms-X.Y.Z/dist/` — exact three-segment semver,
         // no range operator, no `latest`.
         expect(
           url,
           `${label}: decap-cms URL ${url} must pin to a full X.Y.Z version (no ^, ~, or floating major)`,
-        ).toMatch(/decap-cms@\d+\.\d+\.\d+\/dist\//);
+        ).toMatch(/decap-cms-\d+\.\d+\.\d+\/dist\//);
       }
     });
 
@@ -108,7 +108,7 @@ test.describe("admin/index*.html bundle invariants", () => {
     const hashesByVersion = new Map();
     for (const file of adminHtmlFiles()) {
       for (const tag of decapScriptTags(fs.readFileSync(file, "utf8"))) {
-        const version = /decap-cms@(\d+\.\d+\.\d+)\//.exec(attr(tag, "src") || "")?.[1];
+        const version = /decap-cms-(\d+\.\d+\.\d+)\//.exec(attr(tag, "src") || "")?.[1];
         if (!version) continue;
         const seen = hashesByVersion.get(version) || new Map();
         seen.set(path.relative(REPO_ROOT, file), attr(tag, "integrity"));
@@ -133,14 +133,14 @@ test.describe("admin/index*.html bundle invariants", () => {
     const version = pkg.dependencies?.["decap-cms"] || pkg.devDependencies?.["decap-cms"];
     expect(version, "e2e/package.json pins decap-cms exactly").toMatch(/^\d+\.\d+\.\d+$/);
     const vendorRoot = path.join(ADMIN_DIR, "vendor");
-    expect(fs.readdirSync(vendorRoot).filter((d) => d.startsWith("decap-cms@"))).toEqual([
-      `decap-cms@${version}`,
+    expect(fs.readdirSync(vendorRoot).filter((d) => d.startsWith("decap-cms-"))).toEqual([
+      `decap-cms-${version}`,
     ]);
-    const dist = path.join(vendorRoot, `decap-cms@${version}`, "dist");
+    const dist = path.join(vendorRoot, `decap-cms-${version}`, "dist");
     for (const file of adminHtmlFiles()) {
       for (const tag of decapScriptTags(fs.readFileSync(file, "utf8"))) {
         expect(attr(tag, "src"), path.relative(REPO_ROOT, file)).toBe(
-          `vendor/decap-cms@${version}/dist/decap-cms.js`,
+          `vendor/decap-cms-${version}/dist/decap-cms.js`,
         );
         expect(sri(fs.readFileSync(path.join(dist, "decap-cms.js"))), "vendored bytes vs integrity").toBe(
           attr(tag, "integrity"),

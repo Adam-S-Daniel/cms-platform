@@ -159,7 +159,7 @@ const FIRST = { slug: "2026-01-01-alpha", title: "Alpha" };
 const SECOND = { slug: "2026-01-02-beta", title: "Beta" };
 const DIAGNOSTIC_ORIGIN = "https://example.com";
 // The vendored bundle, served from the built admin like every other admin asset.
-const DECAP_PREFIX = "vendor/decap-cms@3.17.3/dist/";
+const DECAP_PREFIX = "vendor/decap-cms-3.17.3/dist/";
 const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 const BUILT_SITE = path.join(SITE_ROOT, "_site");
 const DECAP_DIST = path.join(__dirname, "node_modules", "decap-cms", "dist");

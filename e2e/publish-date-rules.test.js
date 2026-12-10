@@ -288,7 +288,7 @@ test.describe("publish-date-rules.js", () => {
     const pkg = require.resolve("decap-cms/package.json");
     const version = JSON.parse(fs.readFileSync(pkg, "utf8")).version;
     const shell = readAdmin("index.html");
-    const pinned = [...shell.matchAll(/decap-cms@(\d[\w.]*)\/dist\/decap-cms\.js/g)].map((m) => m[1]);
+    const pinned = [...shell.matchAll(/decap-cms[@-](\d[\w.]*)\/dist\/decap-cms\.js/g)].map((m) => m[1]);
     expect(pinned).toEqual([version]);
     const bundle = fs.readFileSync(path.join(path.dirname(pkg), "dist", "decap-cms.js"), "utf8");
     for (const key of ["getCurrentEntry:", "applyFieldPatch:", "onEditorChange:"]) {

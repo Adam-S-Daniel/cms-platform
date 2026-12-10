@@ -22,8 +22,8 @@ async function readShell() {
     for (const child of node.childNodes || []) visit(child);
   }
   visit(parse(fs.readFileSync(path.join(ADMIN, "index-local.html"), "utf8")));
-  const pins = scripts.filter(({ src }) => src.startsWith("vendor/decap-cms@"));
-  if (pins.length !== 1 || !/^vendor\/decap-cms@\d+\.\d+\.\d+\/dist\/decap-cms\.js$/.test(pins[0].src)) {
+  const pins = scripts.filter(({ src }) => src.startsWith("vendor/decap-cms-"));
+  if (pins.length !== 1 || !/^vendor\/decap-cms-\d+\.\d+\.\d+\/dist\/decap-cms\.js$/.test(pins[0].src)) {
     throw new Error("Expected one exact stock Decap bundle pin in index-local.html");
   }
   for (const script of scripts) {

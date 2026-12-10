@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copy the pinned Decap bundle into theme/admin/vendor/decap-cms@<version>/dist/
+// Copy the pinned Decap bundle into theme/admin/vendor/decap-cms-<version>/dist/
 // so the admin serves it from its own origin and its Content-Security-Policy
 // names no CDN (cms-platform#1197, Medium 3).
 //
@@ -12,7 +12,7 @@
 // Copies the main bundle, its lazily loaded chunks (<n>.decap-cms.js), the
 // WebAssembly files and the license notice; leaves out source maps and the
 // second build (cms.js, <n>.cms.js), which nothing loads. Removes any other
-// vendored decap-cms@* directory.
+// vendored decap-cms-* directory.
 //
 // Usage: node scripts/vendor-decap.js   (from the repo root or anywhere)
 "use strict";
@@ -54,7 +54,7 @@ function main() {
   }
 
   const shell = fs.readFileSync(path.join(ADMIN, "index.html"), "utf8");
-  const want = /<script\b[^>]*\bsrc="[^"]*decap-cms@[^"]*"[^>]*\bintegrity="([^"]+)"/.exec(shell);
+  const want = /<script\b[^>]*\bsrc="[^"]*decap-cms-[^"]*"[^>]*\bintegrity="([^"]+)"/.exec(shell);
   if (!want) throw new Error("theme/admin/index.html has no decap-cms script tag with integrity");
   const got = sri(fs.readFileSync(path.join(DIST, "decap-cms.js")));
   if (got !== want[1]) {
@@ -63,10 +63,10 @@ function main() {
 
   if (fs.existsSync(VENDOR)) {
     for (const d of fs.readdirSync(VENDOR)) {
-      if (d.startsWith("decap-cms@")) fs.rmSync(path.join(VENDOR, d), { recursive: true, force: true });
+      if (d.startsWith("decap-cms-")) fs.rmSync(path.join(VENDOR, d), { recursive: true, force: true });
     }
   }
-  const out = path.join(VENDOR, `decap-cms@${version}`, "dist");
+  const out = path.join(VENDOR, `decap-cms-${version}`, "dist");
   fs.mkdirSync(out, { recursive: true });
   let n = 0;
   for (const name of fs.readdirSync(DIST).sort()) {

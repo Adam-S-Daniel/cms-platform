@@ -5,7 +5,7 @@ const { test, expect } = require("./base");
 
 // Audit finding #10: catch drift between the version pinned in
 // admin/index.html and the version the browser actually runs. Since #1197 the
-// bundle is vendored under admin/vendor/decap-cms@X.Y.Z/ rather than fetched
+// bundle is vendored under admin/vendor/decap-cms-X.Y.Z/ rather than fetched
 // from unpkg, so this now checks that the vendored copy is the release the
 // path names. Decap exposes the shipped version on the `CMS` global as
 // `CMS.VERSION`.
@@ -22,8 +22,8 @@ const INDEX_HTML = path.join(SITE_ROOT, "_site", "admin", "index.html");
 
 function readPinnedVersion() {
   const html = fs.readFileSync(INDEX_HTML, "utf8");
-  const m = html.match(/decap-cms@(\d+\.\d+\.\d+)\/dist\//);
-  expect(m, "_site/admin/index.html must pin decap-cms@X.Y.Z").not.toBeNull();
+  const m = html.match(/decap-cms-(\d+\.\d+\.\d+)\/dist\//);
+  expect(m, "_site/admin/index.html must pin decap-cms-X.Y.Z").not.toBeNull();
   return m[1];
 }
 
