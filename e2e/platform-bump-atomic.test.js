@@ -343,7 +343,15 @@ test.describe("platform-bump reusable — retires de-dictated callers (#315)", (
     // already records. A `continue` reached that way would abort the bump.
     const script = stripBashComments(runStep.run);
     expect(script).not.toMatch(/grep -qxF[^\n]*&&\s*continue/);
-    expect(script).toMatch(/if printf '%s\\n' "\$\{DICTATED\[@\]\}" \| grep -qxF -- "\$name"; then continue; fi/);
+    expect(script).toMatch(/if grep -qxF -- "\$name" <<<"\$\(printf '%s\\n' "\$\{DICTATED\[@\]\}"\)"; then continue; fi/);
+  });
+
+  test("membership is never a pipe into `grep -q`", () => {
+    // `grep -q` exits at its first match; past the pipe buffer the writer dies
+    // with SIGPIPE and pipefail turns a present member into an absent one, so
+    // the caller would be retired. The set goes in as a here-string.
+    const script = stripBashComments(runStep.run);
+    expect(script).not.toMatch(/\|\s*grep -q[^\n]*"\$name"/);
   });
 
   test("the PR body names what was retired, so the diff is never a surprise", () => {
