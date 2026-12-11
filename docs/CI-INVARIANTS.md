@@ -689,16 +689,25 @@ message: one GraphQL 504 turned the daily run red (adamdaniel.ai run
 46265393992). Writes are not retried, since a timed-out write that landed would
 double-comment. Same lock.
 
-### A bump push fires ALL THREE loops, so the bump-skip must not be brittle
+### A bump push fires ALL THREE loops, so exactly one of them runs
 
 A bump rewrites the `uses:@<ref>` pin in every loop's own workflow file, which
 is each loop's own trigger path, so a bump fires all three at once and the
-shared group drops a co-arriving sibling. The `recursion-gate` bump-skip (#57)
-prevents that. `isBumpOnlyPush` (`e2e/cms-recursion-churn.js`) accepts version
-pins plus paths that cannot change the built site (`AGENTS.md`, `CLAUDE.md`,
-`README.md`, `LICENSE`, `docs/**`), so a doc fix riding the bump PR does not
-fire the loops. Real content, a script, config or CSS still runs them. Lock:
+shared group drops a co-arriving sibling. The `recursion-gate` bump rule (#57)
+prevents that: on a bump-only push only the host loop (`BUMP_LOOP`) runs, after
+`await-prod-deploy` sees the bump live, and the others skip. `isBumpOnlyPush`
+(`e2e/cms-recursion-churn.js`) accepts version pins plus paths that cannot
+change the built site (`AGENTS.md`, `CLAUDE.md`, `README.md`, `LICENSE`,
+`docs/**`), so a doc fix riding the bump PR still counts as a bump. Real
+content, a script, config or CSS runs every loop. Lock:
 `e2e/cms-recursion-churn.test.js`.
+
+Until 2026-12-11 the rule skipped all three, on the theory that the bump PR's
+e2e and deploy validated it. Those run on the preview build, never production's
+admin host or publish chain, so v0.1.96 (#382), v0.1.99 (#386) and v0.1.215
+(adamdaniel.ai #5456) each broke production publishing and nothing noticed until
+the next day's scheduled loop, which no one was watching. Do not go back to
+skipping every loop on a bump.
 
 ## Workflow interpolation sinks: `run:` AND `with.script` (#261)
 

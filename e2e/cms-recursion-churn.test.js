@@ -20,6 +20,7 @@ const {
   isSelfChurn,
   isBumpArtifact,
   isBumpOnlyPush,
+  BUMP_LOOP,
 } = require("./cms-recursion-churn");
 const { CANARIES } = require("./canary-content");
 
@@ -104,8 +105,11 @@ test.describe("cms-recursion-churn decision logic", () => {
     expect(isSelfChurn("prod", "_posts/2024-01-02-e2e-unpublish-canary.md")).toBe(false);
   });
 
-  // ── platform-version bump-only skip (the jodidaniel host-loop reflect-race) ──
-  test("a platform-version-bump-only push is SKIPPED for every loop", () => {
+  // ── platform-version bump-only push: the host loop alone validates it ──
+  // Skipping every loop on a bump let v0.1.96, v0.1.99 and v0.1.215 break
+  // production unnoticed until the next day's scheduled run (#382, #386,
+  // adamdaniel.ai #5456); running more than one drops a co-arriving sibling.
+  test("a platform-version-bump-only push RUNS the host loop and SKIPS the rest", () => {
     // A bump rewrites platform.lock + the @ref pins (workflows) + the gem tag.
     const bump = [
       "platform.lock",
@@ -115,8 +119,11 @@ test.describe("cms-recursion-churn decision logic", () => {
       "Gemfile.lock",
     ];
     expect(isBumpOnlyPush(bump), "platform.lock + only bump artifacts ⇒ bump-only").toBe(true);
+    expect(BUMP_LOOP).toBe("host");
+    expect(Object.keys(SELF_CHURN)).toContain(BUMP_LOOP);
     for (const loop of Object.keys(SELF_CHURN)) {
-      expect(shouldRunLoop(loop, bump), `${loop}: a version-bump-only push must SKIP`).toBe(false);
+      expect(shouldRunLoop(loop, bump), `${loop}: a version-bump-only push runs only ${BUMP_LOOP}`)
+        .toBe(loop === BUMP_LOOP);
     }
   });
 
@@ -128,7 +135,7 @@ test.describe("cms-recursion-churn decision logic", () => {
     }
   });
 
-  test("a bump carrying only a NON-DEPLOYING doc is still bump-only — SKIPPED", () => {
+  test("a bump carrying only a NON-DEPLOYING doc is still bump-only — host alone RUNS", () => {
     // Observed live (adamdaniel.ai 2026-08-07): the gate required EVERY changed
     // path to be a version pin, so one AGENTS.md commit landed on the bump PR was
     // enough to make it RUN — all three prod loops fired on the same push, and
@@ -140,7 +147,8 @@ test.describe("cms-recursion-churn decision logic", () => {
       const paths = ["platform.lock", "Gemfile", "Gemfile.lock", doc];
       expect(isBumpOnlyPush(paths), `platform.lock + pins + ${doc} ⇒ still bump-only`).toBe(true);
       for (const loop of Object.keys(SELF_CHURN)) {
-        expect(shouldRunLoop(loop, paths), `${loop}: bump + ${doc} must SKIP`).toBe(false);
+        expect(shouldRunLoop(loop, paths), `${loop}: bump + ${doc} runs only ${BUMP_LOOP}`)
+          .toBe(loop === BUMP_LOOP);
       }
     }
   });
