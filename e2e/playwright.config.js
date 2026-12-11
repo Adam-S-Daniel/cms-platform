@@ -755,6 +755,9 @@ const PLATFORM_META_SPECS = [
   // cache key names the runner image (a 24.04 WebKit build restored on 26.04
   // failed every webkit-iphone16 test). Platform-internal, self-CI only.
   "playwright-browser-cache-image-key.test.js",
+  // Runs the composite's repair-ubuntu-apt-source.sh and reads its action.yml
+  // (actions/runner-images#15501). Platform-internal, self-CI only.
+  "repair-ubuntu-apt-source.test.js",
   "select-lane.test.js",
   "select-specs.test.js",
   // Reads scripts/set-repo-variables.sh + scaffold/create-site.js +
