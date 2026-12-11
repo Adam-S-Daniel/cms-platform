@@ -15,7 +15,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { parseYaml } = require("../e2e/workflow-yaml-utils");
-const { gate, pages, api, safeError, MISSING, NOT_SUCCEEDED } = require("./release-candidate-gate");
+const { gate, pages, api, safeError, MISSING, NOT_SUCCEEDED, MOVED, MAX_MOVED_RETRIES } = require("./release-candidate-gate");
 
 const SHA = /^[0-9a-f]{40}$/;
 const PR = /^[1-9][0-9]*$/;
@@ -25,6 +25,8 @@ const UNSETTLED = new Set(["pending", "missing"]);
 // (e.g. a required-context set that changed with no new check run).
 const GATE_REFRESH_MS = 300_000;
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+// A refusal that only says a revision moved mid-read is asked again, up to
+// MAX_MOVED_RETRIES times (the gate's MOVED, gateWithRetries).
 
 // The gate's report → pass, pending (only waiting refusals, nothing terminal)
 // or fail. `failing` and `waiting` name each context with its PR and conclusions.
@@ -48,9 +50,11 @@ function classify(report) {
     }
   }
   // A refusal no consumer entry explains (bad identity, manifest, or a revision
-  // that moved during validation) can never resolve by waiting.
+  // that moved during the final re-read) can never resolve by waiting.
   if (refusedOutright) failing.push({ error: report.error || "Release candidate gate refused" });
-  return { state: failing.length ? "fail" : "pending", failing, waiting };
+  // Only moved revisions, and nothing else terminal: the wait may ask again.
+  const moved = failing.length > 0 && failing.every((item) => !item.context && MOVED.has(item.error));
+  return { state: failing.length ? "fail" : "pending", failing, waiting, moved };
 }
 
 // One cheap read of a draft's head: has every check completed, and has any failed?
@@ -102,6 +106,7 @@ async function runGate(args) {
 async function wait({ args, sleep, now, timeoutMs, intervalMs, refreshMs = GATE_REFRESH_MS, log = () => {} }) {
   const deadline = now() + timeoutMs;
   let last = null; // the last pending gate verdict: when, on what probe state
+  let moves = 0; // gate runs refused only because a revision moved mid-read
   for (;;) {
     const probes = [];
     for (const [repo, pr] of Object.entries(args.prs)) probes.push(await probe(args.read, repo, pr));
@@ -114,6 +119,14 @@ async function wait({ args, sleep, now, timeoutMs, intervalMs, refreshMs = GATE_
     if (expired || (ready && stale)) {
       report = await runGate(args);
       verdict = classify(report);
+      if (verdict.moved && !expired && moves < MAX_MOVED_RETRIES) {
+        moves += 1;
+        log(`a revision moved while the gate read it (${verdict.failing.map(describe).join("; ")}); ` +
+          `asking again (${moves}/${MAX_MOVED_RETRIES})`);
+        last = null; // nothing from this run stands: the next poll runs the gate afresh
+        await sleep(intervalMs);
+        continue;
+      }
       if (verdict.state !== "pending") return { report, verdict };
       last = { at: now(), fingerprint, report, verdict };
     } else if (ready) {
@@ -179,5 +192,5 @@ async function main() {
   }
 }
 
-module.exports = { classify, probe, wait, describe, GATE_REFRESH_MS };
+module.exports = { classify, probe, wait, describe, GATE_REFRESH_MS, MAX_MOVED_RETRIES };
 if (require.main === module) main();
