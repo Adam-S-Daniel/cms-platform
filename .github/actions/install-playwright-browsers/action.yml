@@ -351,6 +351,16 @@ runs:
         # invisible.
         apt-config dump 2>/dev/null | grep -Ei '^(DPkg::Lock::Timeout|Acquire::(http|https)::Timeout|Acquire::Retries|APT::Acquire::Retries) ' || true
 
+    # Some ubuntu-26.04 runners boot with an EMPTY ubuntu.sources
+    # (actions/runner-images#15501): apt then sees only packages.microsoft.com
+    # and every Ubuntu package is "Unable to locate". The script writes the
+    # standard source on such a runner and leaves an intact one alone. It runs
+    # on every path, offline included, so a caller's own later `apt-get
+    # install` (visual-regression's ffmpeg) gets the repaired source too.
+    - name: Repair an empty Ubuntu apt source
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/repair-ubuntu-apt-source.sh"
+
     - name: Install Playwright system deps + browser (two phases, retried)
       shell: bash
       working-directory: ${{ inputs.working-directory }}
