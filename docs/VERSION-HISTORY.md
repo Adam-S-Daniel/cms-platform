@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.219)
+## Version history (v0.1.0 → v0.1.220)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.220 — The Playwright install repairs a runner's empty Ubuntu apt source.**
+[#1261](https://github.com/Adam-S-Daniel/cms-platform/pull/1261) ([#1260](https://github.com/Adam-S-Daniel/cms-platform/issues/1260)). Some ubuntu-26.04 runners on image `20261207.23.1` boot with a zero-byte `ubuntu.sources` ([actions/runner-images#15501](https://github.com/actions/runner-images/issues/15501)), so `apt-get update` reads only packages.microsoft.com and every WebKit system library is "Unable to locate package". That failed a release-candidate webkit job on each of the v0.1.217 and v0.1.218 dispatches. The `install-playwright-browsers` composite now runs `repair-ubuntu-apt-source.sh` before any apt work: on a runner with no Ubuntu archive source it writes the standard deb822 file for the running release (keeping the runner's mirror list when it has entries), and leaves an intact source alone. It runs on the offline path too, so visual-regression's later `apt-get install ffmpeg` benefits. Locked by `e2e/repair-ubuntu-apt-source.test.js`. **Consumer effect:** ships in the composite every e2e and visual-regression lane calls; no caller, secret or stack change.
 
 **v0.1.219 — A publish loop that times out reports the site it was testing.**
 [#1257](https://github.com/Adam-S-Daniel/cms-platform/pull/1257) ([#1068](https://github.com/Adam-S-Daniel/cms-platform/issues/1068)). The in-spec stuck-PR hook (`e2e/with-stuck-pr-diagnostic.js`) defaulted `GH_REPO` to adamdaniel.ai and ignored `CMS_REPO`, so jodidaniel.com's [run 48661118877](https://github.com/jodidaniel/jodidaniel.com/actions/runs/48661118877) diagnosed its unmerged PR 753 with adamdaniel.ai's PRs. It now uses `GH_REPO`, then `CMS_REPO`, then `GITHUB_REPOSITORY`; with none the script says it skipped. The same day jodidaniel.com PR 749 stopped its site-verify crashing on a media date entered in /admin, and the site's daily publish loop passed both tests for real ([run 48668712703](https://github.com/jodidaniel/jodidaniel.com/actions/runs/48668712703)), closing #1068. **Consumer effect:** test harness only; no caller, secret or config change.
