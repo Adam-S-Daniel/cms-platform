@@ -213,6 +213,45 @@ test("summary names each flaky test by location and neutralizes hostile values",
   }
 });
 
+// A red scheduled loop said only "1 failed" in its public log, so finding WHICH
+// spec failed meant downloading the artifact (adamdaniel.ai #4800, #5114). Name
+// each failed test and each fatal error by location, never by title or error.
+test("summary names each failed test and fatal error by location only", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "failed-summary-"));
+  try {
+    const file = path.join(dir, "r.json");
+    const out = (report, annotate) => {
+      fs.writeFileSync(file, JSON.stringify(report));
+      return summarizeFile(file, annotate);
+    };
+    const failed = (specFile) => ({ title: "a.spec.js", file: specFile, suites: [{ title: HOSTILE,
+      specs: [{ title: HOSTILE, file: specFile, line: 7, tests: [{ projectName: "chromium-desktop-3k",
+        status: "unexpected", results: [
+          { status: "failed", error: { message: HOSTILE } },
+          { status: "timedOut", error: { message: HOSTILE } }] }] }] }] });
+    const stats = { expected: 2, unexpected: 1, flaky: 0, skipped: 0 };
+    const fatal = { message: HOSTILE, stack: HOSTILE, location: { file: "b.spec.js", line: 12, column: 3 } };
+    const report = { stats, errors: [fatal, { message: HOSTILE }], suites: [failed("a.spec.js")] };
+    const lines = out(report, true).split("\n");
+    expect(lines).toEqual([
+      "Playwright: 2 passed, 1 failed, 0 flaky, 0 skipped, 2 fatal errors.",
+      "::error title=Failed test::a.spec.js:7 [chromium-desktop-3k] failed 2 attempt(s); " +
+        "the error is in this run's results artifact",
+      "::error title=Fatal error outside a test::b.spec.js:12; the error is in this run's results artifact",
+      "::error title=Fatal error outside a test::no location; the error is in this run's results artifact",
+    ]);
+    expect(out(report, false).split("\n")[1])
+      .toMatch(/^Failed test: a\.spec\.js:7 \[chromium-desktop-3k\] failed 2 attempt/);
+    const hostile = out({ stats, errors: [], suites: [failed("x%\r\n::warning::y.spec.js")] }, true);
+    expect(hostile).not.toContain(HOSTILE);
+    expect(hostile).not.toContain("\r");
+    expect(hostile.split("\n")).toHaveLength(2);
+    expect(hostile).toContain("x%25%0D%0A::warning::y.spec.js:7");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // #1068: jodidaniel.com's loops self-skipped every spec and went green.
 test("a loop that executed zero tests is not a pass", () => {
   const stats = (expected, unexpected, flaky, skipped) =>

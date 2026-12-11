@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Only aggregate Playwright counts, plus where each flaky test lives, belong in
+// Only aggregate Playwright counts, plus where each failed or flaky test lives, belong in
 // the public Actions log. Titles and errors can contain rendered page content
 // (docs/CI-INVARIANTS.md #539), so they stay in the JSON report and artifacts.
 const fs = require("node:fs");
@@ -28,12 +28,25 @@ function escapeData(value) {
 // only "N flaky" to show for it. Name each one by its source location (spec
 // file, line, project), never its title or error, so it can be fixed.
 function flakyTests(report) {
+  return testsWithStatus(report, "flaky");
+}
+
+// A failed test is named the same way. Without it the public log said only
+// "1 failed", and whoever triaged a red scheduled loop had to download the
+// results artifact just to learn WHICH spec failed (adamdaniel.ai #4800,
+// #5114: the artifact host was unreachable from the session, so the
+// failures went undiagnosed for days).
+function failedTests(report) {
+  return testsWithStatus(report, "unexpected");
+}
+
+function testsWithStatus(report, status) {
   const found = [];
   const walk = (suite) => {
     if (!suite || typeof suite !== "object") return;
     for (const spec of Array.isArray(suite.specs) ? suite.specs : []) {
       for (const t of Array.isArray(spec && spec.tests) ? spec.tests : []) {
-        if (!t || t.status !== "flaky") continue;
+        if (!t || t.status !== status) continue;
         const results = Array.isArray(t.results) ? t.results : [];
         found.push({
           file: String(spec.file || suite.file || "unknown"),
@@ -49,6 +62,27 @@ function flakyTests(report) {
   return found;
 }
 
+// Where each test failure, and each fatal error outside a test, came from:
+// location only, for the reason at the top of this file. The error itself is
+// in the run's results artifact.
+function failureLines(report, annotate) {
+  const lines = failedTests(report).map(({ file, line, project, failed }) => {
+    const text = escapeData(`${file}:${line} [${project}] failed ${failed} ` +
+      "attempt(s); the error is in this run's results artifact");
+    return annotate ? `::error title=Failed test::${text}` : `Failed test: ${text}`;
+  });
+  for (const err of Array.isArray(report && report.errors) ? report.errors : []) {
+    const loc = err && typeof err === "object" ? err.location : null;
+    const where = loc && typeof loc === "object" && loc.file
+      ? `${loc.file}:${Number.isSafeInteger(loc.line) ? loc.line : 0}`
+      : "no location";
+    const text = escapeData(`${where}; the error is in this run's results artifact`);
+    lines.push(annotate ? `::error title=Fatal error outside a test::${text}`
+      : `Fatal error outside a test: ${text}`);
+  }
+  return lines;
+}
+
 function flakyLines(report, annotate) {
   return flakyTests(report).map(({ file, line, project, failed }) => {
     const text = escapeData(`${file}:${line} [${project}] failed ${failed} ` +
@@ -58,7 +92,8 @@ function flakyLines(report, annotate) {
   });
 }
 
-// The summary line, then one line per flaky test.
+// The summary line, then one line per failed test or fatal error, then one per
+// flaky test.
 function summarizeFile(file, annotate = false) {
   let report;
   try {
@@ -69,7 +104,7 @@ function summarizeFile(file, annotate = false) {
   }
   const summary = summarize(report);
   if (summary === UNAVAILABLE) return summary;
-  return [summary, ...flakyLines(report, annotate)].join("\n");
+  return [summary, ...failureLines(report, annotate), ...flakyLines(report, annotate)].join("\n");
 }
 
 // A loop that ran no test proved nothing. Playwright counts a self-skipped
@@ -119,4 +154,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { summarize, summarizeFile, flakyTests, nothingRan, UNAVAILABLE };
+module.exports = { summarize, summarizeFile, flakyTests, failedTests, nothingRan, UNAVAILABLE };
