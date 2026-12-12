@@ -136,15 +136,32 @@ function isBumpOnlyPush(changedPaths) {
   );
 }
 
+// The one loop a platform-version-bump-only push runs. A bump rewrites the
+// @ref pin in EVERY loop's own workflow file, so all of them fire on it; they
+// share the `prod-mutating-loop` group, which drops a co-arriving sibling, so
+// at most one may run. The host loop is the one every consumer has (the
+// single-page bio runs cms-publish-loop-single-page.spec.js through it), and
+// it loads the production admin, publishes, deletes and checks the live URL.
+const BUMP_LOOP = "host";
+
 // RUN (true) iff the push carries a real machinery change. SKIP (false) when
 // either (a) every changed file ∈ the loop's self-churn set (the loop fed
-// itself), OR (b) the push is a platform-version-bump-only change. Case (b)
-// exists because a bump touches the loop's OWN workflow file (its @ref pin),
-// which would otherwise re-fire the loop on the bump push — and its canary
-// deploy then RACES the bump's own deploy-production (the jodidaniel host-loop
-// reflect-timeout). The bump is already validated by its PR's e2e + deploy, so
-// the loop adds only a racing canary; skip it. Loop-independent (a bump is a
-// bump for host / prod / media alike) → keeps the two consumers consistent.
+// itself), OR (b) the push is a platform-version-bump-only change and this is
+// not BUMP_LOOP.
+//
+// Case (b) used to skip EVERY loop, on the theory that the bump PR's own e2e
+// and deploy validated it. They run against the preview build, never against
+// production's admin host or the real publish chain, so three releases broke
+// production and nothing noticed until the next day's scheduled run:
+// v0.1.96 hid the Status menu four write specs still clicked (#382), v0.1.99's
+// admin read GitHub through a 60 s browser cache (#386), and v0.1.215's
+// vendored Decap path held an "@" the admin host answers 404 to, leaving
+// /admin blank on both sites (adamdaniel.ai #5456). The manual
+// "dispatch a real cycle after a bump" rule (docs/CONTRIBUTING.md) was not
+// followed for any of them. So the host loop now runs on the bump push itself;
+// it waits for the bump's deploy-production first (await-prod-deploy), which is
+// what the old skip's "racing canary" (the jodidaniel host-loop reflect-race)
+// needed. The other loops still skip, so only one enters the shared lane.
 // `changedPaths` MUST be a non-empty array of repo-relative paths: the composite
 // handles the branch-create / unreachable-before / diff-error / empty-set cases
 // by failing OPEN (run) *before* calling this, so this function stays pure.
@@ -153,12 +170,13 @@ function shouldRunLoop(loop, changedPaths) {
   if (!Array.isArray(changedPaths) || changedPaths.length === 0) {
     throw new Error("shouldRunLoop: changedPaths must be a non-empty array");
   }
-  if (isBumpOnlyPush(changedPaths)) return false; // (b) platform-version bump only
+  if (isBumpOnlyPush(changedPaths)) return loop === BUMP_LOOP; // (b) bump only
   return changedPaths.some((p) => !isSelfChurn(loop, p)); // (a) self-churn skip
 }
 
 module.exports = {
   SELF_CHURN,
+  BUMP_LOOP,
   shouldRunLoop,
   isSelfChurn,
   isBumpArtifact,

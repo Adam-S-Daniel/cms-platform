@@ -44,6 +44,7 @@ const {
   hiddenStaleWorkflowsBlock, hiddenDeadWorkflowsBlock, extractReportedStaleWorkflows,
   OTHER_DEFAULT_BRANCH_EVENTS, listOtherDefaultBranchRuns, renderToCheck, needsWorkLabel,
   findRedPullRequests, DEFAULT_PR_RED_HOURS, redPullRequestState, dropReportedRedPullRequests,
+  dependabotErrorTypes, isDependabotSecurityNoOp, partitionDependabotNoOps, DEPENDABOT_NOOP_ERROR_TYPES,
 } = require(SCRIPT_PATH);
 
 function run(overrides = {}) {
@@ -1542,5 +1543,111 @@ test.describe("audit-scheduled-runs.js — pull requests left red", () => {
     expect(code, out).toBe(0);
     expect(callsOf(log).some((argv) => String(argv[1]).includes("event=pull_request"))).toBe(false);
     expect(runAudit(dir, { args: ["--pr-red-hours", "0"] }).code).toBe(2);
+  });
+});
+
+// ── Dependabot security no-ops (2026-12-11) ─────────────────────────────────
+// 34 failed `dynamic/dependabot` runs from September to December 2026 were
+// security updates Dependabot could not make (a transitive package its parent
+// pins), no longer needed, or had already opened. Each opened or fed a tracking
+// issue the fleet worker could only close as "nothing to fix". The alert itself
+// lives on the Dependabot alerts tab. A config error must stay alertable.
+test.describe("audit-scheduled-runs.js — Dependabot security no-ops", () => {
+  // The shape of a real updater log (timestamps, the job definition line, the
+  // final error table), with example names only.
+  const depLog = (command, types) => [
+    `2026-12-10T20:40:13.1Z updater | INFO <job_1> Job definition: {"job":{"command":"${command}","allowed-updates":[]}}`,
+    "2026-12-10T20:40:21.7Z   proxy | POST /update_jobs/1/record_update_job_error",
+    "2026-12-10T20:40:22.0Z Dependabot encountered '1' error(s) during execution, please check the logs for more details.",
+    "2026-12-10T20:40:22.0Z +------------------------------+---------+",
+    "2026-12-10T20:40:22.0Z | Type                         | Details |",
+    "2026-12-10T20:40:22.0Z +------------------------------+---------+",
+    ...types.flatMap((t) => [
+      `2026-12-10T20:40:22.0Z | ${t} | {       |`,
+      '2026-12-10T20:40:22.0Z |                              |   "dependency-name": "example-pkg" |',
+      "2026-12-10T20:40:22.0Z |                              | }       |",
+    ]),
+    "2026-12-10T20:40:22.0Z +------------------------------+---------+",
+    "2026-12-10T20:40:22.1Z Post job cleanup.",
+  ].join("\n");
+  const depRun = (overrides = {}) => run({ id: 801, event: "dynamic", path: "dynamic/dependabot/dependabot-updates", ...overrides });
+
+  test("reads the error types from the final table only", () => {
+    expect(dependabotErrorTypes(depLog("security", ["security_update_not_possible", "security_update_not_needed"])))
+      .toEqual(["security_update_not_possible", "security_update_not_needed"]);
+    expect(dependabotErrorTypes("no table here")).toBeNull();
+    expect([...DEPENDABOT_NOOP_ERROR_TYPES].sort()).toEqual([
+      "pull_request_exists_for_security_update", "security_update_not_needed", "security_update_not_possible"]);
+  });
+
+  test("suppresses a security run that only reported no-op types, nothing else", () => {
+    for (const t of DEPENDABOT_NOOP_ERROR_TYPES) {
+      expect(isDependabotSecurityNoOp(depRun(), [depLog("security", [t])]), t).toBe(true);
+    }
+    // A config error (jodidaniel.com #667), a version update, a mixed table,
+    // a log with no table, a workflow that is not Dependabot's, no logs at all:
+    // all stay alertable.
+    expect(isDependabotSecurityNoOp(depRun(), [depLog("version", ["dependency_file_not_found"])])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun(), [depLog("security", ["dependency_file_not_found"])])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun(), [depLog("version", ["security_update_not_possible"])])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun(), [depLog("security", ["security_update_not_possible", "unknown_error"])])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun(), ['{"command":"security"} crashed'])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun(), [])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun({ path: ".github/workflows/x.yml" }), [depLog("security", ["security_update_not_possible"])])).toBe(false);
+    expect(isDependabotSecurityNoOp(depRun({ conclusion: "startup_failure" }), [depLog("security", ["security_update_not_possible"])])).toBe(false);
+    // Every job must be a no-op.
+    expect(isDependabotSecurityNoOp(depRun(), [depLog("security", ["security_update_not_possible"]), "crash"])).toBe(false);
+  });
+
+  test("partition reads only Dependabot runs and fails SOFT on a log-fetch error", () => {
+    const read = [];
+    const { alertable, suppressed } = partitionDependabotNoOps(
+      [depRun({ id: 1 }), depRun({ id: 2 }), run({ id: 3, path: ".github/workflows/x.yml" })],
+      (r) => {
+        read.push(r.id);
+        if (r.id === 2) throw new Error("gh: 502 Bad Gateway");
+        return [depLog("security", ["security_update_not_possible"])];
+      },
+    );
+    expect(read).toEqual([1, 2]);
+    expect(suppressed.map((r) => r.id)).toEqual([1]);
+    expect(alertable.map((r) => r.id)).toEqual([2, 3]);
+  });
+
+  const stub = (types, command = "security") =>
+    ghStubDir([
+      listing("schedule", [], { total_count: 0 }),
+      listing("push", [], { total_count: 0 }),
+      listing("dynamic", [depRun({ run_started_at: hoursAgoLive(1), created_at: hoursAgoLive(1) })], { total_count: 1 }),
+      ...EMPTY_OTHER_EVENT_ROUTES,
+      ["has", "actions/runs/801/jobs", JSON.stringify({ jobs: [job({ id: 9001, conclusion: "failure" })] })],
+      ["has", "actions/jobs/9001/logs", depLog(command, types)],
+      NO_WORKFLOWS,
+      ...NEW_ISSUE(),
+      PUBLIC_MAIN,
+    ]);
+
+  test("main(): a no-op security run opens no issue and is named in a notice", () => {
+    const { dir, log } = stub(["security_update_not_possible"]);
+    try {
+      const { code, out } = runAudit(dir);
+      expect(code, out).toBe(0);
+      expect(posts(log, "repos/o/r/issues"), out).toHaveLength(0);
+      expect(out).toMatch(/Suppressed 1 Dependabot security-update run\(s\).*801/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("main(): a Dependabot config error still opens the issue", () => {
+    const { dir, log } = stub(["dependency_file_not_found"], "version");
+    try {
+      const { code, out } = runAudit(dir);
+      expect(code, out).toBe(0);
+      expect(posts(log, "repos/o/r/issues"), out).toHaveLength(1);
+      expect(out).not.toMatch(/Suppressed 1 Dependabot/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

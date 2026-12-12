@@ -12,7 +12,7 @@ const { parseYaml } = require("./workflow-yaml-utils");
 // Gemfile is still parsed by real Ruby, once. Fresh module instances capture
 // the wrapper; the global is restored at once.
 const childProcess = require("node:child_process");
-const { gate, evaluate, pages, gemPin, bounded, READ_CONCURRENCY, api, READ_TIMEOUT_MS, classify, wait, describe, GATE_REFRESH_MS } = (() => {
+const { gate, gateWithRetries, MAX_MOVED_RETRIES, evaluate, pages, gemPin, bounded, READ_CONCURRENCY, api, READ_TIMEOUT_MS, classify, wait, describe, GATE_REFRESH_MS } = (() => {
   const real = childProcess.execFileSync;
   const parsed = new Map();
   const RIPPER = "puts JSON.generate(Ripper.sexp(STDIN.read))";
@@ -466,8 +466,59 @@ test("wait: at the deadline the gate runs once more and the run times out naming
   expect(result.verdict.waiting).toContainEqual(expect.objectContaining({ repo: repos[0], pr: 1, context: runsOf(fixture().data)[0].name, conclusions: ["pending"] }));
 });
 test("classify: no consumer entry to explain a refusal is final", () => {
-  expect(classify({ ok: false, error: "Invalid candidate identity" })).toEqual({ state: "fail", failing: [{ error: "Invalid candidate identity" }], waiting: [] });
-  expect(classify({ ok: false, error: "Candidate or production changed during validation", consumers: [{ repo: repos[0], results: [] }] }).state).toBe("fail");
+  expect(classify({ ok: false, error: "Invalid candidate identity" })).toEqual({ state: "fail", failing: [{ error: "Invalid candidate identity" }], waiting: [], moved: false });
+  const moved = classify({ ok: false, error: "Candidate or production changed during validation", consumers: [{ repo: repos[0], results: [] }] });
+  expect(moved.state).toBe("fail");
+  expect(moved.moved).toBe(true);
+});
+
+// A consumer's main moving while one gate run reads it (a publish loop's canary
+// merge, an editor's publish) says nothing about the candidate. Both v0.1.181
+// dispatches failed on it (#1063) and were simply dispatched again.
+// `moveMain(n)` makes repos[0]'s main read differently from the n-th read on,
+// for the next `times` gate runs, the way a merge landing mid-read does.
+function movingMain(args, times) {
+  const read = args.read;
+  let reads = 0, moves = 0;
+  return { ...args, read: async (repo, endpoint) => {
+    const value = await read(repo, endpoint);
+    if (repo === repos[0] && endpoint === `repos/${repo}/commits/main`) {
+      reads += 1;
+      // Each gate run reads repos[0]'s main twice in its consumer pass, then
+      // once in the final re-read: the second read of a moved run differs.
+      if (reads % 3 === 2 && moves < times) { moves += 1; value.sha = old; }
+    }
+    return value;
+  } };
+}
+test("gateWithRetries: a main that moved mid-read is asked again and passes; anything else is final", async () => {
+  const lines = [];
+  const slept = [];
+  const sleep = async (ms) => { slept.push(ms); };
+  const report = await gateWithRetries(movingMain(fixture().args, 2), { sleep, log: (l) => lines.push(l) });
+  expect(report.ok).toBe(true);
+  expect(slept).toHaveLength(2);
+  expect(lines.join("\n")).toContain("asking again (2/3)");
+  // A move on every run fails after the last retry, naming the move.
+  await expect(gateWithRetries(movingMain(fixture().args, 99), { sleep })).rejects.toThrow(/changed during validation/);
+  // A refusal that is not a move is not retried.
+  slept.length = 0;
+  const notPinned = fixture((data) => { data[`repos/${repos[1]}/contents/platform.lock?ref=${head}`] = file(lock(old)); }).args;
+  await expect(gateWithRetries(notPinned, { sleep })).rejects.toThrow(/does not pin the exact candidate/);
+  expect(slept).toEqual([]);
+  expect(MAX_MOVED_RETRIES).toBe(3);
+});
+test("wait: a main that moved mid-read is asked again, not failed; one that keeps moving fails", async () => {
+  const once = clocked();
+  const passed = await wait({ args: movingMain(fixture().args, 1), timeoutMs: 10_000, intervalMs: 1_000, ...once });
+  expect(passed.verdict.state).toBe("pass");
+  expect(once.slept).toEqual([1_000]);
+  const always = clocked();
+  const failed = await wait({ args: movingMain(fixture().args, 99), timeoutMs: 60_000, intervalMs: 1_000, ...always });
+  expect(failed.verdict.state).toBe("fail");
+  expect(failed.verdict.moved).toBe(true);
+  for (const item of failed.verdict.failing) expect(item.error).toMatch(/changed during validation$/);
+  expect(always.slept).toHaveLength(MAX_MOVED_RETRIES);
 });
 test("describe: a context name cannot end the annotation and start another workflow command", () => {
   const line = describe({ repo: repos[0], pr: 1, context: "evil\n::warning::x%", conclusions: ["failure"] });

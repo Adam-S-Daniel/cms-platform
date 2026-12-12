@@ -284,14 +284,58 @@ async function api(repo, endpoint, exec = run) {
     return JSON.parse(stdout);
   } catch { demand(false, "GitHub read failed or returned invalid data"); }
 }
+// The gate's refusals when a consumer's main or a draft's head moved while one
+// gate run was reading. They say nothing about the candidate: a publish loop's
+// canary merge or an editor's publish landed mid-read. Both v0.1.181 release
+// runs failed this way (cms-platform #1063) and were simply dispatched again;
+// asking the gate again is that re-dispatch. A move that keeps happening still
+// fails after MAX_MOVED_RETRIES.
+const MOVED = new Set(["Consumer revisions changed during validation", "Candidate or production changed during validation"]);
+const MAX_MOVED_RETRIES = 3;
+const MOVED_RETRY_MS = 20_000;
+// True when the report's only refusals are moved revisions.
+function movedOnly(report) {
+  const errors = (Array.isArray(report.consumers) ? report.consumers : []).map((entry) => entry.error).filter(Boolean);
+  if (errors.length === 0) errors.push(report.error);
+  return !report.ok && errors.every((error) => MOVED.has(error));
+}
+// Run the gate, asking again (with a fresh report) while a refusal is only a
+// moved revision. Throws the last refusal; returns the passing report.
+async function gateWithRetries(args, { retries = MAX_MOVED_RETRIES, sleep, log = () => {} } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    const report = { ok: false };
+    try {
+      await gate({ ...args, report });
+      return report;
+    } catch (error) {
+      report.error = safeError(error);
+      if (attempt >= retries || !movedOnly(report)) {
+        const refusal = new Error(report.error);
+        refusal.safe = true;
+        refusal.report = report;
+        throw refusal;
+      }
+      log(`a revision moved while the gate read it (${report.error}); asking again (${attempt + 1}/${retries})`);
+      await sleep(MOVED_RETRY_MS);
+    }
+  }
+}
 async function main() {
-  const report = { ok: false };
+  let report = { ok: false };
   const destination = process.env.CANDIDATE_REPORT;
   try {
     demand(typeof destination === "string" && path.isAbsolute(destination), "Absolute candidate report path required");
-    await gate({ candidate: process.env.CANDIDATE_SHA, platform: process.env.GH_REPO, version: process.env.VERSION,
-      manifest: yaml(fs.readFileSync("repo-settings.yml", "utf8")), read: api, report,
-      prs: { "Adam-S-Daniel/adamdaniel.ai": process.env.CANDIDATE_ADAMDANIEL_AI_PR, "jodidaniel/jodidaniel.com": process.env.CANDIDATE_JODIDANIEL_COM_PR } });
+    const args = { candidate: process.env.CANDIDATE_SHA, platform: process.env.GH_REPO, version: process.env.VERSION,
+      manifest: yaml(fs.readFileSync("repo-settings.yml", "utf8")), read: api,
+      prs: { "Adam-S-Daniel/adamdaniel.ai": process.env.CANDIDATE_ADAMDANIEL_AI_PR, "jodidaniel/jodidaniel.com": process.env.CANDIDATE_JODIDANIEL_COM_PR } };
+    try {
+      report = await gateWithRetries(args, {
+        sleep: (ms) => new Promise((done) => setTimeout(done, ms)), log: (line) => console.log(line),
+      });
+    } catch (error) {
+      if (error && error.report) report = error.report;
+      throw error;
+    }
     console.log("Both consumer candidate validation matrices succeeded.");
   } catch (error) {
     // Messages originate here, never from API bodies, credentials or exceptions
@@ -304,5 +348,5 @@ async function main() {
     catch { console.error("::error::Could not write candidate validation report"); process.exitCode = 1; }
   }
 }
-module.exports = { gate, bounded, READ_CONCURRENCY, READ_TIMEOUT_MS, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
+module.exports = { gate, gateWithRetries, movedOnly, MOVED, MAX_MOVED_RETRIES, bounded, READ_CONCURRENCY, READ_TIMEOUT_MS, contexts, consumers, gemPin, workflowPins, workContexts, evaluate, pages, api, safeError, MISSING, NOT_SUCCEEDED };
 if (require.main === module) main();

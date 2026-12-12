@@ -31,9 +31,10 @@ requires:
    - **In `cms-platform` itself, most workflows are `workflow_call`-only reusables**:
      they never run standalone ("no main run" is expected). The platform's bar is **Self
      CI green on HEAD** (plus Cut release / Dependabot).
-   - **A bump-skip-SKIPPED loop run is green but NOT a validation.** The recursion gate
-     skips the prod loops on a bump-only push; drive a real cycle by
-     `workflow_dispatch` and confirm the heavy job ran.
+   - **A skipped loop run is green but NOT a validation.** On a bump-only push the
+     recursion gate runs only the host loop (after the bump's deploy) and skips the
+     others; watch that host run finish, and drive any other loop the change touches
+     by `workflow_dispatch`, confirming the heavy job ran.
    - **PR-triggered workflows** (`parity`, `preview-media`, `e2e`, `visual-regression`,
      the preview-env loops) last ran on a PR head; a green run on the last real PR
      counts.

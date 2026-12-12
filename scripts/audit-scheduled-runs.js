@@ -296,6 +296,85 @@ function partitionStarvedRuns(runs, fetchJobs) {
   return { alertable, suppressed };
 }
 
+// DEPENDABOT SECURITY NO-OPS ARE NOT WORKFLOW FAILURES (2026-12-11). GitHub
+// marks a Dependabot security-update job `failure` when it ends without a PR
+// for a reason that needs no workflow fix: the vulnerable package is transitive
+// and its parent pins it (`security_update_not_possible`), the advisory no
+// longer applies (`security_update_not_needed`), or the PR is already open
+// (`pull_request_exists_for_security_update`). From September to December 2026
+// that was 34 failed `dynamic/dependabot` runs across the three CMS repos and
+// three tracking issues (cms-platform #976, #1166, #1260) the fleet worker
+// could only close as "nothing to fix here". The vulnerability itself stays on
+// the repo's Dependabot alerts, which the daily security triage reads. Only a
+// run whose error table lists those types and nothing else is suppressed: a
+// config error (`dependency_file_not_found`, jodidaniel.com #667), an updater
+// crash, or a log with no table stays alertable.
+const DEPENDABOT_NOOP_ERROR_TYPES = new Set([
+  "security_update_not_possible",
+  "security_update_not_needed",
+  "pull_request_exists_for_security_update",
+]);
+
+// The error types in a Dependabot job log's final error table (the first-column
+// cells under its `| Type | Details |` header), or null when the log has no
+// such table. Timestamps GitHub prefixes to each log line are stripped first.
+function dependabotErrorTypes(logText) {
+  const lines = String(logText || "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z /, ""));
+  const header = lines.findIndex((l) => /^\|\s*Type\s*\|\s*Details\s*\|/.test(l));
+  if (header === -1) return null;
+  const types = [];
+  for (const line of lines.slice(header + 1)) {
+    if (line.startsWith("+")) continue;
+    if (!line.startsWith("|")) break;
+    const first = line.split("|")[1].trim();
+    if (first) types.push(first);
+  }
+  return types;
+}
+
+// True when every job of a failed `dynamic/dependabot` security run reported
+// only no-op error types. Any job with no table, or any other type, keeps the
+// run alertable.
+function isDependabotSecurityNoOp(run, jobLogs) {
+  if (!run || !String(run.path || "").startsWith("dynamic/dependabot/")) return false;
+  if (run.conclusion !== "failure") return false;
+  const logs = Array.isArray(jobLogs) ? jobLogs : [];
+  if (logs.length === 0) return false;
+  return logs.every((log) => {
+    if (!/"command":"security"/.test(String(log || ""))) return false;
+    const types = dependabotErrorTypes(log);
+    return Array.isArray(types) && types.length > 0 && types.every((t) => DEPENDABOT_NOOP_ERROR_TYPES.has(t));
+  });
+}
+
+// Split alertable runs into alertable and suppressed-as-Dependabot-no-op.
+// `fetchJobLogs(run)` returns the run's job logs; it FAILS SOFT like
+// partitionStarvedRuns: an error keeps the run alertable. Only dynamic
+// Dependabot runs are read, so other lanes cost no extra request.
+function partitionDependabotNoOps(runs, fetchJobLogs) {
+  const alertable = [];
+  const suppressed = [];
+  for (const r of runs || []) {
+    if (!String((r && r.path) || "").startsWith("dynamic/dependabot/")) {
+      alertable.push(r);
+      continue;
+    }
+    let logs;
+    try {
+      logs = fetchJobLogs(r);
+    } catch (e) {
+      console.error(`audit-scheduled-runs: could not read job logs for run ${r && r.id}: ${e.message}`);
+      alertable.push(r);
+      continue;
+    }
+    if (isDependabotSecurityNoOp(r, logs)) suppressed.push(r);
+    else alertable.push(r);
+  }
+  return { alertable, suppressed };
+}
+
 // The dead-workflow check is public-only. Both predicates demand a STRICT
 // boolean: a missing or non-boolean `private` is NEITHER, so an ambiguous
 // answer becomes a probe failure, never a silent skip (#258).
@@ -1005,6 +1084,11 @@ function listRunJobs(repo, runId) {
   return listAll((page) => runJobsEndpoint(repo, runId, page), "jobs");
 }
 
+// The plain-text logs of every job of one run; needs `actions: read`.
+function listRunJobLogs(repo, runId) {
+  return listRunJobs(repo, runId).map((job) => ghApi(`repos/${repo}/actions/jobs/${job.id}/logs`));
+}
+
 // Repo metadata (`private`, `default_branch`); needs only `contents: read`.
 function getRepoMeta(repo) {
   return JSON.parse(ghApi(`repos/${repo}`));
@@ -1125,8 +1209,14 @@ function main() {
   const nowMs = Date.now();
   const since = sinceIso(nowMs, windowHours);
   const nowIso = sinceIso(nowMs, 0);
-  const splitStarved = (runs, event) =>
-    partitionStarvedRuns(filterAlertRuns(runs, since, event), (r) => listRunJobs(repo, r.id));
+  // Dependabot security no-ops found in any lane, reported as one notice.
+  const dependabotNoOps = [];
+  const splitStarved = (runs, event) => {
+    const split = partitionStarvedRuns(filterAlertRuns(runs, since, event), (r) => listRunJobs(repo, r.id));
+    const dep = partitionDependabotNoOps(split.alertable, (r) => listRunJobLogs(repo, r.id));
+    dependabotNoOps.push(...dep.suppressed);
+    return { alertable: dep.alertable, suppressed: split.suppressed };
+  };
 
   // Repo metadata feeds the push and other lanes' default branch and the
   // dead-workflow check. Its OWN inner try, inside the scan's try, so a
@@ -1337,6 +1427,15 @@ function main() {
     );
   }
 
+  if (dependabotNoOps.length > 0) {
+    console.log(
+      `::notice title=Scheduled-run health::Suppressed ${dependabotNoOps.length} Dependabot ` +
+        "security-update run(s) that only reported a fix Dependabot cannot make, does not need, " +
+        "or already opened; the vulnerability stays on the Dependabot alerts tab: " +
+        `${dependabotNoOps.map((r) => r.id).join(", ")}.`,
+    );
+  }
+
   if (dead.length > 0) {
     console.log(
       `::notice title=Scheduled-run health::${dead.length} scheduled workflow(s) can no longer ` +
@@ -1534,6 +1633,10 @@ if (require.main === module) {
 
 module.exports = {
   MARKER,
+  DEPENDABOT_NOOP_ERROR_TYPES,
+  dependabotErrorTypes,
+  isDependabotSecurityNoOp,
+  partitionDependabotNoOps,
   ISSUE_TITLE,
   BAD_CONCLUSIONS,
   OTHER_DEFAULT_BRANCH_EVENTS,

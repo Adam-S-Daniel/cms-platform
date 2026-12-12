@@ -407,17 +407,17 @@ trigger + `paths-ignore` + `run-name` live in a **thin caller** under
 Green unit-lints are **NOT** "done": they routinely ship a LIVE regression. Done
 also requires (1) the prod-mutate loop (`cms-publish-loop-prod.yml`, plus
 `cms-media-roundtrip.yml` where relevant) driven to a real GREEN run — a
-bump-skip-SKIPPED run is not a validation; (2) every workflow in ALL THREE repos
-run after the last real push and latest SUCCESS (here: **Self CI green**); (3) no
-OPTIONAL check left red. Apply it after the consumer bump. Delegated work is done
+skipped run is not a validation (a bump push runs only the host loop); (2) every
+workflow in ALL THREE repos run after the last real push and latest SUCCESS (here:
+**Self CI green**); (3) no OPTIONAL check left red. Apply it after the consumer bump. Delegated work is done
 when a named verifier exits 0 (consumer bump: `scripts/verify-consumer-pins.sh`).
 → `docs/CONTRIBUTING.md`.
 
 ## E2E workflow matrix (ported)
 
 The real-prod loops (`cms-publish-loop-prod`/`-host`, `cms-media-roundtrip`)
-share a hard-mutual-exclusion concurrency lane, a recursion gate that tolerates
-a bump-only push, and a deploy-lane diagnostic that asks whether the PR merged
+share a hard-mutual-exclusion concurrency lane, a recursion gate that runs only
+the host loop on a bump-only push, and a deploy-lane diagnostic that asks whether the PR merged
 before blaming the deploy chain. → `docs/CI-INVARIANTS.md` (and the
 `ci-watcher-loops` / `cms-stuck-pr-triage` skills).
 
