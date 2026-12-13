@@ -22,15 +22,13 @@ description: Reference for the per-language lint + static-analysis + style toolc
 > | `self-secrets-scan.yml` | gitleaks on the diff / history | yes |
 > | local pre-commit | `scripts/lint-staged.sh` + `scripts/secrets-scan.sh` (each skips any tool not on `PATH`) | local only |
 >
-> The sections below remain useful as the **reference for the tools themselves** — the deliberate rule relaxations, the RuboCop-out-of-Gemfile trap, the 100-column house width — and describe a real setup on a consumer that has adopted it. Treat every command as "if that tool is configured here", and verify before quoting a config path.
+> The sections below remain useful as the **reference for the tools themselves** — the deliberate rule relaxations, the 100-column house width — and describe a real setup on a consumer that has adopted it. Treat every command as "if that tool is configured here", and verify before quoting a config path.
 
 Every language has a linter + static-analyzer + style tool, configured to pass at a strong-but-pragmatic strength.
 
 ## Gotchas (learned the hard way)
 
-- **RuboCop is NOT in the site `Gemfile`.** Its transitive `parallel` dep needs Ruby >= 3.3, but `validate-content`/`unit`/`generate`/`deploy-preview`/the e2e web-server install the `Gemfile` via `ruby/setup-ruby` on **Ruby 3.2** — a `Gemfile` group made `bundle install` fail on 3.2 before any step ran. Install RuboCop standalone on Ruby 3.3. Keep dev-only linters out of the runtime `Gemfile`.
 - **The full e2e suite enforces bespoke lint-tests** (`e2e/silent-catch-lint.test.js`, `e2e/parity-tag-lint.test.js`, `admin-css-banned-patterns`, etc.) that the per-file linters don't know about. A Prettier line-wrap can move a `// @parity-lint-allow:` annotation off its target line, or expose a latent silent `.catch(() => {})`. After a broad reformat, run the full e2e suite (or at least those `.test.js` files) — `e2e-tests.yml` runs the whole suite on every call with no diff-aware selection, so nothing skips these `.test.js` files on a reformat-only PR.
-- **ESLint `detect-*-regexp` are warnings, not errors** (linear regexes over trusted input). Don't try to drive warnings to zero; the gate is errors-only.
 - **No `code-quality.yml` exists in this fleet** — not in cms-platform, adamdaniel.ai, or jodidaniel.com. Every mention of it below describes a repo that has adopted one, not a file you can expect to find. The gitleaks-scrubbed-log-as-PR-comment pattern it used survives as the `.github/actions/post-failure-comment` composite (cms-platform only) — see the `post-failure-comment` skill.
 
 ## Adding a new language / file type

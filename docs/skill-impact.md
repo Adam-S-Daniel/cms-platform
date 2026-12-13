@@ -102,6 +102,14 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-13 — cms-platform/code-quality — edit
+- Motivation: the "Run the checks" block went in #1267, leaving two gotchas that only applied to it (issue #1266)
+- Change: the "RuboCop is NOT in the site `Gemfile`" and "ESLint `detect-*-regexp` are warnings" bullets are removed, and the banner no longer points at the RuboCop trap; the bespoke-e2e-lint-tests and "No `code-quality.yml`" gotchas stay (PR for #1266)
+- Eval: local exhibit (not badge input), 1 trial per arm, skills-evals `evals/code-quality` at origin/main fa252fcba, Claude Code 2.1.345, skill text from this branch (`--registry cms-platform=<worktree>`): with_skill objective 8/10 checks, judge mean 8.3; without_skill objective 7/10, judge mean 5.3 (the two arms ran in separate invocations, results dirs `~/evals-local/code-quality-1266-r3` and `-r2` on the author's machine). The pre-edit skill was left unmeasured, so there is no before/after delta; hook-guards-go-tools and hook-lints-staged-go failed in with_skill
+- Outcome: pending merge
+
+---
+
 ## 2026-12-09 — cms-platform/admin-config-render — edit
 - Change: the globals are written to admin/cms-globals.js, not spliced into each shell, and vendor/ is copied too (#1197)
 - Eval: wording-only: the skill's facts now match the render paths; no rule, command or trigger changed
