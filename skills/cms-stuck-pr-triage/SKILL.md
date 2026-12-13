@@ -114,7 +114,7 @@ gh pr view <N> --json mergeStateStatus,statusCheckRollup,baseRefOid,autoMergeReq
 
 Two diagnostic questions the output answers:
 
-- **Is the failure a current bug or a stale-base artefact?** Compare `baseRefOid` to current `origin/main` (`git log origin/main --oneline -1`). If the PR was opened against an older base than a recent fix that landed on main, its CI ran against the pre-fix tree. Re-running the same checks against current main would likely pass.
+- **Is the failure a current bug or a stale-base artifact?** Compare `baseRefOid` to current `origin/main` (`git log origin/main --oneline -1`). If the PR was opened against an older base than a recent fix that landed on main, its CI ran against the pre-fix tree. Re-running the same checks against current main would likely pass.
 - **Is auto-merge enabled?** If `autoMergeRequest` is null, the spec failed to enable auto-merge in the first place — that's a different bug (look at the spec's `gh api PUT pull/N/merge` shim error). If it's set, the PR is waiting on its required checks to pass before GitHub fires the merge.
 
 ### 3. The "BLOCKED but every check is green" case
@@ -148,7 +148,7 @@ gh api "repos/{owner}/{repo}/commits/$SHA/check-runs" --paginate \
 # higher-numbered check suite than the green "X / Y" run.
 ```
 
-Measured instance: cms-platform#222 (https://github.com/Adam-S-Daniel/cms-platform/issues/222). On adamdaniel.ai#3001's blocked head, all six required contexts showed `success`, while bare `e2e`, `parity`, `scan`, `preview-media` and `visual-regression` check runs, all `skipped`, sat in newer check suites. A merge attempt answered `405 … 5 of 6 required status checks are expected.` A nudge cannot clear it, because no new run is triggered. The remedy is a fresh push to the head branch (an empty commit), which starts a clean run set; that cleared both #222 PRs. Triage recommends it rather than pushing.
+A merge attempt answers `405 … N of M required status checks are expected.` A nudge cannot clear it, because no new run is triggered. The remedy is a fresh push to the head branch (an empty commit), which starts a clean run set. Triage recommends it rather than pushing. (Measured instance: `docs/evidence/skill-and-agents-narratives.md`.)
 
 **Only when neither check finds anything** — every required context is reported and green — read the state as a GitHub merge-state-evaluator caching bug: two auto-merge-enabling label events landed in the same second, GitHub cached the BLOCKED snapshot taken mid-mutation, and no later event re-triggers evaluation. The PR sits green-but-BLOCKED until the nightly sweep closes it.
 

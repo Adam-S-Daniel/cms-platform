@@ -30,6 +30,20 @@ https://github.com/Adam-S-Daniel/cms-platform/issues/900
   tracked PR. Counts of required contexts then: the harness default was
   `["validate-content"]`, adamdaniel.ai's nudge listed 6, jodidaniel.com's 1,
   and the `examples/site` template still shipped a stale 9-context list.
+- Measured instance of the skipped-suite block (cms-platform#222): on
+  adamdaniel.ai#3001's blocked head, all six required contexts showed
+  `success`, while bare `e2e`, `parity`, `scan`, `preview-media` and
+  `visual-regression` check runs, all `skipped`, sat in newer check suites. A
+  merge attempt answered `405 … 5 of 6 required status checks are expected.`
+  A nudge could not clear it, because no new run is triggered. A fresh push to
+  the head branch (an empty commit) started a clean run set and cleared both
+  #222 PRs.
+
+## skills/post-failure-comment
+
+- The caller-side gating of the mode-driven design was the only approach
+  confirmed to fire: the finalize job of PR #517 (run 25561744480) posted the
+  first successful auto-comment after the switch to the v3 mode-driven design.
 
 ## skills/browser-testing
 
