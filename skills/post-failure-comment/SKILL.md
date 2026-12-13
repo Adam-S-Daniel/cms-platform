@@ -44,16 +44,16 @@ The comment step lives in the SAME job as the Playwright run.
 
 ### Multi-job workflow
 
-The comment step lives in a DOWNSTREAM job (e.g. `finalize` after an `e2e` matrix). `failure()` / `success()` reflect the FINALIZE job's state — not the matrix's — so gate on `needs.<job>.result` instead:
+The comment step lives in a DOWNSTREAM job (a gate job that `needs:` the matrix). `failure()` / `success()` reflect that downstream job's state — not the matrix's — so gate on `needs.<job>.result` instead:
 
 ```yaml
-- if: ${{ needs.e2e.result == 'failure' && github.event_name == 'pull_request' }}
+- if: ${{ needs.<job>.result == 'failure' && github.event_name == 'pull_request' }}
   uses: ./.github/actions/post-failure-comment
-  with: { mode: post, log-file: /tmp/playwright-output.log, marker: e2e-failure-summary, title: E2E tests }
+  with: { mode: post, log-file: /tmp/playwright-output.log, marker: <marker-slug>, title: <short label> }
 
-- if: ${{ needs.e2e.result == 'success' && github.event_name == 'pull_request' }}
+- if: ${{ needs.<job>.result == 'success' && github.event_name == 'pull_request' }}
   uses: ./.github/actions/post-failure-comment
-  with: { mode: resolve, marker: e2e-failure-summary, title: E2E tests }
+  with: { mode: resolve, marker: <marker-slug>, title: <short label> }
 ```
 
 ### Non-`pull_request` triggers
@@ -81,7 +81,7 @@ For `workflow_dispatch` (or any event without a `github.event.pull_request` cont
 
 ### Gating the call further
 
-For a workflow whose runtime gate matches the upload-artifact step (e.g. `vars.PROD_PLAYGROUND_MODE == 'true'`), match the `if:` on each call to the upload step's gate so the comment behaviour is consistent with the rest of the failure-handling chain. For example:
+For a workflow whose runtime gate matches the upload-artifact step (e.g. `vars.PROD_PLAYGROUND_MODE == 'true'`), match the `if:` on each call to the upload step's gate so the comment behavior is consistent with the rest of the failure-handling chain. For example:
 
 ```yaml
 if: ${{ failure() && vars.PROD_PLAYGROUND_MODE == 'true' }}
@@ -93,7 +93,7 @@ if: ${{ success() && vars.PROD_PLAYGROUND_MODE == 'true' }}
 - **`${{ job.status }}`** in `with:` — silently expands to empty string inside a composite action's `with:` block. Two iterations confirmed: no comment ever lands.
 - **`failure()` / `success()` inside the action's own step `if:`** — unreliable in composite contexts; whatever GitHub Actions evaluates `failure()` against inside a composite step doesn't reflect the calling job's state in our case.
 
-The caller-side gating in the patterns above is the only approach that has been **empirically confirmed** to fire (PR #517 finalize job at run 25561744480 — first successful auto-comment after switching to v3 mode-driven design).
+The caller-side gating in the patterns above is the only approach that has been **empirically confirmed** to fire (record: `docs/evidence/skill-and-agents-narratives.md`).
 
 ## Required upstream conditions
 

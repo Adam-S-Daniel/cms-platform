@@ -115,6 +115,12 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-13 — cms-platform/post-failure-comment, code-quality, cms-stuck-pr-triage — edit
+- Change: the multi-job example uses a placeholder job and marker in place of a `finalize` job and the bare `e2e-failure-summary` marker; the code-quality "Run the checks" command block, which names configs this repo does not have, is removed; a dated run id and a measured instance move to `docs/evidence/skill-and-agents-narratives.md` with a pointer; two British spellings are made American (prompt-audit findings on issue #1266).
+- Eval: wording-only: corrected an example, removed commands that cannot run here and moved history; no rule, command or trigger the skills teach changed (each skill's SKILL.md stays within 20 changed lines).
+
+---
+
 ## 2026-12-09 — cms-platform/cms-stuck-pr-triage — edit
 - Change: the nudge's cron is described as hours apart, not 45-90 min (issue #1210, measured 4 to 26 h); the intro and "Why this matters" read the loop's verdict before the PR queue, matching the skill's own "read that comment first"; the stale-base close carries the loop-owned test the skill already requires before closing; the `delete:` grep targets the rendered `_site/admin/config.yml` (prompt-audit findings on issue #989).
 - Eval: wording-only: correctness fixes (ADR 0033) that make lines agree with rules and facts the skill and repo already state; no new rule, command or trigger.
