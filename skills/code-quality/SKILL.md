@@ -26,26 +26,6 @@ description: Reference for the per-language lint + static-analysis + style toolc
 
 Every language has a linter + static-analyzer + style tool, configured to pass at a strong-but-pragmatic strength.
 
-## Run the checks
-
-```bash
-npm ci                              # JS/CSS/MD tools live in node_modules
-npm run lint                        # eslint + stylelint + markdownlint
-npm run format                      # prettier --write (JS only)
-
-# Python (tools via pip; CI pins ruff/bandit/mypy)
-ruff check && ruff format --check && mypy && bandit -r oauth-proxy scripts tests -c pyproject.toml
-
-# Ruby — standalone, Ruby >= 3.3 (NOT bundle exec; see below)
-gem install rubocop:1.86.2 rubocop-performance:1.26.1 && rubocop
-
-# Shell / YAML
-shellcheck $(git ls-files '*.sh') .githooks/pre-commit
-shfmt -i 2 -ci -bn -d $(git ls-files '*.sh') .githooks/pre-commit
-yamllint -c .yamllint.yml .github/
-actionlint -ignore '"github\.(event\.pull_request\.head\.ref|head_ref)" is potentially untrusted'
-```
-
 ## Gotchas (learned the hard way)
 
 - **RuboCop is NOT in the site `Gemfile`.** Its transitive `parallel` dep needs Ruby >= 3.3, but `validate-content`/`unit`/`generate`/`deploy-preview`/the e2e web-server install the `Gemfile` via `ruby/setup-ruby` on **Ruby 3.2** — a `Gemfile` group made `bundle install` fail on 3.2 before any step ran. Install RuboCop standalone on Ruby 3.3. Keep dev-only linters out of the runtime `Gemfile`.
