@@ -249,7 +249,7 @@
     if (intent === INTENT.SCHEDULED) {
       return (
         "This will appear on " + dest.noun + " automatically on " +
-        formatDate(parseDate((facts || {}).publishDate)) + ". Publish it now?" + later
+        formatPublishDate((facts || {}).publishDate) + ". Publish it now?" + later
       );
     }
     return (
@@ -387,7 +387,7 @@
   function statusLabel(status, facts) {
     var label = STATUS_LABELS[status] || "";
     if (status === STATUS.SCHEDULED) {
-      label += " for " + formatDate(parseDate((facts || {}).publishDate));
+      label += " for " + formatPublishDate((facts || {}).publishDate);
     }
     return label;
   }
@@ -436,13 +436,23 @@
     return isFiniteNumber(ms) && !isNaN(ms) ? ms : null;
   }
 
-  function formatDate(ms) {
+  // A bare YYYY-MM-DD is a calendar day, read as UTC midnight above. Shown
+  // in the viewer's zone it is the day before anywhere west of UTC: an
+  // editor in US Eastern scheduling December 25 read "December 24". So a
+  // bare date is named in UTC, the day the editor typed; a value with a
+  // time keeps the viewer's zone.
+  function formatPublishDate(value) {
+    var ms = parseDate(value);
+    if (ms === null) return formatDate(ms);
+    var m = DATE_RE.exec(String(value).trim());
+    return m && m[4] === undefined ? formatDate(ms, "UTC") : formatDate(ms);
+  }
+
+  function formatDate(ms, timeZone) {
     try {
-      return new Date(ms).toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      });
+      var options = { year: "numeric", month: "long", day: "numeric" };
+      if (timeZone) options.timeZone = timeZone;
+      return new Date(ms).toLocaleDateString(undefined, options);
     } catch (e) {
       return new Date(ms).toISOString().slice(0, 10);
     }
@@ -616,7 +626,7 @@
     // See "What a publish of THIS entry will do" above.
     var intent = intentFor(f, now);
     var words = INTENT_WORDS[intent];
-    var showOn = intent === INTENT.SCHEDULED ? formatDate(parseDate(f.publishDate)) : null;
+    var showOn = intent === INTENT.SCHEDULED ? formatPublishDate(f.publishDate) : null;
     var toggleOn = "because “" + TOGGLE_LABEL + "” is on";
 
     // A stall is a stopped publish (see the header): the merge had everything
@@ -753,7 +763,7 @@
       ? "This is saved on " + dest.noun + ", but " + GATED_NOTE + "."
       : "This is on " + dest.noun + " now." + later;
     if (doneStatus === STATUS.SCHEDULED) {
-      doneDetail = "This appears on " + dest.noun + " automatically on " + formatDate(parseDate(f.publishDate)) +
+      doneDetail = "This appears on " + dest.noun + " automatically on " + formatPublishDate(f.publishDate) +
         "." + later;
     } else if (doneStatus === STATUS.HIDDEN) {
       doneLink = toggleLink();
@@ -798,6 +808,7 @@
     remainingMinutes: remainingMinutes,
     parseDate: parseDate,
     formatDate: formatDate,
+    formatPublishDate: formatPublishDate,
   };
 
   if (typeof window !== "undefined") window.CMSEntryStatus = api;
