@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en" class="cms-ui-page">
+<head>
+  <!-- window.CMS_* site identity, written at build by the render hook;
+       CMS_ANALYTICS_API_URL is the analytics API (docs/SITE-ANALYTICS.md). -->
+  <script src="../cms-globals.js"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg" />
+  <title>Analytics</title>
+  <link rel="stylesheet" href="../admin-tokens.css" />
+  <link rel="stylesheet" href="../admin-pages.css" />
+  <link rel="stylesheet" href="analytics.css" />
+</head>
+<body>
+  <div class="container">
+    <a id="back-to-cms" href="/admin/" class="page-back">&larr; Back to the website editor</a>
+
+    <div id="auth-screen" style="display:none">
+      <h2>Analytics</h2>
+      <p>Sign in with GitHub to see visitor counts. Anyone who can publish this site can see them.</p>
+      <button id="login-btn">Sign in with GitHub</button>
+    </div>
+
+    <div id="notice-screen" class="empty-state" style="display:none">
+      <p id="notice-title"></p>
+      <p id="notice-text"></p>
+    </div>
+
+    <div id="dashboard" style="display:none">
+      <header>
+        <div>
+          <h1>Analytics</h1>
+          <span class="user-info" id="range-note"></span>
+        </div>
+        <div class="header-actions">
+          <div class="an-range" role="group" aria-label="Date range">
+            <button class="btn" type="button" data-days="7" aria-pressed="false">7 days</button>
+            <button class="btn" type="button" data-days="30" aria-pressed="true">30 days</button>
+            <button class="btn" type="button" data-days="90" aria-pressed="false">90 days</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="an-stats" aria-label="Totals for the range">
+        <div class="an-stat"><p class="an-stat-label">Page views</p><p class="an-stat-value" id="stat-views">–</p></div>
+        <div class="an-stat"><p class="an-stat-label">Visitors a day, average</p><p class="an-stat-value" id="stat-visitors">–</p></div>
+        <div class="an-stat"><p class="an-stat-label">Busiest day</p><p class="an-stat-value" id="stat-peak">–</p></div>
+        <div class="an-stat"><p class="an-stat-label">Crawler share</p><p class="an-stat-value" id="stat-bots">–</p></div>
+      </section>
+
+      <section class="an-card" aria-labelledby="chart-title">
+        <div class="an-card-head">
+          <h2 id="chart-title">Page views and visitors per day</h2>
+          <ul class="an-legend" aria-hidden="true">
+            <li><span class="an-key an-key-views"></span>Page views</li>
+            <li><span class="an-key an-key-visitors"></span>Visitors</li>
+          </ul>
+        </div>
+        <div class="an-chart" id="chart"></div>
+        <p class="an-caveat">Visitors are estimated: one per network address and browser a day. People only; crawlers are counted apart.</p>
+        <details class="an-table-toggle">
+          <summary>Show the numbers as a table</summary>
+          <table class="an-table" id="day-table">
+            <thead><tr><th scope="col">Day</th><th scope="col">Page views</th><th scope="col">Visitors</th><th scope="col">Crawler views</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </details>
+      </section>
+
+      <div class="an-grid">
+        <section class="an-card" aria-labelledby="pages-title"><h2 id="pages-title">Top pages</h2><ol class="an-list" id="list-pages"></ol></section>
+        <section class="an-card" aria-labelledby="referrers-title"><h2 id="referrers-title">Where visitors came from</h2><ol class="an-list" id="list-referrers"></ol></section>
+        <section class="an-card" aria-labelledby="countries-title"><h2 id="countries-title">Countries</h2><ol class="an-list" id="list-countries"></ol></section>
+        <section class="an-card" aria-labelledby="devices-title"><h2 id="devices-title">Devices</h2><ol class="an-list" id="list-devices"></ol></section>
+        <section class="an-card" aria-labelledby="browsers-title"><h2 id="browsers-title">Browsers</h2><ol class="an-list" id="list-browsers"></ol></section>
+        <section class="an-card" aria-labelledby="notfound-title"><h2 id="notfound-title">Pages not found</h2><ol class="an-list" id="list-not_found"></ol></section>
+      </div>
+      <p class="an-caveat">Values seen fewer than 3 times in a day are grouped as "Other".</p>
+    </div>
+
+    <div id="loading" class="page-loading">
+      <div class="spinner"></div>
+      <p>Loading…</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="analytics.js"></script>
+</body>
+</html>

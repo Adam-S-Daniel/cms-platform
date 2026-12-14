@@ -58,6 +58,7 @@ test.describe("self-ci-push-salience.sh: decisions", () => {
     [{ "theme/_layouts/post.html": "x\n" }, ["ruby-theme-specs"]],
     [{ "infrastructure/rum/template.yaml": "x\n" }, ["cfn-lint"]],
     [{ "oauth-proxy/lambda.py": "x\n" }, ["cfn-lint", "python-unit-tests"]],
+    [{ "analytics-api/lambda.py": "x\n" }, ["cfn-lint", "python-unit-tests"]],
     [{ "skills/x/SKILL.md": "x\n" }, ["plugin-validate", "python-unit-tests"]],
     [{ "plugin.json": "{}\n" }, ["plugin-validate"]],
     [{ "scripts/cross_post/cross_post.py": "x\n" }, ["ruby-theme-specs", "python-unit-tests"]],

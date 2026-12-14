@@ -91,7 +91,9 @@ def test_checkout_is_depth_2(steps):
 
 
 def test_pytest_step_runs_this_suite(steps):
-    step = _step(steps, runs="python3 -m pytest")
+    # "scripts/": analytics-api's suite runs in a step of its own
+    # (python3 -m pytest analytics-api), which this one is not.
+    step = _step(steps, runs="python3 -m pytest scripts/")
     [argv] = [c for c in _commands(step["run"]) if c[:3] == ["python3", "-m", "pytest"]]
     assert "scripts/skill_gates" in argv
 

@@ -105,6 +105,7 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 | `docs/CROSS-POST-WATCHER.md` | the cross-post watcher routine: its procedure, its claude.ai settings, the prompt to paste, what the routine may write. |
 | `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`: checks, config, secrets. |
 | `docs/MEDIA-ARCHIVE.md` | the private PDF archive, the `pdf_public` gate. |
+| `docs/SITE-ANALYTICS.md` | `/admin/analytics/`, `analytics-api/`, `infrastructure/analytics/`, `analytics-rollup.yml`: privacy, auth, IAM grants, rollout. |
 | `docs/HEALTH-AUDIT-CLOSE-RULE.md` | when the health audit closes. |
 | `docs/DECAP-CARET-SELECTION.md` | the editor caret jumping. |
 | `docs/CONTRIBUTING.md` | the definition of done, self-CI lanes, porting a workflow, the AST-lint rule. |
@@ -384,12 +385,11 @@ more required contexts come from siblings: `agent-checks`, `scan / scan`, **`fix
 `e2e/fixture-site*` fixtures; legs in `docs/CONTRIBUTING.md`) and
 **`release-review-gate`** (#526: the review stamp above; the one PR workflow
 that fires on `edited`, because the stamp is a body edit).
-`self-dependabot-auto-merge.yml` also triggers on every PR, but its job is a
-no-op for anyone but Dependabot. → `docs/CONTRIBUTING.md`.
+→ `docs/CONTRIBUTING.md`.
 
 | PR/push workflow | Salient paths |
 |---|---|
-| `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`). Pull requests always run every lane; on a push to main, five `self-ci.yml` lanes skip in-job when `before..after` touches nothing they read (`scripts/self-ci-push-salience.sh`; `node-unit-lints` never skips) |
+| `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`); a push to main skips five lanes in-job when nothing they read changed (`docs/CONTRIBUTING.md`) |
 | `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery,skill_gates}/`, `.githooks/`, `skills.lock`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; a push to main uses the same list on `before..after`, and runs in full on an empty, all-zero or failed diff |
 | `self-release-review-gate.yml` | all (required; in-job: enforces only on a release-bearing PR, success otherwise) |
 | `self-dependabot-auto-merge.yml` | all (an actuator, skipped unless Dependabot) |

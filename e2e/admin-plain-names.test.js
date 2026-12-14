@@ -13,7 +13,7 @@ const read = (f) => fs.readFileSync(path.join(ADMIN, f), "utf8");
 
 // Scripts whose strings a site owner reads: the header nav links and the
 // script that relabels Decap's own library.
-const LABEL_SCRIPTS = ["media-library-labels.js", "media-search-nav-link.js", "reviews-nav-link.js"];
+const LABEL_SCRIPTS = ["media-library-labels.js", "media-search-nav-link.js", "reviews-nav-link.js", "analytics-nav-link.js"];
 
 test.describe("plain names for media", () => {
   for (const f of ["config.base.yml", "collections.site.yml.example"]) {
