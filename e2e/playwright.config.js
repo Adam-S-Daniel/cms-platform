@@ -672,6 +672,9 @@ const PLATFORM_META_SPECS = [
   // Security pass 2026-11-30 — the same template's GitHub Actions deploy
   // roles; platform-owned for the same reason.
   "bootstrap-deploy-roles.test.js",
+  // AWS access strategy — every site template's roles take the permissions
+  // boundary; reads platform-owned templates and deploy scripts.
+  "site-role-permissions-boundary.test.js",
   "preview-deploy-superset.test.js",
   "prod-mutate-fixture.test.js",
   "public-content.test.js",

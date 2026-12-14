@@ -341,6 +341,41 @@ Both roles assume GitHub's default OIDC subject template:
 `repo:<owner>/<repo>:environment:<name>` and is refused by both roles, so
 adding an environment to a deploy job needs a trust change first.
 
+### Permissions boundary and the CloudFormation service role
+
+Every role the site stacks create takes a permissions boundary from a
+`PermissionsBoundaryArn` parameter (empty: none): the two deploy roles and the
+media archive role (bootstrap), the RUM guest role, the OAuth proxy's function
+role, and the analytics roles. A deploy can then run as a CloudFormation
+service role that may create or change a role only when it carries that
+boundary, so the person deploying never needs IAM rights of their own. The
+account that has one (aws-estate's `site-deploy-bootstrap` stack) names it
+`cfn-site-stacks`, with the boundary `boundary-site-stacks`.
+
+Each `deploy.sh` (bootstrap, rum, oauth-proxy, analytics, analytics-api)
+reads two environment variables:
+
+- `CFN_SERVICE_ROLE_ARN`: run the deploy as that role (`--role-arn`). Unset:
+  the caller's own credentials.
+- `PERMISSIONS_BOUNDARY_ARN`: the boundary. Unset keeps the deployed stack's
+  value, so a redeploy that forgets it never strips the boundary; an explicit
+  empty value removes it.
+
+The first deploy that adds the boundary to a stack's existing roles runs with
+admin credentials and no service role, because the service role may only touch
+roles that already carry it:
+
+```bash
+PERMISSIONS_BOUNDARY_ARN=<boundary arn> bash infrastructure/bootstrap/deploy.sh   # admin
+```
+
+After that, deploys run as the service role:
+
+```bash
+CFN_SERVICE_ROLE_ARN=<service role arn> PERMISSIONS_BOUNDARY_ARN=<boundary arn> \
+  bash infrastructure/bootstrap/deploy.sh
+```
+
 ## Repository **variables** (not secrets) — site identity the workflows read via `vars.*`
 
 Don't set these by hand: the platform setter derives each from `APEX_DOMAIN` in the

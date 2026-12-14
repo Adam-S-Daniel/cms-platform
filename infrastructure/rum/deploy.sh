@@ -53,15 +53,30 @@ cd "$SCRIPT_DIR"
 info "Deploying stack: ${STACK_NAME} to ${AWS_REGION}"
 
 # ── Deploy ─────────────────────────────────────────────────────────────────
-aws cloudformation deploy \
-  --template-file template.yaml \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION" \
-  --capabilities CAPABILITY_IAM \
-  --no-fail-on-empty-changeset \
-  --parameter-overrides \
-  "AppMonitorName=${APP_MONITOR_NAME}" \
+# CFN_SERVICE_ROLE_ARN: run the deploy as that CloudFormation service role
+# (AWS access strategy) instead of the caller. PERMISSIONS_BOUNDARY_ARN: the
+# boundary the guest role carries; unset keeps the deployed value, empty
+# removes it. The deploy that first adds it must run with admin credentials.
+DEPLOY_ARGS=(
+  --template-file template.yaml
+  --stack-name "$STACK_NAME"
+  --region "$AWS_REGION"
+  --capabilities CAPABILITY_IAM
+  --no-fail-on-empty-changeset
+)
+if [[ -n "${CFN_SERVICE_ROLE_ARN:-}" ]]; then
+  DEPLOY_ARGS+=(--role-arn "$CFN_SERVICE_ROLE_ARN")
+fi
+# --parameter-overrides takes every word after it, so it goes last.
+DEPLOY_ARGS+=(
+  --parameter-overrides
+  "AppMonitorName=${APP_MONITOR_NAME}"
   "Domain=${APEX_DOMAIN}"
+)
+if [[ -n "${PERMISSIONS_BOUNDARY_ARN+set}" ]]; then
+  DEPLOY_ARGS+=("PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}")
+fi
+aws cloudformation deploy "${DEPLOY_ARGS[@]}"
 
 # ── Fetch outputs ──────────────────────────────────────────────────────────
 info "Fetching stack outputs…"

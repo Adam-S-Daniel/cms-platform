@@ -112,6 +112,8 @@ function deployedAs(template, hasAdmin) {
     HasToolAppsCsp: false,
     // The deploy roles' transition condition, at its parameter default (split).
     DeployRoleShared: false,
+    // The roles' permissions boundary, at its parameter default (none).
+    HasPermissionsBoundary: false,
   };
   const resources = {};
   for (const [name, res] of Object.entries(template.Resources)) {
