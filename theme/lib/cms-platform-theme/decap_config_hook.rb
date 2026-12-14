@@ -29,6 +29,7 @@ require "fileutils"
 require_relative "field_library"
 require_relative "script_safe"
 require_relative "media_order"
+require_relative "analytics_api"
 
 module CmsPlatformTheme
   module DecapConfig
@@ -49,7 +50,7 @@ module CmsPlatformTheme
       # When the machinery comes from the gem, Jekyll didn't copy it into
       # _site/admin (it isn't in the site tree) — copy it now. Skip the base
       # templates (rendered below), the site-owned seam, and docs.
-      # NB: copies depth-1 files + the reviews/ and vendor/ subdirs only. If you add another
+      # NB: copies depth-1 files + the reviews/, analytics/ and vendor/ subdirs only. If you add another
       # subdirectory under theme/admin, extend this copy AND its parity sibling
       # scripts/render-decap-config.rb (locked by decap-config-render-parity.test.js).
       if from_gem
@@ -69,11 +70,13 @@ module CmsPlatformTheme
         # Content-Security-Policy names no CDN (#1197). Copied whole.
         vendor = File.join(src, "vendor")
         FileUtils.cp_r(File.join(vendor, "."), File.join(out, "vendor")) if Dir.exist?(vendor)
-        rev = File.join(src, "reviews")
-        if Dir.exist?(rev)
-          FileUtils.mkdir_p(File.join(out, "reviews"))
-          Dir.glob(File.join(rev, "*")).each do |f|
-            FileUtils.cp(f, File.join(out, "reviews", File.basename(f))) unless File.directory?(f)
+        # reviews/ and analytics/ (the dashboards): depth-1 files each.
+        %w[reviews analytics].each do |sub|
+          dir = File.join(src, sub)
+          next unless Dir.exist?(dir)
+          FileUtils.mkdir_p(File.join(out, sub))
+          Dir.glob(File.join(dir, "*")).each do |f|
+            FileUtils.cp(f, File.join(out, sub, File.basename(f))) unless File.directory?(f)
           end
         end
       end
@@ -179,6 +182,13 @@ module CmsPlatformTheme
       # the Archived PDF field only when this is true.
       pdf_archive = cms["pdf_archive"].is_a?(Hash)
 
+      # The site analytics API's origin (`cms.analytics.api_url` in
+      # _config.yml, docs/SITE-ANALYTICS.md): admin/analytics-nav-link.js
+      # shows the Analytics link only when it is set, and
+      # admin/analytics/analytics.js calls it. "" when unset or not a bare
+      # https origin (AnalyticsApi.url).
+      analytics_api = AnalyticsApi.url(cms)
+
       # The branch the config was RENDERED with — `backend.branch` of the
       # config.yml written above, read back with a real YAML parse so the
       # global and the file cannot disagree. deploy-preview.yml later patches
@@ -193,7 +203,7 @@ module CmsPlatformTheme
       # into BOTH the Decap shells (index*.html) AND the review dashboards
       # (reviews/*.html). Kept in lockstep with the script by
       # e2e/decap-config-render-parity.test.js — update both or the lint fails.
-      js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};}
+      js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};window.CMS_ANALYTICS_API_URL=#{CmsPlatformTheme::ScriptSafe.js(analytics_api)};}
       # Written to admin/cms-globals.js, which every shell (index*.html,
       # reviews/*.html, media-search.html) loads with a <script src> as its
       # first script, so the admin Content-Security-Policy needs no

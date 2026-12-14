@@ -1,0 +1,182 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Description: >
+  Site analytics API for a platform site (docs/SITE-ANALYTICS.md). Serves the
+  daily rollups in the analytics log bucket's rollups/ prefix to editors who
+  can push to the site repository, checked against GitHub on every new token.
+  One Lambda behind an HTTP API, on its own host under the apex
+  (analytics-api.<apex>), because the enforced /admin Content-Security-Policy
+  allows connect-src to https://*.<apex> and not to execute-api hosts.
+
+  Monthly cost at these sites' traffic: within the free tier.
+
+Parameters:
+
+  ResourcePrefix:
+    Type: String
+    AllowedPattern: "^[a-z0-9-]+$"
+    Description: >
+      The site's resource prefix (the apex with dots as hyphens). Names the
+      function and its role <prefix>-analytics-api and reads the bucket
+      <prefix>-analytics-logs.
+
+  GitHubRepository:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    Description: "<owner>/<repo> of the site; push access to it is the gate"
+
+  AllowedOrigins:
+    Type: String
+    AllowedPattern: "^https://[a-z0-9.-]+(,https://[a-z0-9.-]+)*$"
+    Description: >
+      Exact origins whose /admin pages may call the API, comma-separated:
+      https://admin.<apex> when the site has an admin host, otherwise
+      https://<apex>. No wildcards.
+
+  ApiDomainName:
+    Type: String
+    AllowedPattern: "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+    Description: >
+      The API's own host, e.g. analytics-api.<apex>. It must sit under the
+      apex (the admin CSP's connect-src allows https://*.<apex>) and inside
+      HostedZoneId's zone, with no record of its own yet.
+
+  HostedZoneId:
+    Type: String
+    AllowedPattern: "^Z[A-Z0-9]+$"
+    Description: "Route 53 hosted zone of the apex"
+
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$"
+    Description: >
+      Managed policy the function's role carries as its permissions boundary.
+      Empty: none. Required when deploying through the CloudFormation service
+      role, which creates roles only with its boundary.
+
+  PlatformRelease:
+    Type: String
+    Default: "unknown"
+    AllowedPattern: "^[A-Za-z0-9._/+-]{1,100}$"
+    Description: "The cms-platform tag this API was deployed from (deploy.sh sets it)"
+
+Conditions:
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+
+Resources:
+
+  # Named, so the role and its grants are readable in IAM and the log group
+  # below exists (with a retention) before the function first writes.
+  AnalyticsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-analytics-api"
+      RetentionInDays: 30
+
+  # Reads rollups/ (aggregates) and writes its own log streams. Nothing else:
+  # no raw logs, no list, no write to the bucket.
+  AnalyticsApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-analytics-api"
+      PermissionsBoundary: !If
+        - HasPermissionsBoundary
+        - !Ref PermissionsBoundaryArn
+        - !Ref AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+      Policies:
+        - PolicyName: AnalyticsApi
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"
+              # Log streams are named by Lambda at run time, so the grant
+              # names the group and allows its streams (`:*` is the
+              # stream suffix, not a wildcard resource).
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${AnalyticsApiLogGroup.Arn}"
+
+  AnalyticsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-analytics-api"
+      Description: "Serves analytics rollups to editors with push access"
+      Runtime: python3.12
+      Handler: lambda.handler
+      Timeout: 15
+      MemorySize: 128
+      Role: !GetAtt AnalyticsApiRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref AnalyticsApiLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: !Sub "${ResourcePrefix}-analytics-logs"
+          GITHUB_REPOSITORY: !Ref GitHubRepository
+          ALLOWED_ORIGINS: !Ref AllowedOrigins
+          PLATFORM_RELEASE: !Ref PlatformRelease
+      Events:
+        GetRollup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /rollups/{file}
+            Method: GET
+        PreflightRollup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /rollups/{file}
+            Method: OPTIONS
+
+  AnalyticsApiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref ApiDomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref ApiDomainName
+          HostedZoneId: !Ref HostedZoneId
+
+  # No CorsConfiguration: the function answers preflight itself and echoes
+  # only an allowed origin. The execute-api host is turned off, so the only
+  # way in is the custom domain. Throttled well above an editor's use.
+  AnalyticsHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: "Site analytics rollups for /admin/analytics/"
+      DisableExecuteApiEndpoint: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Domain:
+        DomainName: !Ref ApiDomainName
+        CertificateArn: !Ref AnalyticsApiCertificate
+        EndpointConfiguration: REGIONAL
+        Route53:
+          HostedZoneId: !Ref HostedZoneId
+
+Outputs:
+
+  ApiUrl:
+    Description: "Set as cms.analytics.api_url in the site's _config.yml"
+    Value: !Sub "https://${ApiDomainName}"
+
+  FunctionArn:
+    Description: "Lambda function ARN"
+    Value: !GetAtt AnalyticsApiFunction.Arn
