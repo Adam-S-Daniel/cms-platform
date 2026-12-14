@@ -12,7 +12,10 @@
 # If the App is ever granted the issues write scope, the two hops can become one.
 #
 # This job checks out NO site code, reads NO artifacts and passes nothing from
-# the triggering run to the dispatch (it sends the event type and no payload). A site without
+# the triggering run to the dispatch (it sends the event type and no payload).
+# Before it knocks it reads the sweep's own recent runs with the job's
+# read-only token, and sends nothing when a sweep is already waiting to start
+# (the knock step says why). A site without
 # the App variable and secret simply has no fast signal: it gets a notice and a
 # green run, and the scheduled sweep still runs. See docs/CI-INVARIANTS.md
 # "Publish watchdog".
@@ -164,6 +167,7 @@ jobs:
           ref: ${{ steps.self.outputs.sha }}
           sparse-checkout: |
             scripts/mint-app-token.js
+            scripts/publish-watchdog-knock-gate.js
           sparse-checkout-cone-mode: false
           path: .cms-platform
           persist-credentials: false
@@ -191,7 +195,47 @@ jobs:
         if: steps.gate.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          # The job's own token, used for ONE read (the sweep's recent runs).
+          # It stays read-only: this workflow's `permissions:` is
+          # `contents: read`, and the trust boundary forbids a write-capable
+          # GITHUB_TOKEN under `workflow_run`. The App token above is minted
+          # for `contents: write` only and is not asked to read Actions.
+          READ_TOKEN: ${{ github.token }}
         run: |
+          # THE GATE: do not knock when a sweep is already waiting to start.
+          # The sweep's caller holds one `publish-watchdog` concurrency group
+          # with `cancel-in-progress: false` (one running, one pending), so a
+          # dispatch that arrives while one is pending only CANCELS it and
+          # takes its place. One Publish completes the editorial workflow once
+          # per label, seconds apart; before this gate a third to a half of
+          # all sweep runs ended `cancelled` with no job. The rules (what
+          # counts as waiting, and why skipping is safe) are in
+          # scripts/publish-watchdog-knock-gate.js.
+          #
+          # It sits HERE, immediately before the POST, on purpose: knocks
+          # arrive 5 s or less apart, and a read taken before the checkout and
+          # the token mint (about 9 s earlier) would miss most of them.
+          #
+          # FAIL OPEN. Any doubt sends the knock: a failed read, a missing
+          # script, an answer that is not exactly `false <n>`. `gh api` prints
+          # an error BODY to stdout when it fails, so the file is parsed only
+          # after a successful call, and only the HTTP status is ever logged.
+          runs="$RUNNER_TEMP/sweep-runs.json"
+          verdict=""
+          if GH_TOKEN="$READ_TOKEN" gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/publish-watchdog.yml/runs?per_page=20" \
+            >"$runs" 2>"$RUNNER_TEMP/sweep-runs.err"; then
+            now=$(date -u +%Y-%m-%dT%H:%M:%SZ) || now=""
+            verdict=$(node .cms-platform/scripts/publish-watchdog-knock-gate.js "$runs" --now "$now" 2>/dev/null) || verdict=""
+          else
+            status=$(grep -oE 'HTTP [0-9]{3}' "$RUNNER_TEMP/sweep-runs.err" | head -n 1 || true)
+            echo "::notice::Could not list the sweep's runs (${status:-no HTTP status}); knocking without the gate."
+          fi
+          if [[ "$verdict" =~ ^false\ ([1-9][0-9]*)$ ]]; then
+            echo "Skipped the publish-watchdog dispatch: ${BASH_REMATCH[1]} sweep run(s) already waiting to start."
+            exit 0
+          fi
+
           if ! gh api -X POST "repos/${GITHUB_REPOSITORY}/dispatches" \
             -f event_type=publish-watchdog >/dev/null 2>"$RUNNER_TEMP/dispatch.err"; then
             status=$(grep -oE 'HTTP [0-9]{3}' "$RUNNER_TEMP/dispatch.err" | head -n 1 || true)
