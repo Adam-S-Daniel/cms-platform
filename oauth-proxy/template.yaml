@@ -66,6 +66,16 @@ Parameters:
       The cms-platform tag (or commit) this proxy was deployed from. deploy.sh
       sets it and /health reports it, so a person can name the live build.
 
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$"
+    Description: >
+      Managed policy every role in this stack carries as its permissions
+      boundary. Empty: no boundary. The CloudFormation service role from the
+      AWS access strategy creates roles only with its boundary, so a deploy
+      through that role must pass it.
+
 Globals:
   Function:
     Runtime: python3.12
@@ -82,12 +92,19 @@ Globals:
         GITHUB_SCOPE:         !Ref GitHubScope
         PLATFORM_RELEASE:     !Ref PlatformRelease
 
+Conditions:
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+
 Resources:
 
   # ── Lambda function ──────────────────────────────────────────────────────
   OAuthProxyFunction:
     Type: AWS::Serverless::Function
     Properties:
+      PermissionsBoundary: !If
+        - HasPermissionsBoundary
+        - !Ref PermissionsBoundaryArn
+        - !Ref AWS::NoValue
       FunctionName: !Ref FunctionName
       Handler: lambda.handler
       Description: "GitHub OAuth proxy for Decap CMS"

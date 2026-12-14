@@ -69,6 +69,16 @@
 # preview role), and a new stack gets `split`. See
 # docs/CONSUMER-PROVISIONING.md, "Deploy roles".
 #
+# Least-privilege deploys (AWS access strategy): set CFN_SERVICE_ROLE_ARN to
+# the CloudFormation service role, and the change set is created and run as
+# that role instead of the caller. PERMISSIONS_BOUNDARY_ARN is the managed
+# policy every role in the stack carries as its boundary; that service role
+# creates or updates a role only with it. Unset, the deployed stack's value is
+# kept, so a redeploy that forgets it never strips the boundary; set it to the
+# empty string to remove it. The first deploy that adds a boundary to existing
+# roles must run with admin credentials and no service role, because the
+# service role may only touch roles that already carry it.
+#
 # This script is idempotent — safe to re-run at any time.
 # =============================================================================
 
@@ -107,6 +117,9 @@ ADMIN_CSP_MODE="${ADMIN_CSP_MODE:-}"
 PUBLIC_CSP_MODE="${PUBLIC_CSP_MODE:-}"
 # Unset (or empty) = keep the deployed stack's DeployRoleTrust, resolved below.
 DEPLOY_ROLE_TRUST="${DEPLOY_ROLE_TRUST:-}"
+# Unset (or empty) = deploy as the caller. PERMISSIONS_BOUNDARY_ARN is read
+# below: unset keeps the deployed stack's value.
+CFN_SERVICE_ROLE_ARN="${CFN_SERVICE_ROLE_ARN:-}"
 # The AWS CLI's (and CloudFormation's) limit on a template sent inline.
 INLINE_LIMIT_BYTES=51200
 
@@ -315,6 +328,19 @@ else
   esac
 fi
 
+if [[ -n "${PERMISSIONS_BOUNDARY_ARN+set}" ]]; then
+  info "Role permissions boundary: ${PERMISSIONS_BOUNDARY_ARN:-none} (set by PERMISSIONS_BOUNDARY_ARN)"
+else
+  PERMISSIONS_BOUNDARY_ARN="$(deployed_parameter PermissionsBoundaryArn)" \
+    || error "Could not read the deployed PermissionsBoundaryArn of stack ${BOOTSTRAP_STACK_NAME}, and guessing could strip the boundary from every role; nothing was deployed. Check the AWS session, or set PERMISSIONS_BOUNDARY_ARN explicitly (empty for none)."
+  info "Role permissions boundary: PERMISSIONS_BOUNDARY_ARN is unset, so the deployed stack's value is kept (none when there is no stack)"
+fi
+ROLE_ARGS=()
+if [[ -n "$CFN_SERVICE_ROLE_ARN" ]]; then
+  ROLE_ARGS=(--role-arn "$CFN_SERVICE_ROLE_ARN")
+  info "CloudFormation service role: set by CFN_SERVICE_ROLE_ARN"
+fi
+
 if [[ "$DEPLOY_ROLE_TRUST" == "shared" ]]; then
   warn "Deploy role trust is shared: pull_request runs can still assume the production role. Once AWS_PREVIEW_ROLE_ARN is set and the site's preview callers use it, re-run with DEPLOY_ROLE_TRUST=split (docs/CONSUMER-PROVISIONING.md, \"Deploy roles\")."
 fi
@@ -360,6 +386,7 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-execute-changeset \
   --no-fail-on-empty-changeset \
+  ${ROLE_ARGS[@]+"${ROLE_ARGS[@]}"} \
   --parameter-overrides \
   "GitHubOrg=${GITHUB_ORG}" \
   "GitHubRepo=${GITHUB_REPO}" \
@@ -380,7 +407,8 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "PublicCspMode=${PUBLIC_CSP_MODE}" \
   "PublicCspConnectSrc=${PUBLIC_CSP_CONNECT_SRC}" \
   "ToolAppsCsp=${TOOL_APPS_CSP}" \
-  "DeployRoleTrust=${DEPLOY_ROLE_TRUST}" 2>"$DEPLOY_STDERR")"; then
+  "DeployRoleTrust=${DEPLOY_ROLE_TRUST}" \
+  "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}" 2>"$DEPLOY_STDERR")"; then
   DEPLOY_ERROR="$(<"$DEPLOY_STDERR")"
   # A stack in a failed state cannot take a change set; say what to do rather
   # than echo the CLI's message (it carries the stack ARN, account id included).

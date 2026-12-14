@@ -319,6 +319,11 @@ fi
 if [[ "$CREDENTIAL_MODE" == "set" ]]; then
   DEPLOY_ARGS+=("GitHubClientId=${GITHUB_CLIENT_ID}")
 fi
+# The boundary the function's role carries (AWS access strategy). Omitted
+# when unset, so an update keeps the deployed value; empty removes it.
+if [[ -n "${PERMISSIONS_BOUNDARY_ARN+set}" ]]; then
+  DEPLOY_ARGS+=("PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}")
+fi
 
 # Resolve S3 bucket for artifacts (SAM managed or pre-existing)
 if [[ -n "$SAM_S3_BUCKET" ]]; then
@@ -327,7 +332,14 @@ else
   DEPLOY_ARGS+=(--resolve-s3)
 fi
 
-if ! sam deploy "${DEPLOY_ARGS[@]}"; then
+# Run as the CloudFormation service role when one is set. It must precede
+# --parameter-overrides, which takes every word after it.
+ROLE_ARGS=()
+if [[ -n "${CFN_SERVICE_ROLE_ARN:-}" ]]; then
+  ROLE_ARGS=(--role-arn "$CFN_SERVICE_ROLE_ARN")
+fi
+
+if ! sam deploy ${ROLE_ARGS[@]+"${ROLE_ARGS[@]}"} "${DEPLOY_ARGS[@]}"; then
   fail_forward_notice
   exit 1
 fi

@@ -110,6 +110,7 @@ const EXPECTED_PARAMETERS = [
   "PublicCspConnectSrc=",
   "ToolAppsCsp=",
   "DeployRoleTrust=split",
+  "PermissionsBoundaryArn=",
 ];
 
 // The tools deploy.sh runs besides aws (bash builtins aside), plus the
@@ -169,6 +170,12 @@ case "$*" in
       denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
       no-param) echo "" ;;
       *) echo "\${STUB_DEPLOYED_ROLE_TRUST-split}" ;;
+    esac ;;
+  "cloudformation describe-stacks "*"ParameterKey=='PermissionsBoundaryArn'"*)
+    case "\${STUB_DEPLOYED_BOUNDARY-}" in
+      missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
+      denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+      *) echo "\${STUB_DEPLOYED_BOUNDARY-}" ;;
     esac ;;
   "cloudformation describe-stacks "*"ParameterKey=='GitHubRepo'"*)
     case "\${STUB_DEPLOYED_REPO-example-repo}" in
@@ -916,7 +923,9 @@ test("a stack that does not exist yet: the free-text parameters default to empty
     STUB_DEPLOYED_TOOL_APPS_CSP: "missing-stack",
     STUB_DEPLOYED_ROLE_TRUST: "missing-stack",
     STUB_DEPLOYED_REPO: "missing-stack",
+    STUB_DEPLOYED_BOUNDARY: "missing-stack",
   });
+  expect(sent(r, "PermissionsBoundaryArn")).toEqual(["PermissionsBoundaryArn="]);
   expect(sent(r, "PublicCspConnectSrc")).toEqual(["PublicCspConnectSrc="]);
   expect(sent(r, "ToolAppsCsp")).toEqual(["ToolAppsCsp="]);
   expect(sent(r, "PublicCspMode")).toEqual(["PublicCspMode=report-only"]);
@@ -1009,3 +1018,44 @@ for (const [what, extra] of [
     expect(callsOf(r.calls, "deploy")).toEqual([]);
   });
 }
+
+// AWS access strategy: the roles' permissions boundary keeps the deployed
+// value when PERMISSIONS_BOUNDARY_ARN is unset, so a redeploy that forgets it
+// never strips the boundary; CFN_SERVICE_ROLE_ARN runs the change set as the
+// CloudFormation service role.
+const BOUNDARY_ARN = "arn:aws:iam::000000000000:policy/boundary-example";
+const SERVICE_ROLE_ARN = "arn:aws:iam::000000000000:role/cfn-example";
+
+test("PERMISSIONS_BOUNDARY_ARN unset: the deployed boundary is kept", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_BOUNDARY: BOUNDARY_ARN });
+  expect(r.status, r.out).toBe(0);
+  expect(sent(r, "PermissionsBoundaryArn")).toEqual([`PermissionsBoundaryArn=${BOUNDARY_ARN}`]);
+});
+
+test("PERMISSIONS_BOUNDARY_ARN set wins, and an explicit empty value removes the boundary", () => {
+  const set = runDeploy({ changes: SAFE_CHANGES, PERMISSIONS_BOUNDARY_ARN: BOUNDARY_ARN });
+  expect(set.status, set.out).toBe(0);
+  expect(sent(set, "PermissionsBoundaryArn")).toEqual([`PermissionsBoundaryArn=${BOUNDARY_ARN}`]);
+  const cleared = runDeploy({ changes: SAFE_CHANGES, PERMISSIONS_BOUNDARY_ARN: "", STUB_DEPLOYED_BOUNDARY: BOUNDARY_ARN });
+  expect(cleared.status, cleared.out).toBe(0);
+  expect(sent(cleared, "PermissionsBoundaryArn")).toEqual(["PermissionsBoundaryArn="]);
+});
+
+test("PERMISSIONS_BOUNDARY_ARN unset and unreadable: refused before the change set", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_BOUNDARY: "denied" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(`Could not read the deployed PermissionsBoundaryArn of stack ${STACK}`);
+  expect(r.out).not.toContain("arn:aws");
+  expect(callsOf(r.calls, "deploy")).toEqual([]);
+});
+
+test("CFN_SERVICE_ROLE_ARN: the change set is created as that role, and only then", () => {
+  const withRole = runDeploy({ changes: SAFE_CHANGES, CFN_SERVICE_ROLE_ARN: SERVICE_ROLE_ARN });
+  expect(withRole.status, withRole.out).toBe(0);
+  const argv = callsOf(withRole.calls, "deploy")[0];
+  expect(flagValue(argv, "--role-arn")).toBe(SERVICE_ROLE_ARN);
+  expect(argv.indexOf("--role-arn")).toBeLessThan(argv.indexOf("--parameter-overrides"));
+  const without = runDeploy({ changes: SAFE_CHANGES });
+  expect(without.status, without.out).toBe(0);
+  expect(callsOf(without.calls, "deploy")[0]).not.toContain("--role-arn");
+});
