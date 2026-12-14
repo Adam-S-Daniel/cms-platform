@@ -56,9 +56,11 @@ only steps that run are `Check LinkedIn token age` (when `linkedin: true`); see
 with any leg configured, `Warn about stale cross-post ledgers`. That one is a
 dead-man check for the [cross-post watcher](#cross-post-watcher-claude-routine):
 it prints a `::warning::` for each open `cross-post-ledger` issue unchanged for
-more than 14 days, and it never fails the run, because a failed scheduled run
-fires the routine. If the job's token cannot list issues it prints a
-`::notice::` with the HTTP status (the caller would need `issues: read`).
+more than 14 days, and it never fails the run. It also counts the open
+ledgers, and a scheduled run fires the routine while that count is above 0
+(see below). If the job's token cannot list issues it prints a `::notice::`
+with the HTTP status (the caller would need `issues: read`), counts nothing
+and fires nothing.
 
 ## Inputs
 
@@ -349,6 +351,9 @@ masks the Mastodon-failure step):
 - Every `push` run of a site with a leg configured, whether or not detect found
   a post (a missed detect is the bug it exists to catch).
 - A scheduled run whose token-age check failed.
+- A scheduled run while any `cross-post-ledger` issue is open on that site
+  (owner decision, cms-platform#1273, 2026-12-14), so a ledger waiting on a late
+  Substack paste is checked weekly. At most one fire per site per week.
 - **Never on `workflow_dispatch`**: the watcher backfills by dispatching, so it
   would loop.
 
