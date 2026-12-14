@@ -28,7 +28,11 @@
 // this a pull request could add its own paths to the list it is judged by.
 // The old trigger filter had the same reach; this closes it.
 
-const { parseNulRaw } = require("./content-route");
+// SELF-CONTAINED: this file requires nothing but Node's own modules. A
+// consumer's e2e lane runs from a COPY of this directory at `<site>/e2e`,
+// with no `scripts/` beside it, and e2e/consumer-required-check-mirrors.test.js
+// loads this file there. Requiring content-route.js (for its parser) would
+// pull in `../scripts/content-pr-guard`, which that copy does not have.
 
 const ALWAYS_OBSERVED_PREFIX = ".github/workflows/";
 const LITERAL = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
@@ -72,7 +76,26 @@ function routePaths(paths, patternsText) {
   return { route: "ignored", reason: `all ${paths.length} changed path(s) are on the paths_ignore list` };
 }
 
-module.exports = { parsePatterns, matcherFor, routePaths, ALWAYS_OBSERVED_PREFIX };
+// The paths of `git diff --raw -z --no-renames` output: records of a meta
+// field then a path, each NUL-terminated (the format content-route.js's
+// parseNulRaw reads). An odd field count or a meta field of another shape
+// throws: truncated or unexpected input is never guessed at.
+function pathsOfNulRaw(raw) {
+  const fields = String(raw)
+    .split("\0")
+    .filter((f) => f.length > 0);
+  if (fields.length % 2 !== 0) throw new Error("raw diff input has an odd number of fields");
+  const paths = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    if (!/^:[0-7]{6} [0-7]{6} [0-9a-f]+ [0-9a-f]+ [A-Z]$/.test(fields[i])) {
+      throw new Error("raw diff input has a record this parser does not know");
+    }
+    paths.push(fields[i + 1]);
+  }
+  return paths;
+}
+
+module.exports = { parsePatterns, matcherFor, routePaths, pathsOfNulRaw, ALWAYS_OBSERVED_PREFIX };
 
 // CLI: read `git diff --raw -z --no-renames --no-abbrev <base> HEAD` on stdin
 // and the list from ROUTE_PATHS_IGNORE; print `ignored` or `observed` on
@@ -82,11 +105,7 @@ if (require.main === module) {
   const fs = require("node:fs");
   let result;
   try {
-    const records = parseNulRaw(fs.readFileSync(0, "utf8"));
-    result = routePaths(
-      records.map((r) => r.path),
-      process.env.ROUTE_PATHS_IGNORE || "",
-    );
+    result = routePaths(pathsOfNulRaw(fs.readFileSync(0, "utf8")), process.env.ROUTE_PATHS_IGNORE || "");
   } catch (err) {
     result = { route: "observed", reason: `the classifier failed (${err && err.name ? err.name : "error"})` };
   }

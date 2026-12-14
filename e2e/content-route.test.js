@@ -13,6 +13,7 @@
 const { test, expect } = require("./base");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const YAML = require("yaml");
 const { createSandbox } = require("./git-fixture");
@@ -673,7 +674,8 @@ test.describe("content-route: e2e-tests.yml", () => {
 // a stub workflow reporting the same REQUIRED `e2e / e2e` behind the inverse
 // `paths`. Both fired on a mixed changeset and the stub went green first. The
 // list is now an input, decided here, and the one job reports either way.
-const { routePaths, parsePatterns, matcherFor } = require("./paths-ignore-route");
+const { routePaths, parsePatterns, matcherFor, pathsOfNulRaw } = require("./paths-ignore-route");
+const IGNORE_CLI = path.join(__dirname, "paths-ignore-route.js");
 // Both consumers' list, as the example caller passes it.
 const SITE_LIST = "README.md\nAGENTS.md\nCLAUDE.md\ndocs/**\ninfrastructure/**\noauth-proxy/**\nLICENSE\n.gitignore\n";
 
@@ -719,6 +721,45 @@ test.describe("paths-ignore route: the rule", () => {
     expect(routePaths(["docs/a.md", ".github/workflows/deploy-production.yml"], widened).route).toBe("observed");
     // The rest of the widened list still works: only workflows are pinned.
     expect(routePaths([".github/fleet-contributor-rules.md"], widened).route).toBe("ignored");
+  });
+
+  test("the diff reader agrees with content-route's and refuses what it does not know", () => {
+    const meta = ":100644 100644 1111111 2222222 M";
+    const raw = `${meta}\0docs/a b.md\0:000000 100644 0000000 3333333 A\0AGENTS.md\0`;
+    expect(pathsOfNulRaw(raw)).toEqual(parseNulRaw(raw).map((r) => r.path));
+    expect(pathsOfNulRaw(raw)).toEqual(["docs/a b.md", "AGENTS.md"]);
+    expect(pathsOfNulRaw("")).toEqual([]);
+    expect(() => pathsOfNulRaw(`${meta}\0`)).toThrow();
+    expect(() => pathsOfNulRaw("docs/a.md\0AGENTS.md\0")).toThrow();
+  });
+
+  test("the rule file runs with NOTHING beside it, as in a consumer's copied harness", () => {
+    // `<site>/e2e` is a copy of this directory with no `scripts/` next to it,
+    // and the consumer lint loads the rule there. One relative require that
+    // reaches outside this file would fail that lane on every pull request.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paths-ignore-alone-"));
+    try {
+      fs.copyFileSync(IGNORE_CLI, path.join(dir, "paths-ignore-route.js"));
+      const run = (input, list) =>
+        spawnSync(process.execPath, [path.join(dir, "paths-ignore-route.js")], {
+          cwd: dir,
+          input,
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, ROUTE_PATHS_IGNORE: list },
+        });
+      const meta = ":100644 100644 1111111 2222222 M";
+      const docs = run(`${meta}\0docs/guide.md\0`, SITE_LIST);
+      expect(docs.status, docs.stderr).toBe(0);
+      expect(docs.stdout).toBe("ignored");
+      const mixed = run(`${meta}\0docs/guide.md\0${meta}\0_layouts/post.html\0`, SITE_LIST);
+      expect(mixed.stdout).toBe("observed");
+      // Unreadable input still exits 0 and still answers, with `observed`.
+      const broken = run("docs/guide.md\0", SITE_LIST);
+      expect(broken.status).toBe(0);
+      expect(broken.stdout).toBe("observed");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("parsePatterns reads one pattern per line, skipping blanks and comments", () => {
