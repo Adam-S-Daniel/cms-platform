@@ -249,7 +249,7 @@
     if (intent === INTENT.SCHEDULED) {
       return (
         "This will appear on " + dest.noun + " automatically on " +
-        formatDate(parseDate((facts || {}).publishDate)) + ". Publish it now?" + later
+        formatPublishDate((facts || {}).publishDate) + ". Publish it now?" + later
       );
     }
     return (
@@ -387,7 +387,7 @@
   function statusLabel(status, facts) {
     var label = STATUS_LABELS[status] || "";
     if (status === STATUS.SCHEDULED) {
-      label += " for " + formatDate(parseDate((facts || {}).publishDate));
+      label += " for " + formatPublishDate((facts || {}).publishDate);
     }
     return label;
   }
@@ -436,16 +436,27 @@
     return isFiniteNumber(ms) && !isNaN(ms) ? ms : null;
   }
 
-  function formatDate(ms) {
+  function formatDate(ms, timeZone) {
+    var opts = { year: "numeric", month: "long", day: "numeric" };
+    if (timeZone) opts.timeZone = timeZone;
     try {
-      return new Date(ms).toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      });
+      return new Date(ms).toLocaleDateString(undefined, opts);
     } catch (e) {
       return new Date(ms).toISOString().slice(0, 10);
     }
+  }
+
+  // The date an editor typed, named back to them. A BARE date ("2026-12-25")
+  // is a calendar day, parsed as UTC midnight, so it is formatted in UTC:
+  // formatted in the editor's own zone it read "December 24" anywhere west of
+  // UTC (every US editor). A value with a time keeps the editor's zone,
+  // because that instant really falls on the local day shown.
+  function formatPublishDate(value) {
+    var ms = parseDate(value);
+    if (ms === null) return formatDate(ms);
+    var m = DATE_RE.exec(String(value).trim());
+    var bare = !!m && m[4] === undefined && m[8] === undefined;
+    return formatDate(ms, bare ? "UTC" : undefined);
   }
 
   // ── The stall ─────────────────────────────────────────────────────────
@@ -616,7 +627,7 @@
     // See "What a publish of THIS entry will do" above.
     var intent = intentFor(f, now);
     var words = INTENT_WORDS[intent];
-    var showOn = intent === INTENT.SCHEDULED ? formatDate(parseDate(f.publishDate)) : null;
+    var showOn = intent === INTENT.SCHEDULED ? formatPublishDate(f.publishDate) : null;
     var toggleOn = "because “" + TOGGLE_LABEL + "” is on";
 
     // A stall is a stopped publish (see the header): the merge had everything
@@ -753,7 +764,7 @@
       ? "This is saved on " + dest.noun + ", but " + GATED_NOTE + "."
       : "This is on " + dest.noun + " now." + later;
     if (doneStatus === STATUS.SCHEDULED) {
-      doneDetail = "This appears on " + dest.noun + " automatically on " + formatDate(parseDate(f.publishDate)) +
+      doneDetail = "This appears on " + dest.noun + " automatically on " + formatPublishDate(f.publishDate) +
         "." + later;
     } else if (doneStatus === STATUS.HIDDEN) {
       doneLink = toggleLink();
@@ -798,6 +809,7 @@
     remainingMinutes: remainingMinutes,
     parseDate: parseDate,
     formatDate: formatDate,
+    formatPublishDate: formatPublishDate,
   };
 
   if (typeof window !== "undefined") window.CMSEntryStatus = api;

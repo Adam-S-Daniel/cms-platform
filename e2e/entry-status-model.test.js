@@ -276,6 +276,45 @@ test.describe("entry-status-model — the switch decides a settled entry's statu
     expect(got.detail).toBe("This appears on example.com automatically on December 25, 2026.");
   });
 
+  // An editor west of UTC read "December 24" for a post dated 2026-12-25: a
+  // bare date is UTC midnight and was formatted in the editor's own zone.
+  // Run in a child process per zone, so the assertion does not depend on the
+  // machine's zone or on changing TZ inside this one.
+  for (const zone of ["UTC", "America/New_York", "Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    test(`a bare publish_date names the same calendar day in ${zone}`, () => {
+      const { execFileSync } = require("node:child_process");
+      const probe = [
+        'const { loadEntryStatusModel } = require("./test-support");',
+        "const m = loadEntryStatusModel();",
+        'const f = { published: false, publishDate: "2026-12-25" };',
+        'const got = m.derive(f, { now: Date.parse("2026-08-31T12:00:00Z"), canonicalHostname: "example.com" });',
+        'process.stdout.write(JSON.stringify([Intl.DateTimeFormat().resolvedOptions().timeZone, got.label, got.detail]));',
+      ].join("\n");
+      const out = execFileSync(process.execPath, ["-e", probe], {
+        cwd: __dirname,
+        env: { ...process.env, TZ: zone },
+        encoding: "utf8",
+      });
+      const [resolved, label, detail] = JSON.parse(out);
+      // The probe really ran in that zone, or this test proves nothing.
+      expect(resolved).toBe(zone);
+      expect(label).toBe("Scheduled for December 25, 2026");
+      expect(detail).toBe("This appears on example.com automatically on December 25, 2026.");
+    });
+  }
+
+  test("a publish_date with a time keeps the editor's own day", () => {
+    const m = loadModel();
+    // 2026-12-25T02:00Z is still December 24 in New York; the instant is real,
+    // so the local day is the right one to show. Compared against the same
+    // local formatting, so it holds in any zone the suite runs in.
+    const value = "2026-12-25T02:00:00Z";
+    const local = new Date(Date.parse(value)).toLocaleDateString(undefined, {
+      year: "numeric", month: "long", day: "numeric",
+    });
+    expect(m.formatPublishDate(value)).toBe(local);
+  });
+
   test("a publish_date is ignored while the switch is on: the entry is Live", () => {
     const m = loadModel();
     expect(m.derive(facts({ publishDate: "2026-12-25" }), { now: NOW }).status).toBe(m.STATUS.LIVE);
