@@ -23,7 +23,12 @@ import json
 import sys
 from pathlib import Path
 
-from analytics_rollup.rollup import iter_log_files, iter_records, rollup_day, update_index
+from analytics_rollup.rollup import (
+    iter_log_files,
+    iter_records,
+    rollup_day,
+    update_index,
+)
 
 
 def _date(value: str) -> str:

@@ -57,7 +57,7 @@ class FakeS3:
         self.objects = objects if objects is not None else {"rollups/index.json": INDEX_BODY}
         self.keys = []
 
-    def get_object(self, Bucket, Key):  # noqa: N803  # boto3's names
+    def get_object(self, Bucket, Key):  # boto3's names
         assert Bucket == "example-com-analytics-logs"
         self.keys.append(Key)
         if Key not in self.objects:
@@ -234,7 +234,7 @@ def test_verified_token_is_cached_by_digest_for_five_minutes(clean_state):
 
 def test_refusals_are_not_cached():
     github = FakeGitHub(push=False)
-    with patch.object(api, "_github_get", github), patch.object(api, "_s3", lambda: FakeS3()):
+    with patch.object(api, "_github_get", github), patch.object(api, "_s3", FakeS3):
         api.handler(event(), None)
         api.handler(event(), None)
     assert len(github.calls) == 4

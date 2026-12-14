@@ -7,7 +7,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-
 from analytics_rollup import __main__ as cli
 from analytics_rollup.rollup import (
     browser_family,
@@ -82,7 +81,7 @@ def test_gzip_and_array_files(tmp_path):
     lines = (FIXTURES / "2026" / "12" / "13").glob("*.json")
     src = next(lines).read_bytes()
     (tmp_path / "a.json.gz").write_bytes(gzip.compress(src))
-    records = [json.loads(l) for l in src.decode().splitlines() if l.startswith("{")]
+    records = [json.loads(ln) for ln in src.decode().splitlines() if ln.startswith("{")]
     (tmp_path / "b.json").write_text(json.dumps(records))
     assert list(iter_records(tmp_path / "a.json.gz")) == records
     assert list(iter_records(tmp_path / "b.json")) == records
@@ -180,7 +179,7 @@ def test_cli_refuses_a_bad_date(tmp_path):
 
 # ── settings.py ────────────────────────────────────────────────────────────
 
-from analytics_rollup import settings  # noqa: E402
+from analytics_rollup import settings
 
 
 @pytest.mark.parametrize(

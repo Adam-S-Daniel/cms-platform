@@ -34,8 +34,7 @@ def read(text: str) -> tuple[bool, str, str]:
         cfg = {}
     cms = cfg.get("cms") if isinstance(cfg.get("cms"), dict) else {}
     site = _host(cfg.get("url"))
-    if site.startswith("www."):
-        site = site[4:]
+    site = site.removeprefix("www.")
     return isinstance(cms.get("analytics"), dict) and bool(site), site, _host(cms.get("admin_origin"))
 
 

@@ -23,6 +23,7 @@ rollups/* and nothing else).
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import hashlib
 import json
 import logging
@@ -55,7 +56,6 @@ _ORIGIN_RE = re.compile(r"^https://[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
 # sha256(token) -> (expires_at monotonic seconds, login)
 _auth_cache: dict[str, tuple[float, str]] = {}
-_s3_client = None
 
 
 def allowed_origins(raw: str | None = None) -> frozenset[str]:
@@ -172,13 +172,11 @@ def authorize(token: str) -> tuple[int, str]:
     return 200, user["login"]
 
 
+@functools.cache
 def _s3():
-    global _s3_client
-    if _s3_client is None:
-        import boto3  # in the Lambda runtime; imported late so tests need none
+    import boto3  # in the Lambda runtime; imported late so tests need none
 
-        _s3_client = boto3.client("s3")
-    return _s3_client
+    return boto3.client("s3")
 
 
 def read_rollup(name: str) -> str | None:
@@ -208,7 +206,7 @@ def _valid_name(path: str) -> str | None:
     return name
 
 
-def handler(event: dict, context) -> dict:  # noqa: ANN001
+def handler(event: dict, context) -> dict:
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath") or ""
     origin = _header(event, "origin").strip().lower()

@@ -22,8 +22,8 @@ import re
 import secrets
 import urllib.parse
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Iterable, Iterator
 
 VERSION = 1
 MIN_COUNT = 3
@@ -108,7 +108,7 @@ def referrer_domain(referrer: str) -> str:
     except ValueError:
         return ""
     host = host.lower().rstrip(".")
-    return host[4:] if host.startswith("www.") else host
+    return host.removeprefix("www.")
 
 
 def iter_records(path: Path) -> Iterator[dict]:
@@ -128,8 +128,8 @@ def iter_records(path: Path) -> Iterator[dict]:
             if isinstance(item, dict):
                 yield item
         return
-    for line in text.splitlines():
-        line = line.strip()
+    for raw in text.splitlines():
+        line = raw.strip()
         if not line:
             continue
         try:
@@ -163,15 +163,15 @@ def site_hosts(site_host: str) -> set[str]:
     host = site_host.strip().lower()
     if not host:
         return set()
-    bare = host[4:] if host.startswith("www.") else host
+    bare = host.removeprefix("www.")
     return {bare, "www." + bare}
 
 
 def rollup_day(records: Iterable[dict], day: str, site_host: str, self_domains: Iterable[str] = ()) -> tuple[dict, int]:
     """(rollup, records read for this day). Records of other days are ignored."""
     hosts = site_hosts(site_host)
-    own = {d.lower()[4:] if d.lower().startswith("www.") else d.lower() for d in self_domains if d}
-    own |= {h[4:] if h.startswith("www.") else h for h in hosts}
+    own = {d.lower().removeprefix("www.") for d in self_domains if d}
+    own |= {h.removeprefix("www.") for h in hosts}
     salt = secrets.token_bytes(16)
 
     requests = page_views = bot_page_views = 0
