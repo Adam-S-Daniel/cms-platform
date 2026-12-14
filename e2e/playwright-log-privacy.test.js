@@ -252,6 +252,53 @@ test("summary names each failed test and fatal error by location only", () => {
   }
 });
 
+// `--max-failures` ends a run early and Playwright says so through `errors[]`.
+// Counted as a fatal error, a capped run read "1 fatal errors" plus "Fatal
+// error outside a test: no location" when its only problem was failed tests.
+test("summary names the failure cap instead of counting it as a fatal error", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cap-summary-"));
+  try {
+    const file = path.join(dir, "r.json");
+    const out = (errors, annotate) => {
+      fs.writeFileSync(file, JSON.stringify({
+        stats: { expected: 4, unexpected: 10, flaky: 0, skipped: 30 }, errors, suites: [] }));
+      return summarizeFile(file, annotate).split("\n");
+    };
+    const counts = (n) => `Playwright: 4 passed, 10 failed, 0 flaky, 30 skipped, ${n} fatal errors.`;
+    const CAP_TEXT = "Stopped early after 10 failed tests (the failure cap); " +
+      "tests not reached are counted as skipped";
+    const FATAL = "::error title=Fatal error outside a test::no location; " +
+      "the error is in this run's results artifact";
+    // What Playwright 1.65 writes: the message wrapped in red.
+    const cap = { message: "\u001b[31mTesting stopped early after 10 maximum allowed failures.\u001b[39m" };
+    expect(out([cap], true)).toEqual([counts(0), `::notice title=Failure cap reached::${CAP_TEXT}`]);
+    expect(out([cap], false)).toEqual([counts(0), CAP_TEXT]);
+    expect(out([{ message: "Testing stopped early after 10 maximum allowed failures." }], true))
+      .toEqual([counts(0), `::notice title=Failure cap reached::${CAP_TEXT}`]);
+    // A real fatal error beside the cap is still counted and still named.
+    expect(out([cap, { message: HOSTILE }], true))
+      .toEqual([counts(1), `::notice title=Failure cap reached::${CAP_TEXT}`, FATAL]);
+    // A look-alike is a fatal error: nothing but the exact message is the cap,
+    // and none of its text is printed.
+    for (const message of [
+      `Testing stopped early after 10 maximum allowed failures. ${HOSTILE}`,
+      `${HOSTILE} Testing stopped early after 10 maximum allowed failures.`,
+      "Testing stopped early after 10 maximum allowed failures.\n::error::x",
+      "Testing stopped early after ten maximum allowed failures.",
+      `Testing stopped early after ${"9".repeat(40)} maximum allowed failures.`,
+    ]) {
+      const lines = out([{ message }], true);
+      expect(lines, message).toEqual([counts(1), FATAL]);
+      expect(lines.join("\n")).not.toContain(HOSTILE);
+    }
+    for (const notAString of [{ message: 10 }, { message: null }, {}, null, "Testing stopped early"]) {
+      expect(out([notAString], true)).toEqual([counts(1), FATAL]);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // #1068: jodidaniel.com's loops self-skipped every spec and went green.
 test("a loop that executed zero tests is not a pass", () => {
   const stats = (expected, unexpected, flaky, skipped) =>

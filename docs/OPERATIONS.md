@@ -156,6 +156,9 @@ the tag it creates sits at the dispatched commit, whose workflow files no longer
 passed both candidates and then hit this, because Dependabot's action-pin bump #1243
 auto-merged nine minutes after the dispatch; the same version dispatched again on the
 new `main` tagged cleanly. No tag is made; dispatch again on the current `main`.
+A failed create now ends with one `Release not created` error giving how many commits
+`main` is past the dispatched commit and how many files under `.github/workflows/`
+changed in between (0 and 0 means `main` did not move: read `gh`'s own message).
 
 Before dispatching:
 
