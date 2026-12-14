@@ -38,6 +38,7 @@ CROSS_POST_TEMPLATE = TEMPLATE_DIR / "cross-post.yml"
 ROOT_MANIFEST = REPO_ROOT / "plugin.json"
 
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+STALE_LEDGER_STEP = "Warn about stale cross-post ledgers"
 VERSION_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 CMS_PLATFORM_PREFIX = "Adam-S-Daniel/cms-platform/"
 CMS_PLATFORM_ACTIONS_PREFIX = "Adam-S-Daniel/cms-platform/.github/actions/"
@@ -354,6 +355,29 @@ class TestCrossPostReusable:
         assert "check-linkedin-token" in step["run"]
         assert step["env"] == {"LINKEDIN_TOKEN_MINTED": "${{ inputs.linkedin_token_minted }}"}
 
+    def test_stale_ledger_check_runs_on_a_configured_schedule_and_never_fails_the_run(self):
+        step = _step_named(self.data, STALE_LEDGER_STEP)
+        if_expr = str(step.get("if", ""))
+        assert "github.event_name == 'schedule'" in if_expr
+        # After a red token-age check too, but never on a cancelled run.
+        assert "!cancelled()" in if_expr
+        assert "inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin" in if_expr
+        # A failed scheduled run fires the watcher routine; this check must
+        # never be the reason. It exits 0 itself (test_stale_ledgers.py)
+        # rather than swallowing its failure.
+        assert "continue-on-error" not in step
+        assert "check-stale-ledgers" in step["run"]
+        assert "${{" not in step["run"]
+        assert step["env"] == {
+            "GH_TOKEN": "${{ github.token }}",
+            "REPO": "${{ github.repository }}",
+        }
+
+    def test_stale_ledger_check_needs_no_new_permission(self):
+        # It reads public issues with the job's token; it must not make the
+        # reusable ask callers for more than contents/actions read.
+        assert "issues" not in self.data["permissions"]
+
     def test_every_other_step_after_detect_waits_on_detect_changed(self):
         # On a schedule detect is skipped, so `changed` is empty and every
         # posting step stays off: the weekly run only checks the token age.
@@ -363,6 +387,7 @@ class TestCrossPostReusable:
             if step.get("name") in (
                 "Cross-posting not configured",
                 "Check LinkedIn token age",
+                STALE_LEDGER_STEP,
                 "Fail if the Mastodon leg failed",
                 WATCHER_STEP,
             ):

@@ -248,6 +248,21 @@ jobs:
           LINKEDIN_TOKEN_MINTED: ${{ inputs.linkedin_token_minted }}
         run: python3 .cms-platform/scripts/cross_post/cross_post.py check-linkedin-token
 
+      - name: Warn about stale cross-post ledgers
+        # Schedule-only dead-man check for the cross-post watcher routine: an
+        # open `cross-post-ledger` issue unchanged for over 14 days means the
+        # routine stopped finishing its work. It only warns and always exits
+        # 0 (an error is a notice), because a failed scheduled run fires the
+        # routine, which is a spend decision. !cancelled() so it still runs
+        # after a red token-age check; a site with no leg has no ledgers.
+        if: >-
+          ${{ !cancelled() && github.event_name == 'schedule' &&
+          (inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .cms-platform/scripts/cross_post/cross_post.py check-stale-ledgers --repo "$REPO"
+
       - name: Cross-posting not configured
         if: >-
           github.event_name != 'schedule' && inputs.mastodon_instance == '' &&
