@@ -244,6 +244,7 @@ const RAF_SHIMS = [
   "collection-controls-trim.js",
   "reviews-nav-link.js",
   "media-search-nav-link.js",
+  "analytics-nav-link.js",
   "list-row-affordance.js",
   "notice-toast-clearance.js",
   "hide-fixture-media.js",
@@ -281,7 +282,7 @@ function loadShim(file, hidden) {
     getElementById: query(null),
   };
   const sandbox = {
-    window: { CMS_REPO: "owner/repo", CMS_MEDIA_SEARCH: true, addEventListener() {}, location },
+    window: { CMS_REPO: "owner/repo", CMS_MEDIA_SEARCH: true, CMS_ANALYTICS_API_URL: "https://analytics-api.example.com", addEventListener() {}, location },
     document,
     location,
     MutationObserver: class {

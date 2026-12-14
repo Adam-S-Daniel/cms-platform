@@ -1,0 +1,43 @@
+# Thin caller — copied into a site repo as
+# `.github/workflows/analytics-rollup.yml`. Owns the daily schedule +
+# workflow_dispatch + run-name; delegates to the platform's reusable, which
+# turns yesterday's CloudFront logs into aggregate counts for the
+# /admin/analytics/ page. See docs/SITE-ANALYTICS.md.
+#
+# A site WITHOUT `cms.analytics` in _config.yml gets a green no-op run in
+# seconds. To turn it on (after infrastructure/analytics/deploy.sh):
+#   - secret ANALYTICS_ROLLUP_ROLE_ARN — the stack's AnalyticsRollupRoleArn.
+#   - variable ANALYTICS_BUCKET (optional) — only when the bucket is not
+#     <apex with dots as hyphens>-analytics-logs.
+# The role trusts only the platform's reusable at a release tag, run from this
+# repository's main branch. Keep `platform_ref` equal to the `@vX.Y.Z` pin on
+# the `uses:` line.
+name: Analytics rollup
+run-name: >-
+  ${{ github.event_name == 'schedule'
+        && format('scheduled — {0}', github.event.schedule)
+   || format('manual — @{0}', github.actor) }}
+
+on:
+  schedule:
+    # 06:17 UTC daily: after midnight UTC, off the hour.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Roll up this UTC day (YYYY-MM-DD); empty for the two days before today'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rollup:
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@v0.1.222
+    with:
+      platform_ref: v0.1.222
+      date: ${{ inputs.date || '' }}
+    secrets:
+      rollup_role_arn: ${{ secrets.ANALYTICS_ROLLUP_ROLE_ARN }}

@@ -38,6 +38,7 @@ require 'fileutils'
 require_relative '../theme/lib/cms-platform-theme/field_library'
 require_relative '../theme/lib/cms-platform-theme/script_safe'
 require_relative '../theme/lib/cms-platform-theme/media_order'
+require_relative '../theme/lib/cms-platform-theme/analytics_api'
 
 # Ruby takes Encoding.default_external from the ambient locale, so a shell with
 # no LANG resolves it to US-ASCII and File.read tags these files as ASCII —
@@ -90,7 +91,7 @@ FileUtils.mkdir_p(admin_out)
 
 # When the machinery comes from the gem, the site tree didn't supply it — copy
 # it into <build>/admin (skip base templates, the site-owned seam, and docs).
-# NB: copies depth-1 files + the reviews/ and vendor/ subdirs only. If you add another
+# NB: copies depth-1 files + the reviews/, analytics/ and vendor/ subdirs only. If you add another
 # subdirectory under theme/admin, extend this copy AND its parity sibling
 # theme/lib/cms-platform-theme/decap_config_hook.rb (locked by decap-config-render-parity.test.js).
 if from_gem
@@ -110,11 +111,13 @@ if from_gem
   # Content-Security-Policy names no CDN (#1197). Copied whole.
   vendor = File.join(admin_src, 'vendor')
   FileUtils.cp_r(File.join(vendor, '.'), File.join(admin_out, 'vendor')) if Dir.exist?(vendor)
-  rev = File.join(admin_src, 'reviews')
-  if Dir.exist?(rev)
-    FileUtils.mkdir_p(File.join(admin_out, 'reviews'))
-    Dir.glob(File.join(rev, '*')).each do |f|
-      FileUtils.cp(f, File.join(admin_out, 'reviews', File.basename(f))) unless File.directory?(f)
+  # reviews/ and analytics/ (the dashboards): depth-1 files each.
+  %w[reviews analytics].each do |sub|
+    dir = File.join(admin_src, sub)
+    next unless Dir.exist?(dir)
+    FileUtils.mkdir_p(File.join(admin_out, sub))
+    Dir.glob(File.join(dir, '*')).each do |f|
+      FileUtils.cp(f, File.join(admin_out, sub, File.basename(f))) unless File.directory?(f)
     end
   end
 end
@@ -179,6 +182,10 @@ media_order_by = CmsPlatformTheme::MediaOrder.order_by(site_root)
 # — see decap_config_hook.rb's matching block.
 pdf_archive = cms['pdf_archive'].is_a?(Hash)
 
+# The analytics API's origin (`cms.analytics.api_url`) — see
+# decap_config_hook.rb's matching block. "" when unset or not a bare https origin.
+analytics_api = CmsPlatformTheme::AnalyticsApi.url(cms)
+
 # The branch the config was RENDERED with (`backend.branch` of the config.yml
 # written above, read back with a real YAML parse) — see decap_config_hook.rb's
 # matching block. deploy-preview.yml patches the SERVED copy to the PR branch;
@@ -205,7 +212,7 @@ prod_branch = production_branch(File.join(admin_out, 'config.yml'))
 #    instead of hardcoding it, so the platform stays site-agnostic.
 #    CMS_ADMIN_ORIGIN tells admin/site-hostname.js when this tab is the
 #    separate admin origin, so public-site URLs come from CMS_SITE_ORIGIN.
-js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};}
+js = %{window.CMS_REPO=#{CmsPlatformTheme::ScriptSafe.js(repo)};window.CMS_SITE_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(url)};window.CMS_ADMIN_ORIGIN=#{CmsPlatformTheme::ScriptSafe.js(admin_origin)};window.CMS_APEX=#{CmsPlatformTheme::ScriptSafe.js(apex)};window.CMS_OAUTH_BASE_URL=#{CmsPlatformTheme::ScriptSafe.js(oauth)};window.CMS_SITE_TITLE=#{CmsPlatformTheme::ScriptSafe.js(title)};window.CMS_SITE_GATE=#{gate_js};window.CMS_PRODUCTION_BRANCH=#{CmsPlatformTheme::ScriptSafe.js(prod_branch)};window.CMS_CROSS_POST=#{cross_post_js};window.CMS_MEDIA_SEARCH=#{CmsPlatformTheme::ScriptSafe.js(media_search)};window.CMS_MEDIA_ORDER_BY=#{CmsPlatformTheme::ScriptSafe.js(media_order_by)};window.CMS_PDF_ARCHIVE=#{CmsPlatformTheme::ScriptSafe.js(pdf_archive)};window.CMS_ANALYTICS_API_URL=#{CmsPlatformTheme::ScriptSafe.js(analytics_api)};}
 # Written to admin/cms-globals.js, which every shell (index*.html,
 # reviews/*.html, media-search.html) loads with a <script src> as its first
 # script, so the admin Content-Security-Policy needs no 'unsafe-inline'

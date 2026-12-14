@@ -1,0 +1,250 @@
+"""
+Site analytics API: serves the daily rollups to signed-in editors only.
+
+  GET /rollups/index.json          the list of days and their headline counts
+  GET /rollups/<YYYY-MM-DD>.json   one day's aggregates
+
+Who may read (docs/SITE-ANALYTICS.md): the same people who can publish the
+site in /admin. The browser sends the editor's existing GitHub token as
+`Authorization: Bearer <token>`; this function asks GitHub who it belongs to
+(GET /user), then whether that user may push to the site repository
+(GET /repos/<owner>/<repo>, `permissions.push`). Anything else is refused.
+
+The token is never logged, stored or returned. A verified token is remembered
+for CACHE_TTL_SECONDS in this container's memory under its SHA-256 digest, so
+a dashboard load makes two GitHub calls, not two per file. Failures are never
+cached.
+
+The rollup files hold aggregate counts only (scripts/analytics_rollup/); the
+raw logs under logs/ are out of this function's reach (its role reads
+rollups/* and nothing else).
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+BUCKET_NAME = os.environ.get("BUCKET_NAME", "")
+GITHUB_REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
+ALLOWED_ORIGINS_RAW = os.environ.get("ALLOWED_ORIGINS", "")
+CACHE_TTL_SECONDS = 300
+CACHE_MAX_ENTRIES = 256
+GITHUB_API = "https://api.github.com"
+GITHUB_TIMEOUT_SECONDS = 5
+PLATFORM_RELEASE = os.environ.get("PLATFORM_RELEASE", "unknown")
+
+# The only two shapes of path served. Anchored, no `..`, no `/` inside the
+# name, no percent-encoding: anything else is a 404 before S3 is asked.
+_PATH_RE = re.compile(r"^/rollups/(index|\d{4}-\d{2}-\d{2})\.json$")
+# GitHub token shapes (gho_, ghu_, ghp_, github_pat_, ghs_ and classic hex):
+# letters, digits and underscores. Checked before any GitHub call.
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{20,255}$")
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_ORIGIN_RE = re.compile(r"^https://[a-z0-9-]+(\.[a-z0-9-]+)+$")
+
+# sha256(token) -> (expires_at monotonic seconds, login)
+_auth_cache: dict[str, tuple[float, str]] = {}
+_s3_client = None
+
+
+def allowed_origins(raw: str | None = None) -> frozenset[str]:
+    """Exact https origins only: no wildcard, path, port or trailing slash."""
+    entries = (ALLOWED_ORIGINS_RAW if raw is None else raw).split(",")
+    return frozenset(e.strip().lower() for e in entries if _ORIGIN_RE.match(e.strip().lower()))
+
+
+def _header(event: dict, name: str) -> str:
+    for key, value in (event.get("headers") or {}).items():
+        if key.lower() == name:
+            return value if isinstance(value, str) else ""
+    return ""
+
+
+def _cors_headers(origin: str) -> dict[str, str]:
+    headers = {"Vary": "Origin"}
+    if origin and origin in allowed_origins():
+        headers.update(
+            {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Methods": "GET, OPTIONS",
+                "Access-Control-Allow-Headers": "Authorization",
+                "Access-Control-Max-Age": "600",
+            }
+        )
+    return headers
+
+
+def _response(status: int, body: object, origin: str) -> dict:
+    return {
+        "statusCode": status,
+        "headers": {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            **_cors_headers(origin),
+        },
+        "body": body if isinstance(body, str) else json.dumps(body),
+    }
+
+
+def _bearer_token(event: dict) -> str:
+    value = _header(event, "authorization")
+    scheme, _, token = value.partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    token = token.strip()
+    return token if _TOKEN_RE.match(token) else ""
+
+
+def _token_key(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class GitHubUnavailable(Exception):
+    """GitHub did not answer usefully; the caller gets 502, nothing is cached."""
+
+
+def _github_get(path: str, token: str) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        GITHUB_API + path,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "cms-platform-analytics-api",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=GITHUB_TIMEOUT_SECONDS) as resp:  # nosec B310  # fixed https URL
+            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as err:
+        return err.code, {}
+    except (urllib.error.URLError, TimeoutError, ValueError) as err:
+        # The type only: a message could echo the request.
+        raise GitHubUnavailable(type(err).__name__) from None
+
+
+def _evict(now: float) -> None:
+    for key in [k for k, (exp, _) in _auth_cache.items() if exp <= now]:
+        del _auth_cache[key]
+    while len(_auth_cache) >= CACHE_MAX_ENTRIES:
+        del _auth_cache[min(_auth_cache, key=lambda k: _auth_cache[k][0])]
+
+
+def authorize(token: str) -> tuple[int, str]:
+    """(200, login) for a token whose user can push to the site repo, else
+    (401 | 403, ""). Raises GitHubUnavailable when GitHub cannot say."""
+    key = _token_key(token)
+    now = time.monotonic()
+    hit = _auth_cache.get(key)
+    if hit and hit[0] > now:
+        return 200, hit[1]
+
+    status, user = _github_get("/user", token)
+    if status in (401, 403):
+        return 401, ""
+    if status != 200 or not isinstance(user.get("login"), str):
+        raise GitHubUnavailable(f"user {status}")
+
+    status, repo = _github_get(f"/repos/{GITHUB_REPOSITORY}", token)
+    # 404: GitHub hides a private repository from a token that cannot see it.
+    if status in (401, 403, 404):
+        return 403, ""
+    if status != 200:
+        raise GitHubUnavailable(f"repo {status}")
+    permissions = repo.get("permissions") if isinstance(repo, dict) else None
+    if not isinstance(permissions, dict) or permissions.get("push") is not True:
+        return 403, ""
+
+    _evict(now)
+    _auth_cache[key] = (now + CACHE_TTL_SECONDS, user["login"])
+    return 200, user["login"]
+
+
+def _s3():
+    global _s3_client
+    if _s3_client is None:
+        import boto3  # in the Lambda runtime; imported late so tests need none
+
+        _s3_client = boto3.client("s3")
+    return _s3_client
+
+
+def read_rollup(name: str) -> str | None:
+    """The object rollups/<name>.json as text, or None when it does not exist."""
+    try:
+        obj = _s3().get_object(Bucket=BUCKET_NAME, Key=f"rollups/{name}.json")
+    except Exception as err:  # botocore's ClientError, without importing botocore
+        code = getattr(err, "response", {}).get("Error", {}).get("Code", "")
+        if code in ("NoSuchKey", "404", "AccessDenied"):
+            # AccessDenied: S3 answers it for a missing key when the role
+            # cannot list; either way there is nothing to serve.
+            return None
+        raise
+    return obj["Body"].read().decode("utf-8")
+
+
+def _valid_name(path: str) -> str | None:
+    m = _PATH_RE.match(path)
+    if not m:
+        return None
+    name = m.group(1)
+    if name != "index":
+        try:
+            _dt.date.fromisoformat(name)
+        except ValueError:
+            return None
+    return name
+
+
+def handler(event: dict, context) -> dict:  # noqa: ANN001
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    path = event.get("rawPath") or ""
+    origin = _header(event, "origin").strip().lower()
+
+    if origin and origin not in allowed_origins():
+        logger.info("refused: origin not allowed")
+        return _response(403, {"error": "origin not allowed"}, "")
+
+    if method == "OPTIONS":
+        return {"statusCode": 204, "headers": _cors_headers(origin), "body": ""}
+    if method != "GET":
+        return _response(405, {"error": "method not allowed"}, origin)
+
+    if not BUCKET_NAME or not _REPO_RE.match(GITHUB_REPOSITORY) or not allowed_origins():
+        logger.error("misconfigured: BUCKET_NAME, GITHUB_REPOSITORY or ALLOWED_ORIGINS is missing")
+        return _response(500, {"error": "not configured"}, origin)
+
+    name = _valid_name(path)
+    if name is None:
+        return _response(404, {"error": "not found"}, origin)
+
+    token = _bearer_token(event)
+    if not token:
+        return _response(401, {"error": "sign in with GitHub"}, origin)
+    try:
+        status, _login = authorize(token)
+    except GitHubUnavailable as err:
+        logger.warning("GitHub check failed: %s", err)
+        return _response(502, {"error": "GitHub could not confirm the sign-in"}, origin)
+    if status != 200:
+        logger.info("refused: %d", status)
+        message = "sign in with GitHub" if status == 401 else "you need push access to this site"
+        return _response(status, {"error": message}, origin)
+
+    body = read_rollup(name)
+    if body is None:
+        return _response(404, {"error": "no rollup for that day"}, origin)
+    logger.info("served %s", "index" if name == "index" else "day")
+    return _response(200, body, origin)

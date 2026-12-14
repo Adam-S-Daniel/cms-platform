@@ -1,0 +1,217 @@
+# Reusable: daily visitor-analytics rollup (docs/SITE-ANALYTICS.md).
+#
+# Reads one or two days of CloudFront standard logs (v2, JSON) from the
+# site's private analytics bucket, writes rollups/<YYYY-MM-DD>.json with
+# aggregate counts only, and rebuilds rollups/index.json, which the
+# /admin/analytics/ page reads through the analytics API.
+#
+# A consuming site calls this from the thin caller in
+# examples/site/.github/workflows/analytics-rollup.yml (daily schedule +
+# workflow_dispatch). scripts/analytics_rollup/ lives in THIS repo, so the job
+# checks the platform out into `.cms-platform/` at `inputs.platform_ref` (pin
+# it to the same tag as the caller's `uses:`).
+#
+# UNCONFIGURED SITES PASS IN SECONDS (a checkout and a Python setup). Without `cms.analytics` in _config.yml,
+# or without the ANALYTICS_ROLLUP_ROLE_ARN secret, every later step is skipped
+# with a notice and the run is green.
+#
+# DATES. With no `date` input the job rolls up the two days before today
+# (UTC): CloudFront can deliver a log file up to 24 hours late, so yesterday
+# is redone tomorrow with its late files. Rewriting a day is idempotent.
+# A day's records are read from that day's folder and the next one, and only
+# records whose `date` field is that day are counted.
+#
+# AWS ACCESS. The role (infrastructure/analytics/template.yaml) trusts only
+# this reusable at a release tag (`job_workflow_ref`), called from the site's
+# main branch. It can list logs/ and rollups/, read both, and write rollups/.
+#
+# PUBLIC LOGS. Site repositories are public. The job prints a status and row
+# counts only: never an S3 key, an IP, a user agent or a referrer. Nothing
+# from `inputs`, `secrets` or `vars` is interpolated into a `run:` body; each
+# goes through `env:`, and the bucket name is masked before any step whose
+# header would show it. The S3 CLI runs with --only-show-errors.
+#
+# CONCURRENCY: not a required status context (schedule and dispatch only).
+# The group, evaluated in the CALLER's repository, stops a dispatch racing the
+# daily run to write the same index.
+name: Analytics rollup (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      platform_ref:
+        description: "Tag/sha of Adam-S-Daniel/cms-platform to run scripts/analytics_rollup from (pin to the same ref as this workflow's `uses:`)."
+        type: string
+        required: true
+      date:
+        description: "Roll up this UTC day (YYYY-MM-DD) only. Empty: the two days before today."
+        type: string
+        required: false
+        default: ''
+    secrets:
+      rollup_role_arn:
+        description: "The site's analytics rollup role (stack output AnalyticsRollupRoleArn)."
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: analytics-rollup
+  cancel-in-progress: false
+
+jobs:
+  rollup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Adam-S-Daniel/cms-platform
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: scripts/analytics_rollup
+          sparse-checkout-cone-mode: false
+
+      # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # PyYAML 6.0.3 (2025-09-25), the pin python-unit-tests uses.
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet 'pyyaml==6.0.3'
+
+      # `cms.analytics` opts the site in. The site host comes from `url`, the
+      # admin host from `cms.admin_origin`; both only pick which log lines
+      # count and which referrers are the site's own
+      # (scripts/analytics_rollup/settings.py, a real YAML parse).
+      - name: Read the site's analytics settings
+        id: settings
+        env:
+          ROLE_ARN: ${{ secrets.rollup_role_arn }}
+          BUCKET_OVERRIDE: ${{ vars.ANALYTICS_BUCKET }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          # Three lines: enabled, site host, admin host (a host is empty
+          # unless it is a plain DNS name). -P: nothing is imported from the
+          # site checkout, only from PYTHONPATH.
+          out="$(python3 -P -m analytics_rollup.settings _config.yml)"
+          mapfile -t settings <<<"$out"
+          enabled="${settings[0]:-false}"
+          site_host="${settings[1]:-}"
+          admin_host="${settings[2]:-}"
+          echo "site_host=$site_host" >> "$GITHUB_OUTPUT"
+          echo "admin_host=$admin_host" >> "$GITHUB_OUTPUT"
+          if [[ "$enabled" != "true" ]]; then
+            echo "::notice::analytics is not turned on for this site (no cms.analytics in _config.yml, or no usable url); nothing to do"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$ROLE_ARN" ]]; then
+            echo "::notice::cms.analytics is set but the ANALYTICS_ROLLUP_ROLE_ARN secret is not; nothing to do (docs/SITE-ANALYTICS.md, Rollout)"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bucket="${BUCKET_OVERRIDE:-${site_host//./-}-analytics-logs}"
+          if ! [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
+            echo "::error::the analytics bucket name is not a valid S3 bucket name (check vars.ANALYTICS_BUCKET)"
+            exit 1
+          fi
+          echo "::add-mask::$bucket"
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Choose the days
+        id: days
+        if: steps.settings.outputs.run == 'true'
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_DATE" ]]; then
+            if ! [[ "$INPUT_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -u -d "$INPUT_DATE" +%F >/dev/null 2>&1; then
+              echo "::error::date must be YYYY-MM-DD"
+              exit 1
+            fi
+            days="$INPUT_DATE"
+          else
+            days="$(date -u -d '2 days ago' +%F) $(date -u -d '1 day ago' +%F)"
+          fi
+          echo "days=$days" >> "$GITHUB_OUTPUT"
+          echo "Rolling up: $days"
+
+      - name: Assume the analytics rollup role
+        if: steps.settings.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.rollup_role_arn }}
+          aws-region: us-east-1
+
+      - name: Download the logs and the index
+        if: steps.settings.outputs.run == 'true'
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          DAYS: ${{ steps.days.outputs.days }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/analytics/logs"
+          read -r -a days <<<"$DAYS"
+          for day in "${days[@]}"; do
+            for folder in "$day" "$(date -u -d "$day + 1 day" +%F)"; do
+              dest="$RUNNER_TEMP/analytics/logs/$folder"
+              [[ -d "$dest" ]] && continue
+              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$dest/" --recursive --only-show-errors
+            done
+          done
+          echo "Downloaded $(find "$RUNNER_TEMP/analytics/logs" -type f | wc -l) log files"
+          if aws s3api head-object --bucket "$BUCKET" --key rollups/index.json >/dev/null 2>&1; then
+            aws s3 cp "s3://$BUCKET/rollups/index.json" "$RUNNER_TEMP/analytics/index.json" --only-show-errors
+            echo "Read the existing index"
+          else
+            echo "No index yet; starting one"
+          fi
+
+      - name: Roll up
+        if: steps.settings.outputs.run == 'true'
+        env:
+          DAYS: ${{ steps.days.outputs.days }}
+          SITE_HOST: ${{ steps.settings.outputs.site_host }}
+          ADMIN_HOST: ${{ steps.settings.outputs.admin_host }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          args=(--logs-dir "$RUNNER_TEMP/analytics/logs" --out-dir "$RUNNER_TEMP/analytics/out"
+                --site-host "$SITE_HOST" --index-in "$RUNNER_TEMP/analytics/index.json")
+          [[ -n "$ADMIN_HOST" ]] && args+=(--self-domain "$ADMIN_HOST")
+          read -r -a days <<<"$DAYS"
+          for day in "${days[@]}"; do args+=(--date "$day"); done
+          # -P: nothing is imported from the site checkout (the working
+          # directory); the scripts come from PYTHONPATH only. A traceback's
+          # file paths are cut from the log.
+          python3 -P -m analytics_rollup "${args[@]}" 2>&1 | sed -E 's#(/[^ ]+)+#<path>#g'
+          exit "${PIPESTATUS[0]}"
+
+      - name: Upload the rollups
+        if: steps.settings.outputs.run == 'true'
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          aws s3 cp "$RUNNER_TEMP/analytics/out/" "s3://$BUCKET/rollups/" --recursive \
+            --content-type application/json --only-show-errors
+          echo "Uploaded $(find "$RUNNER_TEMP/analytics/out" -type f | wc -l) rollup files"

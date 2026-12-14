@@ -1,0 +1,253 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  Opt-in visitor analytics for a platform site (docs/SITE-ANALYTICS.md):
+  CloudFront standard logging v2 on the production distribution, delivered as
+  JSON to a private log bucket, and the GitHub OIDC role the daily rollup
+  workflow assumes. Deploying this stack IS the opt-in; a site that never
+  deploys it changes nothing.
+
+  Its own stack, not part of infrastructure/bootstrap/template.yaml: the
+  bootstrap template must stay under the 51,200-byte inline limit once
+  minified (e2e/bootstrap-template-minify.test.js holds it under 48,000), and
+  these resources alone would have taken it to about 50,000. A separate stack
+  also keeps every role in it boundary-ready for the CloudFormation service
+  role, which creates a role only when it carries a permissions boundary.
+
+  Deploy with infrastructure/analytics/deploy.sh. Stack name:
+  <prefix>-analytics.
+
+Parameters:
+
+  GitHubOrg:
+    Type: String
+    Default: Adam-S-Daniel
+    Description: "GitHub organization or user that owns the site repository"
+
+  GitHubRepo:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9_.-]+$"
+    Description: "Site repository name (e.g. example.com)"
+
+  ResourcePrefix:
+    Type: String
+    AllowedPattern: "^[a-z0-9-]+$"
+    Description: >
+      The bootstrap stack's ResourcePrefix (the apex with dots as hyphens,
+      e.g. example-com). Names the log bucket <prefix>-analytics-logs and the
+      role <prefix>-analytics-rollup.
+
+  ProductionDistributionId:
+    Type: String
+    AllowedPattern: "^[A-Z0-9]+$"
+    Description: >
+      The production CloudFront distribution's id (the bootstrap stack's
+      ProductionDistributionId output). Only this distribution is logged:
+      preview and admin hosts are never logged.
+
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$"
+    Description: >
+      Managed policy every role in this stack carries as its permissions
+      boundary. Empty: no boundary. The CloudFormation service role from the
+      AWS access strategy creates roles only with its boundary, so a deploy
+      through that role must pass it.
+
+Conditions:
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+
+Resources:
+
+  # ── Private log bucket ────────────────────────────────────────────────────
+  # Raw logs hold visitor IPs and user agents, so: no public access on any
+  # axis, ACLs disabled (BucketOwnerEnforced), SSE-S3, TLS-only, and raw logs
+  # expire after 90 days. rollups/ holds aggregate counts only and does not
+  # expire. Retained on stack delete: the rollups are the only history.
+  #
+  # SSE-S3, not SSE-KMS: vended-log delivery to a KMS bucket needs a customer
+  # managed key with a delivery.logs.amazonaws.com key-policy statement (an
+  # AWS managed key makes the logs unreadable), which would add a key and its
+  # monthly cost for no gain here.
+  # https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-S3.html
+  AnalyticsLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${ResourcePrefix}-analytics-logs"
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireRawLogs
+            Status: Enabled
+            Prefix: logs/
+            ExpirationInDays: 90
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  # Who may write: CloudWatch Logs' vended-log delivery service, to logs/
+  # only, and only for this account's one delivery source (the statement the
+  # S3 destination docs give, with its resource narrowed to the prefix the
+  # delivery writes). The template sets the policy itself: AWS adds one
+  # automatically only for a principal that holds s3:PutBucketPolicy, which a
+  # CloudFormation deploy must not rely on. Every other principal is denied
+  # any request made without TLS.
+  # https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-S3.html
+  AnalyticsLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AnalyticsLogBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt AnalyticsLogBucket.Arn
+              - !Sub "${AnalyticsLogBucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+          - Sid: AWSLogDeliveryWrite
+            Effect: Allow
+            Principal:
+              Service: delivery.logs.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${AnalyticsLogBucket.Arn}/logs/*"
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+                "s3:x-amz-acl": bucket-owner-full-control
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:delivery-source:${ResourcePrefix}-cf-access-logs"
+
+  # ── CloudFront standard logging (v2) ──────────────────────────────────────
+  # Source, destination and delivery are three resources. CloudFront's log
+  # type is ACCESS_LOGS, and the source's ResourceArn is the distribution's
+  # (no region). A distribution can have only one delivery source. The
+  # logging API must be called in us-east-1, so this stack deploys there.
+  # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-logs-deliverysource.html
+  # https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging.html
+  AnalyticsDeliverySource:
+    Type: AWS::Logs::DeliverySource
+    Properties:
+      Name: !Sub "${ResourcePrefix}-cf-access-logs"
+      LogType: ACCESS_LOGS
+      ResourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ProductionDistributionId}"
+
+  # JSON, not Parquet: Parquet conversion is a paid CloudWatch vended-logs
+  # option, and these sites log well under 1 GB a month. OutputFormat can be
+  # set only when the destination is created. A key prefix on the bucket ARN
+  # replaces CloudFront's default AWSLogs/<account>/CloudFront path.
+  # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-logs-deliverydestination.html
+  AnalyticsDeliveryDestination:
+    Type: AWS::Logs::DeliveryDestination
+    Properties:
+      Name: !Sub "${ResourcePrefix}-analytics-logs"
+      OutputFormat: json
+      DestinationResourceArn: !Sub "${AnalyticsLogBucket.Arn}/logs"
+
+  # Only the fields the rollup reads (scripts/analytics_rollup/), so the raw
+  # logs hold no cookies, query strings or request ids. The day folders let
+  # the rollup read one or two days rather than the whole prefix.
+  # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-logs-delivery.html
+  # https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logs-reference.html
+  AnalyticsDelivery:
+    Type: AWS::Logs::Delivery
+    DependsOn: AnalyticsLogBucketPolicy
+    Properties:
+      DeliverySourceName: !Ref AnalyticsDeliverySource
+      DeliveryDestinationArn: !GetAtt AnalyticsDeliveryDestination.Arn
+      S3SuffixPath: "{yyyy}/{MM}/{dd}"
+      RecordFields:
+        - date
+        - time
+        - c-ip
+        - cs-method
+        - cs-uri-stem
+        - sc-status
+        - cs(Referer)
+        - cs(User-Agent)
+        - x-host-header
+        - sc-content-type
+        - c-country
+
+  # ── Rollup role (GitHub OIDC) ─────────────────────────────────────────────
+  # Assumed only by the cms-platform reusable rollup workflow, called from
+  # this site's main branch: `sub` pins repository and branch, and
+  # `job_workflow_ref` pins the reusable at a release tag, so no other
+  # workflow in the site repo can assume it. IAM documents job_workflow_ref
+  # as a GitHub OIDC condition key.
+  # https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html#condition-keys-wif
+  # It reads raw logs, reads and writes rollups, and nothing else.
+  AnalyticsRollupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-analytics-rollup"
+      PermissionsBoundary: !If
+        - HasPermissionsBoundary
+        - !Ref PermissionsBoundaryArn
+        - !Ref AWS::NoValue
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
+              StringLike:
+                "token.actions.githubusercontent.com:job_workflow_ref": "Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@refs/tags/v*"
+      Policies:
+        - PolicyName: AnalyticsRollup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt AnalyticsLogBucket.Arn
+                Condition:
+                  StringLike:
+                    "s3:prefix":
+                      - logs/*
+                      - rollups/*
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "${AnalyticsLogBucket.Arn}/logs/*"
+                  - !Sub "${AnalyticsLogBucket.Arn}/rollups/*"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${AnalyticsLogBucket.Arn}/rollups/*"
+
+Outputs:
+
+  AnalyticsLogBucketName:
+    Description: >
+      The log bucket. Pass it to the analytics API stack
+      (analytics-api/deploy.sh reads it from here) and set it as the site's
+      repository variable ANALYTICS_BUCKET.
+    Value: !Ref AnalyticsLogBucket
+
+  AnalyticsRollupRoleArn:
+    Description: "Set as the site's repository secret ANALYTICS_ROLLUP_ROLE_ARN"
+    Value: !GetAtt AnalyticsRollupRole.Arn
