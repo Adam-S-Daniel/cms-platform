@@ -14,11 +14,12 @@
 #      ruleset). A workflow excluded by a path filter emits NO check run, so a
 #      required context would hang forever — "Waiting for status to be reported".
 #      That is the trap platform-pin-consistency.yml's caller documents.
-#   2. The usual remedy for (1) — a mirroring stub caller, as e2e-stub.yml does
-#      for `e2e / e2e` — does not work for THIS check. A stub emits a synthetic
-#      success, and a content-only PR on a branch already pinned to an RC would
-#      collect that pass and stay mergeable. The pin does not have to change in
-#      the PR for the pin to be wrong.
+#   2. A mirroring stub caller (the pattern e2e-stub.yml used for `e2e / e2e`
+#      until v0.1.222) does not work for THIS check, and a required context gets
+#      one publisher anyway. A stub emits a synthetic success, and a
+#      content-only PR on a branch already pinned to an RC would collect that
+#      pass and stay mergeable. The pin does not have to change in the PR for
+#      the pin to be wrong.
 #
 # The lane can afford to always run: it reads one key out of one file.
 #

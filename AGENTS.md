@@ -401,7 +401,11 @@ no-op for anyone but Dependabot. → `docs/CONTRIBUTING.md`.
 Make it `on: workflow_call` with site identity as `inputs`/`secrets`; the site's
 trigger + `paths-ignore` + `run-name` live in a **thin caller** under
 `examples/site/.github/workflows/`, and platform scripts are checked out into
-`.cms-platform/` at `inputs.platform_ref`. → `docs/CONTRIBUTING.md`.
+`.cms-platform/` at `inputs.platform_ref`. **A caller that publishes a REQUIRED
+context carries no `paths` or `paths-ignore`**: it passes the list as an input
+and the reusable reports success without the work
+(`e2e/required-context-single-publisher.test.js`; `docs/CI-INVARIANTS.md`, "A
+required context has one publisher"). → `docs/CONTRIBUTING.md`.
 
 ## Definition of done (non-trivial changes)
 

@@ -18,10 +18,12 @@
 #      does not run on content-only PRs. A REQUIRED context whose workflow is
 #      skipped emits no check run and hangs branch protection forever ("Waiting
 #      for status to be reported") — the trap that caller's own header names.
-#   2. The usual remedy, a mirroring stub caller (see e2e-stub.yml), is WRONG
-#      here. A stub emits a synthetic success; a content-only PR on a branch
-#      already pinned to an RC would collect that pass and stay mergeable. The
-#      pin does not have to change in the PR for the pin to be wrong.
+#   2. A mirroring stub caller (the pattern e2e-stub.yml used until v0.1.222)
+#      is WRONG here, and was retired for `e2e / e2e` too (docs/CI-INVARIANTS.md,
+#      "A required context has one publisher"). A stub emits a synthetic
+#      success; a content-only PR on a branch already pinned to an RC would
+#      collect that pass and stay mergeable. The pin does not have to change in
+#      the PR for the pin to be wrong.
 #
 # So this lane carries NO path filter at all and always reports. It can afford
 # to: it reads one key out of one file. The canonical caller
