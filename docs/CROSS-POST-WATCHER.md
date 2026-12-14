@@ -72,7 +72,7 @@ A configured leg with no evidence in any run is a miss.
 
 ## 4. Fix misses
 
-This section is not here. It is in the routine's prompt, under [Setup](#setup), because it holds the owner's write grants: the backfill dispatch, the fix, its pull request and merge, the release and the consumer bumps. A routine treats its prompt, not a file it reads, as the owner's words, so a write this file alone ordered could be refused, and a file the routine can change must not be able to widen what it may do.
+This section is not here. It is in the routine's prompt, under [Setup](#setup), because it holds the owner's write grants: the backfill dispatch, the fix, its pull request and merge, and the `Release needed:` issue (the routine never cuts a release). A routine treats its prompt, not a file it reads, as the owner's words, so a write this file alone ordered could be refused, and a file the routine can change must not be able to widen what it may do.
 
 ## 5. Notify (needs-intervention)
 
@@ -80,7 +80,7 @@ This section is not here. It is in the routine's prompt, under [Setup](#setup), 
 
 ## 6. Final message
 
-Your last message is what Adam is notified with. Start it with `ACTION NEEDED:` followed by the issue links when anything in 5 is open; otherwise start with `All clear:`. Then write one line per post in scope (site, title, each leg's state, run or Substack links), list every ledger you closed and list any PR, release or bump you merged. Say what you did NOT check.
+Your last message is what Adam is notified with. Start it with `ACTION NEEDED:` followed by the issue links when anything in 5 is open; otherwise start with `All clear:`. Then write one line per post in scope (site, title, each leg's state, run or Substack links), list every ledger you closed, any PR you merged and any `Release needed:` issue you opened. Say what you did NOT check.
 
 ## Setup
 
@@ -118,7 +118,7 @@ TOOLS: `gh` is NOT authenticated in this environment; do not use it. Do all GitH
 - Dispatch: `mcp__github__actions_run_trigger` (`method: run_workflow`, `workflow_id: <file>.yml`, `ref: main`, string `inputs`).
 - Issues: `mcp__github__list_issues`, `mcp__github__search_issues`, `mcp__github__issue_read`, `mcp__github__issue_write`, `mcp__github__add_issue_comment`.
 - PRs: `mcp__github__create_pull_request`, `mcp__github__pull_request_read` (read BOTH `get_check_runs` and `get_status`; a PR is green only when every check run has finished as success, skipped or neutral AND the status is not pending or failure), `mcp__github__merge_pull_request` (`merge_method: merge`, never squash).
-- Pushing: git pushes from this session are allowed only to this session's designated `claude/...` branch for each repo (shown in your session context). Do every fix and release-prep commit on that branch, then open the PR from it. To reuse the branch after its PR merges, reset it onto the new `origin/main` (a fast-forward). If a push is refused, use `mcp__github__create_branch` plus `mcp__github__push_files` instead.
+- Pushing: git pushes from this session are allowed only to this session's designated `claude/...` branch for each repo (shown in your session context). Do every fix commit on that branch, then open the PR from it. To reuse the branch after its PR merges, reset it onto the new `origin/main` (a fast-forward). If a push is refused, use `mcp__github__create_branch` plus `mcp__github__push_files` instead.
 - Substack feed: `curl` (Bash) first, `WebFetch` as the fallback; see 3.
 - Waiting: never use `sleep` in a foreground command; poll with the tools above, or use Monitor with an until-loop (load it with ToolSearch first).
 PREFLIGHT, before anything else: use ToolSearch to confirm that every tool named above exists. List any that are missing in your final message under `PREFLIGHT:` and work around them, or stop if a write path is missing.
@@ -151,10 +151,7 @@ LIMITS that hold wherever the procedure sends you (each is repeated in the file,
 - Run `python3 -m pytest scripts/cross_post/tests -q` and report the count.
 - Push the branch, then open the PR with `create_pull_request`.
 - Wait until every check finishes and the PR is green as defined under TOOLS, then merge it with `merge_pull_request` (`merge_method: merge`).
-- Cut a release following cms-platform `skills/platform-release-and-bump/SKILL.md` and AGENTS.md, with the tool swaps below:
-  - Release PR: bump every in-repo version reference, the way the previous `release: vX.Y.Z` commit did (`git log --grep '^release: v' -1 origin/main`), on the same `claude/...` branch reset onto origin/main. Merge it once green.
-  - Release: dispatch `release.yml` in Adam-S-Daniel/cms-platform with `actions_run_trigger` (`ref: main`, `inputs: {version: "vX.Y.Z"}`). Confirm the run concluded success and the tag exists (`git ls-remote --tags origin vX.Y.Z`).
-- The release dispatches BOTH consumers' `platform-bump`. Confirm that a `Bump cms-platform to vX.Y.Z` PR exists in adamdaniel.ai AND in jodidaniel.com (`search_issues` with `is:pr`), and that each merges once green, including adamdaniel.ai's required `e2e / e2e`. Merge one yourself (`merge_method: merge`) if it is green but not merged. If one never appears, dispatch that site's `platform-bump.yml` with `actions_run_trigger`. If one is red, fix it (e.g. a `secrets:` reconcile its PR body flags) or report it.
+- Do NOT cut a release: never dispatch `release.yml` or a site's `platform-bump.yml`, and never merge a `Bump cms-platform to ...` pull request. Another session owns cms-platform releases. Instead, open ONE issue in Adam-S-Daniel/cms-platform titled `Release needed: <fix PR title>`, linking the merged fix PR and naming the posts whose backfill waits for it, and assign it to Adam-S-Daniel (search open issues for that title first; never open a second). Say in your final message that the backfill waits for the release; a later fire backfills once both sites run the release.
 
 House rules: every `uses:` you add is pinned to a full 40-char SHA, except cms-platform's own refs, which stay on the release tag. American English. Commits end with your usual Co-Authored-By trailer. Auto-fix is on for the PRs you open, so review comments and CI failures on them will come back to you; resolve them.
 If a fix is not clearly correct, or any step fails twice, stop and report instead of forcing it.
@@ -163,7 +160,7 @@ If a fix is not clearly correct, or any step fails twice, stop and report instea
 When any of the conditions below holds, assign the ledger issue to Adam-S-Daniel and add ONE comment listing exactly what Adam must do, with links. Comment only once per condition (check prior comments).
 - Substack is configured and the feed does not show the post yet: paste the draft. Link the run (`https://github.com/<repo>/actions/runs/<id>`, whose summary holds the draft) and the artifact. Say that the next watcher run ticks the box and closes the ledger once the post appears on https://substack.com/@adamdanielai (Adam may also tick it by hand). Leave the ledger open until then.
 - A token is expired, revoked or expiring (401/403, or a red weekly token-age check): name the secret (`MASTODON_ACCESS_TOKEN`, or `LINKEDIN_ACCESS_TOKEN` plus `vars.LINKEDIN_TOKEN_MINTED`) and the repo, and point at cms-platform `docs/CROSS-POSTING.md` for rotation. After the rotation, the next run backfills.
-- An ambiguous LinkedIn attempt (see 3), a fix you could not land, a consumer bump you could not get merged, or anything else you could not resolve.
+- An ambiguous LinkedIn attempt (see 3), a fix you could not land, a backfill waiting on a release (link the `Release needed:` issue), or anything else you could not resolve.
 Close the ledger issue (`issue_write`, `state: closed`, `state_reason: completed`) as soon as every configured leg is ticked, whether you ticked it from evidence or Adam did by hand, after ONE comment naming the evidence for the leg(s) ticked this run (e.g. the Substack note link). Never close a ledger with an unticked configured leg.
 ```
 

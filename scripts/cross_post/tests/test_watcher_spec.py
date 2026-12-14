@@ -205,6 +205,17 @@ def test_the_procedure_sections_stay_out_of_the_prompt_and_the_grants_stay_in_it
     assert "```" not in prompt
 
 
+def test_the_routine_never_cuts_a_release():
+    # Owner decision, cms-platform#1273 (2026-12-14): another session owns
+    # releases, and a release PR needs an independent review stamp the
+    # routine cannot give itself. It asks for a release instead.
+    prompt = _prompt()
+    assert "Do NOT cut a release: never dispatch `release.yml`" in prompt
+    assert "open ONE issue in Adam-S-Daniel/cms-platform titled `Release needed: <fix PR title>`" in prompt
+    for gone in ["Cut a release following", "inputs: {version:", "Merge one yourself"]:
+        assert gone not in prompt, gone
+
+
 def test_the_procedure_keeps_the_rules_that_decide_a_match():
     body = _body()
     for kept in [
