@@ -39,8 +39,8 @@ on:
   schedule:
     # Daily, off-peak house minute-17 (existing self-crons: 0 7 * * 0,
     # 17 8, 47 8 — this slot is unused). GitHub throttles crons here
-    # (daily crons measured 4-5h late); the compare is STATELESS, so cron
-    # lag delays a report but can never lose one.
+    # (daily crons start 9 to 25h late since 2026-11-29); the compare is
+    # STATELESS, so cron lag delays a report but can never lose one.
     - cron: '17 9 * * *'
   workflow_dispatch:
     inputs:

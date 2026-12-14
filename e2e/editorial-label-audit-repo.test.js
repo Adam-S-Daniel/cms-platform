@@ -7,7 +7,7 @@
 // `fatal: not a git repository` → `failed to list PRs` → exit 2. The reusable
 // MUST pass the repo explicitly so gh queries the caller's repo directly.
 const { test, expect } = require("./base");
-const { readWorkflow } = require("./workflow-yaml-utils");
+const { readWorkflow, runScripts } = require("./workflow-yaml-utils");
 
 test.describe("editorial-label-audit passes the repo to the audit script", () => {
   const raw = readWorkflow("editorial-label-audit.yml");
@@ -28,6 +28,13 @@ test.describe("editorial-label-audit passes the repo to the audit script", () =>
     expect(raw).not.toMatch(/--(?:branch|label)-prefix\s+"?\$\{\{/);
   });
 
+  test("no run: script interpolates an expression (#981)", () => {
+    // Parsed, not grepped: every run: body, whatever its scalar style.
+    for (const { script, line } of runScripts(raw)) {
+      expect(script, `run: at line ${line}`).not.toMatch(/\$\{\{/);
+    }
+  });
+
   test("self-heal wiring: fix input (default true) → --fix flag + pull-requests: write", () => {
     // The audit SELF-HEALS by default: an unlabelled editorial PR gets its
     // decap-cms/<status> label applied by the audit itself instead of only
@@ -36,7 +43,11 @@ test.describe("editorial-label-audit passes the repo to the audit script", () =>
     // pieces must stay wired together: the input, the flag pass-through, and
     // the write permission the label POST needs.
     expect(raw).toMatch(/fix:\s*\{\s*type:\s*boolean,\s*default:\s*true\s*\}/);
-    expect(raw).toMatch(/\$\{\{\s*inputs\.fix\s*&&\s*'--fix'\s*\|\|\s*''\s*\}\}/);
+    expect(raw).toMatch(/FIX:\s*\$\{\{\s*inputs\.fix\s*\}\}/);
+    const audit = runScripts(raw).find((r) => r.script.includes("audit-editorial-labels.js"));
+    expect(audit).toBeTruthy();
+    expect(audit.script).toMatch(/if \[ "\$FIX" = "true" \]; then fix_args\+=\(--fix\); fi/);
+    expect(audit.script).toMatch(/"\$\{fix_args\[@\]\}"/);
     expect(raw).toMatch(/pull-requests:\s*write/);
   });
 });

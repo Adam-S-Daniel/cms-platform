@@ -16,8 +16,9 @@ run-name: >-
 
 on:
   schedule:
-    # Off-peak offset minute (house precedent). GitHub cron lag (measured
-    # 4-5h on daily crons) is absorbed by the reusable's 48h scan window.
+    # Off-peak offset minute (house precedent). GitHub cron lag (9 to 25h
+    # on daily crons since 2026-11-29) is absorbed by the reusable's 48h
+    # scan window.
     - cron: '47 8 * * *'
   workflow_dispatch:
     inputs:
