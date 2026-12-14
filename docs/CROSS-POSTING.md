@@ -334,6 +334,8 @@ The last step, "Fire the cross-post watcher", fires a Claude Code routine that
 audits the cross-posts, backfills what is missing and notifies. Routine
 `trig_013iDZwBZ5mY5zcAayas6ASW`:
 https://claude.ai/code/routines/trig_013iDZwBZ5mY5zcAayas6ASW.
+Its procedure, its settings and the prompt to paste are in
+[`CROSS-POST-WATCHER.md`](CROSS-POST-WATCHER.md).
 
 **When it fires** (`!cancelled()`, so also after a failed leg; last, so it never
 masks the Mastodon-failure step):
