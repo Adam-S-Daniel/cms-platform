@@ -120,9 +120,11 @@ Three sibling workflows also report required checks on a plain PR:
   short): the tests it did not reach show as skipped, and the fix-and-push loop for a
   broadly broken admin is about 8 minutes, not 21. A public spec that cannot hold on a fixture skips
   on a predicate from the site's source (`e2e/site-capabilities.js`), never on the
-  fixture's name. An early salience step succeeds without work on a PR touching only
-  `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/cross_post/`,
-  `scripts/media_discovery/`, `LICENSE` or `*.md` outside the fixtures. The REQUIRED
+  fixture's name. An early salience step succeeds without work on a PR (`base...head`)
+  or a push to `main` (`before..after`) touching only `docs/`, `infrastructure/`,
+  `oauth-proxy/`, `scripts/cross_post/`, `scripts/media_discovery/`,
+  `scripts/skill_gates/`, `.githooks/`, `skills.lock`, `LICENSE` or `*.md` outside the
+  fixtures; an empty, all-zero or failed diff runs the suite. The REQUIRED
   context is the `fixture-e2e` gate (`needs:` + `if: always()`, no wall), red unless
   every leg succeeded. No secrets, no production site, but it needs the public internet
   (npm, rubygems, the Ubuntu archive). **A change to the
