@@ -256,9 +256,11 @@ function scanCallers({ contexts, callerFiles, callerLabel, reusableDir }) {
 // resolved, no offenders.
 //
 // An unreadable reusable gets its OWN assertion rather than riding on
-// `resolved`, which is keyed per CONTEXT across all files: `e2e / e2e` has TWO
-// publishers (e2e-stub.yml and e2e-tests.yml), so one going unresolvable leaves
-// the counter at 1 — the context the live bypass reproduced on.
+// `resolved`, which is keyed per CONTEXT across all files: a context with TWO
+// publishers (`e2e / e2e` had e2e-stub.yml and e2e-tests.yml until v0.1.222,
+// docs/CI-INVARIANTS.md "A required context has one publisher") leaves the
+// counter at 1 when one goes unresolvable — the case the live bypass
+// reproduced on.
 function assertNeverCancellable({ rulesetName, callerFiles, callerLabel, nothingParsed }) {
   const { offenders, unreadable, resolved, examined } = scanCallers({
     contexts: contextsOf(rulesetName),
