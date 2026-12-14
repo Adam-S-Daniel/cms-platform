@@ -469,6 +469,16 @@ Locks: `e2e/workflow-graph.test.js` (`validate-content` in
 (every required context, platform tree + `examples/site` templates), and its
 consumer-mode sibling `e2e/consumer-required-context-cancellable.test.js`.
 
+**One non-required job keeps its group on purpose.** `auto-merge-when-ready`
+in `cms-editorial-workflow.yml` holds `cms-editorial-auto-merge-<pr>` with
+`cancel-in-progress: false`, so a third ready-label run in a burst cancels the
+pending one and leaves a cancelled check run on the head (3 on adamdaniel.ai,
+4 on jodidaniel.com in the window #1274 measured). It stays: neither site's
+`main` ruleset requires it (both required sets read 2026-12-14), so it cannot
+shadow a required success, and `publish-watchdog.test.js` and the nudge
+already tolerate a recent cancel of it. Requiring it would bring it under the
+rule above.
+
 **Fix it in the PLATFORM reusable.** A reusable's `concurrency` removal reaches
 consumers with the `platform_ref` bump. A caller `on:`/`types:` change does not:
 `platform-bump.yml` seeds only a MISSING caller, and
