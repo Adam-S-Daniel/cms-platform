@@ -298,6 +298,68 @@ test("stable tag creation follows validation and report upload; prereleases bypa
   expect(steps[uploadIndex].with["if-no-files-found"]).toBe("error");
   expect(steps.find((s) => s.name === "Fan out bump dispatches to consumers").if).toBe("${{ inputs.prerelease != true }}");
 });
+// v0.1.213's first run passed both candidates and then failed at the create with
+// a bare HTTP 403 (run 48412475496). The step now says how far main moved past
+// the tagged commit, from two validated integers and never a response body.
+test("a failed release create says how far main moved, and prints no API body", () => {
+  const { runStep, writeStubs } = require("./workflow-step-harness");
+  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8"));
+  const step = workflow.jobs.release.steps.find((s) => s.name === "Create the release");
+  const sha = "a".repeat(40);
+  const run = (create, compare) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-create-"));
+    try {
+      const calls = path.join(dir, "calls");
+      const bin = writeStubs(path.join(dir, "bin"), {
+        gh: [
+          `printf '%s\\n' "$*" >> "${calls}"`,
+          'case "$1 $2" in',
+          '  "release view") exit 1 ;;',
+          '  "release create") [ "$STUB_CREATE" = ok ] && exit 0; echo "HTTP 403: stub" >&2; exit 1 ;;',
+          "esac",
+          '[ "$1" = api ] || exit 98',
+          // gh prints the raw error body on stdout when --jq meets an HTTP error.
+          'if [ "$STUB_COMPARE" = http-error ]; then echo sensitive-response-body; exit 1; fi',
+          'printf \'%b\\n\' "$STUB_COMPARE"',
+        ].join("\n"),
+      });
+      const r = runStep(step, {
+        cwd: dir,
+        scratch: path.join(dir, "scratch"),
+        env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_CREATE: create, STUB_COMPARE: compare },
+        stepEnv: { GH_TOKEN: "stub", GH_REPO: "example/platform", VERSION: "v9.9.9-rc.1", PRERELEASE: "true",
+          TARGET: sha, GH_REF: "refs/heads/main" },
+      });
+      return { ...r, calls: fs.readFileSync(calls, "utf8").trim().split("\n") };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const ok = run("ok", "http-error");
+  expect(ok.status, ok.stderr).toBe(0);
+  expect(ok.calls.filter((c) => c.startsWith("api"))).toEqual([]);
+  expect(ok.stdout).not.toContain("::error");
+
+  const moved = run("fail", "3\\t1");
+  expect(moved.status).toBe(1);
+  expect(moved.calls.filter((c) => c.startsWith("api"))).toHaveLength(1);
+  expect(moved.calls.find((c) => c.startsWith("api"))).toContain(`repos/example/platform/compare/${sha}...main`);
+  const errors = moved.stdout.split("\n").filter((l) => l.startsWith("::error"));
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain("main is now 3 commit(s) past that commit, with 1 changed file(s) under .github/workflows/");
+  expect(errors[0]).toContain("dispatch again from current main");
+
+  // An unreadable compare, or anything that is not two integers, prints the
+  // fixed line and none of what the API returned.
+  for (const compare of ["http-error", "sensitive-response-body", "3\\tsensitive-response-body", "3"]) {
+    const unread = run("fail", compare);
+    expect(unread.status, compare).toBe(1);
+    expect(unread.stdout + unread.stderr, compare).not.toContain("sensitive-response-body");
+    const lines = unread.stdout.split("\n").filter((l) => l.startsWith("::error"));
+    expect(lines, compare).toHaveLength(1);
+    expect(lines[0], compare).toContain("how far main has moved since could not be read");
+  }
+});
 // The CLI tests' `gh`: a /bin/sh stub (one node start per API read made these
 // the slowest tests in the lane) that answers only `gh api --method GET
 // <endpoint>`, from a file per mocked endpoint under $MOCK_DATA, and prints a

@@ -436,27 +436,26 @@
     return isFiniteNumber(ms) && !isNaN(ms) ? ms : null;
   }
 
-  function formatDate(ms, timeZone) {
-    var opts = { year: "numeric", month: "long", day: "numeric" };
-    if (timeZone) opts.timeZone = timeZone;
-    try {
-      return new Date(ms).toLocaleDateString(undefined, opts);
-    } catch (e) {
-      return new Date(ms).toISOString().slice(0, 10);
-    }
-  }
-
-  // The date an editor typed, named back to them. A BARE date ("2026-12-25")
-  // is a calendar day, parsed as UTC midnight, so it is formatted in UTC:
-  // formatted in the editor's own zone it read "December 24" anywhere west of
-  // UTC (every US editor). A value with a time keeps the editor's zone,
-  // because that instant really falls on the local day shown.
+  // A bare YYYY-MM-DD is a calendar day, read as UTC midnight above. Shown
+  // in the viewer's zone it is the day before anywhere west of UTC: an
+  // editor in US Eastern scheduling December 25 read "December 24". So a
+  // bare date is named in UTC, the day the editor typed; a value with a
+  // time keeps the viewer's zone.
   function formatPublishDate(value) {
     var ms = parseDate(value);
     if (ms === null) return formatDate(ms);
     var m = DATE_RE.exec(String(value).trim());
-    var bare = !!m && m[4] === undefined && m[8] === undefined;
-    return formatDate(ms, bare ? "UTC" : undefined);
+    return m && m[4] === undefined ? formatDate(ms, "UTC") : formatDate(ms);
+  }
+
+  function formatDate(ms, timeZone) {
+    try {
+      var options = { year: "numeric", month: "long", day: "numeric" };
+      if (timeZone) options.timeZone = timeZone;
+      return new Date(ms).toLocaleDateString(undefined, options);
+    } catch (e) {
+      return new Date(ms).toISOString().slice(0, 10);
+    }
   }
 
   // ── The stall ─────────────────────────────────────────────────────────

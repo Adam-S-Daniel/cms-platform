@@ -115,7 +115,10 @@ Three sibling workflows also report required checks on a plain PR:
   Each leg fails unless its named proof test PASSED (the archived-PDF test in
   `cms-editorial-workflow.spec.js` on admin legs, asserted by the one shard listing it;
   on public legs, a public test that runs only where that leg's `/` shape holds),
-  so a future skip cannot read green. A public spec that cannot hold on a fixture skips
+  so a future skip cannot read green. A leg stops at its tenth failed test
+  (`--max-failures=10`, counted after the retry, so only an already-red leg is cut
+  short): the tests it did not reach show as skipped, and the fix-and-push loop for a
+  broadly broken admin is about 8 minutes, not 21. A public spec that cannot hold on a fixture skips
   on a predicate from the site's source (`e2e/site-capabilities.js`), never on the
   fixture's name. An early salience step succeeds without work on a PR touching only
   `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/cross_post/`,

@@ -3,9 +3,31 @@
 // the public Actions log. Titles and errors can contain rendered page content
 // (docs/CI-INVARIANTS.md #539), so they stay in the JSON report and artifacts.
 const fs = require("node:fs");
+const { stripVTControlCharacters } = require("node:util");
 
 const UNAVAILABLE = "Playwright summary unavailable; inspect artifacts.";
 const FIELDS = ["expected", "unexpected", "flaky", "skipped"];
+
+// `--max-failures=N` ends a run at its Nth failed test, and Playwright reports
+// that through `errors[]` with no location. Counted as a fatal error it read
+// "1 fatal errors" plus "Fatal error outside a test: no location" on a run
+// whose only problem was its failed tests. Only this exact message (color
+// codes aside) is the cap; anything else in `errors[]` stays a fatal error.
+const CAP = /^Testing stopped early after (\d+) maximum allowed failures\.$/;
+
+// The cap's N when `err` is Playwright's failure-cap notice, else null.
+function failureCap(err) {
+  const message = err && typeof err === "object" ? err.message : null;
+  if (typeof message !== "string") return null;
+  const match = CAP.exec(stripVTControlCharacters(message));
+  const cap = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(cap) ? cap : null;
+}
+
+function fatalErrors(report) {
+  const errors = Array.isArray(report && report.errors) ? report.errors : [];
+  return errors.filter((err) => failureCap(err) === null);
+}
 
 function summarize(report) {
   const stats = report && report.stats;
@@ -16,7 +38,18 @@ function summarize(report) {
   }
   return `Playwright: ${stats.expected} passed, ${stats.unexpected} failed, ` +
     `${stats.flaky} flaky, ${stats.skipped} skipped, ` +
-    `${report.errors.length} fatal errors.`;
+    `${fatalErrors(report).length} fatal errors.`;
+}
+
+// Says why the skipped count is high on a capped run. Only the number parsed
+// from the message is printed, never the message (the rule at the top).
+function capLines(report, annotate) {
+  const errors = Array.isArray(report && report.errors) ? report.errors : [];
+  const cap = errors.map(failureCap).find((n) => n !== null);
+  if (cap === undefined) return [];
+  const text = `Stopped early after ${cap} failed tests (the failure cap); ` +
+    "tests not reached are counted as skipped";
+  return [annotate ? `::notice title=Failure cap reached::${text}` : text];
 }
 
 // Workflow-command data escaping, so a hostile file name stays one log line.
@@ -71,7 +104,7 @@ function failureLines(report, annotate) {
       "attempt(s); the error is in this run's results artifact");
     return annotate ? `::error title=Failed test::${text}` : `Failed test: ${text}`;
   });
-  for (const err of Array.isArray(report && report.errors) ? report.errors : []) {
+  for (const err of fatalErrors(report)) {
     const loc = err && typeof err === "object" ? err.location : null;
     const where = loc && typeof loc === "object" && loc.file
       ? `${loc.file}:${Number.isSafeInteger(loc.line) ? loc.line : 0}`
@@ -92,8 +125,8 @@ function flakyLines(report, annotate) {
   });
 }
 
-// The summary line, then one line per failed test or fatal error, then one per
-// flaky test.
+// The summary line, then the failure-cap line when the run was capped, then one
+// line per failed test or fatal error, then one per flaky test.
 function summarizeFile(file, annotate = false) {
   let report;
   try {
@@ -104,7 +137,8 @@ function summarizeFile(file, annotate = false) {
   }
   const summary = summarize(report);
   if (summary === UNAVAILABLE) return summary;
-  return [summary, ...failureLines(report, annotate), ...flakyLines(report, annotate)].join("\n");
+  return [summary, ...capLines(report, annotate), ...failureLines(report, annotate),
+    ...flakyLines(report, annotate)].join("\n");
 }
 
 // A loop that ran no test proved nothing. Playwright counts a self-skipped

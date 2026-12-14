@@ -315,6 +315,14 @@ test.describe("entry-status-model — the switch decides a settled entry's statu
     expect(m.formatPublishDate(value)).toBe(local);
   });
 
+  test("a bare publish_date names the day typed, in every time zone", () => {
+    // A bare date is UTC midnight; shown in a zone west of UTC it read as
+    // the day before ("December 24" for 2026-12-25 in US Eastern).
+    const m = loadModel();
+    expect(m.formatPublishDate("2026-12-25")).toBe("December 25, 2026");
+    expect(m.formatPublishDate("2026-01-01")).toBe("January 1, 2026");
+  });
+
   test("a publish_date is ignored while the switch is on: the entry is Live", () => {
     const m = loadModel();
     expect(m.derive(facts({ publishDate: "2026-12-25" }), { now: NOW }).status).toBe(m.STATUS.LIVE);
