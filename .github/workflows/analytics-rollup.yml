@@ -170,8 +170,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/analytics/logs"
-          read -r -a days <<<"$DAYS"
-          for day in "${days[@]}"; do
+          read -r -a day_list <<<"$DAYS"
+          for day in "${day_list[@]}"; do
             for folder in "$day" "$(date -u -d "$day + 1 day" +%F)"; do
               dest="$RUNNER_TEMP/analytics/logs/$folder"
               [[ -d "$dest" ]] && continue
@@ -198,8 +198,8 @@ jobs:
           args=(--logs-dir "$RUNNER_TEMP/analytics/logs" --out-dir "$RUNNER_TEMP/analytics/out"
                 --site-host "$SITE_HOST" --index-in "$RUNNER_TEMP/analytics/index.json")
           [[ -n "$ADMIN_HOST" ]] && args+=(--self-domain "$ADMIN_HOST")
-          read -r -a days <<<"$DAYS"
-          for day in "${days[@]}"; do args+=(--date "$day"); done
+          read -r -a day_list <<<"$DAYS"
+          for day in "${day_list[@]}"; do args+=(--date "$day"); done
           # -P: nothing is imported from the site checkout (the working
           # directory); the scripts come from PYTHONPATH only. A traceback's
           # file paths are cut from the log.

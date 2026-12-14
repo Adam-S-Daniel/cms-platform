@@ -21,7 +21,11 @@ module CmsPlatformTheme
       raw = analytics.is_a?(Hash) ? analytics["api_url"] : nil
       return "" unless raw.is_a?(String)
 
-      uri = URI.parse(raw.strip.sub(%r{/+\z}, ""))
+      # Trailing slashes are trimmed without a regex: /+\z backtracks
+      # polynomially on a long run of "/" (CodeQL rb/polynomial-redos).
+      trimmed = raw.strip
+      trimmed = trimmed.delete_suffix("/") while trimmed.end_with?("/")
+      uri = URI.parse(trimmed)
       return "" unless uri.is_a?(URI::HTTPS) && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
       return "" unless uri.path.to_s.empty? && uri.port == 443 && !raw.include?(":443")
 
