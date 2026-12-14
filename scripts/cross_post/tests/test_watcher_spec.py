@@ -34,6 +34,7 @@ CROSS_POSTING = REPO_ROOT / "docs" / "CROSS-POSTING.md"
 AGENTS = REPO_ROOT / "AGENTS.md"
 
 SECTIONS = [
+    "Tools",
     "1. Scope",
     "2. Ledger (state across runs)",
     "3. Evidence per leg",
@@ -43,20 +44,17 @@ SECTIONS = [
     "Setup",
 ]
 
-# Sections whose text is procedure: they live in the file, never in the prompt.
-PROCEDURE_ONLY = [
-    "1. Scope",
-    "2. Ledger (state across runs)",
-    "3. Evidence per leg",
-    "6. Final message",
-]
-# Sections that are the owner's write grants: they live in the prompt.
-PROMPT_ONLY = ["4. Fix misses", "5. Notify (needs-intervention)"]
+# Every section is procedure: it lives in the file, never in the prompt. The
+# prompt keeps only the grants (WRITES YOU MAY MAKE), the limits and the
+# tool scope (owner decision, cms-platform#1273, 2026-12-14).
+PROCEDURE_ONLY = SECTIONS[:-1]
 
-# The prompt was about 2,100 words before the procedure moved out, and is
-# about 1,390 with it out (fourteen limits repeated from sections 1 to 3).
-# The cap leaves room to add a short limit, not a section.
-PROMPT_WORD_CAP = 1400
+# The prompt was 2,114 words when it held the whole procedure, 1,370 with
+# the grants and how-to of sections 4 and 5, and about 810 with only the
+# grants and limits. The cap leaves room for a short limit, not a section.
+PROMPT_WORD_CAP = 900
+
+GRANTS_HEADING = "WRITES YOU MAY MAKE (the owner's grant; make no other write):"
 
 LIMITS_HEADING = "LIMITS that hold wherever the procedure sends you"
 
@@ -141,10 +139,9 @@ def test_the_prompt_keeps_the_tools_the_preflight_and_the_house_rules():
         "When it does not, use `gh api` (REST only) for the same calls on this session's attached repositories",
         "reading runs and job logs, dispatching a workflow, and issue, label and comment writes. Use `gh` for nothing else",
         "(`merge_method: merge`, never squash)",
-        "git pushes from this session are allowed only to this session's designated `claude/...` branch",
-        "PREFLIGHT, before anything else: use ToolSearch to confirm that every tool named above exists.",
-        "work around them, or stop if a write path is missing.",
-        "House rules: every `uses:` you add is pinned to a full 40-char SHA",
+        "push only to this session's designated `claude/...` branch for each repo",
+        "PREFLIGHT, before anything else: use ToolSearch to confirm that every tool the file's Tools section names exists.",
+        "work around them as this prompt allows, or stop if a write path is missing.",
         "If a fix is not clearly correct, or any step fails twice, stop and report instead of forcing it.",
     ]:
         assert kept in prompt, kept
@@ -173,12 +170,27 @@ def test_the_prompt_keeps_every_sentence_that_stops_a_wrong_or_repeated_write():
         assert kept in prompt, kept
 
 
+def test_the_prompt_lists_every_write_the_routine_may_make():
+    prompt = _prompt()
+    assert GRANTS_HEADING in prompt
+    block = prompt[prompt.index(GRANTS_HEADING) :].split("\n\n", 1)[0]
+    grants = block.splitlines()[1:]
+    assert len(grants) == 4 and all(line.startswith("- ") for line in grants)
+    for needle in [
+        "issues labeled `cross-post-ledger`",
+        "Dispatch a site's `cross-post.yml` on `main` for one post",
+        "push a fix with a regression test to your `claude/...` branch",
+        "open ONE issue in cms-platform titled `Release needed: <fix PR title>`",
+    ]:
+        assert needle in block, needle
+
+
 def test_each_limit_the_prompt_repeats_reads_the_same_in_the_procedure():
     prompt, body = _prompt(), _body()
     start = prompt.index(LIMITS_HEADING)
     block = prompt[start:].split("\n\n", 1)[0]
     limits = [line[2:] for line in block.splitlines()[1:]]
-    assert len(limits) >= 14 and all(
+    assert len(limits) >= 19 and all(
         line.startswith("- ") for line in block.splitlines()[1:]
     )
     for limit in limits:
@@ -195,14 +207,9 @@ def test_the_procedure_sections_stay_out_of_the_prompt_and_the_grants_stay_in_it
             f"{name} is procedure: it belongs in the file"
         )
         assert len(_section(name).split()) > 40, f"{name} lost its text"
-    for name in PROMPT_ONLY:
-        assert f"## {name}" in prompt_lines, (
-            f"{name} holds write grants: it belongs in the prompt"
-        )
-        own = _section(name)
-        assert "(#setup)" in own and len(own.split()) < 120, (
-            f"{name} should only point at the prompt"
-        )
+    assert not [line for line in prompt_lines if line.startswith("## ")], (
+        "the prompt holds no procedure section"
+    )
     assert len(prompt.split()) <= PROMPT_WORD_CAP, len(prompt.split())
     # A fence inside the prompt would end the fence that holds it.
     assert "```" not in prompt
@@ -214,7 +221,7 @@ def test_the_routine_never_cuts_a_release():
     # routine cannot give itself. It asks for a release instead.
     prompt = _prompt()
     assert "Do NOT cut a release: never dispatch `release.yml`" in prompt
-    assert "open ONE issue in Adam-S-Daniel/cms-platform titled `Release needed: <fix PR title>`" in prompt
+    assert "open ONE issue in cms-platform titled `Release needed: <fix PR title>`" in prompt
     for gone in ["Cut a release following", "inputs: {version:", "Merge one yourself"]:
         assert gone not in prompt, gone
 
