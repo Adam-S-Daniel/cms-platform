@@ -36,7 +36,11 @@ test.describe("editorial-label-audit passes the repo to the audit script", () =>
     // pieces must stay wired together: the input, the flag pass-through, and
     // the write permission the label POST needs.
     expect(raw).toMatch(/fix:\s*\{\s*type:\s*boolean,\s*default:\s*true\s*\}/);
-    expect(raw).toMatch(/\$\{\{\s*inputs\.fix\s*&&\s*'--fix'\s*\|\|\s*''\s*\}\}/);
+    // The flag reaches the shell through env:, never interpolated into run:.
+    expect(raw).toMatch(/AUDIT_FIX:\s*\$\{\{\s*inputs\.fix\s*\}\}/);
+    expect(raw).toMatch(/if \[ "\$AUDIT_FIX" = "true" \]; then fix_args=\(--fix\); fi/);
+    expect(raw).toMatch(/"\$\{fix_args\[@\]\}"/);
+    expect(raw).not.toMatch(/\$\{\{\s*inputs\.fix\s*&&/);
     expect(raw).toMatch(/pull-requests:\s*write/);
   });
 });
