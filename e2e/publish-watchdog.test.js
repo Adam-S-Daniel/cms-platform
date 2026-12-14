@@ -25,6 +25,8 @@ const SCRIPT = path.join(ROOT, "scripts/publish-watchdog.js");
 const REUSABLE = path.join(ROOT, ".github/workflows/publish-watchdog.yml");
 const CALLER_DIR = path.join(ROOT, "examples/site/.github/workflows");
 const CALLER = path.join(CALLER_DIR, "publish-watchdog.yml");
+const GATE_SCRIPT = path.join(ROOT, "scripts/publish-watchdog-knock-gate.js");
+const { decide: decideKnock, MAX_AGE_MS: KNOCK_MAX_AGE_MS } = require(GATE_SCRIPT);
 const {
   classifyPublish,
   issueMarker,
@@ -1155,6 +1157,81 @@ test.describe("renderSelfAlert and readSelfAlertConfig", () => {
   });
 });
 
+test.describe("knock gate: is a sweep already waiting to start", () => {
+  const sweepRun = (status, minutesAgo = 1, event = "repository_dispatch") => ({ status, event, created_at: iso(minutesAgo) });
+  const ask = (runs, over = {}) => decideKnock({ runs, nowMs: NOW, ...over });
+
+  const TABLE = [
+    ["no runs", [], true, 0],
+    ["a recent pending sweep", [sweepRun("pending")], false, 1],
+    ["a recent queued sweep", [sweepRun("queued")], false, 1],
+    ["a recent requested sweep", [sweepRun("requested")], false, 1],
+    ["a recent waiting sweep", [sweepRun("waiting")], false, 1],
+    ["a pending scheduled sweep", [sweepRun("pending", 1, "schedule")], false, 1],
+    ["two waiting sweeps", [sweepRun("pending"), sweepRun("queued", 3)], false, 2],
+    ["a waiting sweep behind one in progress", [sweepRun("in_progress", 6), sweepRun("pending", 2)], false, 1],
+    ["a pending sweep exactly 45 minutes old", [sweepRun("pending", 45)], false, 1],
+    ["a pending sweep older than 45 minutes", [sweepRun("pending", 46)], true, 0],
+    ["a pending sweep dated far in the future", [sweepRun("pending", -46)], true, 0],
+    ["only a sweep in progress", [sweepRun("in_progress")], true, 0],
+    ["only completed sweeps", [sweepRun("completed"), sweepRun("completed", 9)], true, 0],
+    ["a pending manual sweep, which may be a dry run", [sweepRun("pending", 1, "workflow_dispatch")], true, 0],
+    ["a pending run with no event", [{ status: "pending", created_at: iso(1) }], true, 0],
+    ["a pending run with no timestamp", [{ status: "pending", event: "schedule" }], true, 0],
+    ["a pending run with an unparseable timestamp", [{ status: "pending", event: "schedule", created_at: "soon" }], true, 0],
+    ["a pending run with a numeric timestamp", [{ status: "pending", event: "schedule", created_at: NOW }], true, 0],
+    ["entries that are not objects", [null, "pending", 7], true, 0],
+  ];
+  for (const [label, runs, knock, waiting] of TABLE) {
+    test(`${label} -> knock ${knock}`, () => {
+      expect(ask(runs)).toEqual({ knock, waiting });
+    });
+  }
+
+  test("anything that is not a list of runs, or no usable clock, answers knock", () => {
+    for (const runs of [undefined, null, {}, "pending", 3]) expect(ask(runs)).toEqual({ knock: true, waiting: 0 });
+    expect(ask([sweepRun("pending")], { nowMs: NaN })).toEqual({ knock: true, waiting: 0 });
+    expect(ask([sweepRun("pending")], { nowMs: undefined })).toEqual({ knock: true, waiting: 0 });
+    expect(decideKnock()).toEqual({ knock: true, waiting: 0 });
+  });
+
+  test("the age bound is 45 minutes, past the 30 a sweep job may hold the group, and can be passed", () => {
+    expect(KNOCK_MAX_AGE_MS).toBe(45 * 60000);
+    const sweepReusable = parseYaml(fs.readFileSync(REUSABLE, "utf8"));
+    expect(KNOCK_MAX_AGE_MS).toBeGreaterThan(sweepReusable.jobs.sweep["timeout-minutes"] * 60000);
+    expect(ask([sweepRun("pending", 10)], { maxAgeMs: 5 * 60000 })).toEqual({ knock: true, waiting: 0 });
+  });
+
+  function cli(content, args = ["--now", new Date(NOW).toISOString()]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "knock-gate-"));
+    const file = path.join(dir, "runs.json");
+    if (content !== null) fs.writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
+    const r = spawnSync(process.execPath, [GATE_SCRIPT, file, ...args], { encoding: "utf8" });
+    fs.rmSync(dir, { recursive: true, force: true });
+    return r;
+  }
+
+  test("the CLI prints one line, `<knock> <waiting>`, and always exits 0", () => {
+    const waiting = cli({ total_count: 2, workflow_runs: [sweepRun("pending"), sweepRun("in_progress", 4)] });
+    expect([waiting.status, waiting.stdout]).toEqual([0, "false 1\n"]);
+    const none = cli({ total_count: 1, workflow_runs: [sweepRun("in_progress")] });
+    expect([none.status, none.stdout]).toEqual([0, "true 0\n"]);
+  });
+
+  test("the CLI answers knock on a missing file, bad JSON, an error body or an unparseable --now, and prints nothing from the file", () => {
+    for (const r of [
+      cli(null),
+      cli('{"workflow_runs": [SECRET-RESPONSE-BODY'),
+      cli({ message: "SECRET-RESPONSE-BODY" }),
+      cli({ workflow_runs: [sweepRun("pending")] }, ["--now", "SECRET-RESPONSE-BODY"]),
+      cli({ workflow_runs: [sweepRun("pending")] }, ["--now"]),
+    ]) {
+      expect([r.status, r.stdout]).toEqual([0, "true 0\n"]);
+      expect(r.stdout + r.stderr).not.toContain("SECRET-RESPONSE-BODY");
+    }
+  });
+});
+
 test.describe("workflow files", () => {
   const SIGNAL_REUSABLE = path.join(ROOT, ".github/workflows/publish-watchdog-signal.yml");
   // Named `-knock`, not `-signal`: the rename is how the bump retires the
@@ -1287,7 +1364,7 @@ test.describe("workflow files", () => {
     expect(String(signalCaller["run-name"])).not.toContain("workflow_run.name");
   });
 
-  test("signal reusable: no issues or pull-requests write, persist-credentials false, sparse list exactly the minting script, contents=write narrowed to the repository", () => {
+  test("signal reusable: no issues or pull-requests write, persist-credentials false, sparse list exactly the two scripts it runs, contents=write narrowed to the repository", () => {
     expect(signalReusable.permissions).toEqual({ contents: "read" });
     expect(signalReusableText).not.toContain("issues: write");
     expect(signalReusableText).not.toContain("pull-requests: write");
@@ -1296,26 +1373,57 @@ test.describe("workflow files", () => {
     const checkouts = checkoutsOf(signalReusable.jobs.signal);
     expect(checkouts).toHaveLength(1);
     expect(checkouts[0].with["persist-credentials"]).toBe(false);
-    expect(checkouts[0].with["sparse-checkout"].trim().split("\n").map((l) => l.trim())).toEqual(["scripts/mint-app-token.js"]);
+    const sparse = checkouts[0].with["sparse-checkout"].trim().split("\n").map((l) => l.trim());
+    expect(sparse).toEqual(["scripts/mint-app-token.js", "scripts/publish-watchdog-knock-gate.js"]);
+    for (const file of sparse) expect(fs.existsSync(path.join(ROOT, file)), `${file} exists`).toBe(true);
     const mint = signalReusable.jobs.signal.steps.find((st) => st.id === "app");
     expect(mint.run).toContain("--permissions contents=write");
     expect(mint.run).toContain("--repositories");
     expect(mint.run).not.toMatch(/contents=write,/);
   });
 
-  function runSend(extraStub = "") {
+  // The knock step calls `gh` twice: a GET of the sweep's recent runs with the
+  // job's read-only token, then the POST with the App token. The stub answers
+  // the GET from `list` (the JSON body) or `listStub` (a /bin/sh body, to fail
+  // it), runs `extraStub` on the POST, and logs each call's arguments, token
+  // and order. `date` is a stub too, so the gate's clock is fixed.
+  const GATE_COPY = ".cms-platform/scripts/publish-watchdog-knock-gate.js";
+  function runSend(extraStub = "", { list = { workflow_runs: [] }, listStub, withScript = true } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watchdog-signal-"));
     const bin = path.join(dir, "bin");
     const log = path.join(dir, "argv.log");
-    writeStubs(bin, { gh: `for a in "$@"; do printf '%s\\n' "$a" >> "${log}"; done\n${extraStub}` });
+    const listLog = path.join(dir, "list.log");
+    const listBody = path.join(dir, "list.json");
+    const calls = path.join(dir, "calls.log");
+    fs.writeFileSync(listBody, typeof list === "string" ? list : JSON.stringify(list));
+    if (withScript) {
+      fs.mkdirSync(path.dirname(path.join(dir, GATE_COPY)), { recursive: true });
+      fs.copyFileSync(GATE_SCRIPT, path.join(dir, GATE_COPY));
+    }
+    writeStubs(bin, {
+      gh: `case " $* " in
+  *" POST "*)
+    echo "post \${GH_TOKEN:-none}" >> "${calls}"
+    for a in "$@"; do printf '%s\\n' "$a" >> "${log}"; done
+    ${extraStub}
+    ;;
+  *)
+    echo "list \${GH_TOKEN:-none}" >> "${calls}"
+    for a in "$@"; do printf '%s\\n' "$a" >> "${listLog}"; done
+    ${listStub ?? `cat "${listBody}"`}
+    ;;
+esac`,
+      date: `echo "${new Date(NOW).toISOString()}"`,
+    });
     const step = signalReusable.jobs.signal.steps.find((st) => st.name === "Knock the publish watchdog sweep");
     const r = runStep(step, {
       cwd: dir,
       scratch: path.join(dir, "scratch"),
       env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", HOME: dir },
-      stepEnv: { GH_TOKEN: "stub-token" },
+      stepEnv: { GH_TOKEN: "stub-token", READ_TOKEN: "read-token" },
     });
-    return { r, args: fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
+    const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
+    return { r, args: lines(log), listArgs: lines(listLog), calls: lines(calls) };
   }
   let sent;
   const cleanSend = () => (sent ??= runSend());
@@ -1340,6 +1448,70 @@ test.describe("workflow files", () => {
   test("the event_type the signal sends equals the types the sweep caller listens for", () => {
     const type = cleanSend().args.find((a) => a.startsWith("event_type=")).slice("event_type=".length);
     expect(sweepCaller.on.repository_dispatch.types).toEqual([type]);
+  });
+
+  // THE KNOCK GATE, executed. Each test lists the sweep's runs through the
+  // stub and reads what the step then did.
+  const waitingRun = (over = {}) => ({ status: "pending", event: "repository_dispatch", created_at: iso(1), ...over });
+  const SENT = ["api", "-X", "POST", "repos/o/r/dispatches", "-f", "event_type=publish-watchdog"];
+
+  test("the knock reads the sweep's runs with the job's read-only token first, then sends with the App token", () => {
+    const { r, listArgs, calls } = cleanSend();
+    expect(r.status).toBe(0);
+    expect(calls).toEqual(["list read-token", "post stub-token"]);
+    // The file it asks about is the sweep caller's own file name.
+    expect(listArgs).toEqual(["api", `repos/o/r/actions/workflows/${path.basename(CALLER)}/runs?per_page=20`]);
+    expect(r.stdout.trim()).toBe("Sent the publish-watchdog dispatch.");
+  });
+
+  test("a sweep already waiting to start: no dispatch, exit 0, and one line with the count and nothing else", () => {
+    const { r, args, calls } = runSend("", { list: { workflow_runs: [waitingRun(), waitingRun({ status: "queued", event: "schedule" }), waitingRun({ status: "in_progress" })] } });
+    expect(r.status).toBe(0);
+    expect(args).toEqual([]);
+    expect(calls).toEqual(["list read-token"]);
+    expect(r.stdout.trim()).toBe("Skipped the publish-watchdog dispatch: 2 sweep run(s) already waiting to start.");
+  });
+
+  const STILL_KNOCKS = [
+    ["only a sweep in progress (it may already have read older state)", { list: { workflow_runs: [waitingRun({ status: "in_progress" }), waitingRun({ status: "completed" })] } }],
+    ["a pending sweep older than 45 minutes (one stuck run must not mute every knock)", { list: { workflow_runs: [waitingRun({ created_at: iso(46) })] } }],
+    ["a pending manual sweep (it may be a dry run)", { list: { workflow_runs: [waitingRun({ event: "workflow_dispatch" })] } }],
+    ["a listing that is not JSON", { list: "<html>not json" }],
+    ["a listing with no workflow_runs", { list: { message: "Not Found" } }],
+    ["a missing gate script, even with a sweep waiting", { list: { workflow_runs: [waitingRun()] }, withScript: false }],
+  ];
+  for (const [label, options] of STILL_KNOCKS) {
+    test(`the knock is still sent with ${label}`, () => {
+      const { r, args } = runSend("", options);
+      expect(r.status).toBe(0);
+      expect(args).toEqual(SENT);
+      expect(r.stdout).toContain("Sent the publish-watchdog dispatch.");
+    });
+  }
+
+  test("a failed read of the sweep's runs still knocks, logs the status only, and never parses the error body", () => {
+    // `gh api` prints the error body to STDOUT on failure. This one is shaped
+    // like a listing with a waiting sweep: parsing it would skip the knock.
+    const body = JSON.stringify({ workflow_runs: [waitingRun()], message: "SECRET-RESPONSE-BODY" });
+    const { r, args, calls } = runSend("", { listStub: `echo '${body}'; echo "gh: HTTP 403 SECRET-RESPONSE-BODY" >&2; exit 1` });
+    expect(r.status).toBe(0);
+    expect(calls).toEqual(["list read-token", "post stub-token"]);
+    expect(args).toEqual(SENT);
+    expect(r.stdout).toContain("::notice::Could not list the sweep's runs (HTTP 403); knocking without the gate.");
+    expect(r.stdout + r.stderr).not.toContain("SECRET-RESPONSE-BODY");
+  });
+
+  test("the gate runs in the step that sends, the job's last, and the read token is the job's own", () => {
+    // Knocks arrive seconds apart: a read taken before the checkout and the
+    // token mint would be stale by the time of the POST.
+    const steps = signalReusable.jobs.signal.steps;
+    const knock = steps.at(-1);
+    expect(knock.name).toBe("Knock the publish watchdog sweep");
+    expect(knock.env).toEqual({ GH_TOKEN: "${{ steps.app.outputs.token }}", READ_TOKEN: "${{ github.token }}" });
+    // Nothing widened for it: the workflow grant is unchanged and no job sets its own.
+    expect(signalReusable.permissions).toEqual({ contents: "read" });
+    expect(signalReusable.jobs.signal.permissions).toBeUndefined();
+    expect(steps.filter((st) => JSON.stringify(st).includes("github.token"))).toEqual([knock]);
   });
 
   // Evaluate the signal caller's job `if` the way GitHub does, with a fake

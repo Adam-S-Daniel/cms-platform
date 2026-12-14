@@ -1171,6 +1171,16 @@ real post sat unpublished for a day (adamdaniel.ai PR 5001).
   completes (the moment Publish is pressed); and when the production deploy
   succeeds. It mints a CMS automation App token (`contents: write`, this repo)
   and sends a payload-less `repository_dispatch` `publish-watchdog`.
+  **It sends nothing when a sweep is already waiting to start**: just before
+  the POST it lists the sweep's recent runs with the job's read-only token, and
+  `scripts/publish-watchdog-knock-gate.js` counts those that are `pending`,
+  `queued`, `requested` or `waiting`, were started by a dispatch or the
+  schedule, and are under 45 minutes old. A run that has not started reads
+  state after this event, so the knock would only cancel it (the group holds
+  one pending run; before the gate, 53 of 113 sweep runs on the two consumers
+  ended `cancelled` with no job). `in_progress` never counts, and **every
+  doubt knocks**: a failed read (a `::notice::` with the HTTP status), a
+  missing script, an answer that is not exactly `false <n>`.
 - **Sweep:** `publish-watchdog.yml` (caller of the same name) runs on that
   dispatch and every 6 hours, reads every open `cms/` PR through
   `scripts/publish-watchdog.js`, and opens or closes issues. While an armed
