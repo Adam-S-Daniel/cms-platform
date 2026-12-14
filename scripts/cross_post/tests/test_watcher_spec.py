@@ -136,7 +136,10 @@ def test_the_prompt_reads_the_procedure_from_origin_main_only():
 def test_the_prompt_keeps_the_tools_the_preflight_and_the_house_rules():
     prompt = _prompt()
     for kept in [
-        "TOOLS: `gh` is NOT authenticated in this environment; do not use it.",
+        # Owner decision C, cms-platform#1273 (2026-12-14): `gh api` is the
+        # fallback for proven calls only, never for pull requests or merges.
+        "When it does not, use `gh api` (REST only) for the same calls on this session's attached repositories",
+        "reading runs and job logs, dispatching a workflow, and issue, label and comment writes. Use `gh` for nothing else",
         "(`merge_method: merge`, never squash)",
         "git pushes from this session are allowed only to this session's designated `claude/...` branch",
         "PREFLIGHT, before anything else: use ToolSearch to confirm that every tool named above exists.",
