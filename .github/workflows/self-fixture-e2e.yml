@@ -32,7 +32,11 @@
 #      The two ADMIN legs run as ADMIN_SHARDS (3) jobs each, every job one bin
 #      of whole spec files packed by measured duration (ci-matrix.js
 #      --shard-specs), the shape e2e-tests.yml gives consumers
-#      (docs/E2E-PARALLELISM.md, 2026-11-30); the public legs stay whole;
+#      (docs/E2E-PARALLELISM.md, 2026-11-30); the public legs stay whole.
+#      `--max-failures=10` ends a leg at its tenth failed test. Playwright
+#      counts a test there only after its last retry, so the cap can only
+#      shorten a leg that is already red (2026-12-09: 54 failed tests kept one
+#      shard running 1,068 s; the tenth had failed by 257 s);
 #   5. a NON-VACUITY assertion: the leg's proof test must have PASSED on this
 #      project (the matrix names it). Admin legs: #527's archived-PDF test in
 #      cms-editorial-workflow.spec.js, asserted by the ONE shard whose bin
@@ -421,7 +425,9 @@ jobs:
           status=0
           # Raw output goes to the uploaded artifact; only aggregate counts reach
           # the public log (summarize-playwright.js, e2e/playwright-log-privacy.test.js).
-          npx playwright test --project="$PW_PROJECT" --reporter=list,html,json "${specs[@]}" \
+          # --max-failures counts a test only after its last retry, so it only
+          # shortens a leg that is already red (measured: 54 failures took 1,068 s).
+          npx playwright test --project="$PW_PROJECT" --max-failures=10 --reporter=list,html,json "${specs[@]}" \
             > /tmp/fixture-e2e.log 2>&1 || status=$?
           node summarize-playwright.js "${PLAYWRIGHT_JSON_OUTPUT_FILE}"
           exit "$status"
