@@ -678,7 +678,6 @@ const SPEC_RULES = {
   "e2e/workflow-retarget-edited.test.js": [
     /^examples\/site\/\.github\/workflows\/dependabot-auto-merge\.yml$/,
     /^examples\/site\/\.github\/workflows\/deploy-preview\.yml$/,
-    /^examples\/site\/\.github\/workflows\/e2e-stub\.yml$/,
     /^examples\/site\/\.github\/workflows\/e2e-tests\.yml$/,
     /^examples\/site\/\.github\/workflows\/parity-preview\.yml$/,
     /^examples\/site\/\.github\/workflows\/platform-pin-consistency\.yml$/,

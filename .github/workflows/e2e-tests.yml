@@ -103,6 +103,11 @@ on:
         required: false
         type: string
         default: ""
+      paths_ignore:
+        description: "Paths this suite cannot observe, one per line: an exact path or `dir/**` (e2e/paths-ignore-route.js). A pull request whose EVERY changed path is listed still runs each project job and still reports `e2e / e2e`, as a success without running a test. This is where a caller's trigger-level `paths-ignore` goes: on the trigger it leaves the required context unreported. A path under .github/workflows/ is never ignored. Empty = always run."
+        required: false
+        type: string
+        default: ""
     secrets:
       # Optional PAT for the GitHub API calls e2e/base.js makes when
       # TARGET=preview discovers the latest open PR, and for any real-lane
@@ -225,6 +230,17 @@ jobs:
       # request instead, and what still runs the whole suite against the
       # site's content: docs/CONTENT-PUBLISH-LATENCY.md.
       #
+      # PATHS-IGNORE: the same skip, for a pull request of any origin whose
+      # every changed path is on the caller's `paths_ignore` list (docs,
+      # infrastructure, tooling the suite never sees). The caller's trigger
+      # carries NO `paths`/`paths-ignore`: a filter there skips the workflow,
+      # the required `e2e / e2e` is never reported, and the stub that used to
+      # report it instead fired on mixed changesets too and went green minutes
+      # before this lane's gate existed (adamdaniel.ai PR 5374 and
+      # jodidaniel.com PR 719 auto-merged in that gap, 2026-12-08). One
+      # workflow, one `e2e / e2e` check run per head commit:
+      # e2e/required-context-single-publisher.test.js.
+      #
       # Every step from here to the report upload carries the same
       # `steps.route.outputs.route != 'content'` condition;
       # e2e/content-route.test.js fails if one is added without it.
@@ -236,6 +252,8 @@ jobs:
           from-cms: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'cms/') }}
           # A commit id, checked against the merge commit's second parent.
           head-sha: ${{ github.event.pull_request.head.sha }}
+          # The caller's list, matched in e2e/paths-ignore-route.js.
+          paths-ignore: ${{ inputs.paths_ignore }}
 
       - name: Install harness deps
         if: ${{ steps.route.outputs.route != 'content' }}
@@ -484,9 +502,10 @@ jobs:
   # ── The single required status context ────────────────────────────
   # Branch protection requires `<caller-job> / e2e` (e.g. `e2e / e2e`). The
   # matrix above surfaces one context PER PROJECT, which no ruleset names, so
-  # this job keeps the contract: it is the ONLY thing the ruleset (and the
-  # e2e-required-stub companion, which emits the same `e2e` job name on
-  # docs-only PRs) has to know about. Do NOT rename it.
+  # this job keeps the contract: it is the ONLY thing the ruleset has to know
+  # about, and the ONLY publisher of that context (a docs-only pull request
+  # reports here too, through the `paths_ignore` route above; there is no
+  # stub). Do NOT rename it.
   #
   # `always()` so a red/cancelled project still reports here instead of leaving
   # the required check pending forever ("Waiting for status to be reported" —
