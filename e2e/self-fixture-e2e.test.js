@@ -311,10 +311,10 @@ test.describe("self-fixture-e2e.yml: the work job (#527)", () => {
 
   test("a leg runs exactly the files select picked; an empty bin runs nothing", () => {
     expect(runInvocations("2/3").calls).toEqual([
-      "playwright test --project=webkit-iphone16 --reporter=list,html,json a.spec.js b.spec.js",
+      "playwright test --project=webkit-iphone16 --max-failures=10 --reporter=list,html,json a.spec.js b.spec.js",
     ]);
     expect(runInvocations("").calls).toEqual([
-      "playwright test --project=webkit-iphone16 --reporter=list,html,json a.spec.js b.spec.js",
+      "playwright test --project=webkit-iphone16 --max-failures=10 --reporter=list,html,json a.spec.js b.spec.js",
     ]);
     // No file arguments would make Playwright run EVERY spec: skip, green.
     const empty = runInvocations("3/3", "");

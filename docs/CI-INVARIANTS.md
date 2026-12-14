@@ -1141,6 +1141,13 @@ green with only "N flaky" in the counts. The summary adds one `::warning
 title=Flaky test (passed on retry)::` per flaky test, naming its spec file, line
 and project (never its title or error). A flaky warning is a bug to fix.
 
+A run that passes `--max-failures=N` stops at its Nth failed test, and Playwright
+records that as an `errors[]` entry. The summary does not count that entry as a
+fatal error: it prints "Stopped early after N failed tests (the failure cap);
+tests not reached are counted as skipped" (a `::notice` in Actions), with only
+the number taken from the message. Any other `errors[]` entry is still a fatal
+error.
+
 Every completed run uploads the raw log, JSON and HTML reports and test results
 to its diagnostics artifact. Those can hold page data, and a public repo's
 artifacts are public (7- or 14-day retention). The PR failure-summary comment is

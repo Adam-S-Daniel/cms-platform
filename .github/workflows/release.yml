@@ -291,7 +291,22 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             RELEASE_ARGS+=(--prerelease)
           fi
-          gh release create "$VERSION" "${RELEASE_ARGS[@]}"
+          # A failed create leaves no tag, and gh's own message does not say
+          # what to do next. v0.1.213's first run got HTTP 403 here after main
+          # took three pushes, one to a workflow file, during the candidate wait
+          # (docs/OPERATIONS.md). So say how far main has moved past the commit
+          # being tagged: two validated integers, never a response body.
+          if ! gh release create "$VERSION" "${RELEASE_ARGS[@]}"; then
+            moved="$(gh api "repos/$GH_REPO/compare/$TARGET...main" --jq '[.ahead_by, ([.files[].filename | select(startswith(".github/workflows/"))] | length)] | @tsv')" || moved=""
+            ahead="" changed=""
+            IFS=$'\t' read -r ahead changed <<< "$moved" || true
+            if [[ "$ahead" =~ ^[0-9]+$ && "$changed" =~ ^[0-9]+$ ]]; then
+              echo "::error title=Release not created::${VERSION} was not created at ${TARGET}. main is now ${ahead} commit(s) past that commit, with ${changed} changed file(s) under .github/workflows/. If main moved during the candidate wait, dispatch again from current main (docs/OPERATIONS.md, 'One release at a time'); if both numbers are 0, main did not move and the cause is in gh's message above."
+            else
+              echo "::error title=Release not created::${VERSION} was not created at ${TARGET}, and how far main has moved since could not be read. If main moved during the candidate wait, dispatch again from current main (docs/OPERATIONS.md, 'One release at a time')."
+            fi
+            exit 1
+          fi
           if [ "$PRERELEASE" = "true" ]; then
             # `--prerelease` is what keeps this off `repos/<repo>/releases/latest`,
             # which is the ONLY thing platform-bump resolves. A consumer therefore

@@ -102,6 +102,7 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 | `docs/CONTENT-PUBLISH-LATENCY.md` | the content route, a post's time-to-live, an e2e or site-verify job that did no work. |
 | `docs/PUBLISHING-UX.md` | what an editor sees of publish/status, or a spec that publishes. |
 | `docs/CROSS-POSTING.md` | `cross-post.yml`, `scripts/cross_post/cross_post.py`, Mastodon dedupe, the LinkedIn leg and its 60-day token, the Substack paste-by-hand leg. |
+| `docs/CROSS-POST-WATCHER.md` | the cross-post watcher routine: its procedure, its claude.ai settings, the prompt to paste, what the routine may write. |
 | `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`: checks, config, secrets. |
 | `docs/MEDIA-ARCHIVE.md` | the private PDF archive, the `pdf_public` gate. |
 | `docs/HEALTH-AUDIT-CLOSE-RULE.md` | when the health audit closes. |
