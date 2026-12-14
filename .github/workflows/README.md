@@ -2,7 +2,10 @@
 
 These are `workflow_call` workflows. A site consumes one from a thin wrapper in
 its own `.github/workflows/` that owns the trigger (`on:`), `paths-ignore`, and
-`run-name`, then delegates the work here. Copyable wrappers live in
+`run-name`, then delegates the work here. A wrapper whose job publishes a
+REQUIRED context is the exception: it carries no path filter and passes its
+list as an input instead (`docs/CI-INVARIANTS.md`, "A required context has one
+publisher"). Copyable wrappers live in
 [`examples/site/.github/workflows/`](../../examples/site/.github/workflows/).
 
 Pin the `uses:` reference to a release tag (`@v0.1.1`) or full SHA —

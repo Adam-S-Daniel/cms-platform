@@ -123,7 +123,7 @@ test.describe("prerelease guard — the wiring that makes it BLOCK a merge", () 
   // check run, and branch protection then hangs forever on "Waiting for status
   // to be reported" — the trap platform-pin-consistency.yml's caller documents.
   //
-  // And the usual remedy is unavailable here: a mirroring stub (e2e-stub.yml)
+  // And a mirroring stub (the retired e2e-stub.yml pattern) is no remedy: it
   // emits a SYNTHETIC success, so a content-only PR on a branch already pinned
   // to an RC would collect that pass and stay mergeable. The pin does not have
   // to change in the PR for the pin to be wrong. So this caller may never carry

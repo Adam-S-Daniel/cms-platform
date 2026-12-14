@@ -587,6 +587,35 @@ eviction, org cancellation policy.
 the runner-starvation carve-out is a cancelled shape, and that audit scans
 `schedule`/`push`, while this failure is on `pull_request`.
 
+## A required context has one publisher (#1276)
+
+A REQUIRED context must be reported by exactly one workflow per head commit.
+Both consumers published `e2e / e2e` from two: `e2e-tests.yml` (the real
+Playwright lane, with a trigger-level `paths-ignore`) and `e2e-stub.yml` (a
+five-second synthetic success with the same list as `paths`). The two filters
+are not complements: `paths` starts the stub when ANY changed file matches,
+`paths-ignore` skips the real lane only when EVERY file does. So a pull request
+touching `AGENTS.md` plus one other file started both, and the stub went green
+two to seventeen minutes before the real check run existed. On 2026-12-08 the
+AGENTS.md sync auto-merged inside that gap on both sites
+([adamdaniel.ai PR 5374](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5374),
+merged 16:09:13Z, real gate started 16:11:25Z;
+[jodidaniel.com PR 719](https://github.com/jodidaniel/jodidaniel.com/pull/719),
+merged 16:09:26Z, real gate started 16:10:50Z). Both real runs passed
+afterwards. A ruleset cannot tell the two apart: both come from the same app,
+so an integration id does not help.
+
+The rule since v0.1.222: **a caller that publishes a required context carries
+no `paths` or `paths-ignore` on its trigger.** The list moves into the
+reusable as an input (`e2e-tests.yml`'s `paths_ignore`), the `content-route`
+composite routes `content` when every changed path is on it
+(`e2e/paths-ignore-route.js`; `.github/workflows/` is never ignored), and the
+job reports success without running a test. `e2e/required-context-single-publisher.test.js`
+locks the platform side; `e2e/consumer-required-check-mirrors.test.js` runs in
+each site's own lane and fails a site caller that still filters its trigger or
+still has a stub. Callers that publish nothing required keep their path
+filters (`.github/workflows/README.md`).
+
 ## E2E workflow matrix (ported)
 
 Every e2e workflow is a **reusable `workflow_call` here plus a thin caller in
