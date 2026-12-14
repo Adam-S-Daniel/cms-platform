@@ -684,6 +684,10 @@ const PLATFORM_META_SPECS = [
   // trigger of the one that publishes `e2e / e2e` (the stub it replaced raced
   // the real lane). Reads the platform examples/site/.github templates.
   "required-context-single-publisher.test.js",
+  // Parses every consumer-run lint's require graph and fails when it leaves
+  // e2e/ (a consumer has only a copy of this directory). About the platform's
+  // own harness code, so platform-internal.
+  "e2e-only-require-closure.test.js",
   // Reads examples/site + repo-settings.yml (the prerelease merge guard's
   // template + ruleset wiring); neither exists in a consumed checkout.
   "prerelease-guard.test.js",
