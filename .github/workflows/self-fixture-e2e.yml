@@ -182,8 +182,13 @@ jobs:
 
       # Deny-list salience: a change is NON-salient only when every changed path
       # is one of the shapes below; anything else — or a diff that cannot be
-      # computed — runs the suite (fail-safe). A push to main always runs it, so
-      # main's own result and the apt .deb cache stay fresh. SHAs come from the
+      # computed — runs the suite (fail-safe). A pull request diffs base...head;
+      # a push to main diffs before..after and runs in full when either SHA is
+      # empty or all zeros, or the diff fails (owner decision 1, #1271). Pushes
+      # that run (80 of the last 100 on 2026-12-14) keep main's result and the
+      # apt .deb cache fresh. Synced tooling (`.githooks/`, `skills.lock`,
+      # `scripts/skill_gates/`) is not salient: no @lane: local spec reads it.
+      # SHAs come from the
       # event payload file, never `${{ github.event.* }}` in a script (the
       # rendered command is echoed). NUL-delimited and `--no-renames`
       # (e2e/salience-git-paths.test.js: quoting and rename-destination bugs).
@@ -195,24 +200,40 @@ jobs:
             case "$1" in
               e2e/fixture-site/*|e2e/fixture-site-singlepage/*) return 0 ;;
               docs/*|infrastructure/*|oauth-proxy/*|scripts/cross_post/*|scripts/media_discovery/*|LICENSE) return 1 ;;
+              .githooks/*|skills.lock|scripts/skill_gates/*) return 1 ;;
               *.md) return 1 ;;
               *) return 0 ;;
             esac
           }
           run=true
+          range=""
+          zero='^0+$'
+          sha='^[0-9a-f]{40}$'
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
             base="$(jq -r '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH")"
             head="$(jq -r '.pull_request.head.sha // empty' "$GITHUB_EVENT_PATH")"
+            if [ -n "$base" ] && [ -n "$head" ]; then range="${base}...${head}"; fi
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            before="$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")"
+            after="$(jq -r '.after // empty' "$GITHUB_EVENT_PATH")"
+            # A new branch or a forced first push has an all-zero `before`.
+            if [[ "$before" =~ $sha && "$after" =~ $sha ]] \
+              && ! [[ "$before" =~ $zero || "$after" =~ $zero ]]; then
+              range="${before}..${after}"
+            fi
+          fi
+          if [ -n "$range" ]; then
             list="${RUNNER_TEMP}/fixture-e2e-changed"
-            if [ -n "$base" ] && [ -n "$head" ] \
-              && git diff --name-only -z --no-renames "${base}...${head}" > "$list"; then
+            if git diff --name-only -z --no-renames "$range" > "$list" && [ -s "$list" ]; then
               run=false
               while IFS= read -r -d '' f; do
                 if is_salient "$f"; then run=true; break; fi
               done < "$list"
             else
-              echo "::warning::could not compute the PR diff; running the suite (fail-safe)"
+              echo "::warning::could not compute the diff, or it was empty; running the suite (fail-safe)"
             fi
+          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ] || [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            echo "::warning::no usable commit range in the event; running the suite (fail-safe)"
           fi
           echo "salient: ${run}"
           echo "salient=${run}" >> "$GITHUB_OUTPUT"

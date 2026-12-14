@@ -390,7 +390,7 @@ no-op for anyone but Dependabot. → `docs/CONTRIBUTING.md`.
 | PR/push workflow | Salient paths |
 |---|---|
 | `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`) |
-| `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery}/`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; push to main always |
+| `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery,skill_gates}/`, `.githooks/`, `skills.lock`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; a push to main uses the same list on `before..after`, and runs in full on an empty, all-zero or failed diff |
 | `self-release-review-gate.yml` | all (required; in-job: enforces only on a release-bearing PR, success otherwise) |
 | `self-dependabot-auto-merge.yml` | all (an actuator, skipped unless Dependabot) |
 | `repo-settings-pat-verify.yml` | its own file (`on.paths`; not required) |

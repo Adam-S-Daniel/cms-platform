@@ -447,6 +447,11 @@ test.describe("self-fixture-e2e.yml: salience is a fail-safe deny-list (#527)", 
     { files: { "e2e/cms-editorial-workflow.spec.js": "x\n" }, salient: true },
     { files: { ".github/workflows/self-fixture-e2e.yml": "x\n" }, salient: true },
     { files: { "theme/admin/café.js": "x\n" }, salient: true },
+    // Synced tooling the fixture never reads (#1271 backlog D).
+    { files: { ".githooks/dated-phrasing.js": "x\n", "skills.lock": "x\n" }, salient: false },
+    { files: { "scripts/skill_gates/check_skill_gates.py": "x\n" }, salient: false },
+    { files: { "skills.lock": "x\n", "theme/_layouts/post.html": "x\n" }, salient: true },
+    { files: { ".github/workflows/agent-checks.yml": "x\n" }, salient: true },
   ];
 
   for (const { files, salient: want } of CASES) {
@@ -470,11 +475,34 @@ test.describe("self-fixture-e2e.yml: salience is a fail-safe deny-list (#527)", 
     expect(salient("pull_request", payload, repo)).toBe(true);
   });
 
-  test("a push to main always runs, and an uncomputable diff runs (fail-safe)", () => {
+  test("a push diffs before..after (#1271 backlog E)", () => {
+    sb = createSandbox("fixture-e2e-salient-");
+    const repo = sb.initRepo("site");
+    const a = sb.commit(repo, { "seed.txt": "base\n" }, "base");
+    const b = sb.commit(repo, { "docs/a.md": "x\n", "skills.lock": "x\n" }, "docs and lock");
+    const c = sb.commit(repo, { "theme/_layouts/post.html": "x\n" }, "layout");
+    expect(salient("push", { ref: "refs/heads/main", before: a, after: b }, repo)).toBe(false);
+    expect(salient("push", { ref: "refs/heads/main", before: b, after: c }, repo)).toBe(true);
+    // Several commits in one push: any salient one runs the suite.
+    expect(salient("push", { ref: "refs/heads/main", before: a, after: c }, repo)).toBe(true);
+  });
+
+  test("a push runs in full on an all-zero, missing, unknown or empty range (fail-safe)", () => {
+    sb = createSandbox("fixture-e2e-salient-");
+    const repo = sb.initRepo("site");
+    const a = sb.commit(repo, { "docs/a.md": "x\n" }, "only docs");
+    expect(salient("push", { ref: "refs/heads/main" }, repo)).toBe(true);
+    expect(salient("push", { before: "0".repeat(40), after: a }, repo)).toBe(true);
+    expect(salient("push", { before: a, after: "0".repeat(40) }, repo)).toBe(true);
+    expect(salient("push", { before: "1".repeat(40), after: a }, repo)).toBe(true);
+    expect(salient("push", { before: a, after: a }, repo)).toBe(true);
+    expect(salient("push", { before: "not-a-sha", after: a }, repo)).toBe(true);
+  });
+
+  test("an uncomputable PR diff runs (fail-safe)", () => {
     sb = createSandbox("fixture-e2e-salient-");
     const repo = sb.initRepo("site");
     sb.commit(repo, { "docs/a.md": "x\n" }, "only docs");
-    expect(salient("push", { ref: "refs/heads/main" }, repo)).toBe(true);
     const missing = { pull_request: { base: { sha: "0".repeat(40) }, head: { sha: "1".repeat(40) } } };
     expect(salient("pull_request", missing, repo)).toBe(true);
     expect(salient("pull_request", {}, repo)).toBe(true);
