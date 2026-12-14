@@ -680,9 +680,10 @@ const PLATFORM_META_SPECS = [
   "publish-via-auto-merge.test.js",
   "publish-via-auto-merge-browser.spec.js",
   "regression-video.spec.js",
-  // #16 — locks the e2e required-check stub's `paths:` to e2e-tests.yml's
-  // `paths-ignore` by reading the platform examples/site/.github templates.
-  "required-check-stub-paths.test.js",
+  // One publisher per required consumer context and no path filter on the
+  // trigger of the one that publishes `e2e / e2e` (the stub it replaced raced
+  // the real lane). Reads the platform examples/site/.github templates.
+  "required-context-single-publisher.test.js",
   // Reads examples/site + repo-settings.yml (the prerelease merge guard's
   // template + ruleset wiring); neither exists in a consumed checkout.
   "prerelease-guard.test.js",

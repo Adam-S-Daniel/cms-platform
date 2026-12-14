@@ -210,7 +210,7 @@ test.describe("#222 lint coverage — the candidate scan sees the real callers",
       "examples/site callers absent (consumed checkout)",
     );
     const labels = candidateWorkflowPaths().map((f) => path.relative(REPO_ROOT, f));
-    for (const name of ["deploy-preview.yml", "e2e-tests.yml", "e2e-stub.yml"]) {
+    for (const name of ["deploy-preview.yml", "e2e-tests.yml"]) {
       expect(labels).toContain(path.join("examples", "site", ".github", "workflows", name));
     }
   });

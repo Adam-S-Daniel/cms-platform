@@ -102,6 +102,10 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-14 — cms-platform/platform-release-and-bump — edit
+- Change: the "wait for the real e2e run, not just the docs-stub" sentence no longer cites the stub caller by file name, because the template is deleted from `examples/site/.github/workflows/` and each site's copy goes with its next bump (PR from branch `claude/e2e-gate-20261214`)
+- Eval: wording-only: the parenthetical names the stub without a path that no longer resolves; the rule (wait for the real e2e run), the bump procedure, the verifier and the merge rule are unchanged
+
 ## 2026-12-13 — cms-platform/code-quality — edit
 - Motivation: the "Run the checks" block went in #1267, leaving two gotchas that only applied to it (issue #1266)
 - Change: the "RuboCop is NOT in the site `Gemfile`" and "ESLint `detect-*-regexp` are warnings" bullets are removed, and the banner no longer points at the RuboCop trap; the bespoke-e2e-lint-tests and "No `code-quality.yml`" gotchas stay (PR for #1266)

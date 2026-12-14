@@ -45,7 +45,7 @@ in this repo's `skills/`).
 | Workers | `CI_WORKERS = "150%"` (6 on 4 vCPU), opt-in per lane | `e2e/ci-matrix.js`, the reusable's `workers` input | measured best on the one-project job shape |
 | `node-unit-lints` workers | `PW_WORKERS: '100%'` | `self-ci.yml` | measured best on that job's shape |
 | Matrix | static `include`: `e2e-tests.yml`'s equals `node e2e/ci-matrix.js --matrix`; `self-fixture-e2e.yml`'s admin legs derive from `ADMIN_SHARDS` | `e2e-tests.yml`, `self-fixture-e2e.yml` | a missing entry silently stops running a project or shard; `e2e/ci-matrix.test.js`, `e2e/self-fixture-e2e.test.js` |
-| Required context | the aggregating `e2e` job (`needs: project`, `if: always()`) | `e2e-tests.yml` | rulesets and `e2e-stub.yml` name only `e2e / e2e` |
+| Required context | the aggregating `e2e` job (`needs: project`, `if: always()`) | `e2e-tests.yml` | rulesets name only `e2e / e2e`, and nothing else publishes it (`e2e/required-context-single-publisher.test.js`) |
 | Engines per job | one, from `node e2e/ci-matrix.js --engine <project>` | `e2e-tests.yml` | no cache key, cannot go stale |
 | `PW_PROJECT` on every harness step | the projects it runs | all harness workflows | else the self-heal downloads unused engines; `e2e/engine-scope-lint.test.js` |
 | Per-navigation frames | `DISABLE_PER_TEST_VIDEOS=1` | `e2e-tests.yml`, `self-fixture-e2e.yml` | nothing reads them |
@@ -536,8 +536,9 @@ change the policy, edit `CI_WORKERS` in `e2e/ci-matrix.js` (locked by
   throws otherwise) and add it to `e2e-tests.yml`'s static matrix; `ci-matrix.test.js`
   says which entry is missing.
 - **The required context is the aggregating `e2e` gate job** (`needs: project`,
-  `if: always()`, fails on any non-success matrix result), so rulesets and the
-  `e2e-stub.yml` companion name exactly `e2e / e2e`.
+  `if: always()`, fails on any non-success matrix result), so rulesets name exactly
+  `e2e / e2e`. It is that context's only publisher: a docs-only pull request
+  reports through the same job (the `paths_ignore` input), not through a stub.
 - **Artifacts and failure-comment markers are slot-scoped**
   (`playwright-report-<slot>`, `e2e-failure-summary-<slot>`, where a slot is
   the project or `<project>-shard-<i>-of-<n>`). Jobs sharing either would

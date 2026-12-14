@@ -1,299 +1,150 @@
-// @lane: local — pure-fs, CONSUMER-ONLY lint (parses with the `yaml` library,
-// never regex) of a live cms-platform consumer's OWN e2e required-check pair:
-// `<SITE_ROOT>/.github/workflows/e2e-tests.yml` and `.../e2e-stub.yml`.
-//
-// WHY THIS EXISTS
-// ---------------
-// `e2e / e2e` is a REQUIRED status context on a consumer's `main` ruleset (see
-// repo-settings.yml, `ruleset_library.consumer-main`). The heavy Playwright
-// lane carries a `paths-ignore`, so a docs-/infra-/tooling-only PR skips it —
-// and a workflow excluded by `paths:` / `paths-ignore:` emits NO check run at
-// all, not a neutral or a skipped one. The stub caller fires on exactly the
-// complement (its `paths:` IS the heavy lane's `paths-ignore`) and emits a
-// synthetic `e2e / e2e` success, which is the only reason a docs-only PR stays
-// mergeable instead of parking forever on "Waiting for status to be reported".
-//
-// The two lists are therefore a MIRROR, and either direction of drift opens a
-// hole: a PR whose files match NEITHER filter gets an `e2e / e2e` check run
-// from neither workflow and hangs forever, while a PR matching BOTH needlessly
-// double-reports the context. Same argument for `pull_request.types` (#145): a
-// retargeted docs-only PR needs the stub to re-fire on the new base exactly
-// like the heavy lane does, or the required context is withdrawn and never
-// restored.
-//
-// Two more filters the mirror argument silently assumed but did not check:
-//
-//   - `pull_request.branches`. Agreeing about paths and types means nothing if
-//     the two lanes disagree about which BASE they watch. Move the stub's
-//     `branches` off `main` and a docs-only PR targeting `main` matches the
-//     heavy lane's `paths-ignore` (no run) AND falls outside the stub's
-//     `branches` (no run) — `e2e / e2e` reports from neither and the PR hangs,
-//     with `paths` and `types` still perfectly mirrored.
-//   - the two must use OPPOSITE filter KEYS. GitHub rejects `paths` and
-//     `paths-ignore` on the SAME event, so a stub that gained a `paths-ignore`
-//     beside its `paths` would never run at all — and every docs-only PR would
-//     hang while the list comparison went on passing, because the list it
-//     compares is still present and still correct.
-//
-// WHAT WAS — AND WAS NOT — COVERED BEFORE THIS FILE
-// ------------------------------------------------
-// `e2e/required-check-stub-paths.test.js` locks the same mirror on the PLATFORM
-// TEMPLATE, the pair under this repo's own examples tree that a site copies
-// from, and `test.skip`s the moment those template files are absent — which is
-// every consumed checkout. Nothing checked a consumer's OWN copy once it had
-// been copied away from the template. Both consumers' pairs happen to match the
-// template today, so the gap was LATENT, never live; this spec closes it by
-// asserting the mirror where it actually has to hold — in the repo whose branch
-// protection is doing the waiting.
-//
-// CONSUMER ONLY, never platform. This spec reads ONLY
-// `<SITE_ROOT>/.github/workflows/` — no platform-source path (not the examples
-// template tree, not the repo root used as a content root) appears anywhere in
-// this file. It is deliberately NOT registered in PLATFORM_META_SPECS:
-// `playwright.config.js` testIgnores every registered name on a CONSUMER lane,
-// so registering this one would silently void it on the exact repos it exists
-// to protect. That is the cms-platform#244 lesson that shaped its sibling
-// `e2e/dependabot-theme-gem-ignored.test.js`, which is unregistered for the
-// same reason and whose shape this file follows.
-//
-// Parsing is the `yaml` library — a real parser, never a regex over workflow
-// source — but deliberately NOT via `e2e/workflow-yaml-utils.js`: the meta-spec
-// registry's `workflows-def` detector treats a require of that helper as an
-// UNCONDITIONAL platform-internal signal, which would force this file into
-// PLATFORM_META_SPECS and undo the paragraph above. `e2e/dependabot-config-utils.js`
-// reaches for the library directly for exactly this reason.
-//
-// Skip semantics: `test.skip()` fires ONLY when SITE_ROOT is unset (the
-// platform's own self-CI, where the template lint named above is the coverage
-// of this invariant). A genuinely SITE_ROOT-having run whose consumer is
-// missing either file FAILS — a site that ships the heavy lane without the stub
-// (or the reverse) is precisely the hang this lint exists to prevent, not a
-// case to wave through as "nothing to guard here".
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = require("yaml");
 const { test, expect } = require("./base");
+const { parsePatterns, matcherFor } = require("./paths-ignore-route");
+
+// CONSUMER-mode twin of e2e/required-context-single-publisher.test.js: the
+// same shape, checked on the workflows a site actually ships.
+//
+// The file keeps its old name (it is quoted, unregistered on purpose, in
+// playwright.config.js and cited by sibling consumer lints). It used to lock
+// a PAIR: `e2e-tests.yml` with a trigger-level `paths-ignore`, and
+// `e2e-stub.yml` reporting the same REQUIRED `e2e / e2e` behind the mirrored
+// `paths`. The pair was never a partition. `paths` fires when ANY changed file
+// matches; `paths-ignore` skips only when EVERY changed file matches, so a
+// mixed pull request fired both and the stub's success arrived minutes before
+// the real lane's gate job existed. adamdaniel.ai pull request 5374 and
+// jodidaniel.com pull request 719 auto-merged in that gap on 2026-12-08.
+//
+// The shape now: ONE workflow publishes `e2e / e2e`. Its trigger has no path
+// filter, so it always reports; the paths the suite cannot observe go in the
+// `paths_ignore` input, and the job succeeds without running a test when every
+// changed path is on that list.
+//
+// WHY THIS RUNS ON THE CONSUMER, AND WHAT A RED HERE MEANS. `platform-bump`
+// re-pins a site's callers and deletes `e2e-stub.yml` (it left the canonical
+// set), but it does not rewrite a caller that already exists. A site whose
+// `e2e-tests.yml` still carries `paths-ignore` after that bump would publish
+// `e2e / e2e` from NOTHING on a docs-only pull request, which then waits
+// forever. This lint runs in the site's own e2e lane, on the bump or candidate
+// pull request itself (it changes workflow files, so the lane runs), and keeps
+// that pull request red until the caller is converted:
+//
+//   1. delete the `paths-ignore:` block under `on.pull_request` in
+//      .github/workflows/e2e-tests.yml;
+//   2. add the same entries, one per line, as `paths_ignore: |` under the `e2e`
+//      job's `with:` (see examples/site/.github/workflows/e2e-tests.yml);
+//   3. make sure .github/workflows/e2e-stub.yml is gone.
+//
+// Deliberately absent from PLATFORM_META_SPECS, like its siblings: registering
+// it would testIgnore it on every consumer lane, the only place it has a
+// subject. With SITE_ROOT unset (platform self-CI) every test skips.
 
 const CONSUMER = !!process.env.SITE_ROOT;
 const WORKFLOWS_DIR = CONSUMER ? path.join(process.env.SITE_ROOT, ".github", "workflows") : null;
-const HEAVY_PATH = CONSUMER ? path.join(WORKFLOWS_DIR, "e2e-tests.yml") : null;
-const STUB_PATH = CONSUMER ? path.join(WORKFLOWS_DIR, "e2e-stub.yml") : null;
+const HEAVY = "e2e-tests.yml";
+const STUB = "e2e-stub.yml";
 
 const SKIP_REASON =
-  "SITE_ROOT is unset (platform self-CI) — a consumer's own .github/workflows tree is not " +
-  "present here; see e2e/required-check-stub-paths.test.js for the platform-mode coverage of " +
-  "this same mirror invariant against the examples template pair.";
+  "SITE_ROOT is unset (platform self-CI): a consumer's own .github/workflows tree is not present " +
+  "here; e2e/required-context-single-publisher.test.js covers the examples templates.";
 
-// The `on:` value of a parsed workflow, asserted to be a real mapping. A bare
-// `on:` (no value) parses to null, and a YAML-1.1-schema parser would hand back
-// the BOOLEAN `true` for the key — either way the trigger block is unreadable
-// and every downstream assertion would compare `undefined` to `undefined` and
-// pass vacuously. Fail loudly instead.
-function triggersOf(label, doc) {
-  const on = doc && doc.on;
-  expect(
-    on !== null && typeof on === "object" && !Array.isArray(on),
-    `${label}: the \`on:\` block must parse as a mapping of trigger names (got ` +
-      `${JSON.stringify(on)}). A boolean here means the file was read with a YAML 1.1 schema ` +
-      `that folds the \`on\` KEY into \`true\`; a null means \`on:\` was left empty.`,
-  ).toBe(true);
-  return on;
+const isMapping = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+function readWorkflowFile(name) {
+  const file = path.join(WORKFLOWS_DIR, name);
+  expect(fs.existsSync(file), `${file} does not exist: nothing would publish the required e2e / e2e`).toBe(true);
+  const doc = YAML.parse(fs.readFileSync(file, "utf8"));
+  expect(isMapping(doc), `${name} must parse to a YAML mapping`).toBe(true);
+  return doc;
 }
 
-// `on.pull_request` for one of the pair, asserted present. Both callers are
-// pull_request-driven by design — the required `e2e / e2e` context only ever
-// arises from a PR event — so a missing block is a failure, not an absence to
-// route around.
-function pullRequestOf(label, doc) {
-  const pr = triggersOf(label, doc).pull_request;
-  expect(
-    pr !== null && typeof pr === "object" && !Array.isArray(pr),
-    `${label}: must declare an \`on.pull_request:\` block with the filters that decide whether ` +
-      `this lane reports the required \`e2e / e2e\` context.`,
-  ).toBe(true);
-  return pr;
+// The `e2e` caller job of the consumer's e2e-tests.yml, ASSERTED to be the job
+// that publishes `e2e / e2e` through the platform's e2e-tests.yml reusable.
+function heavyJob() {
+  const doc = readWorkflowFile(HEAVY);
+  const job = (isMapping(doc.jobs) ? doc.jobs : {}).e2e;
+  expect(isMapping(job), `${HEAVY} must define a job with the id \`e2e\` (the context's first half)`).toBe(true);
+  expect(job.name === undefined || job.name === "e2e", `${HEAVY}: the \`e2e\` job must not be renamed`).toBe(true);
+  expect(String(job.uses || ""), `${HEAVY}: the \`e2e\` job must call the platform's e2e-tests.yml reusable`).toMatch(
+    /\/\.github\/workflows\/e2e-tests\.yml@/,
+  );
+  return { doc, job };
 }
 
-// Read + parse BOTH callers, returning them alongside the count of files
-// actually parsed. The existence check is an assertion rather than a skip (see
-// the header), and the read itself sits OUTSIDE any try/catch: an ENOENT or a
-// permissions failure must surface as the error it is, never be mistaken for a
-// malformed-input case this lint decided to tolerate.
-//
-// `count` is DERIVED FROM WHAT PARSED, not from the length of the list above.
-// It used to be `files.length` — a literal 2-element array — which made the
-// fail-on-zero test downstream a TAUTOLOGY: `toBeGreaterThan(0)` and `toBe(2)`
-// were both true no matter what the files contained, including an empty file
-// that parses to `null`. A count that cannot disagree with its own assertion is
-// not a check; it is a comment that costs a test slot. Now a file that parses to
-// anything other than a mapping is not counted, so `toBe(2)` fails on exactly the
-// case the assertion claims to rule out.
-function parsePair() {
-  const files = [
-    { label: "e2e-tests.yml", file: HEAVY_PATH },
-    { label: "e2e-stub.yml", file: STUB_PATH },
-  ];
-  const parsed = {};
-  let count = 0;
-  for (const { label, file } of files) {
-    expect(
-      fs.existsSync(file),
-      `${file} does not exist. A consumer that carries one half of the e2e required-check pair ` +
-        `without the other cannot satisfy the required \`e2e / e2e\` context on every PR shape: ` +
-        `whichever lane is missing, the PRs it was meant to cover hang on "Waiting for status to ` +
-        `be reported". Ship both callers, or neither plus a ruleset that does not require the ` +
-        `context.`,
-    ).toBe(true);
-    const doc = YAML.parse(fs.readFileSync(file, "utf8"));
-    if (doc !== null && typeof doc === "object" && !Array.isArray(doc)) count += 1;
-    parsed[label] = doc;
-  }
-  return { parsed, count };
-}
-
-test.describe("consumer e2e required-check pair: the stub mirrors the heavy lane's filters", () => {
-  // Fail-on-zero. A lint that silently examines nothing looks exactly like a
-  // lint that found nothing wrong — the class of miss that shipped when
-  // `listWorkflows`, which yields ABSOLUTE paths, was fed to `readWorkflow`,
-  // which takes BASENAMES, and the loop body never ran. Belt and braces: the
-  // function names above are written without a trailing `(` on purpose, so the
-  // meta-spec registry's `workflows-def` detector cannot key off them even if
-  // its comment-stripping pass ever changes.
-  test("both of this consumer's e2e callers were read and parsed", () => {
+test.describe("consumer `e2e / e2e`: one publisher, and its trigger has no path filter", () => {
+  test("the trigger of e2e-tests.yml has no `paths` or `paths-ignore`", () => {
     test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed, count } = parsePair();
-    expect(count, "this lint must examine a non-zero number of workflow files").toBeGreaterThan(0);
+    const { doc } = heavyJob();
+    const on = doc.on;
     expect(
-      count,
-      "both halves of the e2e required-check pair must parse to a real YAML MAPPING — an empty " +
-        "or scalar file parses to null/a string, reports no check run, and would leave every " +
-        "list comparison below comparing two absences",
-    ).toBe(2);
-    expect(
-      Object.keys(parsed).sort(),
-      "the parsed pair must be exactly the heavy lane and its stub",
-    ).toEqual(["e2e-stub.yml", "e2e-tests.yml"]);
+      isMapping(on),
+      `${HEAVY}: the \`on:\` block must parse as a mapping of trigger names (got ${JSON.stringify(on)})`,
+    ).toBe(true);
+    const pr = on.pull_request;
+    expect(isMapping(pr), `${HEAVY}: must declare an \`on.pull_request:\` block`).toBe(true);
+    for (const key of ["paths", "paths-ignore"]) {
+      expect(
+        pr[key],
+        `${HEAVY}: \`on.pull_request.${key}\` skips the whole workflow, so the REQUIRED e2e / e2e is ` +
+          "never reported on the pull requests it filters out and they wait forever (there is no " +
+          "stub any more). Delete the block and pass the same entries as the `paths_ignore` input " +
+          "under the `e2e` job's `with:`.",
+      ).toBeUndefined();
+    }
   });
 
-  test("stub `paths` equals e2e-tests `paths-ignore` (same entries, same order)", () => {
+  test("no second workflow publishes an `e2e / ...` context", () => {
     test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed } = parsePair();
-    const ignore = pullRequestOf("e2e-tests.yml", parsed["e2e-tests.yml"])["paths-ignore"];
-    const paths = pullRequestOf("e2e-stub.yml", parsed["e2e-stub.yml"]).paths;
+    heavyJob();
     expect(
-      Array.isArray(ignore),
-      "e2e-tests.yml must declare on.pull_request.paths-ignore — it is the list the stub mirrors",
-    ).toBe(true);
+      fs.existsSync(path.join(WORKFLOWS_DIR, STUB)),
+      `${STUB} must be deleted: it reports the same e2e / e2e as the real lane, fires alongside it ` +
+        "on any pull request that touches one listed path, and goes green first.",
+    ).toBe(false);
+    const others = [];
+    let parsed = 0;
+    for (const name of fs.readdirSync(WORKFLOWS_DIR).filter((f) => /\.ya?ml$/.test(f)).sort()) {
+      const doc = YAML.parse(fs.readFileSync(path.join(WORKFLOWS_DIR, name), "utf8"));
+      if (!isMapping(doc) || !isMapping(doc.jobs)) continue;
+      parsed += 1;
+      if (name === HEAVY) continue;
+      for (const [jobId, job] of Object.entries(doc.jobs)) {
+        if (!isMapping(job) || job.uses == null) continue;
+        if (String(job.name != null ? job.name : jobId) === "e2e") others.push(`${name} (job ${jobId})`);
+      }
+    }
+    expect(parsed, "this lint must examine a non-zero number of workflow files").toBeGreaterThan(0);
     expect(
-      Array.isArray(paths),
-      "e2e-stub.yml must declare on.pull_request.paths — it is the complement that keeps the " +
-        "required e2e / e2e context reporting on the PRs the heavy lane skips",
-    ).toBe(true);
-    expect(
-      paths.map(String),
-      "e2e-stub.yml's `paths:` must be the byte-for-byte mirror of e2e-tests.yml's " +
-        "`paths-ignore:`. A workflow excluded by a path filter emits NO check run at all, so a " +
-        "PR that matches NEITHER list gets `e2e / e2e` from neither lane and hangs forever on " +
-        `"Waiting for status to be reported"; a PR matching BOTH runs the heavy lane and the ` +
-        "stub for the same context. Update the two lists together.",
-    ).toEqual(ignore.map(String));
+      others,
+      "a caller job named `e2e` in another workflow publishes `e2e / <job>` contexts next to the " +
+        "real lane's. Rename that job.",
+    ).toEqual([]);
   });
 
-  // #145 — a retargeted docs-only PR needs the stub to re-fire on the new base.
-  test("stub `pull_request.types` equals e2e-tests `pull_request.types` (same set)", () => {
+  test("a `paths_ignore` list, when the caller passes one, is one the route can read", () => {
     test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed } = parsePair();
-    const heavyTypes = pullRequestOf("e2e-tests.yml", parsed["e2e-tests.yml"]).types;
-    const stubTypes = pullRequestOf("e2e-stub.yml", parsed["e2e-stub.yml"]).types;
-    expect(Array.isArray(heavyTypes), "e2e-tests.yml must declare on.pull_request.types").toBe(
-      true,
-    );
-    expect(Array.isArray(stubTypes), "e2e-stub.yml must declare on.pull_request.types").toBe(true);
-    // SET, not sequence — the test's name says "same set" and the assertion now
-    // agrees with it. GitHub does not care in what order `types:` are listed, so
-    // a reordering must not red this lint; sorting BOTH sides leaves a missing
-    // or duplicated entry failing exactly as before.
+    const { job } = heavyJob();
+    const list = (isMapping(job.with) ? job.with : {}).paths_ignore;
+    // No list is a valid choice: the suite then runs on every pull request.
+    test.skip(list === undefined, `${HEAVY} passes no paths_ignore: the suite runs on every pull request`);
+    expect(typeof list, `${HEAVY}: \`paths_ignore\` must be a block string, one pattern per line`).toBe("string");
+    const patterns = parsePatterns(list);
+    expect(patterns.length, `${HEAVY}: \`paths_ignore\` is set but lists nothing`).toBeGreaterThan(0);
+    const unknown = patterns.filter((p) => {
+      try {
+        matcherFor(p);
+        return false;
+      } catch (err) {
+        // The throw IS the answer: this pattern's shape is not supported.
+        return err instanceof Error;
+      }
+    });
     expect(
-      [...stubTypes.map(String)].sort(),
-      "e2e-stub.yml's `pull_request.types` must mirror e2e-tests.yml's. The two lanes split the " +
-        "PR population by path, so an event type only one of them listens to leaves the PRs on " +
-        "the other side with no `e2e / e2e` check run for that event — the required context " +
-        `stalls at "Waiting for status to be reported" until a new head sha arrives. Update the ` +
-        "two lists together.",
-    ).toEqual([...heavyTypes.map(String)].sort());
-  });
-
-  // A mirrored `paths` list means nothing if the pair watches different bases.
-  test("stub `pull_request.branches` equals e2e-tests `pull_request.branches` (same set)", () => {
-    test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed } = parsePair();
-    const heavyBranches = pullRequestOf("e2e-tests.yml", parsed["e2e-tests.yml"]).branches;
-    const stubBranches = pullRequestOf("e2e-stub.yml", parsed["e2e-stub.yml"]).branches;
-    expect(
-      Array.isArray(heavyBranches),
-      "e2e-tests.yml must declare on.pull_request.branches — the base filter the stub mirrors",
-    ).toBe(true);
-    expect(
-      Array.isArray(stubBranches),
-      "e2e-stub.yml must declare on.pull_request.branches — without it the pair's split of the " +
-        "PR population is by path only on one side and by path AND base on the other",
-    ).toBe(true);
-    expect(
-      [...stubBranches.map(String)].sort(),
-      "e2e-stub.yml's `pull_request.branches` must mirror e2e-tests.yml's. The pair divides the " +
-        "PR population by PATH; divide it by BASE as well and a docs-only PR onto a base only " +
-        "the heavy lane watches matches that lane's `paths-ignore` (no run) and falls outside " +
-        "the stub's `branches` (no run), so the required `e2e / e2e` arrives from neither and " +
-        `the PR hangs on "Waiting for status to be reported" — with the paths and types ` +
-        "mirrors above still passing. Update the two lists together.",
-    ).toEqual([...heavyBranches.map(String)].sort());
-  });
-
-  // GitHub rejects `paths` and `paths-ignore` on one event — a stub carrying
-  // both never runs, and every list comparison above stays green regardless.
-  test("stub declares `paths` only; e2e-tests `paths-ignore` only", () => {
-    test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed } = parsePair();
-    const heavyPr = pullRequestOf("e2e-tests.yml", parsed["e2e-tests.yml"]);
-    const stubPr = pullRequestOf("e2e-stub.yml", parsed["e2e-stub.yml"]);
-    expect(
-      stubPr["paths-ignore"],
-      "e2e-stub.yml must NOT declare `paths-ignore` alongside its `paths`. GitHub rejects both " +
-        "filters on one event, so the stub would never run and EVERY docs-only PR would hang " +
-        "on the required `e2e / e2e` — while the paths mirror above kept passing, because the " +
-        "list it compares is still present and still correct.",
-    ).toBeUndefined();
-    expect(
-      heavyPr.paths,
-      "e2e-tests.yml must NOT declare `paths` alongside its `paths-ignore` — the same " +
-        "rejection, and a silent heavy lane takes the required `e2e / e2e` down on every code " +
-        "PR.",
-    ).toBeUndefined();
-  });
-
-  test("the stub caller surfaces `e2e / e2e` via an `e2e` job calling the stub reusable", () => {
-    test.skip(!CONSUMER, SKIP_REASON);
-
-    const { parsed } = parsePair();
-    const doc = parsed["e2e-stub.yml"];
-    const job = (doc && doc.jobs) || {};
-    expect(
-      job.e2e,
-      "e2e-stub.yml must define a job named exactly `e2e`. Branch protection keys on the CONTEXT " +
-        "name, and a caller's context is `<workflow file's job id> / <called job id>` — rename " +
-        "the job and the stub reports some other context while the required `e2e / e2e` never " +
-        `arrives, hanging every docs-only PR on "Waiting for status to be reported".`,
-    ).toBeTruthy();
-    expect(
-      String(job.e2e.uses || ""),
-      "the stub's `e2e` job must call the platform's e2e-required-stub reusable — that is " +
-        "what emits the synthetic success; a job pointed anywhere else reports a context that " +
-        "means something different, or nothing at all.",
-    ).toMatch(/e2e-required-stub\.yml@/);
+      unknown,
+      "e2e/paths-ignore-route.js reads an exact path or `dir/**` and refuses the WHOLE list on " +
+        "anything else, so one such entry silently turns the skip off for every pull request.",
+    ).toEqual([]);
   });
 });

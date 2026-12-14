@@ -24,7 +24,7 @@ const { YAML_PACKAGE_ENV, loadTrustedYaml } = require("./trusted-yaml");
 const ROUTE_CLI = path.join(__dirname, "content-route.js");
 const YAML_PACKAGE = path.dirname(require.resolve("yaml/package.json"));
 // The files the rule needs at run time, as a job has them under `.cms-platform`.
-const PLATFORM_FILES = ["e2e/content-route.js", "e2e/trusted-yaml.js", "e2e/visual-regression-salient.js", "scripts/content-pr-guard.js"];
+const PLATFORM_FILES = ["e2e/content-route.js", "e2e/paths-ignore-route.js", "e2e/trusted-yaml.js", "e2e/visual-regression-salient.js", "scripts/content-pr-guard.js"];
 function copyPlatform(dest) {
   for (const rel of PLATFORM_FILES) {
     fs.mkdirSync(path.dirname(path.join(dest, rel)), { recursive: true });
@@ -333,7 +333,7 @@ function actionStep() {
   expect(step.id).toBe("route");
   expect(step.shell).toBe("bash");
   expect(action.outputs.route.value).toBe("${{ steps.route.outputs.route }}");
-  expect(Object.keys(step.env).sort()).toEqual(["PLATFORM_DIR", "ROUTE_FROM_CMS", "ROUTE_HEAD_SHA"]);
+  expect(Object.keys(step.env).sort()).toEqual(["PLATFORM_DIR", "ROUTE_FROM_CMS", "ROUTE_HEAD_SHA", "ROUTE_PATHS_IGNORE"]);
   return step;
 }
 
@@ -621,7 +621,9 @@ test.describe("content-route: e2e-tests.yml", () => {
     const platformCheckout = index((s) => isCheckout(s) && s.with && s.with.path === ".cms-platform", "a checkout of the platform");
     const node = index((s) => /^actions\/setup-node@/.test(String(s.uses || "")), "setup-node");
     for (const i of [siteCheckout, platformCheckout, node]) expect(i).toBeLessThan(routeAt);
-    expect(route.with).toEqual(ROUTE_WITH);
+    // Plus the caller's list of paths the suite cannot observe (only here:
+    // site-verify.yml has no such list, so it passes the two alone).
+    expect(route.with).toEqual({ ...ROUTE_WITH, "paths-ignore": "${{ inputs.paths_ignore }}" });
   });
 
   test("site-verify.yml decides the route with the same two expressions", () => {
@@ -663,5 +665,131 @@ test.describe("content-route: e2e-tests.yml", () => {
     const gate = parseYaml(readWorkflow("e2e-tests.yml")).jobs.e2e;
     expect(gate.needs).toBe("project");
     expect(String(gate.steps[0].run)).toContain('"${MATRIX_RESULT}" != "success"');
+  });
+});
+
+// ── paths_ignore: the in-job replacement for a trigger-level `paths-ignore` ──
+// The consumers' e2e caller used to carry `paths-ignore` on its trigger, with
+// a stub workflow reporting the same REQUIRED `e2e / e2e` behind the inverse
+// `paths`. Both fired on a mixed changeset and the stub went green first. The
+// list is now an input, decided here, and the one job reports either way.
+const { routePaths, parsePatterns, matcherFor } = require("./paths-ignore-route");
+// Both consumers' list, as the example caller passes it.
+const SITE_LIST = "README.md\nAGENTS.md\nCLAUDE.md\ndocs/**\ninfrastructure/**\noauth-proxy/**\nLICENSE\n.gitignore\n";
+
+test.describe("paths-ignore route: the rule", () => {
+  test("a pull request whose every changed path is listed routes ignored", () => {
+    expect(routePaths(["AGENTS.md"], SITE_LIST).route).toBe("ignored");
+    expect(routePaths(["docs/a/b c.md", "infrastructure/template.yaml", ".gitignore", "LICENSE"], SITE_LIST).route).toBe("ignored");
+  });
+
+  test("the mixed changeset that used to fire both lanes routes observed", () => {
+    // adamdaniel.ai PR 5374 and jodidaniel.com PR 719, file for file.
+    const r = routePaths(["AGENTS.md", ".github/fleet-contributor-rules.md"], SITE_LIST);
+    expect(r.route).toBe("observed");
+    expect(r.reason).toContain(".github/fleet-contributor-rules.md");
+  });
+
+  test("a lookalike of a listed path is observed", () => {
+    for (const p of ["docs", "docs-old/a.md", "README.md.bak", "x/README.md", "site/docs/a.md", "Docs/a.md"]) {
+      expect(routePaths([p], SITE_LIST).route, p).toBe("observed");
+    }
+  });
+
+  test("no list, no changed path, or a path that is not a string: observed", () => {
+    expect(routePaths(["AGENTS.md"], "").route).toBe("observed");
+    expect(routePaths(["AGENTS.md"], "\n  \n# only a comment\n").route).toBe("observed");
+    expect(routePaths([], SITE_LIST).route).toBe("observed");
+    expect(routePaths(undefined, SITE_LIST).route).toBe("observed");
+    expect(routePaths(["AGENTS.md", ""], SITE_LIST).route).toBe("observed");
+    expect(routePaths(["AGENTS.md", null], SITE_LIST).route).toBe("observed");
+  });
+
+  test("a pattern of an unknown shape refuses the whole list", () => {
+    for (const bad of ["*.md", "docs/*", "**/*.md", "docs/**/x.md", "!docs/**", "/docs/**", "docs/../x", "./docs/**", "docs//x", "do cs/**", "**", "docs/"]) {
+      expect(() => matcherFor(bad), bad).toThrow();
+      // Even though AGENTS.md is listed by a pattern that IS known.
+      expect(routePaths(["AGENTS.md"], `AGENTS.md\n${bad}\n`).route, bad).toBe("observed");
+    }
+  });
+
+  test("a workflow is never ignored, even by a list that names it", () => {
+    const widened = `${SITE_LIST}.github/workflows/e2e-tests.yml\n.github/workflows/**\n.github/**\n`;
+    expect(routePaths([".github/workflows/e2e-tests.yml"], widened).route).toBe("observed");
+    expect(routePaths(["docs/a.md", ".github/workflows/deploy-production.yml"], widened).route).toBe("observed");
+    // The rest of the widened list still works: only workflows are pinned.
+    expect(routePaths([".github/fleet-contributor-rules.md"], widened).route).toBe("ignored");
+  });
+
+  test("parsePatterns reads one pattern per line, skipping blanks and comments", () => {
+    expect(parsePatterns(" README.md \r\n\n# why\ndocs/**\n")).toEqual(["README.md", "docs/**"]);
+    expect(parsePatterns(undefined)).toEqual([]);
+    expect(parsePatterns(SITE_LIST)).toHaveLength(8);
+  });
+});
+
+test.describe("paths-ignore route: the composite over a real merge commit", () => {
+  let sb;
+  test.beforeEach(() => {
+    sb = createSandbox("paths-ignore-route-");
+  });
+  test.afterEach(() => sb && sb.cleanup());
+  const WITH_LIST = { extraEnv: { ROUTE_PATHS_IGNORE: SITE_LIST } };
+  const expectRoute = (r, want) => {
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output).toBe(`route=${want}\n`);
+  };
+
+  test("a docs-only pull request from any branch skips the work and says why", () => {
+    const repo = mergeRepo(sb, { "docs/guide.md": "x\n", "AGENTS.md": "y\n" });
+    const r = runAction(sb, repo, { fromCms: "false", ...WITH_LIST });
+    expectRoute(r, "content");
+    expect(r.stdout).toContain("::notice title=paths-ignore route::");
+    expect(r.stdout).not.toContain("::notice title=content route::");
+    expect(r.npmCalled).toBe(false);
+  });
+
+  test("a mixed pull request runs the suite", () => {
+    const repo = mergeRepo(sb, { "AGENTS.md": "y\n", ".github/fleet-contributor-rules.md": "z\n" });
+    const r = runAction(sb, repo, { fromCms: "false", ...WITH_LIST });
+    expectRoute(r, "full");
+    expect(r.stdout).toContain("route=full: not a same-repository cms/ branch");
+    expect(r.stdout).not.toContain("::notice");
+  });
+
+  test("a pull request that edits a workflow runs the suite even when the list names it", () => {
+    const repo = mergeRepo(sb, { ".github/workflows/e2e-tests.yml": "name: x\n" });
+    const r = runAction(sb, repo, { fromCms: "false", extraEnv: { ROUTE_PATHS_IGNORE: `${SITE_LIST}.github/**\n` } });
+    expectRoute(r, "full");
+  });
+
+  test("without a list a docs-only pull request runs the suite, as before", () => {
+    const repo = mergeRepo(sb, { "docs/guide.md": "x\n" });
+    expectRoute(runAction(sb, repo, { fromCms: "false" }), "full");
+    expectRoute(runAction(sb, repo, { fromCms: "false", extraEnv: { ROUTE_PATHS_IGNORE: " \n\n" } }), "full");
+  });
+
+  test("a list does not take the CMS route away from a content pull request", () => {
+    const repo = mergeRepo(sb, { "_posts/2026-11-18-quoting.md": "---\ntitle: Q\n---\nbody\n" });
+    const r = runAction(sb, repo, WITH_LIST);
+    expectRoute(r, "content");
+    expect(r.stdout).toContain("::notice title=content route::");
+    expect(r.stdout).not.toContain("::notice title=paths-ignore route::");
+  });
+
+  test("the merge-commit and event checks come first: any doubt runs the suite", () => {
+    const repo = mergeRepo(sb, { "docs/guide.md": "x\n" });
+    expectRoute(runAction(sb, repo, { fromCms: "false", headSha: "0".repeat(40), ...WITH_LIST }), "full");
+    expectRoute(runAction(sb, repo, { fromCms: "false", headSha: "", ...WITH_LIST }), "full");
+    expectRoute(runAction(sb, repo, { fromCms: "false", event: "push", ...WITH_LIST }), "full");
+  });
+
+  test("a classifier that cannot be read runs the suite", () => {
+    const repo = mergeRepo(sb, { "docs/guide.md": "x\n" });
+    const platform = path.join(sb.root, "platform-without-the-rule");
+    copyPlatform(platform);
+    fs.rmSync(path.join(platform, "e2e", "paths-ignore-route.js"));
+    const r = runAction(sb, repo, { fromCms: "false", platform, ...WITH_LIST });
+    expectRoute(r, "full");
   });
 });

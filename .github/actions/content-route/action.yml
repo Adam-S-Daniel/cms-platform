@@ -35,6 +35,15 @@ description: >-
   committed there would otherwise be loaded first (e2e/trusted-yaml.js). If
   the install fails the rule cannot tell the gate apart and answers `full`.
 
+  `paths-ignore` is the second way to `content`, open to any pull request, not
+  only a `cms/` one: when every changed path is on the caller's list
+  (`e2e/paths-ignore-route.js`: exact paths and `dir/**`, never anything under
+  `.github/workflows/`), the suite has nothing to observe. It replaces a
+  trigger-level `paths-ignore`, which leaves a REQUIRED context unreported and
+  needed a same-named stub that raced the real lane (adamdaniel.ai PR 5374 and
+  jodidaniel.com PR 719 auto-merged on the stub's success, 2026-12-08). The
+  same merge-commit checks and the same fail-safe apply: every doubt is `full`.
+
 inputs:
   platform-dir:
     description: Where the platform is checked out.
@@ -51,6 +60,13 @@ inputs:
       The route is `content` only when the checked-out merge commit's second
       parent is this commit.
     required: true
+  paths-ignore:
+    description: >-
+      Paths the job cannot observe, one per line: an exact path or `dir/**`.
+      A pull request whose every changed path is listed routes `content`.
+      Empty (the default) leaves the CMS rule as the only way there.
+    required: false
+    default: ""
 
 outputs:
   route:
@@ -67,17 +83,22 @@ runs:
         ROUTE_FROM_CMS: ${{ inputs.from-cms }}
         ROUTE_HEAD_SHA: ${{ inputs.head-sha }}
         PLATFORM_DIR: ${{ inputs.platform-dir }}
+        ROUTE_PATHS_IGNORE: ${{ inputs.paths-ignore }}
       run: |
         set -uo pipefail
         route=full
         reason=""
+        ignored=false
+        # A list of blank lines is no list.
+        have_list=false
+        if [[ "${ROUTE_PATHS_IGNORE:-}" =~ [^[:space:]] ]]; then have_list=true; fi
         changed=$(mktemp)
         trap 'rm -f -- "$changed"' EXIT
         # Never inherited: only this step may name the parser's directory.
         unset CMS_PLATFORM_YAML_PACKAGE NODE_PATH
         if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
           reason="not a pull request"
-        elif [ "$ROUTE_FROM_CMS" != "true" ]; then
+        elif [ "$ROUTE_FROM_CMS" != "true" ] && [ "$have_list" != true ]; then
           reason="not a same-repository cms/ branch"
         elif ! [[ "$ROUTE_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
           reason="no pull request head commit was given"
@@ -88,24 +109,37 @@ runs:
         elif ! git diff --raw -z --no-renames --no-abbrev 'HEAD^1' HEAD > "$changed" 2> /dev/null; then
           reason="the pull request's diff could not be computed"
         else
-          needs_yaml=false
-          while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
-            if [[ "$f" == _data/* ]]; then needs_yaml=true; fi
-          done < "$changed"
-          if [ "$needs_yaml" = true ]; then
-            # Outside the workspace, which is the pull request's own tree.
-            yaml_dir="${RUNNER_TEMP:-$(mktemp -d)}/content-route-yaml"
-            if npm install --prefix "$yaml_dir" --no-audit --no-fund --ignore-scripts yaml@2.9.1 > /dev/null 2>&1; then
-              export CMS_PLATFORM_YAML_PACKAGE="$yaml_dir/node_modules/yaml"
-            else
-              echo "::warning::could not install yaml; a CMS edit to a _data/ file takes the full route"
+          if [ "$have_list" = true ]; then
+            answer=$(node "$PLATFORM_DIR/e2e/paths-ignore-route.js" < "$changed") || answer=""
+            if [ "$answer" = "ignored" ]; then
+              route=content
+              ignored=true
             fi
           fi
-          answer=$(node "$PLATFORM_DIR/e2e/content-route.js" --base-rev 'HEAD^1' < "$changed") || answer=""
-          if [ "$answer" = "content" ]; then route=content; fi
+          if [ "$ignored" != true ] && [ "$ROUTE_FROM_CMS" != "true" ]; then
+            reason="not a same-repository cms/ branch"
+          elif [ "$ignored" != true ]; then
+            needs_yaml=false
+            while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
+              if [[ "$f" == _data/* ]]; then needs_yaml=true; fi
+            done < "$changed"
+            if [ "$needs_yaml" = true ]; then
+              # Outside the workspace, which is the pull request's own tree.
+              yaml_dir="${RUNNER_TEMP:-$(mktemp -d)}/content-route-yaml"
+              if npm install --prefix "$yaml_dir" --no-audit --no-fund --ignore-scripts yaml@2.9.1 > /dev/null 2>&1; then
+                export CMS_PLATFORM_YAML_PACKAGE="$yaml_dir/node_modules/yaml"
+              else
+                echo "::warning::could not install yaml; a CMS edit to a _data/ file takes the full route"
+              fi
+            fi
+            answer=$(node "$PLATFORM_DIR/e2e/content-route.js" --base-rev 'HEAD^1' < "$changed") || answer=""
+            if [ "$answer" = "content" ]; then route=content; fi
+          fi
         fi
         if [ -n "$reason" ]; then echo "route=full: $reason"; fi
         echo "route=${route}" >> "$GITHUB_OUTPUT"
-        if [ "$route" = content ]; then
+        if [ "$ignored" = true ]; then
+          echo "::notice title=paths-ignore route::Every path this pull request changes is on the site's paths_ignore list, so this job's tests do not run for it."
+        elif [ "$route" = content ]; then
           echo "::notice title=content route::This pull request changes CMS content only, so this job's machinery tests do not run for it."
         fi

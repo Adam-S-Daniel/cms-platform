@@ -160,6 +160,13 @@ sites: `/` and `/blog/` change on every post.
    Dropping the stub from the template therefore deletes each consumer's
    `e2e-stub.yml`, leaves `paths-ignore` in `e2e-tests.yml`, and every
    docs-only PR waits forever on `e2e / e2e` with pin-consistency green.
+   The stub was dropped anyway on 2026-12-14, because it raced the real lane
+   (two pull requests auto-merged on its success before the real check run
+   existed). What stops the silent wait is
+   `e2e/consumer-required-check-mirrors.test.js`: it runs in the consumer's
+   own e2e lane and keeps the bump or candidate pull request red until that
+   site's `e2e-tests.yml` drops `paths-ignore` and passes the list as the
+   `paths_ignore` input. That edit is by hand, once per site.
 2. **Paths must be NUL-delimited.** Default `git diff --name-only` quotes a
    non-ASCII path, so no `^_posts/` rule matches it. The salience readers use
    `-z` since v0.1.126.
