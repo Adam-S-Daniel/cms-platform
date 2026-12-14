@@ -373,6 +373,18 @@ class TestCrossPostReusable:
             "REPO": "${{ github.repository }}",
         }
 
+    def test_stale_ledger_step_feeds_the_weekly_fire(self):
+        assert _step_named(self.data, STALE_LEDGER_STEP).get("id") == "ledgers"
+
+    def test_a_schedule_run_fires_the_watcher_only_while_a_ledger_is_open(self):
+        # Owner decision E (cms-platform#1273, 2026-12-14): a weekly fire while
+        # a ledger is open. An empty count (listing failed) or 0 never fires.
+        if_expr = str(_step_named(self.data, WATCHER_STEP).get("if", ""))
+        assert (
+            "github.event_name == 'schedule' && steps.ledgers.outputs.open != '' && "
+            "steps.ledgers.outputs.open != '0'"
+        ) in " ".join(if_expr.split())
+
     def test_stale_ledger_check_needs_no_new_permission(self):
         # It reads public issues with the job's token; it must not make the
         # reusable ask callers for more than contents/actions read.

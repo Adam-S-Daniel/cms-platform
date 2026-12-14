@@ -252,9 +252,12 @@ jobs:
         # Schedule-only dead-man check for the cross-post watcher routine: an
         # open `cross-post-ledger` issue unchanged for over 14 days means the
         # routine stopped finishing its work. It only warns and always exits
-        # 0 (an error is a notice), because a failed scheduled run fires the
-        # routine, which is a spend decision. !cancelled() so it still runs
-        # after a red token-age check; a site with no leg has no ledgers.
+        # 0 (an error is a notice). It also outputs `open`, the count of open
+        # ledgers, which fires the watcher weekly while one is open (owner
+        # decision E, #1273); a failed listing outputs nothing and fires
+        # nothing. !cancelled() so it still runs after a red token-age check;
+        # a site with no leg has no ledgers.
+        id: ledgers
         if: >-
           ${{ !cancelled() && github.event_name == 'schedule' &&
           (inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin) }}
@@ -399,14 +402,17 @@ jobs:
       # Fires the watcher routine. `!cancelled()` (not the implicit success())
       # so it runs after a red leg too, and it sits last so it never masks the
       # step above that turns a swallowed Mastodon failure red. Push runs fire
-      # whether or not detect found a post; a schedule run fires only when the
-      # token-age check failed; a workflow_dispatch never does (loop).
+      # whether or not detect found a post; a schedule run fires when the
+      # token-age check failed or a `cross-post-ledger` issue is open (at most
+      # once a week per site); a workflow_dispatch never does (loop).
       - name: Fire the cross-post watcher
         if: >-
           ${{ !cancelled() && vars.CROSS_POST_WATCHER_ROUTINE_ID != '' &&
           ((github.event_name == 'push' &&
           (inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin)) ||
-          (github.event_name == 'schedule' && failure())) }}
+          (github.event_name == 'schedule' && failure()) ||
+          (github.event_name == 'schedule' && steps.ledgers.outputs.open != '' &&
+          steps.ledgers.outputs.open != '0')) }}
         env:
           ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_CROSSPOSTWATCHER }}
           ROUTINE_ID: ${{ vars.CROSS_POST_WATCHER_ROUTINE_ID }}
@@ -414,6 +420,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           DETECT_CHANGED: ${{ steps.detect.outputs.changed }}
           DETECT_COUNT: ${{ steps.detect.outputs.count }}
+          OPEN_LEDGERS: ${{ steps.ledgers.outputs.open }}
         run: |
           if [ -z "$ROUTINE_TOKEN" ]; then
             echo "::warning::cross-post watcher is not wired: the CLAUDE_ROUTINE_CROSSPOSTWATCHER secret is empty"
@@ -424,7 +431,8 @@ jobs:
             --arg repo "$GITHUB_REPOSITORY" --arg event "$EVENT_NAME" \
             --arg url "$run_url" --arg sha "$HEAD_SHA" \
             --arg changed "${DETECT_CHANGED:-not run}" --arg count "${DETECT_COUNT:-n/a}" \
-            '"Cross-post run finished. Repository: \($repo). Event: \($event). Run: \($url). Head sha: \($sha). Detect changed: \($changed). Detect post count: \($count)."')
+            --arg ledgers "${OPEN_LEDGERS:-not checked}" \
+            '"Cross-post run finished. Repository: \($repo). Event: \($event). Run: \($url). Head sha: \($sha). Detect changed: \($changed). Detect post count: \($count). Open ledgers: \($ledgers)."')
           body=$(jq -n --arg text "$text" '{text: $text}')
           resp=$(mktemp)
           status=$(curl -sS -o "$resp" -w '%{http_code}' -X POST \

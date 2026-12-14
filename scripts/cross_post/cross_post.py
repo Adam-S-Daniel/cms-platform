@@ -726,8 +726,10 @@ def check_linkedin_token(minted, today: datetime.date) -> int:
 # and closes it once every configured leg is ticked. A fire that does nothing
 # (2026-11-30: no GitHub tools) leaves its ledgers open and untouched, and no
 # repo noticed. The weekly scheduled run names any open ledger unchanged for
-# more than LEDGER_STALE_DAYS. It only WARNS and always exits 0: a red
-# scheduled run would fire the routine again, which is a spend decision.
+# more than LEDGER_STALE_DAYS. It only WARNS and always exits 0. It also
+# reports how many ledgers are open, and the weekly run fires the routine
+# while any is (owner decision E in cms-platform#1273, 2026-12-14), so a
+# ledger waiting on a late Substack paste is swept every week.
 
 LEDGER_LABEL = "cross-post-ledger"
 LEDGER_STALE_DAYS = 14
@@ -775,8 +777,15 @@ def github_get_json(url: str, token: str):
         return status, None
 
 
-def check_stale_ledgers(repo: str, token: str, now: datetime.datetime, get_json) -> int:
-    """Warn about stale open ledgers in `repo`. Always 0: this check never turns a run red."""
+def check_stale_ledgers(
+    repo: str, token: str, now: datetime.datetime, get_json, github_output: str | None = None
+) -> int:
+    """Warn about stale open ledgers in `repo`. Always 0: this check never turns a run red.
+
+    With `github_output`, writes `open=<count of open ledgers>` there, so the
+    weekly run can fire the watcher while one is open. Nothing is written
+    when the listing fails: an unknown count never fires the routine.
+    """
     issues = []
     for page in range(1, 11):
         url = (
@@ -795,6 +804,12 @@ def check_stale_ledgers(repo: str, token: str, now: datetime.datetime, get_json)
         issues.extend(data)
         if len(data) < 100:
             break
+    open_count = sum(
+        1 for issue in issues if not issue.get("pull_request") and issue.get("state") == "open"
+    )
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as fh:
+            fh.write(f"open={open_count}\n")
     stale = stale_ledgers(issues, now)
     for number, days in stale:
         print(
@@ -1158,7 +1173,13 @@ def _cmd_check_stale_ledgers(argv: list[str]) -> int:
     ns = parser.parse_args(argv)
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
-        return check_stale_ledgers(ns.repo, os.environ.get("GH_TOKEN", ""), now, github_get_json)
+        return check_stale_ledgers(
+            ns.repo,
+            os.environ.get("GH_TOKEN", ""),
+            now,
+            github_get_json,
+            os.environ.get("GITHUB_OUTPUT") or None,
+        )
     except Exception as err:  # noqa: BLE001 -- this check must never turn the run red
         print(f"::notice::stale-ledger check skipped: {type(err).__name__}")
         return 0

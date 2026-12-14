@@ -90,3 +90,29 @@ def test_the_cli_turns_a_crash_into_a_notice_and_exits_0(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "::notice::stale-ledger check skipped: RuntimeError" in out
     assert "secret detail" not in out
+
+
+def test_the_open_count_is_written_for_the_weekly_fire(tmp_path):
+    out = tmp_path / "github_output"
+
+    def get_json(url, token):
+        return 200, [
+            _issue(1, "2026-12-13T00:00:00Z"),
+            _issue(2, "2026-12-13T00:00:00Z", pull_request={"url": "https://example.com"}),
+            _issue(3, "2026-12-13T00:00:00Z"),
+        ]
+
+    assert cross_post.check_stale_ledgers("example/site", "t", NOW, get_json, str(out)) == 0
+    assert out.read_text() == "open=2\n"
+
+
+def test_no_open_ledger_writes_zero(tmp_path):
+    out = tmp_path / "github_output"
+    assert cross_post.check_stale_ledgers("example/site", "t", NOW, lambda u, t: (200, []), str(out)) == 0
+    assert out.read_text() == "open=0\n"
+
+
+def test_a_refused_listing_writes_no_count_so_nothing_fires(tmp_path):
+    out = tmp_path / "github_output"
+    assert cross_post.check_stale_ledgers("example/site", "t", NOW, lambda u, t: (403, None), str(out)) == 0
+    assert not out.exists()
