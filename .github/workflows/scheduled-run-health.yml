@@ -14,9 +14,15 @@
 # failure (the issue notification is the alert), comment only NEW failing
 # runs (dedupe by run id), auto-close after a clean window. Zero changes to
 # the ~10 existing scheduled callers — they stay untouched; this watches
-# them all from the outside. The 48h window is deliberate: GitHub throttles
-# crons on these repos (daily crons measured 4-5h late), so two daily audit
-# runs can be ~29h apart — a 24h window would leave a blind gap.
+# them all from the outside. The 48h window is deliberate: GitHub delivers
+# crons on these repos hours late, and the lag drifts (9 to 25 hours since
+# 2026-11-29), so what matters is the gap between two CONSECUTIVE audit runs.
+# Measured 2026-11-14 to 2026-12-14 on this repo and both consumers: 29
+# scheduled audit runs each, median gap 24.0h, largest 32.5h (2026-11-30 to
+# 2026-12-02, the same on all three). A 24h window would leave a blind gap;
+# 48h covers the largest seen with 15h to spare. If a re-measurement passes
+# 48h, raise `window_hours` (scripts/audit-scheduled-runs.js has the same
+# figures).
 #
 # THE SAME BLIND SPOT HITS `event=push` ON THE DEFAULT BRANCH (#279): a push
 # to `main` has no PR to go red on either. Live incident, 2026-08: a
