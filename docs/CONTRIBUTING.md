@@ -94,6 +94,13 @@ the consumer root; `--platform-dir <path>` when the platform tree is elsewhere).
    `python3 scripts/skill_gates/check_skill_gates.py --base origin/main --head HEAD`
    (`--warn-only` always exits 0).
 
+A pull request always runs every lane. On a `push` to `main`, five lanes (all but
+**node-unit-lints**, whose lints read the whole tree) skip their steps in-job when
+`before..after` changes nothing they read, and still report success:
+`scripts/self-ci-push-salience.sh` holds each lane's path list, and every doubt (an
+unknown lane, a missing or all-zero SHA, a failed or empty diff) runs the lane. Tests:
+`e2e/self-ci-push-salience.test.js`.
+
 Three sibling workflows also report required checks on a plain PR:
 
 - **`self-secrets-scan.yml`** (#126) dogfoods the `secrets-scan.yml` reusable: gitleaks

@@ -131,6 +131,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Post-merge runs only: a push to main whose diff touches nothing this
+      # lane reads skips the steps below and still reports success.
+      # Pull requests always run in full (scripts/self-ci-push-salience.sh).
+      - name: Push salience (post-merge runs only)
+        id: salience
+        run: bash scripts/self-ci-push-salience.sh actionlint >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+
 
       # actionlint runs whatever `shellcheck` it finds on PATH over every `run:`
       # block, so the runner image's shellcheck (0.9.0 today, 0.11.0 on Ubuntu
@@ -140,6 +147,7 @@ jobs:
       # 0.11.0 is 2025-08-04; measured: actionlint 1.7.7 with it exits 0 on both
       # invocations below.
       - name: Install shellcheck
+        if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           SHELLCHECK_VERSION: '0.11.0'
           SHELLCHECK_SHA256: '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198'
@@ -154,6 +162,7 @@ jobs:
           shellcheck --version
 
       - name: Install actionlint
+        if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           # Pin the binary so behaviour is reproducible across runs. Bump
           # deliberately (7-day cooling-off, per AGENTS.md / pin-actions policy).
@@ -171,11 +180,13 @@ jobs:
           actionlint --version
 
       - name: Lint workflows
+        if: ${{ steps.salience.outputs.run != 'false' }}
         # `-color` keeps the annotations readable in the run log. actionlint
         # exits non-zero on any finding, which fails the job.
         run: actionlint -color
 
       - name: Lint the examples/site workflow TEMPLATES
+        if: ${{ steps.salience.outputs.run != 'false' }}
         # A BARE `actionlint` walks only the repo's OWN .github/workflows, so the
         # thin-caller templates under examples/site/.github/workflows had NO
         # static analysis at all — measured: a deliberately broken canary file
@@ -212,8 +223,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Post-merge runs only: a push to main whose diff touches nothing this
+      # lane reads skips the steps below and still reports success.
+      # Pull requests always run in full (scripts/self-ci-push-salience.sh).
+      - name: Push salience (post-merge runs only)
+        id: salience
+        run: bash scripts/self-ci-push-salience.sh ruby-theme-specs >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+
 
       - name: Setup Ruby
+        if: ${{ steps.salience.outputs.run != 'false' }}
         uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4
         with:
           # Most specs stub Liquid/Jekyll hooks. Real render/build regressions
@@ -225,6 +244,7 @@ jobs:
       # the layout's head (#654) and share image (#655) build through the real
       # jekyll-seo-tag.
       - name: Install theme spec dependencies
+        if: ${{ steps.salience.outputs.run != 'false' }}
         run: |
           gem install liquid --version 4.0.4 --no-document
           gem install jekyll --version 4.4.1 --no-document
@@ -234,6 +254,7 @@ jobs:
           gem install sanitize --version 7.0.2 --no-document
 
       - name: Run theme specs
+        if: ${{ steps.salience.outputs.run != 'false' }}
         run: |
           set -euo pipefail
           # Escape workflow-command data before printing repository-controlled text.
@@ -409,13 +430,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Post-merge runs only: a push to main whose diff touches nothing this
+      # lane reads skips the steps below and still reports success.
+      # Pull requests always run in full (scripts/self-ci-push-salience.sh).
+      - name: Push salience (post-merge runs only)
+        id: salience
+        run: bash scripts/self-ci-push-salience.sh plugin-validate >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+
 
       - name: Setup Node
+        if: ${{ steps.salience.outputs.run != 'false' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '20'
 
       - name: Install the Claude Code CLI
+        if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           # Pinned + dated like the actionlint binary above, and past the
           # 7-day dependency cooling-off (published 2026-08-03). Bump
@@ -428,6 +458,7 @@ jobs:
           claude --version
 
       - name: Validate the plugin root
+        if: ${{ steps.salience.outputs.run != 'false' }}
         # NON-STRICT on purpose — see the block comment above this job before
         # changing this line.
         run: claude plugin validate .
@@ -450,13 +481,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Post-merge runs only: a push to main whose diff touches nothing this
+      # lane reads skips the steps below and still reports success.
+      # Pull requests always run in full (scripts/self-ci-push-salience.sh).
+      - name: Push salience (post-merge runs only)
+        id: salience
+        run: bash scripts/self-ci-push-salience.sh cfn-lint >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+
 
       - name: Setup Python
+        if: ${{ steps.salience.outputs.run != 'false' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
 
       - name: Install cfn-lint
+        if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           # Pinned + dated like the actionlint binary above. 1.57.0
           # (2026-09-17) is the newest release at least 7 days old as of
@@ -467,6 +507,7 @@ jobs:
         run: pip install --disable-pip-version-check "cfn-lint==${CFN_LINT_VERSION}"
 
       - name: Lint CloudFormation templates
+        if: ${{ steps.salience.outputs.run != 'false' }}
         # Every listed template must EXIST: a moved or renamed template used to
         # drop out of the lint silently (and an all-missing list exited 0), which
         # is a green verdict on nothing — the same rule actionlint's template
@@ -512,8 +553,16 @@ jobs:
           # by construction, so no deepening (e2e/ensure-merge-base.js) is
           # needed. Locked by e2e/salience-checkout-depth.test.js.
           fetch-depth: 2
+      # Post-merge runs only: a push to main whose diff touches nothing this
+      # lane reads skips the steps below and still reports success.
+      # Pull requests always run in full (scripts/self-ci-push-salience.sh).
+      - name: Push salience (post-merge runs only)
+        id: salience
+        run: bash scripts/self-ci-push-salience.sh python-unit-tests >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+
 
       - name: Setup Python
+        if: ${{ steps.salience.outputs.run != 'false' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
@@ -525,15 +574,18 @@ jobs:
       # 2026-09-29, match cross-post.yml's runtime install. pypdf 6.21.4
       # (2026-10-28) matches media-discovery.yml's runtime install.
       - name: Install test dependencies
+        if: ${{ steps.salience.outputs.run != 'false' }}
         run: python3 -m pip install --user 'pytest==9.1.1' 'pyyaml==6.0.3' 'markdown-it-py==4.2.0' 'mdurl==0.1.2' 'pypdf==6.21.4'
 
       - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup and oauth-proxy tests
+        if: ${{ steps.salience.outputs.run != 'false' }}
         run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture scripts/analytics_rollup oauth-proxy -q
 
       # Its own run: analytics-api/ has a `lambda` module and a test_lambda.py
       # just like oauth-proxy/, and two same-named modules cannot share one
       # pytest session (docs/SITE-ANALYTICS.md).
       - name: Run analytics-api tests
+        if: ${{ steps.salience.outputs.run != 'false' }}
         run: python3 -m pytest analytics-api -q
 
       # The skill graduation and touch gates, ENFORCING since #946 (owner

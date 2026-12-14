@@ -385,12 +385,11 @@ more required contexts come from siblings: `agent-checks`, `scan / scan`, **`fix
 `e2e/fixture-site*` fixtures; legs in `docs/CONTRIBUTING.md`) and
 **`release-review-gate`** (#526: the review stamp above; the one PR workflow
 that fires on `edited`, because the stamp is a body edit).
-`self-dependabot-auto-merge.yml` also triggers on every PR, but its job is a
-no-op for anyone but Dependabot. → `docs/CONTRIBUTING.md`.
+→ `docs/CONTRIBUTING.md`.
 
 | PR/push workflow | Salient paths |
 |---|---|
-| `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`) |
+| `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`); a push to main skips five lanes in-job when nothing they read changed (`docs/CONTRIBUTING.md`) |
 | `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery,skill_gates}/`, `.githooks/`, `skills.lock`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; a push to main uses the same list on `before..after`, and runs in full on an empty, all-zero or failed diff |
 | `self-release-review-gate.yml` | all (required; in-job: enforces only on a release-bearing PR, success otherwise) |
 | `self-dependabot-auto-merge.yml` | all (an actuator, skipped unless Dependabot) |
