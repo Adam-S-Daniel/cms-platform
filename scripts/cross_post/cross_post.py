@@ -11,6 +11,7 @@ Pure-ish module (stdlib + PyYAML only) that:
   * shares the post to the token owner's LinkedIn profile as an article card
     (one-shot: LinkedIn has no dedupe, so a failure is never retried), and
   * checks the LinkedIn token's age for a weekly scheduled run,
+  * warns about cross-post ledger issues left open and idle too long,
 
 via a small CLI (``python3 scripts/cross_post/cross_post.py <subcommand>``).
 
@@ -719,6 +720,93 @@ def check_linkedin_token(minted, today: datetime.date) -> int:
     return 0
 
 
+# --- 14. Stale cross-post ledgers (a dead-man check for the watcher) ---
+#
+# The cross-post watcher routine keeps one `cross-post-ledger` issue per post
+# and closes it once every configured leg is ticked. A fire that does nothing
+# (2026-11-30: no GitHub tools) leaves its ledgers open and untouched, and no
+# repo noticed. The weekly scheduled run names any open ledger unchanged for
+# more than LEDGER_STALE_DAYS. It only WARNS and always exits 0: a red
+# scheduled run would fire the routine again, which is a spend decision.
+
+LEDGER_LABEL = "cross-post-ledger"
+LEDGER_STALE_DAYS = 14
+
+
+def _parse_github_time(value) -> datetime.datetime | None:
+    try:
+        return datetime.datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc
+        )
+    except ValueError:
+        return None
+
+
+def stale_ledgers(issues, now: datetime.datetime, max_days: int = LEDGER_STALE_DAYS):
+    """[(number, whole days since its last update)] for open ledgers idle MORE than max_days.
+
+    Pull requests (the issues API lists them too), closed issues and an
+    unreadable `updated_at` are never stale.
+    """
+    stale = []
+    for issue in issues:
+        if issue.get("pull_request") or issue.get("state") != "open":
+            continue
+        updated = _parse_github_time(issue.get("updated_at"))
+        if updated is None:
+            continue
+        idle = now - updated
+        if idle > datetime.timedelta(days=max_days):
+            stale.append((issue.get("number"), idle.days))
+    return stale
+
+
+def github_get_json(url: str, token: str):
+    """(status, parsed JSON or None) for one GitHub API GET."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "cms-platform-cross-post"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    status, _, body = _http("GET", url, headers, None, timeout=15)
+    if status != 200:
+        return status, None
+    try:
+        return status, json.loads(body)
+    except ValueError:
+        return status, None
+
+
+def check_stale_ledgers(repo: str, token: str, now: datetime.datetime, get_json) -> int:
+    """Warn about stale open ledgers in `repo`. Always 0: this check never turns a run red."""
+    issues = []
+    for page in range(1, 11):
+        url = (
+            f"https://api.github.com/repos/{repo}/issues"
+            f"?labels={LEDGER_LABEL}&state=open&per_page=100&page={page}"
+        )
+        status, data = get_json(url, token)
+        if status != 200 or not isinstance(data, list):
+            # Status only, never a body. A caller whose `permissions:` lacks
+            # `issues: read` may be refused here; that is the knob to turn.
+            print(
+                f"::notice::stale-ledger check skipped: listing {LEDGER_LABEL} issues "
+                f"returned HTTP {status} (the caller may need `issues: read`)"
+            )
+            return 0
+        issues.extend(data)
+        if len(data) < 100:
+            break
+    stale = stale_ledgers(issues, now)
+    for number, days in stale:
+        print(
+            f"::warning::{LEDGER_LABEL} issue #{number} has been open and unchanged for "
+            f"{days} days: the cross-post watcher has not finished it "
+            "(see docs/CROSS-POST-WATCHER.md)"
+        )
+    if not stale:
+        print(f"::notice::no open {LEDGER_LABEL} issue is older than {LEDGER_STALE_DAYS} days idle")
+    return 0
+
+
 def linkedin_transport(method: str, url: str, headers: dict, data: bytes | None):
     """Real HTTP transport for the LinkedIn leg: (status, lowercased headers, body)."""
     return _http(method, url, headers, data, timeout=20)
@@ -1064,6 +1152,18 @@ def _cmd_check_linkedin_token(argv: list[str]) -> int:
     return check_linkedin_token(os.environ.get("LINKEDIN_TOKEN_MINTED", ""), today)
 
 
+def _cmd_check_stale_ledgers(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="cross_post check-stale-ledgers")
+    parser.add_argument("--repo", required=True, help="owner/name of the site repo")
+    ns = parser.parse_args(argv)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        return check_stale_ledgers(ns.repo, os.environ.get("GH_TOKEN", ""), now, github_get_json)
+    except Exception as err:  # noqa: BLE001 -- this check must never turn the run red
+        print(f"::notice::stale-ledger check skipped: {type(err).__name__}")
+        return 0
+
+
 _SUBCOMMANDS = {
     "detect": _cmd_detect,
     "render": _cmd_render,
@@ -1071,6 +1171,7 @@ _SUBCOMMANDS = {
     "post-mastodon": _cmd_post_mastodon,
     "post-linkedin": _cmd_post_linkedin,
     "check-linkedin-token": _cmd_check_linkedin_token,
+    "check-stale-ledgers": _cmd_check_stale_ledgers,
 }
 
 

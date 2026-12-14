@@ -51,8 +51,14 @@ On a push to `main` touching `_posts/**`, or a manual dispatch naming one post:
 the deploy wait and the live check run whatever the value.
 
 **On a `schedule`** (the caller's weekly Monday cron) detect is skipped, so the
-only step that runs is `Check LinkedIn token age` (when `linkedin: true`); see
-[Rotating the LinkedIn token](#rotating-the-linkedin-token).
+only steps that run are `Check LinkedIn token age` (when `linkedin: true`); see
+[Rotating the LinkedIn token](#rotating-the-linkedin-token), and, on a site
+with any leg configured, `Warn about stale cross-post ledgers`. That one is a
+dead-man check for the [cross-post watcher](#cross-post-watcher-claude-routine):
+it prints a `::warning::` for each open `cross-post-ledger` issue unchanged for
+more than 14 days, and it never fails the run, because a failed scheduled run
+fires the routine. If the job's token cannot list issues it prints a
+`::notice::` with the HTTP status (the caller would need `issues: read`).
 
 ## Inputs
 
@@ -380,6 +386,7 @@ network. `python3 -m pytest scripts/cross_post -q`:
 | `test_mastodon.py` | `verify_live` polling, auth header, idempotency key, dedupe skip, dry run, no-token skip, error body never printed |
 | `test_linkedin.py` | little-text escaping and hashtags, commentary truncation, token-age edges (49/50/59/60, missing, garbage), zero-request paths, author, exact `/rest/posts` request, `x-restli-id` → URL + `<slug>.linkedin.json`, thumbnail failures, 401/426/5xx/0 messages, continue-then-exit-1, error body never printed |
 | `test_cli.py` | `detect`/`render`/`post-mastodon`/`post-linkedin`/`check-linkedin-token` end to end on a `tmp_path` site |
+| `test_stale_ledgers.py` | the stale-ledger age rule (14 days exactly is not stale), paging, a refused listing or a crash is a notice with no body and exit 0 |
 | `test_workflow_shape.py` | the reusable + template shape lints |
 
 `self-ci.yml`'s `python-unit-tests` job runs it on every PR; it is a required
