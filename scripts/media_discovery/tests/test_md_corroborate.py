@@ -222,3 +222,52 @@ def test_authoritative_covers_subdomains_but_not_sibling_hosts():
     sibling = "https://events.example.com/open-data"
     assert not verify(blog_candidate(primary_url=sibling), {sibling: page(sibling, BLOG_PAGE)},
                       AUTH_CFG).confirmed
+
+
+BYLINE_CFG = load_config(
+    "person: {names: [Pat Rivera, Patricia Rivera], identity_markers: [Northwind Legal],"
+    " exclusion_markers: [Bluebird Advisors], near_chars: 200}\n"
+    "sources: {byline_domains: [groupblog.example.com]}")
+GROUP = "https://www.groupblog.example.com/2026/03/open-data"
+GROUP_PAGE = ("Open Data in Practice. By Lee Park, Pat Rivera & Sam Ode on March 12, 2026. "
+              + "charlie " * 30)
+
+
+def group_candidate(**kw):
+    return make_candidate(**{"kind": "authored_article", "primary_url": GROUP,
+                             "supporting_urls": [], **kw})
+
+
+def test_byline_site_confirms_alone_when_its_byline_names_the_person():
+    for author in ("Lee Park, Pat Rivera, Sam Ode", "PATRICIA RIVERA"):
+        v = verify(group_candidate(), {GROUP: page(GROUP, GROUP_PAGE, author=author)},
+                   BYLINE_CFG)
+        assert v.confirmed, (author, v.reasons)
+
+
+def test_byline_site_needs_the_person_in_the_byline_not_just_on_the_page():
+    # Named on the page (a sidebar, a co-author bio) but not in the byline.
+    for author in ("", "Lee Park, Sam Ode", "Pat Riveras"):
+        v = verify(group_candidate(), {GROUP: page(GROUP, GROUP_PAGE, author=author)},
+                   BYLINE_CFG)
+        assert not v.confirmed, author
+        assert Problem("identity", GROUP, "no-identity-marker") in v.problems
+
+
+def test_byline_site_still_needs_title_year_and_no_exclusion_and_stays_on_site():
+    for text in (GROUP_PAGE.replace("Open Data in Practice", "Something Else"),
+                 GROUP_PAGE.replace("2026", "2019"),
+                 GROUP_PAGE.replace("Pat Rivera", "Pat Rivera of Bluebird Advisors")):
+        assert not verify(group_candidate(), {GROUP: page(GROUP, text, author="Pat Rivera")},
+                          BYLINE_CFG).confirmed
+    moved = page(GROUP, GROUP_PAGE, final="https://elsewhere.example.org/x", author="Pat Rivera")
+    assert not verify(group_candidate(), {GROUP: moved}, BYLINE_CFG).confirmed
+    sibling = "https://events.example.com/open-data"
+    assert not verify(group_candidate(primary_url=sibling),
+                      {sibling: page(sibling, GROUP_PAGE, author="Pat Rivera")},
+                      BYLINE_CFG).confirmed
+
+
+def test_a_byline_off_a_byline_site_is_not_enough():
+    v = verify(group_candidate(), {GROUP: page(GROUP, GROUP_PAGE, author="Pat Rivera")}, CFG)
+    assert not v.confirmed

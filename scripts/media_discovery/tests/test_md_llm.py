@@ -167,6 +167,18 @@ def test_authoritative_domains_are_listed_only_when_set():
     assert "publishes on in their own name" not in client.calls[0]["messages"][0]["content"]
 
 
+def test_byline_domains_are_listed_only_when_set():
+    cfg = load_config("person: {names: [Pat Rivera], identity_markers: [Northwind Legal]}\n"
+                      "sources: {byline_domains: [groupblog.example.com]}")
+    client = FakeClient(message("tool_use", submit({"candidates": []})))
+    run(client, cfg=cfg)
+    content = client.calls[0]["messages"][0]["content"]
+    assert "one of several authors" in content and "- groupblog.example.com" in content
+    client = FakeClient(message("tool_use", submit({"candidates": []})))
+    run(client)
+    assert "one of several authors" not in client.calls[0]["messages"][0]["content"]
+
+
 def test_pause_turn_is_continued_with_the_assistant_content():
     paused = message("pause_turn", block("server_tool_use", id="srvtoolu_1", name="web_search",
                                          input={"query": "x"}))

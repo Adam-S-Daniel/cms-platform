@@ -123,6 +123,12 @@ def build_user_message(cfg: Config, existing: list[ExistingItem], today: date) -
                        "primary_url is a page on one of these needs no supporting_urls; "
                        "the page itself must still name the person, the item and its year:"),
                   *[f"- {d}" for d in cfg.sources.authoritative_domains]]
+    if cfg.sources.byline_domains:
+        parts += ["", ("Sites where the person is one of several authors. An item whose "
+                       "primary_url is a post on one of these with the person in its byline "
+                       "needs no supporting_urls; the page must still name the item and its "
+                       "year:"),
+                  *[f"- {d}" for d in cfg.sources.byline_domains]]
     if cfg.search_hints:
         parts += ["", "Search hints:", *[f"- {h}" for h in cfg.search_hints]]
     parts += ["", "Find new items and submit them with submit_candidates."]

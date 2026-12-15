@@ -34,5 +34,5 @@ PAGE_B = ("Recap: the Example Summit 2026 closed with a panel called Open Data i
           "Practice. Pat Rivera, Northwind Legal, argued for plain language. " + "bravo " * 30)
 
 
-def page(url, text, status=200, final=None) -> FetchedPage:
-    return FetchedPage(url, final or url, status, text)
+def page(url, text, status=200, final=None, author="") -> FetchedPage:
+    return FetchedPage(url, final or url, status, text, author=author)

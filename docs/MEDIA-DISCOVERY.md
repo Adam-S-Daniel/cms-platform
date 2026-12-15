@@ -173,6 +173,16 @@ cited URL and the post-redirect URL are on it. The model is told it may leave
 `supporting_urls` empty for such an item. A host on both this list and
 `blocked_domains` is a config error.
 
+**Byline sites.** A group blog where the person is one of several authors
+(`sources.byline_domains`, such as a firm practice blog) gets the same
+one-page trust, but only for a post whose listed author names the person.
+The byline is the page's author metadata (`<meta name="author">`,
+`article:author`, `parsely-author` and the like, or JSON-LD `author`), the
+same value the digest prints as "By …"; a name form from `person.names` must
+appear in it whole-word, case ignored. A page that names the person only in
+its text (a sidebar, a co-author's bio) still needs a second site. The same
+host, redirect, title, year and exclusion rules apply.
+
 **Rendering** (`render.py`). Upcoming talks go to the events folder (slug
 `<YYYY-MM-DD>-<title-slug>`; no full date → reported unconfirmed); everything
 else to the media folder (slug `<weight>-<title-slug>`, categories Talks &
@@ -212,6 +222,9 @@ sources:
   # Hosts where the person publishes in their own name; a page there confirms
   # an item without a second site ("www." dropped, subdomains included).
   authoritative_domains: ["insights.example.com"]
+  # Group blogs; a post there confirms without a second site only when its
+  # byline (author metadata) names the person.
+  byline_domains: ["groupblog.example.com"]
 # Extra search phrasing for the model.
 search_hints: ["Pat Rivera data policy panel", "Rivera Northwind Legal webinar"]
 # Optional; these are the defaults.
