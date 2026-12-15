@@ -92,6 +92,14 @@
  * stale workflow they reported. A still-broken workflow fails again under a
  * new run id and is reported then.
  *
+ * THE FLEET'S WORKFLOW SCHEDULER'S RUNS ARE SCHEDULED RUNS (2026-12-15). The
+ * scheduler in aws-estate (docs/scheduler.md there) dispatches a workflow on
+ * its cron as the `asd-fleet-workflow-scheduler[bot]` App, in place of the
+ * workflow's own `on: schedule`. Those runs are `workflow_dispatch` runs by
+ * that bot, and every scheduled lane counts them as scheduled: the failure
+ * lane, the staleness lane's candidates and history, and the dead-workflow
+ * probe. The other-event lane leaves them out, so a failure is reported once.
+ *
  * EXIT CODE CONTRACT: exit 0 when the audit COMPLETED (even with findings —
  * the issue is the alert channel); non-zero only when the audit itself could
  * not do its job. A red audit run means "the alerting layer is broken" — the
@@ -137,6 +145,10 @@ const ISSUE_TITLE = "Workflow runs are failing (automated health audit)";
 // `parity-preview.yml` / `preview-media.yml` carry the wall on a work job no
 // ruleset names.
 const BAD_CONCLUSIONS = ["failure", "startup_failure", "timed_out"];
+// The fleet's workflow scheduler's App (file header). A workflow_dispatch run
+// it started is a scheduled run.
+const SCHEDULER_BOT = "asd-fleet-workflow-scheduler[bot]";
+const SCHEDULED_EVENTS = ["schedule", "workflow_dispatch"];
 // Cap the VISIBLE per-workflow run links (a */5 cron can fail dozens of times
 // a day); every run id is still recorded in the hidden run-ids block, so the
 // dedupe stays exact even for capped-away runs.
@@ -243,6 +255,16 @@ function isAlertRun(run, event = "schedule") {
 function filterAlertRuns(runs, since, event = "schedule") {
   return (runs || []).filter((r) => isAlertRun(r, event) && (!since || runTime(r) >= since));
 }
+
+// A workflow_dispatch run the fleet's workflow scheduler started. `actor` is
+// the run's original actor, kept when a person re-runs it, so a re-run of a
+// scheduled run still counts as scheduled.
+function isSchedulerDispatch(run) {
+  return (
+    !!run && run.event === "workflow_dispatch" && !!run.actor && run.actor.login === SCHEDULER_BOT
+  );
+}
+
 
 // A job cancelled before a runner ever picked it up (`runner_id: 0`, empty
 // `runner_name`, no steps). A SKIPPED job carries `runner_id: null` instead,
@@ -677,8 +699,13 @@ function renderSections(
     if (out.length > 0) out.push("");
     out.push(...lines, "", render());
   };
-  section(runs, [`**Failing scheduled runs** (\`event=schedule\` ending in ${bad}):`], () =>
-    renderFindings(runs),
+  section(
+    runs,
+    [
+      `**Failing scheduled runs** (\`event=schedule\`, or a \`workflow_dispatch\` by ` +
+        `\`${SCHEDULER_BOT}\`, ending in ${bad}):`,
+    ],
+    () => renderFindings(runs),
   );
   section(
     pushRuns,
@@ -1040,8 +1067,20 @@ function listRunsForEvent(repo, event, since, extraQuery = "", opts = {}) {
   };
 }
 
-function listScheduledRuns(repo, since) {
-  return listRunsForEvent(repo, "schedule", since);
+// The API's `actor` filter narrows the dispatch listing; isSchedulerDispatch
+// is applied again to what comes back.
+const SCHEDULER_ACTOR_QUERY = `&actor=${encodeURIComponent(SCHEDULER_BOT)}`;
+
+// GitHub's cron runs plus the scheduler's dispatches (file header), as one
+// listing: truncated when either part is.
+function listScheduledRuns(repo, since, listFn = listRunsForEvent) {
+  const cron = listFn(repo, "schedule", since);
+  const dispatched = listFn(repo, "workflow_dispatch", since, SCHEDULER_ACTOR_QUERY);
+  return {
+    runs: [...cron.runs, ...dispatched.runs.filter(isSchedulerDispatch)],
+    totalCount: (Number(cron.totalCount) || 0) + (Number(dispatched.totalCount) || 0),
+    truncated: cron.truncated || dispatched.truncated,
+  };
 }
 
 // Default branch only (#279): a push to a feature branch has a PR watching it.
@@ -1106,9 +1145,18 @@ function workflowScheduledRunsEndpoint(repo, workflowId) {
   return `repos/${repo}/actions/workflows/${workflowId}/runs?event=schedule&per_page=1`;
 }
 
+function workflowSchedulerRunsEndpoint(repo, workflowId, perPage) {
+  return (
+    `repos/${repo}/actions/workflows/${workflowId}/runs?event=workflow_dispatch` +
+    `${SCHEDULER_ACTOR_QUERY}&per_page=${perPage}`
+  );
+}
+
 function hasScheduledRuns(repo, workflowId) {
   const res = JSON.parse(ghApi(workflowScheduledRunsEndpoint(repo, workflowId)));
-  return (res.workflow_runs || []).length > 0;
+  if ((res.workflow_runs || []).length > 0) return true;
+  const dispatched = JSON.parse(ghApi(workflowSchedulerRunsEndpoint(repo, workflowId, 1)));
+  return (dispatched.workflow_runs || []).some(isSchedulerDispatch);
 }
 
 // One workflow's recent SCHEDULED history — the staleness lane's only call.
@@ -1116,8 +1164,20 @@ function workflowRunHistoryEndpoint(repo, workflowId, perPage = STALE_SCAN_RUNS)
   return `repos/${repo}/actions/workflows/${workflowId}/runs?event=schedule&per_page=${perPage}`;
 }
 
+// The newest `limit` runs of two histories, newest first (each listing comes
+// back newest first, but the merge must not rely on it).
+function mergeRunHistories(a, b, limit = STALE_SCAN_RUNS) {
+  return [...(a || []), ...(b || [])]
+    .sort((x, y) => String(runTime(y) || "").localeCompare(String(runTime(x) || "")))
+    .slice(0, limit);
+}
+
 function listWorkflowRunHistory(repo, workflowId) {
-  return JSON.parse(ghApi(workflowRunHistoryEndpoint(repo, workflowId))).workflow_runs || [];
+  const cron = JSON.parse(ghApi(workflowRunHistoryEndpoint(repo, workflowId))).workflow_runs || [];
+  const dispatched = (
+    JSON.parse(ghApi(workflowSchedulerRunsEndpoint(repo, workflowId, STALE_SCAN_RUNS))).workflow_runs || []
+  ).filter(isSchedulerDispatch);
+  return mergeRunHistories(cron, dispatched);
 }
 
 // Tracking issues matching `query` carrying the label and MARKER (the /issues
@@ -1252,7 +1312,7 @@ function main() {
           "in the window. Treating the result as UNKNOWN, not as healthy.",
       );
     }
-    ({ alertable: failures, suppressed: starved } = splitStarved(scheduledRuns));
+    ({ alertable: failures, suppressed: starved } = splitStarved(scheduledRuns, SCHEDULED_EVENTS));
 
     try {
       meta = getRepoMeta(repo);
@@ -1285,8 +1345,9 @@ function main() {
             `\`${defaultBranch}\` is TRUNCATED. Treating the result as UNKNOWN, not as healthy.`,
         );
       }
+      // The scheduler's dispatches are the scheduled lane's (file header).
       ({ alertable: otherFailures, suppressed: otherStarved } = splitStarved(
-        otherListing.runs,
+        otherListing.runs.filter((r) => !isSchedulerDispatch(r)),
         OTHER_DEFAULT_BRANCH_EVENTS,
       ));
     }
@@ -1675,6 +1736,10 @@ module.exports = {
   listRunsForEvent,
   listWindowSplitting,
   listScheduledRuns,
+  SCHEDULER_BOT,
+  isSchedulerDispatch,
+  workflowSchedulerRunsEndpoint,
+  mergeRunHistories,
   listPushRuns,
   listOtherDefaultBranchRuns,
   findRecentlyClosedTrackingIssues,

@@ -9,7 +9,9 @@
 #
 # THE FIX: a daily audit that scans the CALLER repo's workflow runs from the
 # last `window_hours` (default 48) for `event=schedule` conclusions of
-# failure / startup_failure / timed_out and opens-or-updates a SINGLE
+# failure / startup_failure / timed_out (a `workflow_dispatch` by the fleet's
+# workflow scheduler, `asd-fleet-workflow-scheduler[bot]`, counts as
+# scheduled) and opens-or-updates a SINGLE
 # tracking issue (label `ci`, found via a hidden marker): open on first
 # failure (the issue notification is the alert), comment only NEW failing
 # runs (dedupe by run id), auto-close after a clean window. Zero changes to

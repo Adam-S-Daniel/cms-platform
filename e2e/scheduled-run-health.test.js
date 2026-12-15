@@ -45,6 +45,7 @@ const {
   OTHER_DEFAULT_BRANCH_EVENTS, listOtherDefaultBranchRuns, renderToCheck, needsWorkLabel,
   findRedPullRequests, DEFAULT_PR_RED_HOURS, redPullRequestState, dropReportedRedPullRequests,
   dependabotErrorTypes, isDependabotSecurityNoOp, partitionDependabotNoOps, DEPENDABOT_NOOP_ERROR_TYPES,
+  SCHEDULER_BOT, isSchedulerDispatch, listScheduledRuns, workflowSchedulerRunsEndpoint, mergeRunHistories,
 } = require(SCRIPT_PATH);
 
 function run(overrides = {}) {
@@ -823,6 +824,9 @@ const EMPTY_OTHER_EVENT_ROUTES = ["workflow_dispatch", "workflow_run", "reposito
   (event) => listing(event, [], { total_count: 0 }),
 );
 const NO_WORKFLOWS = ["has", "actions/workflows?per_page", JSON.stringify({ workflows: [] })];
+// The workflow scheduler's dispatches, for a test whose other-event routes are
+// absent on purpose.
+const NO_SCHEDULER_DISPATCHES = ["has", "actor=asd-fleet-workflow-scheduler%5Bbot%5D", JSON.stringify({ workflow_runs: [], total_count: 0 })];
 const PUBLIC_MAIN = ["eq", "repos/o/r", JSON.stringify({ private: false, default_branch: "main" })];
 const openIssues = (list) => ["has", "issues?state=open&labels=", JSON.stringify(list)];
 const issue7 = (body = "previous alert", extra) => ({ number: 7, body: `${MARKER}\n${body}`, ...extra });
@@ -884,6 +888,8 @@ test.describe("audit-scheduled-runs.js — main() lifecycle (#258 regression)", 
     const { dir, log } = ghStubDir(
       deadRoutes(["has", "actions/workflows/99/runs?event=schedule", JSON.stringify({ workflow_runs: [] })], [
         ["eq", "repos/o/r/issues/7", JSON.stringify({ number: 7, state: "closed" })],
+        // Nor any of the workflow scheduler's dispatches: answered, not thrown.
+        ["has", "actions/workflows/99/runs?event=workflow_dispatch", JSON.stringify({ workflow_runs: [] })],
       ]),
     );
     const { code, out } = runAudit(dir);
@@ -899,7 +905,7 @@ test.describe("audit-scheduled-runs.js — main() lifecycle (#258 regression)", 
   test("an UNKNOWN dead-workflow answer must NOT close the tracking issue either", () => {
     // The visibility probe fails, so the dead-workflow answer is UNKNOWN — not
     // "none". A clean window is unproven and must not be acted on.
-    const { dir, log } = ghStubDir([listing("schedule"), openIssues([issue7()]), ["eq", "repos/o/r", null]]);
+    const { dir, log } = ghStubDir([listing("schedule"), NO_SCHEDULER_DISPATCHES, openIssues([issue7()]), ["eq", "repos/o/r", null]]);
     const { code, out } = runAudit(dir, { spawnGh: true });
     expect(closeCalls(log), `THE #258 BUG: closed the alert on an UNKNOWN dead-workflow answer:\n${out}`).toEqual([]);
     expect(out).toContain("Leaving tracking issue #7 OPEN");
@@ -964,7 +970,7 @@ test.describe("audit-scheduled-runs.js — main() lifecycle (#258 regression)", 
     // No route for the push listing or actions/workflows: were either lane
     // attempted anyway, its call would be logged, so its absence below is the
     // discriminating assertion, not a convenience.
-    const { dir, log } = ghStubDir([listing("schedule"), openIssues([issue7()]), ["eq", "repos/o/r", null]]);
+    const { dir, log } = ghStubDir([listing("schedule"), NO_SCHEDULER_DISPATCHES, openIssues([issue7()]), ["eq", "repos/o/r", null]]);
     const { code, out } = runAudit(dir);
     expect(closeCalls(log), `closed the alert on an UNKNOWN repo-metadata answer:\n${out}`).toEqual([]);
     const attemptedPush = callsOf(log).some(
@@ -1337,6 +1343,7 @@ test.describe("audit-scheduled-runs.js — detection that feeds the fleet worker
   test("an other-event listing that fails to resolve the default branch keeps the issue OPEN and reds the audit", () => {
     const { dir, log } = ghStubDir([
       listing("schedule", [], { total_count: 0 }),
+      NO_SCHEDULER_DISPATCHES,
       NO_WORKFLOWS,
       openIssues([issue7("x")]),
       ["eq", "repos/o/r", JSON.stringify({ private: false })],
@@ -1649,5 +1656,145 @@ test.describe("audit-scheduled-runs.js — Dependabot security no-ops", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/*
+ * THE FLEET'S WORKFLOW SCHEDULER (2026-12-15). A workflow moved onto the
+ * scheduler in aws-estate has no `on: schedule`; the scheduler dispatches it
+ * as `asd-fleet-workflow-scheduler[bot]`. Its runs are scheduled runs to every
+ * scheduled lane, and the other-event lane leaves them out.
+ */
+test.describe("audit-scheduled-runs.js — the workflow scheduler's dispatches", () => {
+  const BOT = { login: "asd-fleet-workflow-scheduler[bot]" };
+  const PERSON = { login: "octocat" };
+
+  test("only a workflow_dispatch whose original actor is the scheduler's App counts", () => {
+    expect(SCHEDULER_BOT).toBe("asd-fleet-workflow-scheduler[bot]");
+    expect(isSchedulerDispatch(run({ event: "workflow_dispatch", actor: BOT }))).toBe(true);
+    // A person's re-run of a scheduled run keeps the original actor.
+    expect(isSchedulerDispatch(run({ event: "workflow_dispatch", actor: BOT, triggering_actor: PERSON }))).toBe(true);
+    expect(isSchedulerDispatch(run({ event: "workflow_dispatch", actor: PERSON, triggering_actor: BOT }))).toBe(false);
+    expect(isSchedulerDispatch(run({ event: "workflow_dispatch", actor: PERSON }))).toBe(false);
+    expect(isSchedulerDispatch(run({ event: "workflow_dispatch" }))).toBe(false);
+    expect(isSchedulerDispatch(run({ event: "schedule", actor: BOT }))).toBe(false);
+    expect(isSchedulerDispatch(null)).toBe(false);
+  });
+
+  test("the scheduled listing adds the App's dispatches to the cron runs and ORs truncation", () => {
+    const calls = [];
+    const res = listScheduledRuns("o/r", "2026-12-13T00:00:00Z", (repo, event, since, extra = "") => {
+      calls.push([event, extra]);
+      if (event === "schedule") return { runs: [run({ id: 1 })], totalCount: 1, truncated: false };
+      return {
+        // The API's actor filter is not trusted alone.
+        runs: [run({ id: 2, event, actor: BOT }), run({ id: 3, event, actor: PERSON })],
+        totalCount: 2,
+        truncated: true,
+      };
+    });
+    expect(calls).toEqual([
+      ["schedule", ""],
+      ["workflow_dispatch", "&actor=asd-fleet-workflow-scheduler%5Bbot%5D"],
+    ]);
+    expect(res.runs.map((r) => r.id)).toEqual([1, 2]);
+    expect(res.totalCount).toBe(3);
+    expect(res.truncated).toBe(true);
+  });
+
+  test("a workflow's scheduled history merges both kinds, newest first, capped", () => {
+    expect(workflowSchedulerRunsEndpoint("o/r", 42, 20)).toBe(
+      "repos/o/r/actions/workflows/42/runs?event=workflow_dispatch&actor=asd-fleet-workflow-scheduler%5Bbot%5D&per_page=20",
+    );
+    const at = (id, iso) => run({ id, run_started_at: iso, created_at: iso });
+    const merged = mergeRunHistories(
+      [at(1, "2026-12-10T00:00:00Z"), at(2, "2026-12-12T00:00:00Z")],
+      [at(3, "2026-12-14T00:00:00Z"), at(4, "2026-12-11T00:00:00Z")],
+      3,
+    );
+    expect(merged.map((r) => r.id)).toEqual([3, 2, 4]);
+  });
+
+  test("the scheduled section names the scheduler's dispatches", () => {
+    const text = renderSections([run({ event: "workflow_dispatch", actor: BOT })], [], [], "main").join("\n");
+    expect(text).toContain("**Failing scheduled runs**");
+    expect(text).toContain("`asd-fleet-workflow-scheduler[bot]`");
+  });
+
+  // A live-window failure of a migrated workflow: the real API returns it to
+  // the actor-filtered dispatch listing AND to the other-event lane's
+  // default-branch listing.
+  const BOT_RUN = run({
+    id: 701,
+    event: "workflow_dispatch",
+    actor: BOT,
+    path: ".github/workflows/nightly.yml",
+    html_url: "https://github.com/o/r/actions/runs/701",
+    run_started_at: hoursAgoLive(1),
+    created_at: hoursAgoLive(1),
+  });
+  const botRoutes = (dispatchedToOtherLane) => [
+    listing("schedule"),
+    ["has", "actor=asd-fleet-workflow-scheduler%5Bbot%5D", JSON.stringify({ workflow_runs: [BOT_RUN], total_count: 1 })],
+    listing("push"),
+    listing("workflow_dispatch", dispatchedToOtherLane, { total_count: dispatchedToOtherLane.length }),
+    ...["workflow_run", "repository_dispatch", "dynamic", "pull_request"].map((e) => listing(e, [], { total_count: 0 })),
+    ["has", "actions/runs/701/jobs", JSON.stringify({ jobs: [job({ conclusion: "failure" })] })],
+    NO_WORKFLOWS,
+    openIssues([issue7()]),
+    ...ISSUE_7_COMMENTS,
+    PUBLIC_MAIN,
+  ];
+  const commentBody = (log) =>
+    callsOf(log)
+      .filter((argv) => argv[1] === "repos/o/r/issues/7/comments")
+      .flatMap((argv) => argv.filter((a) => a.startsWith("body=")))
+      .join("\n");
+
+  test("a failing scheduler dispatch is reported once, as a scheduled run", () => {
+    const { dir, log } = ghStubDir(botRoutes([BOT_RUN]));
+    const { code, out } = runAudit(dir);
+    const body = commentBody(log);
+    expect(body, out).toContain("**Failing scheduled runs**");
+    expect(body, out).toContain("nightly.yml");
+    expect(body, out).not.toContain("**Failing default-branch runs of other events**");
+    expect(closeCalls(log)).toEqual([]);
+    expect(code, out).toBe(0);
+  });
+
+  test("a person's failing dispatch stays in the other-event lane", () => {
+    const manual = { ...BOT_RUN, id: 702, actor: PERSON, html_url: "https://github.com/o/r/actions/runs/702" };
+    const { dir, log } = ghStubDir([
+      ["has", "actions/runs/702/jobs", JSON.stringify({ jobs: [job({ conclusion: "failure" })] })],
+      ...botRoutes([BOT_RUN, manual]),
+    ]);
+    const { code, out } = runAudit(dir);
+    const body = commentBody(log);
+    expect(body, out).toContain("**Failing default-branch runs of other events**");
+    expect(body, out).toContain("actions/runs/702");
+    expect(code, out).toBe(0);
+  });
+
+  test("a hand-disabled workflow the scheduler dispatched is reported dead", () => {
+    const wf = { id: 98, path: ".github/workflows/nightly.yml", state: "disabled_manually" };
+    const { dir, log } = ghStubDir([
+      ["has", "actions/workflows/98/runs?event=schedule", JSON.stringify({ workflow_runs: [] })],
+      [
+        "has",
+        "actions/workflows/98/runs?event=workflow_dispatch&actor=asd-fleet-workflow-scheduler%5Bbot%5D&per_page=1",
+        JSON.stringify({ workflow_runs: [run({ id: 5, event: "workflow_dispatch", actor: BOT })] }),
+      ],
+      ["has", "actions/workflows?per_page", JSON.stringify({ workflows: [wf] })],
+      listing("schedule"),
+      listing("push"),
+      ...EMPTY_OTHER_EVENT_ROUTES,
+      openIssues([issue7()]),
+      ...ISSUE_7_COMMENTS,
+      PUBLIC_MAIN,
+    ]);
+    const { code, out } = runAudit(dir);
+    expect(commentedOn7(log, "nightly.yml"), out).toBe(true);
+    expect(closeCalls(log)).toEqual([]);
+    expect(code, out).toBe(0);
   });
 });
