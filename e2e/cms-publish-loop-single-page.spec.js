@@ -72,7 +72,6 @@ const {
   seedFixtureViaPr,
 } = require("./cms-fixture-pr");
 const {
-  addLabel,
   gh,
   getFileTextAtRef,
   getPullRequest,
@@ -81,6 +80,13 @@ const {
   makeDeployQueueExtender,
   describeError,
 } = require("./github-actions-poll");
+const {
+  labelPrRemoving,
+  findCmsPr,
+  labelIfOpen,
+  closeOpenPrsRemovingFile,
+  deleteBranch,
+} = require("./single-page-cms-prs");
 const { waitForChangeReflected } = require("./deploy-pill");
 const {
   chooseSelectOption,
@@ -189,140 +195,6 @@ async function openAdmin(page, navLinkName) {
   await expect(page.getByRole("link", { name: navLinkName })).toBeVisible({
     timeout: 60_000,
   });
-}
-
-// Belt-and-braces `cms/ready` on a delete PR the shim opened for the file.
-async function labelPrRemoving(filePath) {
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    let prs = [];
-    try {
-      prs = await gh(
-        `/repos/${HOST_REPO}/pulls?state=open&base=main&per_page=50`,
-      );
-    } catch (_) {
-      /* transient — retry */
-    }
-    for (const pr of (prs || []).filter(
-      (p) =>
-        p.head &&
-        typeof p.head.ref === "string" &&
-        p.head.ref.startsWith("cms/"),
-    )) {
-      let files;
-      try {
-        files = await gh(
-          `/repos/${HOST_REPO}/pulls/${pr.number}/files?per_page=100`,
-        );
-      } catch (_) {
-        continue;
-      }
-      if (
-        files.some((f) => f.filename === filePath && f.status === "removed")
-      ) {
-        try {
-          await addLabel({ prNumber: pr.number, label: "cms/ready" });
-        } catch (e) {
-          console.warn(
-            `[single-page-loop] could not label PR #${pr.number}: ${describeError(e)}`,
-          );
-        }
-        return pr.number;
-      }
-    }
-    await new Promise((r) => setTimeout(r, 6000));
-  }
-  // Not finding one is fine: Decap committed the delete straight to main.
-  return null;
-}
-
-// Find the `cms/` PR that carries this run's marker for `filePath`, open OR already merged.
-// On a content-route site a publish can merge within a minute, before the spec first looks
-// (jodidaniel.com run 45532549161: the create PR merged 63 seconds after it opened), so an
-// open-only search times out on a publish that worked. A closed, unmerged PR never counts.
-async function findCmsPr({ filePath, marker, timeoutMs, excludeNumbers = [] }) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const prs = await gh(
-      `/repos/${HOST_REPO}/pulls?state=all&base=main&per_page=30`,
-    );
-    for (const pr of (prs || []).filter(
-      (p) =>
-        p.head &&
-        typeof p.head.ref === "string" &&
-        p.head.ref.startsWith("cms/"),
-    )) {
-      if (excludeNumbers.includes(pr.number)) continue;
-      if (pr.state === "closed" && !pr.merged_at) continue;
-      const files = await gh(
-        `/repos/${HOST_REPO}/pulls/${pr.number}/files?per_page=100`,
-      );
-      if (
-        files.some(
-          (f) =>
-            f.filename === filePath &&
-            typeof f.patch === "string" &&
-            f.patch.includes(marker),
-        )
-      ) {
-        return pr;
-      }
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `No cms/ PR (open or merged) changed ${filePath} with marker ${marker} in time.`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, 4000));
-  }
-}
-
-// Belt-and-braces `cms/ready`, only while the PR is still open.
-async function labelIfOpen(pr) {
-  if (pr.state === "open" && !pr.merged_at)
-    await addLabel({ prNumber: pr.number, label: "cms/ready" });
-}
-
-// Close (and drop the branch of) every open `cms/` PR into main that REMOVES filePath.
-async function closeOpenPrsRemovingFile(filePath) {
-  const closed = [];
-  const prs = await gh(
-    `/repos/${HOST_REPO}/pulls?state=open&base=main&per_page=100`,
-  );
-  for (const pr of (prs || []).filter(
-    (p) =>
-      p.head && typeof p.head.ref === "string" && p.head.ref.startsWith("cms/"),
-  )) {
-    const files = await gh(
-      `/repos/${HOST_REPO}/pulls/${pr.number}/files?per_page=100`,
-    );
-    if (!files.some((f) => f.filename === filePath && f.status === "removed"))
-      continue;
-    await gh(`/repos/${HOST_REPO}/pulls/${pr.number}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ state: "closed" }),
-    });
-    await deleteBranch(pr.head.ref);
-    closed.push(`#${pr.number}`);
-  }
-  return closed;
-}
-
-// DELETE a branch ref. GitHub answers 204 with no body, which `gh` reports as a status-only
-// SyntaxError; an already-gone branch (404 or 422) is also fine.
-async function deleteBranch(branch) {
-  try {
-    await gh(`/repos/${HOST_REPO}/git/refs/heads/${branch}`, {
-      method: "DELETE",
-    });
-  } catch (e) {
-    const ok =
-      (e instanceof SyntaxError && e.status === 204) ||
-      e.status === 404 ||
-      e.status === 422;
-    if (!ok) throw e;
-  }
 }
 
 test(

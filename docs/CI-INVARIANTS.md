@@ -1353,7 +1353,8 @@ anywhere else it is a missing secret and fails.
 | Loop | adamdaniel.ai | jodidaniel.com |
 | --- | --- | --- |
 | `cms-publish-loop-host` | real: the `e2e` canary collection, plus the `posts` unpublish/tags specs | real: `cms-publish-loop-single-page.spec.js` (below); the four canary specs self-skip |
-| `cms-publish-loop-prod` / `cms-scheduled-publish-loop` / `cms-media-roundtrip` | real (the `posts` collection) | skipped by design: an early `Detect single-page site` step reads `cms.base_collections`, prints a notice pointing at the host loop, and gates every heavy step; the job still reports success |
+| `cms-publish-loop-prod` / `cms-scheduled-publish-loop` | real (the `posts` collection) | skipped by design: an early `Detect single-page site` step reads `cms.base_collections`, prints a notice pointing at the host loop, and gates every heavy step; the job still reports success |
+| `cms-media-roundtrip` | real: `cms-media-roundtrip.spec.js` (a throw-away post) | real: `cms-media-roundtrip-single-page.spec.js` (below); the same detector routes the run step to it, and no step is gated on the site kind |
 
 ### The single-page loop (#1068)
 
@@ -1387,6 +1388,42 @@ collections, from the host loop only. It self-skips unless
   host loop's branch cleanup covers `cms/media/0-e2e-publish-loop-*`, and
   `e2e/cms-recursion-churn.js` lists `_media/0-e2e-publish-loop-*.md` as host-loop
   self-churn.
-- **The three skipped loops keep their required-check shape:** step-level
+- **The two skipped loops keep their required-check shape:** step-level
   detector and gates only; no job or workflow `if`, no new `concurrency`
   group, the `prod-mutating-loop` lane untouched.
+
+### The single-page media round trip (#1068)
+
+`cms-media-roundtrip.yml` runs `e2e/cms-media-roundtrip-single-page.spec.js`
+on a single-page site: its `Detect single-page site` step passes
+`SINGLE_PAGE_SPEC`, and the run step picks the spec from the detector's output
+(read through `env`, never interpolated). No step, job or workflow `if` reads
+the site kind, the `prod-mutating-loop` lane and `--require-ran` are as for the
+posts spec.
+
+- **The field:** the first image field of the file entry holding the site's
+  coming-soon switch (`cms.site_gate.path`), read from the seam
+  (`e2e/single-page-media-fixture.js`). On jodidaniel.com that is Site
+  Settings' "Link Preview Image" (`share.image` in `_data/settings.yml`): it
+  only reaches og:image meta, so after go-live a test picture never shows on
+  the visible page, which the About section's Profile Photo would.
+- **The cycle:** upload `e2e-media-roundtrip-<runId>.png` through the field's
+  media library, publish, wait for the merge, the image URL serves 200 with
+  bytes; re-open the entry, choose the original picture back in the library
+  ("Remove image" when the field was empty), publish, wait for the merge and
+  its `deploy-production`; the parsed file equals the original (the gate field
+  above all); delete the upload in the "Images & files" modal, the URL 404s.
+- **Refuses to start** when `cms/<collection>/<entry>` already has an open PR
+  (an editor's draft), or when the original value is not a file in
+  `/assets/images/uploads/` that the library can choose back.
+- **No API back doors in the spec body.** The `afterAll` closes this run's own
+  PRs (their diff names the upload), opens a restore PR with the original
+  bytes if main still names the upload, and removes a leftover upload only
+  once nothing on main names it; an upload left behind a restore in flight is
+  reaped by `sweep-stale-cms-prs.yml`'s `e2e-media-roundtrip-*.png` sweep.
+- **Comments do not survive.** Decap re-serializes the file it saves, so the
+  first run drops the YAML comments from the settings file. Keep a site's notes
+  about that file in its docs, not in the file.
+- **Locks:** `e2e/single-page-media-fixture.test.js`,
+  `e2e/single-page-loop-gating.test.js` (routing, ungated steps, the spec's
+  self-skips), `e2e/single-page-detect.test.js` (the routing notice).

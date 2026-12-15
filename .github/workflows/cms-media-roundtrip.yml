@@ -13,7 +13,11 @@
 # upload a unique image via the Media UI → attach to a real _posts/
 # entry → publish → assert it loads → remove from the post → publish →
 # delete via the Media UI → assert the image URL 404s. See
-# e2e/cms-media-roundtrip.spec.js for the rationale.
+# e2e/cms-media-roundtrip.spec.js for the rationale. A single-page site
+# (cms.base_collections: [], no posts) runs
+# e2e/cms-media-roundtrip-single-page.spec.js instead: the same upload →
+# live → delete → 404 cycle through the image field of its settings entry,
+# with the original picture put back in between (#1068).
 #
 # PLATFORM PORT NOTES (vs adamdaniel.ai@origin/main): same shape as
 # cms-publish-loop-prod.yml — site identity via repo VARS, GHCR ci-runner
@@ -166,22 +170,23 @@ jobs:
         run: npm ci
 
       # Single-page sites (cms.base_collections: []) have no posts collection, so
-      # this loop would publish nothing and --require-ran would fail it daily
-      # (#1068). Detect it from the site's _config.yml (parsed by a real YAML
-      # parser, e2e/site-capabilities.js) and skip the heavy steps below with a
-      # notice; the job still reports success. The host loop covers such a site
-      # with cms-publish-loop-single-page.spec.js. Locked by
-      # e2e/single-page-loop-gating.test.js.
+      # cms-media-roundtrip.spec.js would self-skip and --require-ran would fail
+      # the loop daily (#1068). Detect it from the site's _config.yml (parsed by a
+      # real YAML parser, e2e/site-capabilities.js) and run
+      # cms-media-roundtrip-single-page.spec.js there instead: it round-trips an
+      # image through the image field of the site's settings entry. Routing is
+      # inside the run step, so no step or job is gated on the site kind. Locked
+      # by e2e/single-page-loop-gating.test.js.
       - name: Detect single-page site
         id: site_kind
         working-directory: .cms-platform/e2e
         env:
           SITE_ROOT: ${{ github.workspace }}
           LOOP_NAME: "media round-trip"
+          SINGLE_PAGE_SPEC: cms-media-roundtrip-single-page.spec.js
         run: node single-page-detect.js
 
       - name: Install Playwright browser + system deps
-        if: ${{ steps.site_kind.outputs.single_page != 'true' }}
         uses: ./.cms-platform/.github/actions/install-playwright-browsers
         with:
           browser: chromium
@@ -190,7 +195,7 @@ jobs:
       # Skipped on workflow_dispatch/schedule and when playground mode is
       # off (the spec self-skips, so there is nothing to gate).
       - name: Await prod deploy of this merge
-        if: ${{ github.event_name == 'push' && vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
+        if: ${{ github.event_name == 'push' && vars.PROD_PLAYGROUND_MODE == 'true' }}
         uses: ./.cms-platform/.github/actions/await-prod-deploy
         with:
           prod-url: ${{ vars.CMS_PROD_URL }}
@@ -200,7 +205,7 @@ jobs:
         run: echo "::notice::PROD_PLAYGROUND_MODE is not 'true'; skipping media round-trip."
 
       - name: Run media round-trip spec
-        if: ${{ vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
+        if: ${{ vars.PROD_PLAYGROUND_MODE == 'true' }}
         working-directory: .cms-platform/e2e
         env:
           # PW_PROJECT — the project(s) this step runs. e2e/install-browsers-on-miss.js
@@ -221,12 +226,18 @@ jobs:
           CMS_E2E_FORK: ${{ github.event.repository.fork }}
           TARGET: prod
           RUN_PROD_MUTATE_PLAYGROUND: "1"
+          # "true" on a single-page site (the detector above): run the
+          # single-page spec in place of the posts one.
+          SINGLE_PAGE: ${{ steps.site_kind.outputs.single_page }}
         run: |
           set -o pipefail
           export PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/media-roundtrip.log.json
+          spec=cms-media-roundtrip.spec.js
+          if [ "${SINGLE_PAGE}" = "true" ]; then spec=cms-media-roundtrip-single-page.spec.js; fi
+          echo "Running ${spec}"
           status=0
           npx playwright test \
-            cms-media-roundtrip.spec.js \
+            "${spec}" \
             --project=chromium-desktop-3k \
             --reporter=list,html,json \
             --max-failures=1 \
@@ -239,7 +250,7 @@ jobs:
           exit "$status"
 
       - name: Upload test results
-        if: ${{ always() && vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
+        if: ${{ always() && vars.PROD_PLAYGROUND_MODE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: media-roundtrip-results
@@ -251,7 +262,7 @@ jobs:
           retention-days: 14
 
       - name: Post failure summary
-        if: ${{ failure() && vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
+        if: ${{ failure() && vars.PROD_PLAYGROUND_MODE == 'true' }}
         uses: ./.cms-platform/.github/actions/post-failure-comment
         with:
           mode: post
@@ -260,7 +271,7 @@ jobs:
           title: media-roundtrip
 
       - name: Resolve failure summary on success
-        if: ${{ success() && vars.PROD_PLAYGROUND_MODE == 'true' && steps.site_kind.outputs.single_page != 'true' }}
+        if: ${{ success() && vars.PROD_PLAYGROUND_MODE == 'true' }}
         # Fail-open: a cosmetic stamp must not redden a green job
         # (why: e2e/resolve-summary-fail-open.test.js).
         continue-on-error: true

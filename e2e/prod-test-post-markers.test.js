@@ -42,6 +42,12 @@ const ADMIN_ROOT = "loads the admin shell (a base URL), not a collection route";
 const GOTO_ALLOW = {
   "cms-delete-published.spec.js": { PROD_ADMIN: ADMIN_ROOT },
   "cms-media-roundtrip.spec.js": { PROD_ADMIN: ADMIN_ROOT },
+  // #1068 — the single-page media loop edits a file entry (the site's settings),
+  // never a post: entryUrl is that entry's `#/collections/<files collection>/entries/<file>` route.
+  "cms-media-roundtrip-single-page.spec.js": {
+    PROD_ADMIN: ADMIN_ROOT,
+    entryUrl: "opens an existing file-collection entry (the site gate's settings file), not a new-entry form",
+  },
   "cms-publish-loop-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
   "cms-publish-loop-prod-mutate-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
   "cms-publish-loop-prod-mutate.spec.js": { PROD_ADMIN: ADMIN_ROOT },

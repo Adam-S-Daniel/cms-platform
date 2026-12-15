@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("./base");
-const { skipNotice, detect, main } = require("./single-page-detect");
+const { skipNotice, routeNotice, detect, main } = require("./single-page-detect");
 
 function siteWith(configText) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "single-page-detect-"));
@@ -66,6 +66,30 @@ test.describe("single-page loop detector (#1068)", () => {
     const out = sink();
     expect(main({}, out).singlePage).toBe(false);
     expect(out.text()).toContain("::warning::");
+  });
+
+  test("a loop that names a single-page spec says it runs that spec, not that it skips", () => {
+    const siteRoot = siteWith("cms:\n  base_collections: []\n");
+    const r = detect({
+      siteRoot,
+      repo: "example-owner/example-site",
+      loopName: "media round-trip",
+      singlePageSpec: "cms-media-roundtrip-single-page.spec.js",
+    });
+    expect(r.singlePage).toBe(true);
+    expect(r.notice).toContain("runs cms-media-roundtrip-single-page.spec.js here instead");
+    expect(r.notice).not.toContain("skips");
+    const full = detect({
+      siteRoot: siteWith("cms:\n  base_collections: [posts]\n"),
+      repo: "o/r",
+      loopName: "l",
+      singlePageSpec: "x.spec.js",
+    });
+    expect(full).toEqual({ singlePage: false, notice: "" });
+    const out = sink();
+    main({ SITE_ROOT: siteRoot, LOOP_NAME: "media", SINGLE_PAGE_SPEC: "s.spec.js" }, out);
+    expect(out.text()).toContain("runs s.spec.js here instead");
+    expect(routeNotice("", "m", "s.spec.js")).toContain("this site is a single-page site");
   });
 
   test("skipNotice falls back to a generic site name", () => {
