@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.228)
+## Version history (v0.1.0 → v0.1.229)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.229 — A bump that moves crons into `.github/scheduler.yml` is still a bump-only push.**
+[#1320](https://github.com/Adam-S-Daniel/cms-platform/pull/1320). `e2e/cms-recursion-churn.js` `isBumpArtifact` counts `.github/scheduler.yml` (read by the fleet scheduler, never by the site build). jodidaniel.com's v0.1.228 bump (#853) added that file, so the recursion gate read the push as a real change and fired both push-triggered loops there (host and media round trip); the shared `prod-mutating-loop` lane cancelled the host loop and a queued media run (jodidaniel.com#843's). **Consumer effect:** the recursion gate runs from the caller's own pin, so from this bump on, a bump push runs only the host loop again, as before #1314; the other loops' gates skip.
 
 **v0.1.228 — Delivers v0.1.227's move of the sites' crons to the fleet workflow scheduler.**
 No machinery change. A site's bump runs the `platform-bump.yml` of the release the site is pinned to ("The bump runs the reusable pinned by the consumer", `docs/PIN-CONSISTENCY.md`), so the v0.1.227 bumps ran v0.1.226's bump, which has no schedule pass: they moved pins only, and v0.1.227's consumer-effect line below describes this release's bump instead. **Consumer effect:** each site's bump PR, run by v0.1.227's bump, adds `.github/scheduler.yml` and drops `on: schedule` from its platform callers (adamdaniel.ai 20, jodidaniel.com 18), keeping the site's cron values, with `dry_run: "false"` for `page-frame-live` and `cross-post` and a placeholder `post_path` for `cross-post`. The fleet workflow scheduler then dispatches them on time as `asd-fleet-workflow-scheduler[bot]`. No secret, permission or stack change.
