@@ -161,6 +161,9 @@ const HEAVY = new Set([
   // Single-page loop (#1068) — gated to RUN_HOST_REPO_PUBLISH_LOOP and to a
   // site with cms.base_collections: [].
   "e2e/cms-publish-loop-single-page.spec.js",
+  // Single-page media round trip (#1068) — gated to RUN_PROD_MUTATE_PLAYGROUND
+  // and to a site with cms.base_collections: [].
+  "e2e/cms-media-roundtrip-single-page.spec.js",
   // Gated to RUN_SCHEDULED_PUBLISH_LOOP (only cms-scheduled-publish-loop.yml sets it).
   "e2e/cms-scheduled-publish-loop.spec.js",
   "e2e/cms-delete-published.spec.js",

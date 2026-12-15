@@ -33,8 +33,9 @@
 # there (no posts, no e2e canaries). e2e/cms-publish-loop-single-page.spec.js
 # is the loop that runs instead: it publishes through the site's own `media`
 # folder collection and one `_data/*.yml` section, and self-skips on a site
-# that keeps `posts` (#1068). The prod / scheduled / media-roundtrip loops skip
-# their heavy steps on a single-page site and point here.
+# that keeps `posts` (#1068). The prod / scheduled loops skip their heavy
+# steps on a single-page site and point here; the media-roundtrip loop runs
+# its own single-page spec there.
 #
 # Spec gating: e2e/cms-publish-loop.spec.js self-skips when
 # `RUN_HOST_REPO_PUBLISH_LOOP=1` is unset, so the spec only runs inside

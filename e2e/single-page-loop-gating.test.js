@@ -4,15 +4,17 @@
  *
  *   1. cms-publish-loop-host.yml runs cms-publish-loop-single-page.spec.js, the
  *      loop that publishes through a single-page site's own collections.
- *   2. cms-publish-loop-prod.yml, cms-scheduled-publish-loop.yml and
- *      cms-media-roundtrip.yml run `summarize-playwright.js --require-ran`, so on
- *      a site with no posts collection they would fail every day. Each carries an
- *      early "Detect single-page site" step and gates every heavy step on its
- *      output; the JOB itself is never gated, so the required context still
- *      reports success (docs/CI-INVARIANTS.md, "A cancelled required check blocks
- *      the merge").
- *   3. The spec self-skips unless the site is single-page and the host loop opted
- *      in.
+ *   2. cms-publish-loop-prod.yml and cms-scheduled-publish-loop.yml run
+ *      `summarize-playwright.js --require-ran`, so on a site with no posts
+ *      collection they would fail every day. Each carries an early "Detect
+ *      single-page site" step and gates every heavy step on its output; the JOB
+ *      itself is never gated, so the required context still reports success
+ *      (docs/CI-INVARIANTS.md, "A cancelled required check blocks the merge").
+ *   3. cms-media-roundtrip.yml carries the same detector but ROUTES instead of
+ *      skipping: its run step picks cms-media-roundtrip-single-page.spec.js on a
+ *      single-page site, so no step and no job is gated on the site kind.
+ *   4. Each single-page spec self-skips unless the site is single-page and its
+ *      workflow opted in.
  *
  * Workflows are parsed with the `yaml` library and the spec with acorn
  * (./spec-ast.js), never a regex scan of source.
@@ -44,17 +46,6 @@ const GATED = {
     steps: [
       "Install Playwright browser + system deps",
       "Run scheduled-publish loop spec",
-      "Upload test results",
-      "Post failure summary",
-      "Resolve failure summary on success",
-    ],
-  },
-  "cms-media-roundtrip.yml": {
-    job: "media-roundtrip",
-    steps: [
-      "Install Playwright browser + system deps",
-      "Await prod deploy of this merge",
-      "Run media round-trip spec",
       "Upload test results",
       "Post failure summary",
       "Resolve failure summary on success",
@@ -152,6 +143,81 @@ test.describe("single-page loop gating (#1068)", () => {
     const prefixes = String(cleanup.with.prefixes).split("\n").map((p) => p.trim());
     expect(prefixes).toContain("cms/media/0-e2e-publish-loop-");
   });
+
+  test.describe("cms-media-roundtrip.yml routes a single-page site to its own spec", () => {
+    const wf = "cms-media-roundtrip.yml";
+    const SINGLE = "cms-media-roundtrip-single-page.spec.js";
+
+    test("the detector runs ungated, after the harness install, naming the single-page spec", () => {
+      const job = loopJob(wf, "media-roundtrip");
+      const names = job.steps.map((s) => s.name);
+      const detect = job.steps.find((s) => s.name === "Detect single-page site");
+      expect(detect, "Detect single-page site step").toBeTruthy();
+      expect(detect.id).toBe("site_kind");
+      expect(detect["working-directory"]).toBe(".cms-platform/e2e");
+      expect(detect.run.trim()).toBe("node single-page-detect.js");
+      expect(detect.env.SITE_ROOT).toBe("${{ github.workspace }}");
+      expect(detect.env.SINGLE_PAGE_SPEC).toBe(SINGLE);
+      expect(detect.if, "the detector must not be gated").toBeUndefined();
+      expect(names.indexOf("Detect single-page site")).toBeGreaterThan(
+        names.indexOf("Install harness deps"),
+      );
+      expect(names.indexOf("Detect single-page site")).toBeLessThan(
+        names.indexOf("Run media round-trip spec"),
+      );
+    });
+
+    test("no step and not the job is gated on the site kind: a single-page site runs every step", () => {
+      const job = loopJob(wf, "media-roundtrip");
+      expect(String(job.if || "")).not.toContain("site_kind");
+      for (const step of job.steps) {
+        expect(String(step.if || ""), `${wf} step "${step.name}"`).not.toContain("site_kind");
+      }
+      const cleanup = job.steps.find((s) => /clean ?up/i.test(s.name || ""));
+      expect(cleanup && String(cleanup.if)).toMatch(/always\(\)/);
+    });
+
+    test("the run step picks the spec from the detector's output, through env, with --require-ran", () => {
+      const job = loopJob(wf, "media-roundtrip");
+      const run = job.steps.find((s) => s.name === "Run media round-trip spec");
+      expect(run.env.SINGLE_PAGE).toBe("${{ steps.site_kind.outputs.single_page }}");
+      expect(run.env.SITE_ROOT).toBe("${{ github.workspace }}");
+      expect(run.env.RUN_PROD_MUTATE_PLAYGROUND).toBe("1");
+      // The output reaches the script as an env var, never interpolated into it.
+      expect(run.run).not.toContain("${{");
+      expect(run.run).toContain("cms-media-roundtrip.spec.js");
+      expect(run.run).toContain(SINGLE);
+      expect(run.run).toMatch(/"\$\{SINGLE_PAGE\}" = "true"/);
+      expect(run.run).toContain("summarize-playwright.js --require-ran");
+      expect(fs.existsSync(path.join(__dirname, SINGLE)), `${SINGLE} exists`).toBe(true);
+    });
+  });
+
+  for (const [specFile, gateVar] of [
+    ["cms-media-roundtrip-single-page.spec.js", "RUN_PROD_MUTATE_PLAYGROUND"],
+  ]) {
+    test.describe(specFile, () => {
+      const ast = parse(fs.readFileSync(path.join(__dirname, specFile), "utf8"));
+      const skips = [];
+      require("acorn-walk").full(ast, (n) => {
+        if (n.type === "CallExpression" && calleeName(n.callee) === "test.skip") skips.push(n);
+      });
+
+      test(`self-skips unless ${gateVar} is set`, () => {
+        expect(skips.some((c) => subtreeStrings(c).some((s) => s.includes(gateVar)))).toBe(true);
+      });
+
+      test("self-skips unless the site is single-page", () => {
+        expect(
+          skips.some((c) => subtreeHasCall(c, ({ tail }) => tail === "isSinglePageConsumer")),
+        ).toBe(true);
+      });
+
+      test("never routes to the posts collection", () => {
+        for (const s of subtreeStrings(ast)) expect(s).not.toMatch(/collections\/posts\b/);
+      });
+    });
+  }
 
   test.describe("cms-publish-loop-single-page.spec.js", () => {
     const SPEC = path.join(__dirname, "cms-publish-loop-single-page.spec.js");
