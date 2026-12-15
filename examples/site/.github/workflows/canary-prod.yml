@@ -18,8 +18,8 @@ permissions:
 
 jobs:
   probe:
-    uses: Adam-S-Daniel/cms-platform/.github/workflows/canary-prod.yml@v0.1.228
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/canary-prod.yml@v0.1.229
     with:
       prod_url: https://example.com
       apex: example.com
-      platform_ref: v0.1.228
+      platform_ref: v0.1.229
