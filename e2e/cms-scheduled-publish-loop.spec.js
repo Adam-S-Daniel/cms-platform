@@ -33,19 +33,20 @@
  * scaffolding so TARGET=prod baseURL resolution and the shared helpers
  * work exactly as in the sibling loops.
  *
- * Flow:
+ * Flow (two legs; timing in e2e/scheduled-publish-timing.js):
  *   1. Seed `_posts/2099-12-31-e2e-scheduled-publish-<runId>.md` via
  *      seedFixtureViaPr — front matter mirrors the prod-mutate canary
  *      (robots noindex,nofollow; sitemap false; test_fixture true) but
- *      `published: false` and `publish_date` = seed time +
- *      DEADLINE_WINDOW_MS. Unadvertised: noindex + no sitemap + never
- *      linked; the slug carries the runId so the path is per-run-unique.
+ *      `published: false` and `publish_date` a DAY ahead. Unadvertised:
+ *      noindex + no sitemap + never linked; the slug carries the runId so
+ *      the path is per-run-unique.
  *   2. "Not before": assert /blog/<slug>/ 404s, dispatch the consumer's
  *      publish-scheduled-posts.yml, wait for that run to complete,
  *      assert it concluded success WITHOUT creating a
  *      cms/posts/scheduled-publish-* PR (the changed=false path), and
  *      that the URL still 404s.
- *   3. Wait out the remaining seconds of the deadline window.
+ *   3. Make it due: a second fixture PR rewrites `publish_date` to a few
+ *      minutes in the PAST and merges.
  *   4. "At/after": dispatch again; the run must open the auto-publish
  *      PR; wait for auto-merge to land it, then for prod to serve the
  *      run marker (deploy-production fires off the PAT-user merge).
@@ -56,20 +57,14 @@
  *   inert, noindexed, uniquely-named orphan, swept by
  *   sweep-stale-cms-prs.yml — never a shared mutable baseline.
  *
- * THE DEADLINE WINDOW (why it is NOT a small constant like 4 minutes):
- * `publish_date` is written into the seed PR's front matter BEFORE the
- * seed auto-merges, and seedFixtureViaPr legitimately takes up to its
- * 25-min merge budget under required-check contention. The "not before"
- * leg can only run after the seed lands, so the window must span the
- * worst-case seed merge PLUS the leg-2 scheduler run PLUS a safety
- * margin — otherwise leg 2 races the deadline and the changed=false
- * assertion flakes. Hence DEADLINE_WINDOW_MS = SEED_MERGE_TIMEOUT_MS +
- * DISPATCH_WORST_CASE_MS + SCHEDULER_RUN_TIMEOUT_MS + DEADLINE_MARGIN_MS
- * (about 42 min): long enough
- * that leg 2 PROVABLY runs pre-deadline (each budget throws before the
- * window can be overrun), short enough that the whole loop still fits
- * the job budget.
- *
+ * WHY TWO DATES AND NO SLEEP: until cms-platform issue 1274 the seed
+ * carried one `publish_date` about 42 minutes ahead and the spec slept
+ * until it arrived. That date was written before the seed merged, so the
+ * window had to span the worst-case seed merge, and every run slept out
+ * about 40 of its 49 minutes. A day-ahead date makes the not-before leg
+ * pre-deadline however slowly the seed merges, and a past date written by
+ * the second PR makes the at/after leg due the moment it lands.
+
  * Gating:
  *   - `CMS_E2E_PAT` must be set (Contents/PR/Actions on the host repo).
  *   - `RUN_SCHEDULED_PUBLISH_LOOP=1` (set only in
@@ -86,7 +81,6 @@ const { test, expect } = require("./base");
 const { getPat, HOST_REPO } = require("./decap-pat");
 const { seedFixtureViaPr, removeFixtureViaPr } = require("./cms-fixture-pr");
 const {
-  DISPATCH_WORST_CASE_MS,
   dispatchWorkflow,
   gh,
   waitForMerge,
@@ -96,6 +90,20 @@ const {
 const { prodTarget } = require("./cms-host");
 const { loudBail } = require("./fixture-baseline");
 const { EPHEMERAL_DATE } = require("./prod-mutate-fixture");
+const {
+  SEED_MERGE_TIMEOUT_MS,
+  DUE_MERGE_TIMEOUT_MS,
+  PUBLISH_MERGE_TIMEOUT_MS,
+  REMOVE_MERGE_TIMEOUT_MS,
+  SCHEDULER_RUN_TIMEOUT_MS,
+  PR_APPEAR_TIMEOUT_MS,
+  REFLECT_TIMEOUT_MS,
+  NOT_BEFORE_WORST_CASE_MS,
+  TEST_TIMEOUT_MS,
+  notBeforePublishDateMs,
+  duePublishDateMs,
+  formatPublishDate,
+} = require("./scheduled-publish-timing");
 
 const { host: PROD_HOST } = prodTarget();
 
@@ -108,48 +116,10 @@ const SCHEDULER_WORKFLOW = "publish-scheduled-posts.yml";
 const SCHEDULED_PUBLISH_BRANCH_PREFIX = "cms/posts/scheduled-publish-";
 const SLUG_PREFIX = "e2e-scheduled-publish";
 
-// ── Budgets ───────────────────────────────────────────────────────────
-// Seed / remove PR merges ride the same labelled-PR auto-merge path as
-// every fixture PR — 25 min each, matching seedFixtureViaPr's documented
-// rationale (required-check matrix under busy runners).
-const SEED_MERGE_TIMEOUT_MS = 25 * 60 * 1000;
-const REMOVE_MERGE_TIMEOUT_MS = 25 * 60 * 1000;
-// One publish-scheduled-posts run is two checkouts + a python scan + (at
-// most) a branch push and a PR create — a couple of minutes of work; 10
-// min absorbs runner queue depth.
-const SCHEDULER_RUN_TIMEOUT_MS = 10 * 60 * 1000;
-// Safety margin on the deadline derivation so a jittery run poll can
-// never straddle the boundary.
-const DEADLINE_MARGIN_MS = 5 * 60 * 1000;
-// See "THE DEADLINE WINDOW" in the header — spans worst-case seed merge
-// + the pre-deadline dispatch and scheduler leg + margin (about 42 min).
-// DISPATCH_WORST_CASE_MS is in it because the run budget starts only once
-// the dispatch returns, which can take about two minutes of 5xx retries.
-const DEADLINE_WINDOW_MS =
-  SEED_MERGE_TIMEOUT_MS + DISPATCH_WORST_CASE_MS + SCHEDULER_RUN_TIMEOUT_MS + DEADLINE_MARGIN_MS;
-// Wait this far PAST the deadline before the at/after dispatch so
-// runner-vs-harness clock skew can't make the scheduler still read the
-// post as "due in ~0h".
-const POST_DEADLINE_SKEW_MS = 60 * 1000;
-// The at/after run opens its PR synchronously before completing, so the
-// PR should be visible the moment the run concludes; 5 min absorbs API
-// list lag.
-const PR_APPEAR_TIMEOUT_MS = 5 * 60 * 1000;
-// The auto-publish PR merges via auto-merge-when-ready — same 25-min
-// budget class as the fixture PRs (same required-check matrix).
-const PUBLISH_MERGE_TIMEOUT_MS = 25 * 60 * 1000;
-// URL reflect AFTER the merge is already confirmed (unlike the
-// prod-mutate reflect legs, which start pre-merge and need the 30-min
-// auto-merge floor, #1815): this only spans deploy-production + CDN.
-const REFLECT_TIMEOUT_MS = 20 * 60 * 1000;
-// Worst-case sum: 25 (seed) + 10 (leg 2) + ~42-window remainder + ~2
-// (leg 4 dispatch retries) + 10 (leg 4 run) + 5 (PR appear) + 25 (publish
-// merge) + 20 (reflect) + 25 (remove merge) + 20 (404 reflect) ≈ 150 min
-// → 155. Fits the 165-min
-// job timeout in cms-scheduled-publish-loop.yml (alignment locked by
-// e2e/publish-scheduled-posts-flow.test.js). Retries disabled — this
-// mutates real prod; a retry re-runs the same broken chain.
-const TEST_TIMEOUT_MS = 155 * 60 * 1000;
+// Budgets, the two publish dates and TEST_TIMEOUT_MS live in
+// ./scheduled-publish-timing so e2e/publish-scheduled-posts-flow.test.js
+// can check them. Retries disabled — this mutates real prod; a retry
+// re-runs the same broken chain.
 
 test.describe.configure({
   mode: "serial",
@@ -166,21 +136,9 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// `publish_date` in the format publish_scheduled_posts.py parses first
-// ("%Y-%m-%d %H:%M:%S %z"), always UTC.
-function formatPublishDate(epochMs) {
-  const d = new Date(epochMs);
-  const p = (n) => String(n).padStart(2, "0");
-  return (
-    `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ` +
-    `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} +0000`
-  );
-}
-
 // Per-run scheduled-draft builder. Front matter mirrors the prod-mutate
 // canary (prod-mutate-fixture.js composePost) except `published: false`
-// + a real near-future `publish_date` — the two fields the scheduler
-// keys on. Future-dated 2099-12-31 so the post, once flipped, serves the
+// + a `publish_date` — the two fields the scheduler keys on. Future-dated 2099-12-31 so the post, once flipped, serves the
 // same way the sibling canaries do (`_config.yml` `future: true`).
 function buildScheduledPublishPost({ runId, publishDateMs }) {
   const slug = `${SLUG_PREFIX}-${runId}`;
@@ -320,7 +278,7 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
   }
 
   const runId = Date.now();
-  const publishDateMs = Date.now() + DEADLINE_WINDOW_MS;
+  const publishDateMs = notBeforePublishDateMs(Date.now());
   const built = buildScheduledPublishPost({ runId, publishDateMs });
   const { slug, filePath, marker, fileText } = built;
   const publicUrl = `${PROD_HOST}${built.publicPath}`;
@@ -330,7 +288,7 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
   // ── 0. Preflight: no scheduled-publish PR may already be in flight ──
   // The reusable's stacking guard suppresses PR creation while one is
   // open, so a lingering PR would make BOTH scheduler legs no-op and the
-  // failure would only surface 40+ minutes in. Fail fast + actionable.
+  // failure would only surface after the not-before leg. Fail fast + actionable.
   await test.step("Preflight — no open scheduled-publish PR (the stacking guard would suppress this run)", async () => {
     const open = await openScheduledPublishPrs();
     expect(
@@ -353,7 +311,7 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
   });
 
   // ── 2. Seed the scheduled draft on main via a labelled fixture PR ────
-  await test.step("Seed the published:false draft with publish_date = T+40min (seedFixtureViaPr)", async () => {
+  await test.step("Seed the published:false draft with publish_date a day ahead (seedFixtureViaPr)", async () => {
     await seedFixtureViaPr({
       slug,
       runId,
@@ -381,14 +339,14 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
 
   let prsBeforeDeadline = [];
   await test.step("Not-before — dispatch the scheduler; run succeeds WITHOUT creating a PR", async () => {
-    // Provably pre-deadline: the whole leg-2 run budget must fit before
-    // publish_date. The window derivation guarantees this whenever the
-    // earlier budgets held (see the header); assert it so a budget edit
-    // that breaks the derivation fails HERE, not as a flaky changed=true.
+    // Provably pre-deadline: publish_date is a day out, far beyond the
+    // seed merge + dispatch + run budgets (NOT_BEFORE_WORST_CASE_MS). Assert
+    // it so a budget edit that breaks that fails HERE, not as a flaky
+    // changed=true.
     expect(
-      Date.now() + DISPATCH_WORST_CASE_MS + SCHEDULER_RUN_TIMEOUT_MS,
-      "leg 2 no longer provably runs pre-deadline — DEADLINE_WINDOW_MS must cover " +
-        "the seed merge budget + the dispatch retries + the scheduler run budget + margin (see the header)",
+      Date.now() + NOT_BEFORE_WORST_CASE_MS,
+      "the not-before run no longer provably runs pre-deadline — NOT_BEFORE_LEAD_MS in " +
+        "scheduled-publish-timing.js must exceed the seed merge, dispatch and run budgets",
     ).toBeLessThan(publishDateMs);
 
     prsBeforeDeadline = await openScheduledPublishPrs();
@@ -410,19 +368,26 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
     ).toBe(404);
   });
 
-  // ── 4. Wait out the deadline ─────────────────────────────────────────
-  await test.step("Wait out the remaining seconds of the deadline window", async () => {
-    // A wall-clock wait is inherent to testing a wall-clock scheduler:
-    // publish_date was fixed in the seed's front matter, so the spec
-    // must genuinely cross it. Bounded by the window (≤42 min; typically
-    // far less — the seed + leg 2 already consumed most of it).
-    const remaining = publishDateMs + POST_DEADLINE_SKEW_MS - Date.now();
-    if (remaining > 0) {
-      console.log(
-        `[scheduled-publish] waiting ${Math.ceil(remaining / 1000)}s for publish_date to arrive`,
-      );
-      await sleep(remaining);
-    }
+  // ── 4. Make it due: a second fixture PR moves publish_date into the past ──
+  await test.step("Make it due — a second fixture PR sets publish_date a few minutes in the past", async () => {
+    // Written as a past time, so it is due the moment this PR merges and
+    // through any clock skew between this harness and the runner. The
+    // runId suffix gives the PR its own branch (the seed's is merged).
+    const due = buildScheduledPublishPost({ runId, publishDateMs: duePublishDateMs(Date.now()) });
+    await seedFixtureViaPr({
+      slug,
+      runId: `${runId}-due`,
+      filePath,
+      bodyText: due.fileText,
+      message: `test(scheduled-publish): make ${filePath} due for run ${runId}`,
+      prTitle: `test(scheduled-publish): make ${filePath} due for run ${runId}`,
+      prBody:
+        "Automated fixture edit for `e2e/cms-scheduled-publish-loop.spec.js` " +
+        `(run \`${runId}\`): moves the draft's \`publish_date\` into the past so the ` +
+        "next scheduled-publish run must publish it. Auto-merges via the `cms/ready` " +
+        "label; the loop deletes the post at the end.",
+      timeoutMs: DUE_MERGE_TIMEOUT_MS,
+    });
   });
 
   // ── 5. "At/after" — the run must open the auto-publish PR ───────────

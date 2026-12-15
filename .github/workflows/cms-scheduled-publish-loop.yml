@@ -98,10 +98,11 @@ jobs:
       CMS_PROD_URL: ${{ vars.CMS_PROD_URL }}
       CMS_APEX: ${{ vars.CMS_APEX }}
       CMS_REPO: ${{ github.repository }}
-    # The spec's TEST_TIMEOUT_MS is 150 min (the deadline window + two
-    # scheduler runs + two auto-merge waits + two deploy reflects — see
-    # the budget block in e2e/cms-scheduled-publish-loop.spec.js); 165
-    # leaves bring-up headroom so the job cap can never truncate a leg.
+    # The spec's TEST_TIMEOUT_MS is 150 min: the worst-case sum of four
+    # fixture/publish merges, two scheduler runs and two deploy reflects
+    # (e2e/scheduled-publish-timing.js). A typical run spends about 12 of
+    # them; nothing sleeps on a wall clock since issue 1274. 165 leaves
+    # bring-up headroom so the job cap can never truncate a leg.
     # Alignment locked by e2e/publish-scheduled-posts-flow.test.js.
     timeout-minutes: 165
     steps:
