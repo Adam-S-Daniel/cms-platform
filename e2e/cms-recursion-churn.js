@@ -82,8 +82,10 @@ function isSelfChurn(loop, p) {
 }
 
 // A single repo-relative path that a PLATFORM-VERSION BUMP touches: the
-// canonical pin (platform.lock), the gem tag (Gemfile / Gemfile.lock), or a
-// reusable `uses:@<ref>` / composite-SHA pin under .github/workflows/. (The
+// canonical pin (platform.lock), the gem tag (Gemfile / Gemfile.lock), a
+// reusable `uses:@<ref>` / composite-SHA pin under .github/workflows/, or the
+// crons it moves into .github/scheduler.yml (read by the fleet scheduler, never
+// by the site build; jodidaniel.com's v0.1.228 bump fired all three loops). (The
 // bump-only gate below additionally requires platform.lock to be present, so
 // this set is deliberately broad — a workflow-LOGIC edit alone, with no
 // platform.lock, won't trip the gate.)
@@ -92,6 +94,7 @@ function isBumpArtifact(p) {
     p === "platform.lock" ||
     p === "Gemfile" ||
     p === "Gemfile.lock" ||
+    p === ".github/scheduler.yml" ||
     /^\.github\/workflows\/.+\.ya?ml$/.test(p)
   );
 }

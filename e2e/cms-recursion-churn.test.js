@@ -184,8 +184,18 @@ test.describe("cms-recursion-churn decision logic", () => {
     expect(isBumpOnlyPush(["Gemfile"])).toBe(false);
   });
 
+  // jodidaniel.com's v0.1.228 bump (#853, 2026-12-15) moved crons into
+  // .github/scheduler.yml; the gate read it as a real change, so all three loops
+  // fired and the shared lane cancelled two of them.
+  test("a bump that moves crons into .github/scheduler.yml is still bump-only", () => {
+    const bump = ["platform.lock", ".github/workflows/cms-media-roundtrip.yml", ".github/scheduler.yml"];
+    expect(isBumpOnlyPush(bump)).toBe(true);
+    expect(shouldRunLoop("media", bump)).toBe(false);
+    expect(shouldRunLoop(BUMP_LOOP, bump)).toBe(true);
+  });
+
   test("isBumpArtifact classifies pins vs content", () => {
-    for (const p of ["platform.lock", "Gemfile", "Gemfile.lock", ".github/workflows/x.yml", ".github/workflows/x.yaml"]) {
+    for (const p of ["platform.lock", "Gemfile", "Gemfile.lock", ".github/workflows/x.yml", ".github/workflows/x.yaml", ".github/scheduler.yml"]) {
       expect(isBumpArtifact(p), `${p} is a bump artifact`).toBe(true);
     }
     for (const p of ["admin/config.yml", "_config.yml", "_layouts/post.html", ".github/actions/x/action.yml", "README.md"]) {
