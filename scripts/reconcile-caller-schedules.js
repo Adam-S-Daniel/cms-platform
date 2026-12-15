@@ -263,9 +263,14 @@ function reconcile({ workflowsDir, schedulerFile, canonicalSchedulerText, dictat
     say(`MANUAL ${path.basename(schedulerFile)}: is not a mapping; no caller was changed`);
     return { report, manual: 1, changed: false };
   }
-  if (current.scheduler !== undefined && String(current.scheduler).toLowerCase() === "off") {
+  // The scheduler reads `off` and a YAML false alike (discovery.py `_is_off`).
+  if (current.scheduler === false || (current.scheduler !== undefined && String(current.scheduler).toLowerCase() === "off")) {
     say(`SKIPPED ${path.basename(schedulerFile)}: the site turned the scheduler off (top-level \`scheduler: off\`); callers keep \`on: schedule\``);
-    return { report, manual: 0, changed: false };
+    // A seeded caller came without `on: schedule`, so with the scheduler off
+    // nothing would run it: a person must give it a cron.
+    const orphans = seeded.filter((n) => dictated.includes(n) && canonical[n]);
+    for (const n of orphans) say(`MANUAL ${n}: seeded without \`on: schedule\` while the scheduler is off; give it a cron`);
+    return { report, manual: orphans.length, changed: false };
   }
 
   const appended = [];

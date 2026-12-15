@@ -190,6 +190,20 @@ test("a repo that turned the scheduler off keeps its crons", () => {
   expect(read(dir, ".github/workflows/page-frame-live.yml")).toBe(SITE_PFL);
 });
 
+test("`scheduler: false` is off too, and a seeded caller left without a cron is MANUAL", () => {
+  const seeded = `on:\n  workflow_dispatch:\njobs:\n  a:\n    uses: x/y/.github/workflows/z.yml@v1\n`;
+  const dir = tmpSite({
+    ".github/workflows/page-frame-live.yml": SITE_PFL,
+    ".github/workflows/new-thing.yml": seeded,
+    ".github/scheduler.yml": "scheduler: false\n",
+  });
+  const res = run(dir, { seeded: ["new-thing.yml"] });
+  expect(res.changed).toBe(false);
+  expect(res.manual).toBe(1);
+  expect(res.report.join("\n")).toContain("MANUAL new-thing.yml");
+  expect(read(dir, ".github/workflows/page-frame-live.yml")).toBe(SITE_PFL);
+});
+
 test("the CLI exits 3 on a MANUAL line and 0 otherwise", () => {
   const canon = path.join(tmpSite({ "s.yml": CANON_SCHED }), "s.yml");
   const args = (dir) => [RECONCILE, "--workflows-dir", path.join(dir, ".github/workflows"),
