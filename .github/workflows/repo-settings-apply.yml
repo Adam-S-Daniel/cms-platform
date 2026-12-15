@@ -149,11 +149,6 @@ on:
   push:
     branches: [main]
     paths: [repo-settings.yml]
-  # …and re-converge daily, so a live UI flip is pulled back without waiting for
-  # someone to edit the manifest. Offset from the audit's 17 9 so the audit's
-  # report reflects the state this workflow left behind, not a half-applied one.
-  schedule:
-    - cron: '37 10 * * *'
   workflow_dispatch:
 
 permissions:

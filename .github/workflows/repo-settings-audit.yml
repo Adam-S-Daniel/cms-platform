@@ -36,12 +36,6 @@ run-name: >-
      || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # Daily, off-peak house minute-17 (existing self-crons: 0 7 * * 0,
-    # 17 8, 47 8 — this slot is unused). GitHub delivers crons here hours
-    # late (measured 2026-12-14: 8 h median, 15 h p90, 21 h max); the
-    # compare is STATELESS, so cron lag delays a report but can never lose one.
-    - cron: '17 9 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

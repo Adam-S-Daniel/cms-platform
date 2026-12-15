@@ -17,12 +17,6 @@ run-name: >-
      || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # Daily, off-peak offset minute (house precedent: 17 8). GitHub delivers
-    # crons here hours late (largest gap between two audit runs 32.5h,
-    # measured 2026-11-14 to 2026-12-14) — precision doesn't matter because
-    # the reusable's 48h scan window overlaps; lag can't skip failures.
-    - cron: '47 8 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

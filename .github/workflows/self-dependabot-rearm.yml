@@ -15,8 +15,6 @@ run-name: >-
      || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    - cron: '17 8 * * *'   # daily — batch-strand can happen whenever Dependabot opens a multi-PR batch
   workflow_dispatch:
     inputs:
       dry_run:
