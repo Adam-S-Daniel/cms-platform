@@ -19,9 +19,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # 06:17 UTC daily: after midnight UTC, off the hour.
-    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
       date:

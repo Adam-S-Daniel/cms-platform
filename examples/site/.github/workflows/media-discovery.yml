@@ -30,9 +30,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # Mondays 13:00 UTC = 8 AM EST / 9 AM EDT.
-    - cron: '0 13 * * 1'
   workflow_dispatch:
 
 permissions:

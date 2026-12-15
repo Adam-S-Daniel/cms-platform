@@ -10,10 +10,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # 12:00 UTC daily — tune per site. Keep clear of any prod-mutating
-    # loop crons so the probes don't share prod state.
-    - cron: '0 12 * * *'
   workflow_dispatch:
 
 permissions:

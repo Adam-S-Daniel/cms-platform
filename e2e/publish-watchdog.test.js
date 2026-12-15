@@ -17,7 +17,7 @@ const vm = require("node:vm");
 const acorn = require("acorn");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
-const { parseYaml, runScripts } = require("./workflow-yaml-utils");
+const { parseYaml, runScripts, exampleSchedulerCrons } = require("./workflow-yaml-utils");
 const { writeStubs, runStep } = require("./workflow-step-harness");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -1254,10 +1254,10 @@ test.describe("workflow files", () => {
     }
   });
 
-  test("sweep caller triggers are exactly repository_dispatch, schedule and workflow_dispatch", () => {
-    expect(Object.keys(sweepCaller.on).sort()).toEqual(["repository_dispatch", "schedule", "workflow_dispatch"]);
+  test("sweep caller triggers are exactly repository_dispatch and workflow_dispatch, its cron in scheduler.yml", () => {
+    expect(Object.keys(sweepCaller.on).sort()).toEqual(["repository_dispatch", "workflow_dispatch"]);
     expect(sweepCaller.on.repository_dispatch.types).toEqual(["publish-watchdog"]);
-    expect(sweepCaller.on.schedule[0].cron).toMatch(/^([1-9]|[1-5][0-9]) \*\/6 \* \* \*$/);
+    expect(exampleSchedulerCrons("publish-watchdog.yml")[0]).toMatch(/^([1-9]|[1-5][0-9]) \*\/6 \* \* \*$/);
     expect(sweepCaller.on.workflow_dispatch.inputs.dry_run.type).toBe("string");
     expect(sweepCaller.jobs.sweep.with.dry_run).toContain("fromJSON(inputs.dry_run)");
     expect(sweepCaller["run-name"]).toContain("github.event_name");

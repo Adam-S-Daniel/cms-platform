@@ -35,6 +35,9 @@ const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 // basenames; the regex below matches them anywhere under the testDir.
 const CONSUMER = !!process.env.SITE_ROOT;
 const PLATFORM_META_SPECS = [
+  // Drives scripts/reconcile-caller-schedules.js and reads examples/site and
+  // the platform's reusable workflow definitions.
+  "platform-bump-schedule-reconcile.test.js",
   // Reads the platform's own docs/, skills/ and README.md: every relative link
   // and #anchor resolves. A consumer has none of those files.
   "docs-links-resolve.test.js",

@@ -242,7 +242,17 @@ function isUncacheable(value) {
   return /no-cache|no-store/.test(v) || /(^|[\s,])max-age\s*=\s*0(\b|$)/.test(v);
 }
 
+// The crons examples/site gives a caller, from its `.github/scheduler.yml`
+// (the fleet workflow scheduler's file: callers carry no `on: schedule`).
+// Empty when the file does not list the caller.
+function exampleSchedulerCrons(name) {
+  const file = path.resolve(__dirname, "..", "examples", "site", ".github", "scheduler.yml");
+  const spec = (parseYaml(fs.readFileSync(file, "utf8")) || {})[name];
+  return ((spec && spec.schedules) || []).map((s) => s.cron);
+}
+
 module.exports = {
+  exampleSchedulerCrons,
   awsCommands,
   flagValues,
   isLongCache,

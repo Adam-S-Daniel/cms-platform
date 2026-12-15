@@ -19,9 +19,6 @@ run-name: >-
 on:
   repository_dispatch:
     types: [publish-watchdog]
-  schedule:
-    # Every 6 hours at an off-peak minute; lag does not matter for a catch-all.
-    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

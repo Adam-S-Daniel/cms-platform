@@ -406,7 +406,7 @@ test.describe("platform-bump reusable — wires the secrets reconcile into the b
 
   test("every outcome reaches the PR body", () => {
     expect(run).toMatch(/SECRETS_NOTE=/);
-    expect(run).toMatch(/SEED_NOTE="\$\{SEED_NOTE\}\$\{CONTEXT_NOTE\}\$\{SECRETS_NOTE\}"/);
+    expect(run).toMatch(/SEED_NOTE="\$\{SEED_NOTE\}\$\{CONTEXT_NOTE\}\$\{SECRETS_NOTE\}[^"]*"/);
   });
 });
 

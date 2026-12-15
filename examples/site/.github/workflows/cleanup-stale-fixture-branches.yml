@@ -10,10 +10,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # Daily at 11:00 UTC. Slot ahead of the cms-publish-loop-host run so any
-    # leftover fixture branches from yesterday are gone before today's run.
-    - cron: '0 11 * * *'
   workflow_dispatch:
 
 permissions:

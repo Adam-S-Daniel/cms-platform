@@ -1,0 +1,144 @@
+# Schedules for the fleet's workflow scheduler, which dispatches these
+# workflows on time as asd-fleet-workflow-scheduler[bot]. They carry no
+# `on: schedule` of their own, so GitHub never starts a second, late run.
+# Each workflow keeps a workflow_dispatch trigger for the scheduler to call.
+#
+# The crons are the site's to tune. cms-platform's platform-bump moved each
+# caller's `on: schedule` here (keeping the site's values) and adds the entry
+# for a caller it seeds. A dispatched run's event is workflow_dispatch, so an
+# entry's `inputs:` set any dispatch input whose default differs from what a
+# scheduled run should do. Scheduler docs: aws-estate docs/scheduler.md.
+
+analytics-rollup.yml:
+  # 06:17 UTC daily: after midnight UTC, off the hour.
+  schedules:
+    - cron: "17 6 * * *"
+
+canary-prod.yml:
+  # 12:00 UTC daily — tune per site. Keep clear of any prod-mutating
+  # loop crons so the probes don't share prod state.
+  schedules:
+    - cron: "0 12 * * *"
+
+cleanup-stale-fixture-branches.yml:
+  # Daily at 11:00 UTC. Slot ahead of the cms-publish-loop-host run so any
+  # leftover fixture branches from yesterday are gone before today's run.
+  schedules:
+    - cron: "0 11 * * *"
+
+cms-automerge-nudge.yml:
+  # Declared every 5 minutes, but GitHub throttles scheduled workflows
+  # far harder than that: runs land hours apart in practice (4 to 26 h,
+  # see the reusable's header). A slow backstop only; anything that must
+  # merge soon needs an event-triggered path. Cron load is bounded regardless: each run is
+  # <1 min, one GraphQL query + 0-N tiny mutations.
+  schedules:
+    - cron: "*/5 * * * *"
+
+cms-media-roundtrip.yml:
+  # 15:00 UTC daily. This loop covers shared-infra changes (admin/**,
+  # playwright.config.js, package*.json, _config.yml, _layouts/post.html) via
+  # this daily cron; on PUSH it triggers ONLY on its own caller file so a
+  # single infra push fires cms-publish-loop-prod ALONE (prod OWNS the
+  # infra-change canary on push). DISJOINT push paths across the three loops
+  # = no co-arrival eviction in the shared `prod-mutating-loop` lane (#70;
+  # mirrors the host caller's trim). The shared concurrency group still
+  # serializes any cron/dispatch/push TIME-overlap (queues, 1 running + 1
+  # pending).
+  schedules:
+    - cron: "0 15 * * *"
+
+cms-publish-loop-host.yml:
+  # 12:00 UTC daily. This loop covers shared-infra changes (admin/**,
+  # playwright.config.js, package*.json, _config.yml) via this daily cron;
+  # on PUSH it triggers ONLY on its OWN surfaces (this caller + the canary
+  # collection fixtures/layouts), NOT the shared infra paths — those fire
+  # cms-publish-loop-prod ALONE on push (prod owns the infra-change canary).
+  # DISJOINT push paths across the three loops = no co-arrival eviction in
+  # the shared `prod-mutating-loop` lane (#70). The shared concurrency group
+  # still serializes any cron/dispatch/push TIME-overlap (queues, never two
+  # loops mutating prod at once).
+  schedules:
+    - cron: "0 12 * * *"
+
+cms-scheduled-publish-loop.yml:
+  # 05:00 UTC daily — a free slot in the consumer's daily cron map
+  # (04 sweep, 07 platform-bump, 08 rearm/health, 11 cleanup,
+  # 12 canary + host loop, 13 label audit, 14 scheduled posts,
+  # 15 media loop), well clear of the other prod-mutating loop crons
+  # so the shared lane rarely queues. Tune per site.
+  schedules:
+    - cron: "0 5 * * *"
+
+cross-post.yml:
+  # Weekly (Mondays): the scheduled run ONLY checks the LinkedIn token's age
+  # from `vars.LINKEDIN_TOKEN_MINTED` (red from day 50 of its 60) and is a
+  # no-op when `linkedin: false`.
+  schedules:
+    - cron: "23 6 * * 1"
+  # post_path is a required dispatch input, so the scheduler must send one;
+  # the scheduled branch never reads it. dry_run's dispatch default is true.
+  inputs:
+    post_path: "none (scheduled run)"
+    dry_run: "false"
+
+dependabot-rearm-sweep.yml:
+  schedules:
+    - cron: "17 8 * * *"
+
+dev-hooks-sync.yml:
+  schedules:
+    - cron: "0 6 * * 1"
+
+editorial-label-audit.yml:
+  schedules:
+    - cron: "0 13 * * *"
+
+media-discovery.yml:
+  # Mondays 13:00 UTC = 8 AM EST / 9 AM EDT.
+  schedules:
+    - cron: "0 13 * * 1"
+
+oauth-proxy-build.yml:
+  # Daily, off-peak offset minute. The proxy only changes on a deploy, so
+  # a day of lag (plus GitHub's cron delay) is fine.
+  schedules:
+    - cron: "23 7 * * *"
+
+page-frame-live.yml:
+  schedules:
+    - cron: "41 11 * * *"
+  # The dispatch default is a dry run; the daily check must open its issue.
+  inputs:
+    dry_run: "false"
+
+publish-scheduled-posts.yml:
+  schedules:
+    - cron: "0 14 * * *"
+
+publish-watchdog.yml:
+  # Every 6 hours at an off-peak minute; lag does not matter for a catch-all.
+  schedules:
+    - cron: "23 */6 * * *"
+
+scheduled-run-health.yml:
+  # Off-peak offset minute (house precedent). GitHub cron lag (measured
+  # 2026-12-14: 8 h median, 15 h p90, 21 h max; the largest gap between
+  # two audit runs was 32.5 h) is absorbed by the reusable's 48h scan window.
+  schedules:
+    - cron: "47 8 * * *"
+
+secrets-scan.yml:
+  schedules:
+    - cron: "0 7 * * 0"
+
+sweep-stale-cms-prs.yml:
+  schedules:
+    - cron: "0 4 * * *"
+
+warm-e2e-apt-cache.yml:
+  # Daily, off-peak and ahead of the day's PR traffic. Runner images roll
+  # roughly weekly; a daily run re-keys the entry within a day of a rollout
+  # and keeps it well inside actions/cache's 7-day idle eviction.
+  schedules:
+    - cron: "37 2 * * *"

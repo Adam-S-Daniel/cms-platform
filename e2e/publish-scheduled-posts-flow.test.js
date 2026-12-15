@@ -42,7 +42,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
-const { readWorkflow, parseYaml, runScripts } = require("./workflow-yaml-utils");
+const { readWorkflow, parseYaml, runScripts, exampleSchedulerCrons } = require("./workflow-yaml-utils");
 const { FIXTURE_BRANCH_PREFIX } = require("./cms-fixture-pr");
 const { parseLaneDirective } = require("./select-specs");
 const walk = require("acorn-walk");
@@ -401,8 +401,9 @@ test.describe("cms-scheduled-publish-loop wiring (reusable + caller + spec)", ()
     const on = doc.on || doc[true] || {};
     expect(
       Object.keys(on).sort(),
-      "the caller must trigger on schedule + workflow_dispatch ONLY (no push — the " +
+      "the caller must trigger on workflow_dispatch ONLY (its cron is in scheduler.yml; no push — the " +
         "reusable has no recursion gate)",
-    ).toEqual(["schedule", "workflow_dispatch"]);
+    ).toEqual(["workflow_dispatch"]);
+    expect(exampleSchedulerCrons(path.basename(CALLER)).length).toBeGreaterThan(0);
   });
 });

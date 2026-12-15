@@ -17,17 +17,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # 12:00 UTC daily. This loop covers shared-infra changes (admin/**,
-    # playwright.config.js, package*.json, _config.yml) via this daily cron;
-    # on PUSH it triggers ONLY on its OWN surfaces (this caller + the canary
-    # collection fixtures/layouts), NOT the shared infra paths — those fire
-    # cms-publish-loop-prod ALONE on push (prod owns the infra-change canary).
-    # DISJOINT push paths across the three loops = no co-arrival eviction in
-    # the shared `prod-mutating-loop` lane (#70). The shared concurrency group
-    # still serializes any cron/dispatch/push TIME-overlap (queues, never two
-    # loops mutating prod at once).
-    - cron: '0 12 * * *'
   workflow_dispatch:
   push:
     branches: [main]

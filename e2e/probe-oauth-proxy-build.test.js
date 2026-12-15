@@ -31,7 +31,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
-const { parseYaml, readWorkflow } = require("./workflow-yaml-utils");
+const { parseYaml, readWorkflow, exampleSchedulerCrons } = require("./workflow-yaml-utils");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const probeModule = require(path.join(REPO_ROOT, "scripts", "probe-oauth-proxy-build.js"));
@@ -340,7 +340,10 @@ test.describe("oauth-proxy-build workflows: shape (#518)", () => {
   });
 
   test("the dictated caller is scheduled (so the health audit sees its runs) with contents: read", () => {
-    expect(Array.isArray(caller.on.schedule) && caller.on.schedule.length).toBeTruthy();
+    // The cron lives in examples/site/.github/scheduler.yml; the scheduler
+    // starts the caller by workflow_dispatch.
+    expect(exampleSchedulerCrons("oauth-proxy-build.yml").length).toBeGreaterThan(0);
+    expect(Object.keys(caller.on)).toContain("workflow_dispatch");
     expect(caller.permissions).toEqual({ contents: "read" });
     expect(Object.keys(caller.jobs)).toEqual(["probe"]);
     expect(caller.jobs.probe.uses).toMatch(

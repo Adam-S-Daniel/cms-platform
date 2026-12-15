@@ -6,8 +6,6 @@ name: Editorial label audit
 # SELF-HEALS by default (applies the missing label itself — hence
 # pull-requests: write); a red run means a fix did not stick.
 on:
-  schedule:
-    - cron: "0 13 * * *"
   workflow_dispatch:
 
 permissions:

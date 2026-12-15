@@ -369,9 +369,9 @@ on protection-REDUCING writes (`scripts/repo-settings-write-risk.js`). →
 
 ## platform-bump moves files and one dictated input, not just pins (#315)
 
-`platform-bump` re-pins, SEEDS a newly-dictated thin caller, RETIRES one that
-left the canonical set, and RECONCILES the nudge's `required_contexts` — all in
-the bump commit, or pin-consistency fails (`workflow-set: EXTRA`/`MISSING`). →
+`platform-bump` re-pins, SEEDS a newly-dictated caller, RETIRES one that
+left the canonical set, RECONCILES the nudge's `required_contexts` and MOVES
+crons to `scheduler.yml`, all in the bump commit, or pin-consistency fails (`workflow-set: EXTRA`/`MISSING`). →
 `docs/PIN-CONSISTENCY.md`.
 
 ## Self-CI lanes
