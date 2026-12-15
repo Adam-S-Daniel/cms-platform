@@ -1,0 +1,35 @@
+# Schedules for the fleet's workflow scheduler, which dispatches these
+# workflows on time as asd-fleet-workflow-scheduler[bot]. They carry no
+# `on: schedule` of their own, so GitHub never starts a second, late run.
+# Each workflow keeps a workflow_dispatch trigger for the scheduler to call.
+
+repo-settings-apply.yml:
+  # …and re-converge daily, so a live UI flip is pulled back without waiting for
+  # someone to edit the manifest. Offset from the audit's 17 9 so the audit's
+  # report reflects the state this workflow left behind, not a half-applied one.
+  schedules:
+    - cron: "37 10 * * *"
+
+repo-settings-audit.yml:
+  # Daily, off-peak house minute-17 (existing self-crons: 0 7 * * 0,
+  # 17 8, 47 8 — this slot is unused). GitHub delivers crons here hours
+  # late (measured 2026-12-14: 8 h median, 15 h p90, 21 h max); the
+  # compare is STATELESS, so cron lag delays a report but can never lose one.
+  schedules:
+    - cron: "17 9 * * *"
+
+self-dependabot-rearm.yml:
+  schedules:
+    - cron: "17 8 * * *"
+
+self-scheduled-run-health.yml:
+  # Daily, off-peak offset minute (house precedent: 17 8). GitHub delivers
+  # crons here hours late (largest gap between two audit runs 32.5h,
+  # measured 2026-11-14 to 2026-12-14) — precision doesn't matter because
+  # the reusable's 48h scan window overlaps; lag can't skip failures.
+  schedules:
+    - cron: "47 8 * * *"
+
+self-secrets-scan.yml:
+  schedules:
+    - cron: "0 7 * * 0"

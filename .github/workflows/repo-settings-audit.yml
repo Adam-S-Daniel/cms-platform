@@ -36,12 +36,6 @@ run-name: >-
      || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # Daily, off-peak house minute-17 (existing self-crons: 0 7 * * 0,
-    # 17 8, 47 8 — this slot is unused). GitHub delivers crons here hours
-    # late (measured 2026-12-14: 8 h median, 15 h p90, 21 h max); the
-    # compare is STATELESS, so cron lag delays a report but can never lose one.
-    - cron: '17 9 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -89,6 +83,10 @@ jobs:
           # with a distinct "read path broken" error — by design.
           REPO_SETTINGS_READ_ADAM_S_DANIEL: ${{ secrets.REPO_SETTINGS_READ_ADAM_S_DANIEL }}
           REPO_SETTINGS_READ_JODIDANIEL: ${{ secrets.REPO_SETTINGS_READ_JODIDANIEL }}
+          # Passed through env, never interpolated into the script: agent-checks
+          # refuses an expression inside a run block.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && fromJSON(inputs.dry_run) }}
         run: |
-          node scripts/audit-repo-settings.js --issue --label ci \
-            ${{ github.event_name == 'workflow_dispatch' && fromJSON(inputs.dry_run) && '--dry-run' || '' }}
+          args=()
+          [ "$DRY_RUN" = true ] && args+=(--dry-run)
+          node scripts/audit-repo-settings.js --issue --label ci "${args[@]}"
