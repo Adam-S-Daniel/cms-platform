@@ -1,6 +1,7 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/cross-post.yml`. Owns the push / workflow_dispatch /
-# schedule triggers, the `paths:` fixture exclusion, and the run-name;
+# `.github/workflows/cross-post.yml`. Owns the push / workflow_dispatch
+# triggers, the `paths:` fixture exclusion, and the run-name (its weekly
+# schedule lives in `.github/scheduler.yml`, for the fleet scheduler);
 # delegates the actual detect/verify/render/post work to the platform's
 # reusable workflow. Keep `platform_ref` equal to the `@vX.Y.Z` pin on the
 # `uses:` line.
@@ -59,11 +60,6 @@ on:
       # anyway; excluding the paths here just saves the run.
       - '!_posts/2099-*'
       - '!_posts/*-e2e-*'
-  # Weekly (Mondays): the scheduled run ONLY checks the LinkedIn token's age
-  # from `vars.LINKEDIN_TOKEN_MINTED` (red from day 50 of its 60) and is a
-  # no-op when `linkedin: false`.
-  schedule:
-    - cron: '23 6 * * 1'
   workflow_dispatch:
     inputs:
       post_path:

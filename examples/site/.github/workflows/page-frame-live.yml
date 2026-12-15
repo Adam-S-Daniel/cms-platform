@@ -20,8 +20,6 @@ on:
       - '_posts/**'
       - '!_posts/2099-*'
       - '!_posts/*-e2e-*'
-  schedule:
-    - cron: '41 11 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

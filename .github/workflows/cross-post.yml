@@ -227,7 +227,7 @@ jobs:
 
       - name: Detect newly published posts
         id: detect
-        if: github.event_name != 'schedule'
+        if: (github.event_name != 'schedule' && github.actor != 'asd-fleet-workflow-scheduler[bot]')
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
@@ -243,7 +243,7 @@ jobs:
         # Schedule-only: the caller's weekly cron exists for this step alone.
         # Red from day 50 of the token's 60-day life, so the fleet's
         # scheduled-run-health audit files an issue before the token dies.
-        if: github.event_name == 'schedule' && inputs.linkedin
+        if: (github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') && inputs.linkedin
         env:
           LINKEDIN_TOKEN_MINTED: ${{ inputs.linkedin_token_minted }}
         run: python3 .cms-platform/scripts/cross_post/cross_post.py check-linkedin-token
@@ -259,7 +259,7 @@ jobs:
         # a site with no leg has no ledgers.
         id: ledgers
         if: >-
-          ${{ !cancelled() && github.event_name == 'schedule' &&
+          ${{ !cancelled() && (github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') &&
           (inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin) }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -268,7 +268,7 @@ jobs:
 
       - name: Cross-posting not configured
         if: >-
-          github.event_name != 'schedule' && inputs.mastodon_instance == '' &&
+          (github.event_name != 'schedule' && github.actor != 'asd-fleet-workflow-scheduler[bot]') && inputs.mastodon_instance == '' &&
           inputs.substack == false && inputs.linkedin == false
         run: echo "::notice::cross-posting is not configured for this site"
 
@@ -410,13 +410,14 @@ jobs:
           ${{ !cancelled() && vars.CROSS_POST_WATCHER_ROUTINE_ID != '' &&
           ((github.event_name == 'push' &&
           (inputs.mastodon_instance != '' || inputs.substack || inputs.linkedin)) ||
-          (github.event_name == 'schedule' && failure()) ||
-          (github.event_name == 'schedule' && steps.ledgers.outputs.open != '' &&
+          ((github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') && failure()) ||
+          ((github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') && steps.ledgers.outputs.open != '' &&
           steps.ledgers.outputs.open != '0')) }}
         env:
           ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_CROSSPOSTWATCHER }}
           ROUTINE_ID: ${{ vars.CROSS_POST_WATCHER_ROUTINE_ID }}
-          EVENT_NAME: ${{ github.event_name }}
+          # The scheduler's dispatch is this workflow's scheduled run.
+          EVENT_NAME: ${{ github.actor == 'asd-fleet-workflow-scheduler[bot]' && 'schedule' || github.event_name }}
           HEAD_SHA: ${{ github.sha }}
           DETECT_CHANGED: ${{ steps.detect.outputs.changed }}
           DETECT_COUNT: ${{ steps.detect.outputs.count }}

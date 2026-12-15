@@ -32,7 +32,7 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { parseYaml, listWorkflows, readWorkflow } = require("./workflow-yaml-utils");
+const { parseYaml, listWorkflows, readWorkflow, exampleSchedulerCrons } = require("./workflow-yaml-utils");
 
 const COMPOSITE_REF = "install-playwright-browsers";
 const COMPOSITE_ACTION = path.join(__dirname, "..", ".github", "actions", COMPOSITE_REF, "action.yml");
@@ -400,8 +400,9 @@ test("the seeder's thin caller runs daily and on demand, never on a PR", () => {
     fs.readFileSync(path.join(__dirname, "..", "examples", "site", ".github", "workflows", SEEDER), "utf8"),
   );
   const on = caller.on || caller[true];
-  expect(Object.keys(on).sort()).toEqual(["schedule", "workflow_dispatch"]);
-  expect(on.schedule.length).toBe(1);
+  // The daily cron lives in examples/site/.github/scheduler.yml.
+  expect(Object.keys(on).sort()).toEqual(["workflow_dispatch"]);
+  expect(exampleSchedulerCrons(SEEDER).length).toBe(1);
   expect(caller.permissions).toEqual({ contents: "read" });
   expect(String(caller.jobs.warm.uses)).toMatch(
     new RegExp(`^Adam-S-Daniel/cms-platform/\\.github/workflows/${SEEDER.replace(".", "\\.")}@v\\d+\\.\\d+\\.\\d+$`),

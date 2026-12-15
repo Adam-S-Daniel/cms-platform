@@ -2,8 +2,6 @@
 # Delivers + keeps current the secrets-scan + lint-staged pre-commit guards (issue #116).
 name: Dev-hooks sync
 on:
-  schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
 permissions:
   contents: write

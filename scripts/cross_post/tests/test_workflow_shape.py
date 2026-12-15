@@ -381,7 +381,8 @@ class TestCrossPostReusable:
         # a ledger is open. An empty count (listing failed) or 0 never fires.
         if_expr = str(_step_named(self.data, WATCHER_STEP).get("if", ""))
         assert (
-            "github.event_name == 'schedule' && steps.ledgers.outputs.open != '' && "
+            "(github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') "
+            "&& steps.ledgers.outputs.open != '' && "
             "steps.ledgers.outputs.open != '0'"
         ) in " ".join(if_expr.split())
 
@@ -526,7 +527,10 @@ class TestCrossPostReusable:
     def test_watcher_step_fires_on_push_and_failed_schedule_never_dispatch(self):
         if_expr = str(_step_named(self.data, WATCHER_STEP).get("if", ""))
         assert "github.event_name == 'push'" in if_expr
-        assert "github.event_name == 'schedule' && failure()" in if_expr
+        # The fleet workflow scheduler's dispatch is a scheduled run, not a backfill.
+        assert (
+            "(github.event_name == 'schedule' || github.actor == 'asd-fleet-workflow-scheduler[bot]') && failure()"
+        ) in if_expr
         assert CONFIGURED_GUARD in if_expr
         assert "vars.CROSS_POST_WATCHER_ROUTINE_ID != ''" in if_expr
         assert "inputs.watcher_routine_id" not in if_expr
@@ -667,8 +671,12 @@ class TestCrossPostTemplate:
     # --- LinkedIn leg, targets, schedule -------------------------------------
 
     def test_weekly_schedule_trigger(self):
-        schedule = self.data[True]["schedule"]
-        assert schedule == [{"cron": "23 6 * * 1"}]
+        # The fleet workflow scheduler dispatches it from scheduler.yml.
+        assert "schedule" not in self.data[True]
+        sched = yaml.safe_load(
+            (Path(__file__).resolve().parents[3] / "examples/site/.github/scheduler.yml").read_text(encoding="utf-8")
+        )
+        assert sched["cross-post.yml"]["schedules"] == [{"cron": "23 6 * * 1"}]
 
     def test_run_name_has_a_schedule_branch(self):
         run_name = self.data["run-name"]

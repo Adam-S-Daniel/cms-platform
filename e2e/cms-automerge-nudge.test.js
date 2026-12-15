@@ -55,6 +55,7 @@
 
 const { test, expect } = require("./base");
 const fs = require("node:fs");
+const { exampleSchedulerCrons } = require("./workflow-yaml-utils");
 const path = require("node:path");
 const walk = require("acorn-walk");
 const { readWorkflow, parseYaml, events } = require("./workflow-yaml-utils");
@@ -353,7 +354,11 @@ test.describe("cms-automerge-nudge reusable — recovery behavior (#1815) [AST]"
 test.describe("cms-automerge-nudge caller — wiring lint (#1815)", () => {
   test("caller exists and is schedule-driven (no pull_request / push triggers — by design)", () => {
     const evs = events(callerDoc().on);
-    expect(evs, "caller must be schedule-driven").toContain("schedule");
+    // Its cron lives in examples/site/.github/scheduler.yml (the fleet
+    // workflow scheduler dispatches it), so the caller needs dispatch.
+    expect(evs, "the scheduler starts it by workflow_dispatch").toContain("workflow_dispatch");
+    expect(evs, "no on.schedule: the scheduler owns the cron").not.toContain("schedule");
+    expect(exampleSchedulerCrons("cms-automerge-nudge.yml").length, "caller must be schedule-driven").toBeGreaterThan(0);
     // pull_request/push would make it pointless (it can't help a PR's own
     // checks) and trip the workflow-path-audit skill's filter requirement.
     expect(evs).not.toContain("pull_request");

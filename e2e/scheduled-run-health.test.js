@@ -151,7 +151,14 @@ const CALLERS = [
     crons: () =>
       parseYaml(fs.readFileSync(SCHEDULER_FILE, "utf8"))["self-scheduled-run-health.yml"].schedules.map((s) => s.cron),
   },
-  { label: "examples/site scheduled-run-health.yml (consumer template)", text: () => fs.readFileSync(EXAMPLE_CALLER, "utf8") },
+  {
+    label: "examples/site scheduled-run-health.yml (consumer template)",
+    text: () => fs.readFileSync(EXAMPLE_CALLER, "utf8"),
+    crons: () =>
+      parseYaml(fs.readFileSync(path.resolve(__dirname, "../examples/site/.github/scheduler.yml"), "utf8"))[
+        "scheduled-run-health.yml"
+      ].schedules.map((s) => s.cron),
+  },
 ];
 
 for (const { label, text, crons: schedulerCrons } of CALLERS) {

@@ -676,6 +676,54 @@ jobs:
             SECRETS_NOTE=" :warning: the \`secrets:\` map reconciliation was skipped (inputs unreadable at $LATEST) — check each caller's \`secrets:\` by hand."
           fi
 
+          # MOVE each dictated caller's `on: schedule` crons into the site's
+          # `.github/scheduler.yml` (the fleet workflow scheduler, aws-estate
+          # docs/scheduler.md). examples/site's callers lost `on: schedule` in
+          # the release that added examples/site/.github/scheduler.yml, but the
+          # seed pass never rewrites an existing caller and content parity
+          # ignores `on:` (a site tunes its own crons), so nothing else would
+          # move a site's crons. The script keeps the SITE's cron values, adds
+          # the canonical entry's dispatch inputs, gives a seeded caller the
+          # canonical entry and drops a retired caller's. It rides this commit
+          # so a caller never loses its cron without gaining the entry. Gated
+          # on the release carrying examples/site/.github/scheduler.yml: an
+          # older target's reusables do not treat the scheduler's dispatch as
+          # a scheduled run, so its callers keep `on: schedule`.
+          SCHED_NOTE=""
+          SCHED_TOOLS="${RUNNER_TEMP:-/tmp}/schedule-reconcile"
+          rm -rf "$SCHED_TOOLS"
+          mkdir -p "$SCHED_TOOLS/scripts"
+          if [ "${#DICTATED[@]}" -gt 0 ] \
+             && gh api "repos/$PLATFORM/contents/examples/site/.github/scheduler.yml?ref=$LATEST" \
+                  -H "Accept: application/vnd.github.raw+json" > "$SCHED_TOOLS/scheduler.yml" 2>/dev/null; then
+            if gh api "repos/$PLATFORM/contents/scripts/reconcile-caller-schedules.js?ref=$LATEST" \
+                 -H "Accept: application/vnd.github.raw+json" \
+                 > "$SCHED_TOOLS/scripts/reconcile-caller-schedules.js" 2>/dev/null \
+               && npm install --prefix "$SCHED_TOOLS" --no-save --no-package-lock yaml@2.9.1 >/dev/null 2>&1; then
+              set +e
+              SCHED_OUT=$(node "$SCHED_TOOLS/scripts/reconcile-caller-schedules.js" \
+                --workflows-dir .github/workflows --scheduler-file .github/scheduler.yml \
+                --canonical-scheduler "$SCHED_TOOLS/scheduler.yml" \
+                --dictated "$(IFS=,; echo "${DICTATED[*]}")" \
+                --seeded "$(IFS=,; echo "${SEEDED[*]}")" \
+                --retired "$(IFS=,; echo "${RETIRED[*]}")")
+              SCHED_RC=$?
+              set -e
+              printf 'Schedule reconciliation diagnostic: %s\n' "$(escape_workflow_data "$SCHED_OUT")"
+              SCHED_MOVED=$(sed -n 's/^MOVED \([^:]*\):.*/\1/p' <<<"$SCHED_OUT" | paste -sd ' ' -)
+              if [ -n "$SCHED_MOVED" ]; then
+                SCHED_NOTE=" Moved the \`on: schedule\` crons of ${SCHED_MOVED} into \`.github/scheduler.yml\` (the fleet workflow scheduler dispatches them; the site's cron values are kept)."
+              fi
+              if [ "$SCHED_RC" -ne 0 ]; then
+                SCHED_NOTE="${SCHED_NOTE} :warning: some callers' schedules could NOT be moved automatically (see the MANUAL lines in the platform-bump run log) — move them into \`.github/scheduler.yml\` by hand before merging."
+                echo "::warning::schedule reconciliation exited $SCHED_RC — see the MANUAL lines above"
+              fi
+            else
+              echo "::warning::could not fetch the schedule reconciler or the yaml parser at $LATEST — skipping the scheduler.yml move"
+              SCHED_NOTE=" :warning: the \`on: schedule\` → \`.github/scheduler.yml\` move was skipped (inputs unreadable at $LATEST)."
+            fi
+          fi
+
           # git diff --quiet alone is blind to a brand-new UNTRACKED file (a
           # seeded caller, or a first-adoption platform.lock) — it only compares
           # tracked content. Fold in `git status --porcelain` so an add-only
@@ -711,7 +759,7 @@ jobs:
           if [ "${#SEEDED_WRAPPERS[@]}" -gt 0 ]; then
             SEED_NOTE="${SEED_NOTE} Seeded missing delegating deploy wrapper(s): ${SEEDED_WRAPPERS[*]}."
           fi
-          SEED_NOTE="${SEED_NOTE}${CONTEXT_NOTE}${SECRETS_NOTE}"
+          SEED_NOTE="${SEED_NOTE}${CONTEXT_NOTE}${SECRETS_NOTE}${SCHED_NOTE}"
 
           # Candidate mode ends here: a DRAFT PR that release.yml's gate reads and
           # nobody merges. It never gets auto-merge, a label, a ready-for-review

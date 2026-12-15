@@ -315,7 +315,9 @@ In one commit, the bump:
 3. RETIRES a caller that left the canonical set;
 4. RECONCILES `cms-automerge-nudge.yml`'s `required_contexts` from that repo's
    ruleset in `repo-settings.yml`, plus `secrets:`/`with:` maps
-   ([above](#platform-bump-reconciles-secrets-maps-in-the-bump-commit)).
+   ([above](#platform-bump-reconciles-secrets-maps-in-the-bump-commit));
+5. MOVES each dictated caller's `on: schedule` crons into the site's
+   `.github/scheduler.yml` (`scripts/reconcile-caller-schedules.js`, below).
 
 It seeds a missing `oauth-proxy/deploy.sh` or `infrastructure/bootstrap/deploy.sh`
 delegating wrapper the same way (#518): the scaffolder emits both, but a site
@@ -336,3 +338,36 @@ off fails the other way (`MISSING` instead of `EXTRA`).
   pin-consistency`, NOT `parity / parity` (`parity-preview.yml`'s gate). Only
   the latter is in `consumer-main`'s required set, so a stale or orphaned caller
   reports on an OPTIONAL check.
+
+### The bump moves a site's crons to the fleet workflow scheduler
+
+The fleet workflow scheduler (aws-estate `docs/scheduler.md`) dispatches each
+cron listed in a repo's `.github/scheduler.yml` on time, as
+`asd-fleet-workflow-scheduler[bot]`. A cron left in a workflow's `on: schedule`
+stays with GitHub, which starts it hours late (the scheduler's audit warns
+`on-schedule`); a cron in both places is its `two-sources` error. The
+`examples/site` callers carry no `on: schedule`, and their crons are in
+`examples/site/.github/scheduler.yml`, which the scaffolder copies.
+
+Nothing else would move an existing site's crons: the seed pass never rewrites
+a caller that exists, and content parity ignores `on:` because a site tunes its
+own crons. So when the release being bumped to carries
+`examples/site/.github/scheduler.yml`, platform-bump runs
+`scripts/reconcile-caller-schedules.js` before the commit. For each dictated
+caller the site has, it removes `on: schedule` (and the comments directly
+above it), adds the SITE's crons to `.github/scheduler.yml` with the canonical
+entry's `max_runtime` and the dispatch `inputs` the caller declares, and adds
+`workflow_dispatch` if missing. A seeded caller gets the canonical entry; a
+retired caller loses its entry; a site-authored workflow is never read; a
+top-level `scheduler: off` leaves the site alone. A file it cannot rewrite
+exactly (each result is re-parsed and must equal the old document minus
+`on.schedule`), or a cron already in both places, is a MANUAL line in the run
+log and a warning in the PR body; nothing is half-written.
+
+A dispatched run's event is `workflow_dispatch`, so every reusable expression
+that tests `github.event_name == 'schedule'` also accepts that bot actor
+(`e2e/platform-bump-schedule-reconcile.test.js` fails one that does not), and
+an `inputs:` entry in `scheduler.yml` sets each dispatch input whose default is
+not what a scheduled run did (`dry_run: true` on `page-frame-live.yml` and
+`cross-post.yml`; `cross-post.yml`'s required `post_path`, which its
+scheduled branch never reads).

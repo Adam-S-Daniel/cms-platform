@@ -21,13 +21,6 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 
 on:
-  schedule:
-    # 05:00 UTC daily — a free slot in the consumer's daily cron map
-    # (04 sweep, 07 platform-bump, 08 rearm/health, 11 cleanup,
-    # 12 canary + host loop, 13 label audit, 14 scheduled posts,
-    # 15 media loop), well clear of the other prod-mutating loop crons
-    # so the shared lane rarely queues. Tune per site.
-    - cron: '0 5 * * *'
   workflow_dispatch:
 
 permissions:

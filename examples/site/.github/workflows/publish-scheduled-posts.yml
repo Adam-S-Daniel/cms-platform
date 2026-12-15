@@ -21,8 +21,6 @@ run-name: >-
         && format('scheduled — {0}', github.event.schedule)
    || format('manual — @{0}', github.actor) }}
 on:
-  schedule:
-    - cron: '0 14 * * *'
   workflow_dispatch:
 # The reusable only reads the repo with GITHUB_TOKEN — every write (the
 # branch push, the PR, the labels) goes through CMS_E2E_PAT. The old
