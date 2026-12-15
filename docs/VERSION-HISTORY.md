@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.227)
+## Version history (v0.1.0 → v0.1.228)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.228 — Delivers v0.1.227's move of the sites' crons to the fleet workflow scheduler.**
+No machinery change. A site's bump runs the `platform-bump.yml` of the release the site is pinned to ("The bump runs the reusable pinned by the consumer", `docs/PIN-CONSISTENCY.md`), so the v0.1.227 bumps ran v0.1.226's bump, which has no schedule pass: they moved pins only, and v0.1.227's consumer-effect line below describes this release's bump instead. **Consumer effect:** each site's bump PR, run by v0.1.227's bump, adds `.github/scheduler.yml` and drops `on: schedule` from its platform callers (adamdaniel.ai 20, jodidaniel.com 18), keeping the site's cron values, with `dry_run: "false"` for `page-frame-live` and `cross-post` and a placeholder `post_path` for `cross-post`. The fleet workflow scheduler then dispatches them on time as `asd-fleet-workflow-scheduler[bot]`. No secret, permission or stack change.
 
 **v0.1.227 — Sites' scheduled workflows move to the fleet workflow scheduler; the media round trip runs on a single-page site.**
 [#1314](https://github.com/Adam-S-Daniel/cms-platform/pull/1314): the 20 `examples/site` callers lose `on: schedule`; their crons live in the new `examples/site/.github/scheduler.yml`, read by the fleet workflow scheduler (aws-estate), which dispatches them on time. New `scripts/reconcile-caller-schedules.js`, run as a platform-bump pass only when the target release has that file, moves each existing platform caller's crons (the site's own values) into the site's `.github/scheduler.yml`, adds `workflow_dispatch` where missing, and writes nothing for a caller whose result would differ from it minus `on.schedule` (a MANUAL line in the platform-bump run log, a warning in the bump PR body); it skips site-authored workflows and `scheduler: off`. Reusables treat the scheduler bot's dispatch as a scheduled run (`cross-post.yml`, the apt-cache save). Lock: `e2e/platform-bump-schedule-reconcile.test.js`.
