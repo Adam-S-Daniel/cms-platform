@@ -57,6 +57,11 @@ def _snippet(text: str, span: tuple[int, int], width: int = 240) -> str:
     return out
 
 
+def names_person(text: str, cfg: PersonConfig) -> bool:
+    """`text` (such as a byline) holds one of the person's name forms, whole-word."""
+    return any(_phrase_regex(n, re.IGNORECASE).search(text or "") for n in cfg.names)
+
+
 def check_identity(page_text: str, cfg: PersonConfig) -> IdentityResult:
     spans: list[tuple[int, int]] = []
     names: list[str] = []

@@ -1,6 +1,7 @@
 """Decide whether a candidate is real: two independent pages must back it up,
 or one page on a site the config names as the person's own publisher
-(`sources.authoritative_domains`)."""
+(`sources.authoritative_domains`), or one page on a group blog whose byline
+names the person (`sources.byline_domains`)."""
 
 import re
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from datetime import date
 from .candidate import TALK_KINDS, Candidate, parse_date
 from .config import Config
 from .domains import is_blocked, on_site, registrable_domain
-from .identity import IdentityResult, check_identity
+from .identity import IdentityResult, check_identity, names_person
 from .text import normalize
 
 SHINGLE_WORDS = 8
@@ -173,9 +174,21 @@ def _authoritative(url: str, final: str, cfg: Config) -> bool:
         return False
 
 
+def _byline_names_person(url: str, final: str, author: str, cfg: Config) -> bool:
+    """The page is on a byline site (cited URL and where it landed) and its
+    listed author names the person in one of their name forms."""
+    hosts = cfg.sources.byline_domains
+    try:
+        on = bool(hosts) and on_site(url, hosts) and on_site(final, hosts)
+    except ValueError:
+        return False
+    return on and names_person(author, cfg.person)
+
+
 def _identity_ok(identity: IdentityResult | None, authoritative: bool) -> bool:
-    """An authoritative site publishes only this person, so the name alone ties
-    the page to them; an exclusion marker near the name still rules it out."""
+    """An authoritative site publishes only this person, and a byline site's
+    byline names them, so the name alone ties the page to them; an exclusion
+    marker near the name still rules it out."""
     if identity is None:
         return False
     return identity.ok or (authoritative and identity.reason == "no-identity-marker")
@@ -221,7 +234,8 @@ def verify(candidate: Candidate, pages: dict[str, FetchedPage], cfg: Config) -> 
             cluster = len(clusters)
             clusters.append((domain, sh, cluster))
         sources.append(SourceResult(url, domain, identity, supports, blocked, cluster))
-        authoritative = _authoritative(url, final, cfg)
+        authoritative = (_authoritative(url, final, cfg)
+                         or _byline_names_person(url, final, page.author, cfg))
         if is_primary:
             primary_authoritative = authoritative
         qualified.append(ok_status and not blocked and _identity_ok(identity, authoritative)

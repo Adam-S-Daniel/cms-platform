@@ -79,10 +79,21 @@ def test_config_normalizes_authoritative_domains():
                        ).sources.authoritative_domains == ()
 
 
+def test_config_normalizes_byline_domains():
+    cfg = load_config("person: {names: [A B], identity_markers: [X]}\n"
+                      "sources: {byline_domains: ['https://www.groupblog.example.com/x']}")
+    assert cfg.sources.byline_domains == ("groupblog.example.com",)
+    assert load_config("person: {names: [A B], identity_markers: [X]}"
+                       ).sources.byline_domains == ()
+
+
 @pytest.mark.parametrize("text,fragment", [
     (("person: {names: [A B], identity_markers: [X]}\n"
       "sources: {authoritative_domains: [example.com], blocked_domains: [www.example.com]}"),
      "both list: example.com"),
+    (("person: {names: [A B], identity_markers: [X]}\n"
+      "sources: {byline_domains: [blog.example.com], blocked_domains: [example.com]}"),
+     "byline_domains and sources.blocked_domains both list: blog.example.com"),
     (("person: {names: [A B], identity_markers: [X]}\n"
       "sources: {authoritative_domains: [blog.example.com], blocked_domains: [example.com]}"),
      "both list: blog.example.com"),

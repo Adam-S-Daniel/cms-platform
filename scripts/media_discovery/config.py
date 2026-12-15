@@ -30,6 +30,10 @@ class SourcesConfig:
     # publishes in their own name, such as their firm's blog. A page there
     # that names the person and the item confirms it without a second site.
     authoritative_domains: tuple[str, ...] = ()
+    # Sites (same host rules) where many people publish, such as a firm's
+    # group blog. A page there confirms the item without a second site only
+    # when its listed author (byline metadata) names the person.
+    byline_domains: tuple[str, ...] = ()
 
 
 # A media collection the site orders by a date key instead of `weight`. Not
@@ -124,7 +128,7 @@ def load_config(text: str) -> Config:
     )
 
     s = _mapping(root.get("sources") or {}, "sources",
-                 {"blocked_domains", "seed_urls", "authoritative_domains"})
+                 {"blocked_domains", "seed_urls", "authoritative_domains", "byline_domains"})
     try:
         blocked = tuple(registrable_domain(d)
                         for d in _strings(s.get("blocked_domains"), "sources.blocked_domains"))
@@ -135,17 +139,23 @@ def load_config(text: str) -> Config:
             s.get("authoritative_domains"), "sources.authoritative_domains"))
     except ValueError as exc:
         raise ConfigError(f"sources.authoritative_domains: {exc}") from exc
-    both = sorted(d for d in authoritative if registrable_domain(d) in blocked)
-    if both:
-        raise ConfigError("sources.authoritative_domains and sources.blocked_domains "
-                          f"both list: {', '.join(both)}")
+    try:
+        byline = tuple(site_host(d) for d in _strings(
+            s.get("byline_domains"), "sources.byline_domains"))
+    except ValueError as exc:
+        raise ConfigError(f"sources.byline_domains: {exc}") from exc
+    for key, hosts in (("authoritative_domains", authoritative), ("byline_domains", byline)):
+        both = sorted(d for d in hosts if registrable_domain(d) in blocked)
+        if both:
+            raise ConfigError(f"sources.{key} and sources.blocked_domains "
+                              f"both list: {', '.join(both)}")
     seeds = _strings(s.get("seed_urls"), "sources.seed_urls")
     for url in seeds:
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
             raise ConfigError(f"sources.seed_urls must be https URLs: {url!r}")
     sources = SourcesConfig(blocked_domains=blocked, seed_urls=seeds,
-                            authoritative_domains=authoritative)
+                            authoritative_domains=authoritative, byline_domains=byline)
 
     c = _mapping(root.get("collections") or {}, "collections", {"media", "events"})
     m = _mapping(c.get("media") or {}, "collections.media", {"folder", "weight", "order_by"})
