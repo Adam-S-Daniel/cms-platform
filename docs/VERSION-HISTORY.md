@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.225)
+## Version history (v0.1.0 → v0.1.226)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.226 — This repo's own scheduled workflows run from the fleet workflow scheduler.**
+[#1301](https://github.com/Adam-S-Daniel/cms-platform/pull/1301): the `schedule:` triggers of this repo's own workflows (`repo-settings-apply`, `repo-settings-audit`, `self-dependabot-rearm`, `self-scheduled-run-health`, `self-secrets-scan`) moved to `.github/scheduler.yml`, read by the fleet workflow scheduler in aws-estate, so GitHub no longer starts a second, hours-late run of each slot; `e2e/scheduled-run-health.test.js` reads the self-caller's cron from that file. [#1312](https://github.com/Adam-S-Daniel/cms-platform/pull/1312): the managed `AGENTS.md` and the `.githooks/agent-checks` hook resynced from `_agent-guidance`. **Consumer effect:** none; no theme, reusable workflow, caller, secret or stack change. The bump only moves the pins.
 
 **v0.1.225 — Media search trusts a group-blog post whose byline names the person.**
 [#1308](https://github.com/Adam-S-Daniel/cms-platform/pull/1308). New `sources.byline_domains` in a site's `.github/media-discovery.yml`: a post on one of those hosts confirms with no second website, but only when its author metadata (the byline the digest prints as "By …") names the person. `authoritative_domains` trusts any page that names the person, which on a multi-author blog also trusts a post that mentions them only in a co-author bio. jodidaniel.com lists The Consult (Adam, 2026-12-15). Same host, redirect, title, year and exclusion rules as `authoritative_domains`. No caller, secret or stack change for the sites.
