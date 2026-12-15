@@ -139,20 +139,30 @@ test.describe("scheduled-run-health.yml (reusable) — workflow shape", () => {
 
 // Both thin callers (the platform self-caller + the examples/site template a
 // consumer seeds) must carry the same non-negotiable caller-side shapes.
+// The platform self-caller's cron lives in .github/scheduler.yml, which the
+// fleet's workflow scheduler reads to dispatch it; the consumer template still
+// carries its own `on: schedule`.
+const SCHEDULER_FILE = path.resolve(__dirname, "../.github/scheduler.yml");
 const CALLERS = [
-  { label: "self-scheduled-run-health.yml (platform self-caller)", text: () => readWorkflow("self-scheduled-run-health.yml") },
+  {
+    label: "self-scheduled-run-health.yml (platform self-caller)",
+    text: () => readWorkflow("self-scheduled-run-health.yml"),
+    crons: () =>
+      parseYaml(fs.readFileSync(SCHEDULER_FILE, "utf8"))["self-scheduled-run-health.yml"].schedules.map((s) => s.cron),
+  },
   { label: "examples/site scheduled-run-health.yml (consumer template)", text: () => fs.readFileSync(EXAMPLE_CALLER, "utf8") },
 ];
 
-for (const { label, text } of CALLERS) {
+for (const { label, text, crons: schedulerCrons } of CALLERS) {
   test.describe(`${label} — caller shape`, () => {
     const doc = parseYaml(text());
 
     test("schedules daily and allows manual dispatch", () => {
       const evs = events(doc.on);
-      expect(evs).toContain("schedule");
+      // Exactly one schedule source: two would fire twice.
+      expect(evs.includes("schedule")).toBe(!schedulerCrons);
       expect(evs).toContain("workflow_dispatch");
-      const crons = doc.on.schedule.map((s) => s.cron);
+      const crons = schedulerCrons ? schedulerCrons() : doc.on.schedule.map((s) => s.cron);
       expect(crons.length).toBeGreaterThan(0);
       // Daily cadence: the 48h scan window assumes ~daily runs; a weekly cron
       // would open a blind gap even with the overlap.

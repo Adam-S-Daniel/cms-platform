@@ -83,6 +83,10 @@ jobs:
           # with a distinct "read path broken" error — by design.
           REPO_SETTINGS_READ_ADAM_S_DANIEL: ${{ secrets.REPO_SETTINGS_READ_ADAM_S_DANIEL }}
           REPO_SETTINGS_READ_JODIDANIEL: ${{ secrets.REPO_SETTINGS_READ_JODIDANIEL }}
+          # Passed through env, never interpolated into the script: agent-checks
+          # refuses an expression inside a run block.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && fromJSON(inputs.dry_run) }}
         run: |
-          node scripts/audit-repo-settings.js --issue --label ci \
-            ${{ github.event_name == 'workflow_dispatch' && fromJSON(inputs.dry_run) && '--dry-run' || '' }}
+          args=()
+          [ "$DRY_RUN" = true ] && args+=(--dry-run)
+          node scripts/audit-repo-settings.js --issue --label ci "${args[@]}"
