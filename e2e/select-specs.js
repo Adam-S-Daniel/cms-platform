@@ -418,7 +418,7 @@ const SPEC_RULES = {
     EDITORIAL,
     DEPLOY_PROD,
     /^scripts\/publish_scheduled_posts\.py$/,
-    /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-host|prod-mutate-fixture)\.js$/,
+    /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-host|prod-mutate-fixture|scheduled-publish-timing)\.js$/,
     ...GUARDED,
   ],
   // Issue #999 preview-parity loops: each is the preview-env counterpart of

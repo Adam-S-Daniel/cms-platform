@@ -30,7 +30,9 @@
  *   3. Loop wiring: cms-scheduled-publish-loop.yml runs ONLY the new
  *      spec, joins the shared prod-mutating-loop lane, and its job
  *      timeout accommodates the spec's TEST_TIMEOUT_MS (the
- *      cms-loop-budget-alignment doctrine); the thin caller's
+ *      cms-loop-budget-alignment doctrine); the two-leg timing in
+ *      e2e/scheduled-publish-timing.js keeps the not-before run
+ *      pre-deadline and the at/after run due; the thin caller's
  *      platform_ref matches its uses: pin; the spec is @lane: real.
  *
  * Platform-internal (reads the platform's own workflow DEFINITIONS +
@@ -43,6 +45,12 @@ const { test, expect } = require("./base");
 const { readWorkflow, parseYaml, runScripts } = require("./workflow-yaml-utils");
 const { FIXTURE_BRANCH_PREFIX } = require("./cms-fixture-pr");
 const { parseLaneDirective } = require("./select-specs");
+const walk = require("acorn-walk");
+const { parse, calleeName, stringValue } = require("./spec-ast");
+const { DISPATCH_WORST_CASE_MS } = require("./github-actions-poll");
+const timing = require("./scheduled-publish-timing");
+
+const TIMING_MODULE = "scheduled-publish-timing";
 
 const SCHEDULER_WF = "publish-scheduled-posts.yml";
 const LOOP_WF = "cms-scheduled-publish-loop.yml";
@@ -76,19 +84,40 @@ function githubScriptSteps() {
     .map((s) => ({ step: s, script: String((s.with && s.with.script) || "") }));
 }
 
-// Resolve a `<n> * 60 * 1000` / bare-int / named-const ms expression from a
-// spec source — the same idiom cms-loop-budget-alignment.test.js resolves.
-function resolveMs(expr, src) {
-  const e = String(expr).trim();
-  let m = e.match(/^(\d+)\s*\*\s*60\s*\*\s*1000$/);
-  if (m) return Number(m[1]) * 60 * 1000;
-  m = e.match(/^(\d+)$/);
-  if (m) return Number(m[1]);
-  if (/^[A-Za-z_$][\w$]*$/.test(e)) {
-    const def = src.match(new RegExp(`const\\s+${e}\\s*=\\s*([^;]+);`));
-    if (def) return resolveMs(def[1], src);
-  }
-  throw new Error(`publish-scheduled-posts-flow: could not resolve ms expression "${expr}"`);
+// The names the spec destructures from require("./scheduled-publish-timing"),
+// and the identifier it passes as test.describe.configure's `timeout`. Parsed
+// with acorn (the AST rule), so a comment or string cannot fake either.
+function specTimingWiring() {
+  const ast = parse(fs.readFileSync(path.join(__dirname, LOOP_SPEC), "utf8"));
+  const imported = new Set();
+  let configuredTimeout = null;
+  walk.full(ast, (node) => {
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id.type === "ObjectPattern" &&
+      node.init &&
+      node.init.type === "CallExpression" &&
+      calleeName(node.init.callee) === "require" &&
+      stringValue(node.init.arguments[0]) === `./${TIMING_MODULE}`
+    ) {
+      for (const prop of node.id.properties) {
+        if (prop.type === "Property" && prop.value.type === "Identifier") imported.add(prop.value.name);
+      }
+    }
+    if (
+      node.type === "CallExpression" &&
+      calleeName(node.callee) === "test.describe.configure" &&
+      node.arguments[0] &&
+      node.arguments[0].type === "ObjectExpression"
+    ) {
+      for (const prop of node.arguments[0].properties) {
+        if (prop.type === "Property" && prop.key.name === "timeout" && prop.value.type === "Identifier") {
+          configuredTimeout = prop.value.name;
+        }
+      }
+    }
+  });
+  return { imported, configuredTimeout };
 }
 
 test.describe("publish-scheduled-posts.yml publishes via PR + auto-merge (never a main push)", () => {
@@ -282,11 +311,25 @@ test.describe("cms-scheduled-publish-loop wiring (reusable + caller + spec)", ()
     ).toBe(false);
   });
 
+  test("the spec takes its budgets and dates from the timing module", () => {
+    const { imported, configuredTimeout } = specTimingWiring();
+    for (const name of [
+      "TEST_TIMEOUT_MS",
+      "SEED_MERGE_TIMEOUT_MS",
+      "DUE_MERGE_TIMEOUT_MS",
+      "notBeforePublishDateMs",
+      "duePublishDateMs",
+    ]) {
+      expect(imported.has(name), `${LOOP_SPEC} must import ${name} from ./${TIMING_MODULE}`).toBe(true);
+    }
+    expect(
+      configuredTimeout,
+      `${LOOP_SPEC} must pass TEST_TIMEOUT_MS as test.describe.configure's timeout`,
+    ).toBe("TEST_TIMEOUT_MS");
+  });
+
   test("job timeout-minutes accommodates the spec's TEST_TIMEOUT_MS (budget alignment)", () => {
-    const specSrc = fs.readFileSync(path.join(__dirname, LOOP_SPEC), "utf8");
-    const m = specSrc.match(/const\s+TEST_TIMEOUT_MS\s*=\s*([^;]+);/);
-    expect(m, `${LOOP_SPEC} must declare TEST_TIMEOUT_MS`).toBeTruthy();
-    const specMin = resolveMs(m[1], specSrc) / 60000;
+    const specMin = timing.TEST_TIMEOUT_MS / 60000;
     const job = parseYaml(readWorkflow(LOOP_WF)).jobs[LOOP_JOB];
     expect(
       Number(job["timeout-minutes"]),
@@ -294,6 +337,38 @@ test.describe("cms-scheduled-publish-loop wiring (reusable + caller + spec)", ()
         `TEST_TIMEOUT_MS (${specMin}min) so the job cap can never truncate a deploy leg ` +
         "(the cms-loop-budget-alignment doctrine, #1815)",
     ).toBeGreaterThanOrEqual(specMin);
+    expect(
+      timing.TEST_TIMEOUT_MS,
+      "TEST_TIMEOUT_MS must cover the sum of every budget the test body can spend",
+    ).toBeGreaterThanOrEqual(timing.WORST_CASE_TOTAL_MS);
+  });
+
+  // Issue 1274 item 2: the not-before leg must stay pre-deadline and the
+  // at/after leg must be due without a wall-clock sleep, including when the
+  // seed merges as slowly as the slow group once did (12 minutes).
+  test("two-leg timing: the not-before run is pre-deadline, the at/after run is due", () => {
+    const t0 = Date.UTC(2026, 11, 15, 14, 0, 0);
+    const notBefore = timing.notBeforePublishDateMs(t0);
+    for (const seedMergeMin of [2, 12, timing.SEED_MERGE_TIMEOUT_MS / 60000]) {
+      const notBeforeRunEnds =
+        t0 + seedMergeMin * 60000 + DISPATCH_WORST_CASE_MS + timing.SCHEDULER_RUN_TIMEOUT_MS;
+      expect(
+        notBeforeRunEnds,
+        `with a ${seedMergeMin}-minute seed merge the not-before run must finish before publish_date`,
+      ).toBeLessThan(notBefore);
+    }
+    expect(timing.NOT_BEFORE_WORST_CASE_MS).toBeLessThan(timing.NOT_BEFORE_LEAD_MS);
+
+    // Leg 2's date is in the past when written, so it is due at merge and at
+    // any later dispatch, by at least a few minutes of clock skew.
+    const writtenAt = t0 + 30 * 60000;
+    expect(timing.duePublishDateMs(writtenAt)).toBeLessThanOrEqual(writtenAt - 60000);
+
+    // The scheduler parses this exact shape ("%Y-%m-%d %H:%M:%S %z", UTC).
+    expect(timing.formatPublishDate(notBefore)).toBe("2026-12-16 14:00:00 +0000");
+    expect(timing.formatPublishDate(timing.duePublishDateMs(writtenAt))).toBe(
+      "2026-12-15 14:25:00 +0000",
+    );
   });
 
   test("the spec is @lane: real", () => {
