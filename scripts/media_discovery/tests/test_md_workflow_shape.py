@@ -246,8 +246,13 @@ def test_third_party_actions_are_full_sha_pinned(reusable):
 
 def test_caller_schedule_dispatch_and_permissions(caller):
     on = caller[True]
-    assert on["schedule"] == [{"cron": "0 13 * * 1"}]
-    assert "workflow_dispatch" in on and set(on) == {"schedule", "workflow_dispatch"}
+    # The cron lives in examples/site/.github/scheduler.yml: the fleet workflow
+    # scheduler dispatches the caller, so it has no on.schedule.
+    sched = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / "examples/site/.github/scheduler.yml").read_text(encoding="utf-8")
+    )
+    assert sched["media-discovery.yml"]["schedules"] == [{"cron": "0 13 * * 1"}]
+    assert set(on) == {"workflow_dispatch"}
     assert caller["permissions"] == {"contents": "read"}
     assert "run-name" in caller
 
