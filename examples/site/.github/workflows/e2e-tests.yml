@@ -64,6 +64,7 @@ jobs:
         oauth-proxy/**
         LICENSE
         .gitignore
+        .github/fleet-contributor-rules.md
     secrets:
       # Optional — drop this line if the site has no PAT. Preview discovery
       # then uses the job GITHUB_TOKEN and real-lane CMS specs self-skip.

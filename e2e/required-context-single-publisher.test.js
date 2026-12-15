@@ -151,6 +151,16 @@ test.describe("a required consumer context has one publisher and no path-filtere
     const route = reusable.jobs.project.steps.find((s) => s.id === "route");
     expect(route.with["paths-ignore"]).toBe("${{ inputs.paths_ignore }}");
   });
+
+  test("the AGENTS.md sync's changeset routes ignored on the template list (#1276)", () => {
+    // Owner decision 2026-12-14: the synced contributor-rules file is prose the
+    // suite cannot observe, so a sync wave must not run the browser matrix.
+    test.skip(!HAVE_TEMPLATES, SKIP);
+    const doc = parseYaml(fs.readFileSync(path.join(CALLER_DIR, "e2e-tests.yml"), "utf8"));
+    const list = doc.jobs.e2e.with.paths_ignore;
+    const { routePaths } = require("./paths-ignore-route");
+    expect(routePaths(["AGENTS.md", ".github/fleet-contributor-rules.md"], list).route).toBe("ignored");
+  });
 });
 
 module.exports = { publishedContexts };
