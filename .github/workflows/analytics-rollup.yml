@@ -338,12 +338,13 @@ jobs:
           aws s3api list-objects-v2 --bucket "$BUCKET" --prefix archive/scrambled-ips/v1/ \
             --query 'Contents[].Key' --output text > "$work/keys.txt"
           # The oldest log day: the smallest dated key under logs/. A
-          # single-key listing (--max-items 1) is not enough, because text
-          # output can print a pagination line before the key and the first
-          # key need not be a dated one. The raw logs are kept 90 days, so
-          # the full listing stays a few pages.
+          # single-key listing is not enough, because the first key in key
+          # order need not be a dated one (a `logs/` folder object, for
+          # example). The raw logs are kept 90 days, so the full listing
+          # stays a few pages.
           aws s3api list-objects-v2 --bucket "$BUCKET" --prefix logs/ \
-            --query 'Contents[].Key' --output text > "$work/log-keys.txt"
+            --query 'Contents[].Key' --output text > "$work/log-keys.txt" 2>/dev/null \
+            || { echo "::error::archive: listing the logs failed"; exit 1; }
           first_day="$(tr '\t' '\n' < "$work/log-keys.txt" \
             | { grep -E '^logs/[0-9]{4}/[0-9]{2}/[0-9]{2}/' || true; } \
             | cut -d/ -f1-4 | sort -u | sed -n 1p)"
