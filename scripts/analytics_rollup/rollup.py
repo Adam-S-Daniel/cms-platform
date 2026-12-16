@@ -10,6 +10,9 @@ leave this process: the unique-visitor estimate counts distinct
 this run alone, and only the count is written. Every grouped value seen fewer
 than MIN_COUNT times is folded into "other", so a rare referrer or page cannot
 single anyone out (docs/SITE-ANALYTICS.md, Privacy).
+
+Pages not found leave out crawlers and scanners (scanner_clients): a
+scanner's guesses at `/.env` are not broken links.
 """
 
 from __future__ import annotations
@@ -42,9 +45,43 @@ _BOT_RE = re.compile(
 )
 _ASSET_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 
+# Paths only a vulnerability scanner asks for: dot-files that hold secrets,
+# other platforms' login and admin pages, server internals. No link a person
+# follows points at one, so they are never listed as broken links, and a
+# client that asks for one, or gets SCANNER_404S or more 404s in a day, is a
+# scanner for that day: none of its 404s are listed. Deliberately narrow: an
+# old /wp-content/... or /page.php link from a site's previous platform is a
+# real broken link and stays listed.
+_PROBE_RE = re.compile(
+    r"(?:^|/)(?:\.(?:env|git|aws|ssh|svn|hg|docker|vscode|idea|DS_Store|htaccess|htpasswd|npmrc|pypirc)|"
+    r"wp-(?:admin|login)|xmlrpc|phpmyadmin|phpinfo|cgi-bin|vendor/phpunit|"
+    r"actuator|server-status|id_rsa)(?:[/._-]|$)",
+    re.IGNORECASE,
+)
+SCANNER_404S = 20
+
 
 def is_bot(user_agent: str) -> bool:
     return not user_agent or bool(_BOT_RE.search(user_agent))
+
+
+def is_probe_path(path: str) -> bool:
+    return bool(_PROBE_RE.search(urllib.parse.unquote(path)))
+
+
+def scanner_clients(records: Iterable[dict]) -> set[str]:
+    """The c-ip values that asked for a probe path or got SCANNER_404S 404s."""
+    found: set[str] = set()
+    not_found: Counter = Counter()
+    for r in records:
+        client = _value(r, "c-ip")
+        if not client:
+            continue
+        if is_probe_path(_value(r, "cs-uri-stem")):
+            found.add(client)
+        if _value(r, "sc-status") == "404":
+            not_found[client] += 1
+    return found | {c for c, n in not_found.items() if n >= SCANNER_404S}
 
 
 def device_class(user_agent: str) -> str:
@@ -173,14 +210,14 @@ def rollup_day(records: Iterable[dict], day: str, site_host: str, self_domains: 
     own = {d.lower().removeprefix("www.") for d in self_domains if d}
     own |= {h.removeprefix("www.") for h in hosts}
     salt = secrets.token_bytes(16)
+    records = [r for r in records if _value(r, "date") == day]
+    scanners = scanner_clients(records)
 
     requests = page_views = bot_page_views = 0
     visitors: set[bytes] = set()
     pages, referrers, countries, devices, browsers, not_found = (Counter() for _ in range(6))
 
     for r in records:
-        if _value(r, "date") != day:
-            continue
         requests += 1
         host = _value(r, "x-host-header").lower()
         if hosts and host not in hosts:
@@ -196,7 +233,7 @@ def rollup_day(records: Iterable[dict], day: str, site_host: str, self_domains: 
         bot = is_bot(ua)
 
         if status == "404":
-            if not bot:
+            if not bot and _value(r, "c-ip") not in scanners and not is_probe_path(path):
                 not_found[path] += 1
             continue
         if not (status.startswith("2") or status == "304") or method != "GET":

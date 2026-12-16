@@ -20,7 +20,7 @@
 #   4. claude plugin validate over this repo's plugin ROOT (hard-fail)
 #   5. cfn-lint over the CloudFormation templates      (hard-fail since #525)
 #   6. python-unit-tests: scripts/cross_post's, scripts/skill_gates',
-#      scripts/analytics_rollup's, analytics-api's and
+#      scripts/analytics_rollup's, scripts/analytics_modules', analytics-api's and
 #      oauth-proxy's pytest suites (hard-fail), plus (pull_request only, when
 #      skills/, docs/skill-impact.md or scripts/skill_gates/ changed) the
 #      skill graduation and touch gates           (hard-fail since #946)
@@ -577,9 +577,27 @@ jobs:
         if: ${{ steps.salience.outputs.run != 'false' }}
         run: python3 -m pip install --user 'pytest==9.1.1' 'pyyaml==6.0.3' 'markdown-it-py==4.2.0' 'mdurl==0.1.2' 'pypdf==6.21.4'
 
-      - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup and oauth-proxy tests
+      # The analytics report module's end-to-end test runs GoAccess from the
+      # image scripts/analytics_modules/goaccess/Dockerfile pins, in the same
+      # sandbox the nightly job uses. The test never pulls (tests take no
+      # network), so the image is pulled here, and
+      # ANALYTICS_REQUIRE_GOACCESS_IMAGE makes that test fail rather than skip
+      # when it is missing. That is what gates a Dependabot bump of the image.
+      - name: Pull the pinned GoAccess image
         if: ${{ steps.salience.outputs.run != 'false' }}
-        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture scripts/analytics_rollup oauth-proxy -q
+        env:
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          image="$(python3 -P -m analytics_modules.report_goaccess image)"
+          docker pull --quiet "$image" >/dev/null
+          echo "Pulled ${image%%@*}"
+
+      - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup, analytics_modules and oauth-proxy tests
+        if: ${{ steps.salience.outputs.run != 'false' }}
+        env:
+          ANALYTICS_REQUIRE_GOACCESS_IMAGE: '1'
+        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture scripts/analytics_rollup scripts/analytics_modules oauth-proxy -q
 
       # Its own run: analytics-api/ has a `lambda` module and a test_lambda.py
       # just like oauth-proxy/, and two same-named modules cannot share one

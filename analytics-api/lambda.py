@@ -3,6 +3,9 @@ Site analytics API: serves the daily rollups to signed-in editors only.
 
   GET /rollups/index.json          the list of days and their headline counts
   GET /rollups/<YYYY-MM-DD>.json   one day's aggregates
+  GET /reports/index.json          the optional report module's list of reports
+  GET /reports/<N>d-<segment>.json one report, engine-neutral
+  GET /reports/<N>d-<segment>.html the report engine's own page, as a download
 
 Who may read (docs/SITE-ANALYTICS.md): the same people who can publish the
 site in /admin. The browser sends the editor's existing GitHub token as
@@ -15,9 +18,11 @@ for CACHE_TTL_SECONDS in this container's memory under its SHA-256 digest, so
 a dashboard load makes two GitHub calls, not two per file. Failures are never
 cached.
 
-The rollup files hold aggregate counts only (scripts/analytics_rollup/); the
-raw logs under logs/ are out of this function's reach (its role reads
-rollups/* and nothing else).
+The rollup files hold aggregate counts only (scripts/analytics_rollup/).
+Reports (scripts/analytics_modules/) are built from records whose addresses
+were scrambled first, and the address panel is left out. The raw logs under
+logs/ and the archive are out of this function's reach (its role reads
+rollups/* and reports/* and nothing else).
 """
 
 from __future__ import annotations
@@ -45,9 +50,12 @@ GITHUB_API = "https://api.github.com"
 GITHUB_TIMEOUT_SECONDS = 5
 PLATFORM_RELEASE = os.environ.get("PLATFORM_RELEASE", "unknown")
 
-# The only two shapes of path served. Anchored, no `..`, no `/` inside the
+# The only shapes of path served. Anchored, no `..`, no `/` inside the
 # name, no percent-encoding: anything else is a 404 before S3 is asked.
 _PATH_RE = re.compile(r"^/rollups/(index|\d{4}-\d{2}-\d{2})\.json$")
+_REPORT_RE = re.compile(r"^/reports/(index\.json|[1-9][0-9]{0,2}d-[a-z]{1,20}\.(?:json|html))$")
+# Under Lambda's 6 MB response limit, with room for headers.
+MAX_BODY_BYTES = 5_000_000
 # GitHub token shapes (gho_, ghu_, ghp_, github_pat_, ghs_ and classic hex):
 # letters, digits and underscores. Checked before any GitHub call.
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{20,255}$")
@@ -181,8 +189,13 @@ def _s3():
 
 def read_rollup(name: str) -> str | None:
     """The object rollups/<name>.json as text, or None when it does not exist."""
+    return read_object(f"rollups/{name}.json")
+
+
+def read_object(key: str) -> str | None:
+    """The object at `key` as text, or None when it does not exist."""
     try:
-        obj = _s3().get_object(Bucket=BUCKET_NAME, Key=f"rollups/{name}.json")
+        obj = _s3().get_object(Bucket=BUCKET_NAME, Key=key)
     except Exception as err:  # botocore's ClientError, without importing botocore
         code = getattr(err, "response", {}).get("Error", {}).get("Code", "")
         if code in ("NoSuchKey", "404", "AccessDenied"):
@@ -191,6 +204,29 @@ def read_rollup(name: str) -> str | None:
             return None
         raise
     return obj["Body"].read().decode("utf-8")
+
+
+def _valid_report(path: str) -> str | None:
+    m = _REPORT_RE.match(path)
+    return m.group(1) if m else None
+
+
+def _report_response(name: str, body: str, origin: str) -> dict:
+    if len(body.encode("utf-8")) > MAX_BODY_BYTES:
+        return _response(413, {"error": "that report is too large to serve"}, origin)
+    response = _response(200, body, origin)
+    if name.endswith(".html"):
+        # The admin page fetches this with its token and saves it as a file
+        # itself (reports.js), so these headers matter only if the address is
+        # opened directly: then it is an attachment, with no scripts allowed.
+        response["headers"].update(
+            {
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Disposition": f'attachment; filename="analytics-report-{name}"',
+                "Content-Security-Policy": "sandbox",
+            }
+        )
+    return response
 
 
 def _valid_name(path: str) -> str | None:
@@ -225,7 +261,8 @@ def handler(event: dict, context) -> dict:
         return _response(500, {"error": "not configured"}, origin)
 
     name = _valid_name(path)
-    if name is None:
+    report = _valid_report(path) if name is None else None
+    if name is None and report is None:
         return _response(404, {"error": "not found"}, origin)
 
     token = _bearer_token(event)
@@ -240,6 +277,13 @@ def handler(event: dict, context) -> dict:
         logger.info("refused: %d", status)
         message = "sign in with GitHub" if status == 401 else "you need push access to this site"
         return _response(status, {"error": message}, origin)
+
+    if report is not None:
+        body = read_object(f"reports/{report}")
+        if body is None:
+            return _response(404, {"error": "no such report"}, origin)
+        logger.info("served report %s", "index" if report == "index.json" else report.rsplit(".", 1)[1])
+        return _report_response(report, body, origin)
 
     body = read_rollup(name)
     if body is None:

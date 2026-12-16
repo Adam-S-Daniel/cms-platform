@@ -3,8 +3,8 @@ Transform: AWS::Serverless-2016-10-31
 
 Description: >
   Site analytics API for a platform site (docs/SITE-ANALYTICS.md). Serves the
-  daily rollups in the analytics log bucket's rollups/ prefix to editors who
-  can push to the site repository, checked against GitHub on every new token.
+  daily rollups in the analytics log bucket's rollups/ prefix, and the
+  optional report module's files in reports/, to editors who can push to the site repository, checked against GitHub on every new token.
   One Lambda behind an HTTP API, on its own host under the apex
   (analytics-api.<apex>), because the enforced /admin Content-Security-Policy
   allows connect-src to https://*.<apex> and not to execute-api hosts.
@@ -75,8 +75,9 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-analytics-api"
       RetentionInDays: 30
 
-  # Reads rollups/ (aggregates) and writes its own log streams. Nothing else:
-  # no raw logs, no list, no write to the bucket.
+  # Reads rollups/ (aggregates) and reports/ (the optional report module's
+  # output, built from scrambled records) and writes its own log streams.
+  # Nothing else: no raw logs, no archive, no list, no write to the bucket.
   AnalyticsApiRole:
     Type: AWS::IAM::Role
     Properties:
@@ -102,7 +103,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: s3:GetObject
-                Resource: !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/reports/*"
               # Log streams are named by Lambda at run time, so the grant
               # names the group and allows its streams (`:*` is the
               # stream suffix, not a wildcard resource).
@@ -116,7 +119,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${ResourcePrefix}-analytics-api"
-      Description: "Serves analytics rollups to editors with push access"
+      Description: "Serves analytics rollups and reports to editors with push access"
       Runtime: python3.12
       Handler: lambda.handler
       Timeout: 15
@@ -142,6 +145,19 @@ Resources:
           Properties:
             ApiId: !Ref AnalyticsHttpApi
             Path: /rollups/{file}
+            Method: OPTIONS
+        # The optional report module's files (scripts/analytics_modules/).
+        GetReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /reports/{file}
+            Method: GET
+        PreflightReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /reports/{file}
             Method: OPTIONS
 
   AnalyticsApiCertificate:

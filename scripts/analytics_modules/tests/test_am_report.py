@@ -1,0 +1,226 @@
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from analytics_modules import report_goaccess as report
+from analytics_modules import report_schema
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ROLLUP_FIXTURE = Path(__file__).resolve().parents[2] / "analytics_rollup" / "tests" / "fixtures" / "logs" / "2026" / "12" / "13"
+DAY = "2026-12-13"
+FIXTURE_IPS = ("192.0.2.10", "198.51.100.7", "203.0.113.5", "192.0.2.200")
+
+
+def goaccess_output():
+    return json.loads((FIXTURES / "goaccess-1.13.1.json").read_text(encoding="utf-8"))
+
+
+def test_convert_makes_a_neutral_report():
+    days = {"id": "days", "title": "Days", "rows": [{"label": DAY, "hits": 19, "visitors": 4}]}
+    out = report.convert(goaccess_output(), 30, "all", "2026-11-14", DAY, days)
+    assert report_schema.check(out) == []
+    assert out["totals"] == {"requests": 19, "visitors": 4, "not_found": 5}
+    assert out["days_with_data"] == 1
+    ids = [p["id"] for p in out["panels"]]
+    assert ids[0] == "days" and ids[1] == "pages" and "browsers" in ids and "hours" in ids
+    assert "hosts" in ids  # site hosts (vhosts); the address panel is turned off
+    pages = next(p for p in out["panels"] if p["id"] == "pages")["rows"]
+    assert pages[0] == {"label": "/", "hits": 5, "visitors": 4}
+    assert {"label": "POST /", "hits": 1, "visitors": 1} in pages  # GoAccess keeps methods apart
+    assert all(len(p["rows"]) <= report.ROWS for p in out["panels"] if p["id"] not in ("days", "hours"))
+
+
+def test_convert_tolerates_odd_input():
+    days = {"id": "days", "title": "Days", "rows": []}
+    out = report.convert({"general": "x", "requests": {"data": [{"data": 5}, "x", {"data": "/a", "hits": {"count": -1}}]}},
+                         7, "people", "2026-12-07", DAY, days)
+    assert report_schema.check(out) == []
+    assert out["totals"] == {"requests": 0, "visitors": 0, "not_found": 0}
+    assert next(p for p in out["panels"] if p["id"] == "pages")["rows"] == [{"label": "/a", "hits": 0, "visitors": 0}]
+
+
+def test_feed_from_raw_logs_scrambles_and_decodes(tmp_path, capsys):
+    logs = tmp_path / "logs" / DAY
+    logs.mkdir(parents=True)
+    for f in ROLLUP_FIXTURE.iterdir():
+        shutil.copy(f, logs / f.name)
+    feed = tmp_path / "feed"
+    assert report.main(["feed", "--source", "logs", "--in", str(tmp_path / "logs"), "--out", str(feed),
+                        "--first-day", "2026-12-07", "--last-day", DAY]) == 0
+    text = "".join(p.read_text(encoding="utf-8") for p in feed.rglob("*.jsonl"))
+    for ip in FIXTURE_IPS:
+        assert ip not in text
+    assert "%20" not in "".join(json.loads(line)["cs(User-Agent)"] for line in text.splitlines())
+    assert sorted(p.parent.name for p in feed.rglob("*.jsonl")) == ["people", "scanners"]
+    log = capsys.readouterr().out
+    assert log.startswith("report: 1 days read (")
+    for ip in FIXTURE_IPS:
+        assert ip not in log
+
+
+def test_days_panel_counts_hits_and_visitors_per_day(tmp_path):
+    a = tmp_path / "people" / f"{DAY}.jsonl"
+    b = tmp_path / "tests" / f"{DAY}.jsonl"
+    for path in (a, b):
+        path.parent.mkdir(parents=True)
+    a.write_text('{"c-ip":"fd00::1","cs(User-Agent)":"x"}\n{"c-ip":"fd00::1","cs(User-Agent)":"x"}\nnot json\n', encoding="utf-8")
+    b.write_text('{"c-ip":"fd00::2","cs(User-Agent)":"y"}\n', encoding="utf-8")
+    assert report.days_panel([a, b])["rows"] == [{"label": DAY, "hits": 3, "visitors": 2}]
+
+
+def test_build_with_no_data_writes_empty_reports_without_goaccess(tmp_path):
+    out = tmp_path / "out"
+    index = report.build(tmp_path / "feed", out, report._day(DAY), [7], "logs", report.GoAccess(binary="/nonexistent/goaccess"), "2026-12-16T06:00:00Z")
+    assert index["engine_version"] == "unknown"
+    assert set(index["reports"]) == {f"7d-{s}" for s in index["segments"]}
+    assert all(e["download"] is None and e["requests"] == 0 for e in index["reports"].values())
+    assert json.loads((out / "index.json").read_text()) == index
+    assert report_schema.check(json.loads((out / "7d-people.json").read_text())) == []
+
+
+def _image_present() -> bool:
+    """The pinned image is already pulled (the test never pulls: no network in tests)."""
+    if shutil.which("docker") is None:
+        return False
+    try:
+        ref = report.image_from_dockerfile()
+        done = subprocess.run(["docker", "image", "inspect", ref], capture_output=True, check=False)
+    except (OSError, ValueError):
+        return False
+    return done.returncode == 0
+
+
+ENGINES = [
+    pytest.param(
+        lambda: report.GoAccess(binary="goaccess"),
+        marks=pytest.mark.skipif(shutil.which("goaccess") is None, reason="GoAccess is not installed"),
+        id="local",
+    ),
+    pytest.param(
+        lambda: report.GoAccess(image=report.image_from_dockerfile()),
+        # self-ci pulls the image and sets ANALYTICS_REQUIRE_GOACCESS_IMAGE, so
+        # there a missing image fails this test instead of skipping it.
+        marks=pytest.mark.skipif(
+            not _image_present() and os.environ.get("ANALYTICS_REQUIRE_GOACCESS_IMAGE") != "1",
+            reason="the pinned GoAccess image is not pulled",
+        ),
+        id="sandbox",
+    ),
+]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_build_runs_goaccess_end_to_end(tmp_path, engine):
+    logs = tmp_path / "logs" / DAY
+    logs.mkdir(parents=True)
+    for f in ROLLUP_FIXTURE.iterdir():
+        shutil.copy(f, logs / f.name)
+    feed, out = tmp_path / "feed", tmp_path / "out"
+    report.write_feed("logs", tmp_path / "logs", feed, report._day("2026-12-01"), report._day(DAY))
+    index = report.build(feed, out, report._day("2026-12-14"), [7, 30], "logs", engine(), "2026-12-16T06:00:00Z")
+    assert index["engine_version"] != "unknown"
+    entry = index["reports"]["7d-all"]
+    assert entry["download"] == "7d-all.html" and entry["requests"] > 0
+    assert (out / "7d-all.html").read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+    full = json.loads((out / "30d-all.json").read_text())
+    assert report_schema.check(full) == []
+    assert full["totals"]["requests"] == sum(index["reports"][f"30d-{s}"]["requests"] for s in ("people", "crawlers", "tests", "scanners"))
+    assert {p["id"] for p in full["panels"]} >= {"days", "pages", "not_found", "browsers", "hours"}
+    assert sorted(p.name for p in out.iterdir() if not p.name.endswith((".json", ".html"))) == []
+    every = "".join(p.read_text(encoding="utf-8", errors="replace") for p in out.iterdir())
+    for ip in FIXTURE_IPS:
+        assert ip not in every
+
+
+def test_the_pinned_image_has_a_digest():
+    ref = report.image_from_dockerfile()
+    assert ref.startswith("docker.io/allinurl/goaccess:")
+    assert "@sha256:" in ref
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FROM docker.io/allinurl/goaccess:1.13.1\n",  # no digest
+        "FROM docker.io/allinurl/goaccess@sha256:abc\n",  # short digest
+        "# nothing\n",
+        "FROM a:1@sha256:" + "0" * 64 + "\nFROM b:1@sha256:" + "0" * 64 + "\n",  # two images
+        "FROM a:1@sha256:" + "0" * 64 + " AS x\n",
+        "FROM A:1@sha256:" + "0" * 64 + "\n",
+    ],
+)
+def test_image_from_dockerfile_refuses_anything_but_one_pinned_image(tmp_path, text):
+    path = tmp_path / "Dockerfile"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError):
+        report.image_from_dockerfile(path)
+
+
+def test_the_sandbox_command(tmp_path):
+    image = "docker.io/allinurl/goaccess:1.13.1@sha256:" + "a" * 64
+    mounts = (report._bind(tmp_path, "/feed", True),)
+    cmd = report.GoAccess(image=image).command(["--version"], mounts)
+    assert cmd == [
+        "docker", "run",
+        "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges", "--pids-limit=64", "--memory=2g", "--memory-swap=2g",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m",
+        f"--user={os.getuid()}:{os.getgid()}",
+        f"--mount=type=bind,src={tmp_path.resolve()},dst=/feed,readonly",
+        image, "--version",
+    ]  # fmt: skip
+    assert not any(a.startswith(("-e", "--env", "--privileged", "--network=host", "-v")) for a in cmd)
+    assert report.GoAccess(binary="/opt/goaccess").command(["--version"]) == ["/opt/goaccess", "--version"]
+
+
+def test_bind_refuses_paths_that_would_change_the_mount(tmp_path):
+    odd = tmp_path / "a,dst=etc"
+    odd.mkdir()
+    with pytest.raises(ValueError):
+        report._bind(odd, "/feed", True)
+
+
+def test_read_output_refuses_links_and_oversized_files(tmp_path):
+    real = tmp_path / "real.json"
+    real.write_text("{}", encoding="utf-8")
+    link = tmp_path / "report.json"
+    link.symlink_to(real)
+    with pytest.raises(RuntimeError):
+        report._read_output(link, 100)
+    with pytest.raises(RuntimeError):
+        report._read_output(tmp_path / "missing.json", 100)
+    with pytest.raises(RuntimeError):
+        report._read_output(real, 1)
+    assert report._read_output(real, 100) == b"{}"
+
+
+def test_convert_survives_malformed_goaccess_output():
+    days = {"id": "days", "title": "Days", "rows": []}
+    junk = {
+        "general": [],
+        "not_found": {"metadata": "x", "data": [None, {"data": 5}, {"data": "/a", "hits": "9"}]},
+        "requests": {"data": [{"data": "/" + "x" * 1000, "hits": {"count": True}, "visitors": {"count": -1}}]},
+        "browsers": [],
+    }
+    out = report.convert(junk, 7, "all", "2026-12-07", DAY, days)
+    assert out["totals"] == {"requests": 0, "visitors": 0, "not_found": 0}
+    pages = next(p for p in out["panels"] if p["id"] == "pages")
+    assert pages["rows"] == [{"label": "/" + "x" * (report.MAX_LABEL - 1), "hits": 0, "visitors": 0}]
+    assert report_schema.check(out) == []
+
+
+def test_report_names():
+    assert report_schema.report_name(30, "people") == "30d-people"
+    for bad in ((0, "people"), (30, "../x"), (1000, "people"), (7, "People")):
+        with pytest.raises(ValueError):
+            report_schema.report_name(*bad)
+
+
+def test_full_referring_urls_are_turned_off():
+    # Review finding (2026-12): GoAccess's REFERRERS panel lists whole
+    # referring URLs, which can name one person's page or search.
+    assert "REFERRERS" in report.IGNORED_PANELS and "HOSTS" in report.IGNORED_PANELS
+    assert "referrers" not in {key for key, _, _ in report.PANELS}

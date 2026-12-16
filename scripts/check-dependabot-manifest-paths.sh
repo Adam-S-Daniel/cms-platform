@@ -21,7 +21,8 @@
 # Exit 0 + prints "safe=true" when every path changed between the two refs
 # is within the allowlist (npm/bundler manifests + lockfiles and pip
 # requirements*.txt files, in any directory, plus workflow YAML restricted to
-# .github/workflows/). Exit 1 +
+# .github/workflows/, plus the one Dockerfile that pins the GoAccess image,
+# scripts/analytics_modules/goaccess/Dockerfile, by exact path). Exit 1 +
 # prints "safe=false" (with an `::error file=...` annotation per offender)
 # when a path is outside the allowlist. Exit 2 + prints "safe=false" when the
 # diff cannot be read.
@@ -88,6 +89,8 @@ for f in "${CHANGED[@]}"; do
     package.json|*/package.json|package-lock.json|*/package-lock.json) ;;
     Gemfile|*/Gemfile|Gemfile.lock|*/Gemfile.lock) ;;
     .github/workflows/*.yml|.github/workflows/*.yaml) ;;
+    # Exact path, not */Dockerfile: no other Dockerfile is a pin.
+    scripts/analytics_modules/goaccess/Dockerfile) ;;
     *)
       printf '::error file=%s::Dependabot PR touches non-manifest path: %s\n' \
         "$(escape_workflow_property "$f")" "$(escape_workflow_data "$f")"

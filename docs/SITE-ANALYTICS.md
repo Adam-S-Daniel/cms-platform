@@ -154,18 +154,125 @@ cannot answer, the API returns 502, and nothing is cached.
   other origin gets 403 and no CORS headers. No wildcard, no credentials.
 - No AWS credentials ever reach the browser, and there is no Cognito.
 
+## Optional modules
+
+`scripts/analytics_modules/` holds parts a site can add on top of the daily
+counts. Each module is one kind with named implementations, turned on in the
+site's `_config.yml`:
+
+```yaml
+cms:
+  analytics:
+    api_url: https://analytics-api.<apex>
+    modules:
+      log_archive: scrambled-ips
+      report: goaccess
+```
+
+A kind left out is off. `analytics_modules/__init__.py` (`KINDS`) lists every
+kind and implementation, and `config.py` refuses a name it doesn't know. The
+modules run in their own job of `analytics-rollup.yml` (`modules`), so a
+module that fails never stops the daily counts, and each module's steps stand
+alone: removing one means deleting its steps, its file and its `KINDS` entry.
+A second implementation of a kind (another report engine, say) is a new file
+that writes the same output, and the site switches by name. One coupling is
+deliberate: `report: goaccess` reads the archive's own layout
+(`archive/scrambled-ips/v1/`) when that archive is on, so a new archive
+implementation needs a matching reader in the report module. Turning
+`cms.analytics` off altogether stops both jobs and leaves `archive/` and
+`reports/` in the bucket; turning only `report` off removes `reports/`.
+
+### log_archive: scrambled-ips
+
+Keeps a copy of each day's logs after the raw logs expire, with every address
+replaced. Each record keeps 11 fields (`scramble.FIELDS`: date, time, the
+address as a pseudonym, method, path, status, referrer reduced to
+`scheme://host/path`, user agent, host, content type, country). The
+pseudonym is an IPv6
+address in `fd00::/8` made with HMAC-SHA256 under a salt for that month. One
+visitor keeps the same pseudonym for a month, so visits can still be counted,
+and no pseudonym can be traced back once the month's salt is gone.
+
+- Files: `archive/scrambled-ips/v1/YYYY/MM/YYYY-MM-DD.jsonl.gz`, one a day,
+  written once and never replaced (the role can only add, with
+  `If-None-Match`). Kept with no expiry.
+- Salts: `archive-salts/scrambled-ips/YYYY-MM`, 32 random bytes made by the
+  job, kept 40 days by the bucket's lifecycle and then deleted. A day whose
+  month's salt is gone is skipped with a warning, never archived with a new
+  salt.
+- Each run archives every missing day from 88 to 2 days back, so the first
+  run archives all that the raw logs still hold.
+- To remove it: drop `log_archive` from `_config.yml`, then, if wanted, delete
+  `archive/` from the bucket by hand. Nothing deletes it on its own.
+
+### report: goaccess
+
+[GoAccess](https://goaccess.io/) builds reports each night from the archive
+(windows of 7, 30, 90 and 365 days) or, without the archive, from the raw logs
+scrambled in memory first with a salt kept only for that run (7, 30 and 60
+days, the longest the 90-day raw logs always cover). Every report is made
+four ways and once for all of them: people, crawlers (known bots and plain
+headless browsers), tests (Playwright and other test drivers, local
+referrers, the e2e canary) and scanners (clients asking for attack paths or many missing pages).
+Reports end two days back, the newest day whose logs are complete.
+
+- Files: `reports/index.json`, `reports/<N>d-<segment>.json` in a neutral
+  shape (`report_schema.py`) that `/admin/analytics/` draws itself, and
+  `reports/<N>d-<segment>.html`, GoAccess's own page, offered as a download
+  because the admin's content security policy allows no inline script. The
+  page saves it as a plain file (`application/octet-stream`), so it never
+  opens inside the admin site; it opens from disk. The API also serves it as
+  an attachment with `Content-Security-Policy: sandbox`, for anyone who opens
+  the address directly.
+- The address panel and the full referring-URL panel are turned off, so no
+  report lists even the scrambled addresses or one person's referring page.
+  Referring sites are listed by domain.
+- Turning it off removes `reports/` on the next run.
+
+**Where GoAccess comes from.** `scripts/analytics_modules/goaccess/Dockerfile`
+pins the image the upstream project publishes
+(`docker.io/allinurl/goaccess`) by tag and digest. Nothing builds that file:
+the workflow pulls the image on its `FROM` line, and a pull by digest gets
+those exact bytes or fails. Dependabot's docker ecosystem keeps the pin
+current, 7 days after each release (`.github/dependabot.yml`; docker takes no
+longer wait for a major release). The manifest-path allowlist names that
+Dockerfile by exact path, so a bump auto-merges once `self-ci` passes, and
+`self-ci` runs the end-to-end report test against the pinned image. Like any
+platform change, a bump reaches the sites with the next release and consumer
+bump.
+
+**How GoAccess runs.** GoAccess parses text that anyone can put in a request
+(paths, user agents, referrers), and the image's own libraries (Alpine's musl,
+ncurses, OpenSSL, libmaxminddb) change only when upstream publishes a new
+release. So it runs with nothing to reach (`report_goaccess.SANDBOX_FLAGS`):
+no network, no Linux capabilities, `no-new-privileges`, a read-only root, the
+job's user rather than root, 64 processes and 2 GB of memory at most, the feed
+mounted read-only, and one empty scratch folder to write to. The job's AWS
+credentials are removed from the step that starts it, and Docker passes the
+container no environment. Its two output files are read only if they are
+plain files under a size limit, and its JSON is treated as untrusted when
+converted.
+
 ## Privacy
 
 - Raw logs hold visitor IPs and user agents. They stay in the private bucket:
   no public access on any axis, ACLs off (BucketOwnerEnforced), SSE-S3,
   TLS-only. They expire after 90 days.
+- The scrambled archive (optional, above) is kept with no expiry. It holds no
+  address, only a monthly pseudonym that can't be traced back once that
+  month's salt is deleted after 40 days, and referrers cut to their path.
 - Only counts leave the bucket. A rollup holds no IP, no user agent, no
   referrer URL (only its domain) and no per-visitor row. Rare values are
-  grouped as `other`.
+  grouped as `other`. GoAccess reports (optional, above) also list pages,
+  referring sites by domain, and browser and system names, each with counts,
+  but never an address, a full referring URL or a per-visitor row.
 - Nothing about visitors reaches a GitHub repository, a CI log or a workflow
   summary. The job prints a status and counts, never an S3 key, a path, an
   IP or a referrer. A traceback's file paths are cut from the log, the
-  bucket name is masked, and the S3 CLI runs with `--only-show-errors`.
+  bucket name is masked, and the S3 CLI runs with `--only-show-errors`; in
+  the module steps its error text is dropped too, since it names keys.
+  GoAccess's own error text is never printed, and nothing is saved as a run
+  artifact.
 
 ## IAM grants
 
@@ -175,8 +282,8 @@ locks each grant below.
 
 | Role | Trust | May |
 |---|---|---|
-| `<prefix>-analytics-rollup` | GitHub OIDC: `aud` `sts.amazonaws.com`; `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `job_workflow_ref` like `Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@refs/tags/v*` | `s3:ListBucket` on the bucket for `logs/*` and `rollups/*`; `s3:GetObject` on `logs/*` and `rollups/*`; `s3:PutObject` on `rollups/*` |
-| `<prefix>-analytics-api` | `lambda.amazonaws.com`, this account | `s3:GetObject` on `rollups/*`; `logs:CreateLogStream` and `logs:PutLogEvents` on `/aws/lambda/<prefix>-analytics-api` (30-day retention) |
+| `<prefix>-analytics-rollup` | GitHub OIDC: `aud` `sts.amazonaws.com`; `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `job_workflow_ref` like `Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@refs/tags/v*` | `s3:ListBucket` on the bucket for `logs/*`, `rollups/*`, `archive/*`, `archive-salts/*` and `reports/*`; `s3:GetObject` on `logs/*`, `rollups/*`, `archive/*` and `archive-salts/*`; `s3:PutObject` on `rollups/*`; `s3:PutObject` on `archive/*` and `archive-salts/*` only with `If-None-Match` (add, never replace); `s3:PutObject` and `s3:DeleteObject` on `reports/*` |
+| `<prefix>-analytics-api` | `lambda.amazonaws.com`, this account | `s3:GetObject` on `rollups/*` and `reports/*`; `logs:CreateLogStream` and `logs:PutLogEvents` on `/aws/lambda/<prefix>-analytics-api` (30-day retention) |
 
 `job_workflow_ref` is a documented IAM condition key for GitHub's provider
 ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html#condition-keys-wif)).
@@ -194,6 +301,9 @@ Both current sites predate that format.
 - S3 storage, Lambda, API Gateway and Actions minutes cost cents, or fall
   within the free tier.
 - No Athena, no Parquet, no KMS key and nothing always-on.
+- The modules add a few Actions minutes a night (GoAccess over a year of
+  these sites' logs takes seconds) and the archive's storage, a few MB a
+  year.
 
 ## Rollout
 
@@ -246,11 +356,17 @@ or the release.
    first rollup appears the next morning.
 6. After about two weeks of data, decide whether CloudWatch RUM on
    adamdaniel.ai stays (`infrastructure/rum/`).
+7. Modules. Redeploy both stacks from the release that adds them (the new
+   grants and the salt lifecycle rule), then add `modules:` under
+   `cms.analytics` in `_config.yml` (see Optional modules). The next nightly
+   run, or a dispatch, archives the days the raw logs still hold and writes
+   the first reports.
 
 ## Testing
 
 | Command | What it covers |
 |---|---|
 | `python3 -m pytest analytics-api -q` | The handler: paths, authorization, cache, CORS, the token kept out of the log. Plus every IAM grant in both templates. Runs in its own step of `python-unit-tests`, because `oauth-proxy/` also has a `lambda` module and a `test_lambda.py`, and two such modules cannot share one pytest session. |
-| `python3 -m pytest scripts/analytics_rollup -q` | Rollup aggregates on fixture logs, the `other` folding, gzip and array files, the index, settings parsing, and a log that holds counts only |
+| `python3 -m pytest scripts/analytics_rollup -q` | Rollup aggregates on fixture logs, the `other` folding, gzip and array files, the index, settings parsing, a log that holds counts only, and scanner 404s kept out of the broken-links list |
+| `python3 -m pytest scripts/analytics_modules -q` | Module settings, scrambling, segments, the archive's plan and files, the report conversion, the sandbox command, and an end-to-end report from GoAccess itself: a local binary when one is installed, and the pinned image when it is pulled (`self-ci` pulls it and sets `ANALYTICS_REQUIRE_GOACCESS_IMAGE=1`, so there a missing image fails the test) |
 | `cfn-lint infrastructure/analytics/template.yaml analytics-api/template.yaml` | Both templates, in the `cfn-lint` lane |

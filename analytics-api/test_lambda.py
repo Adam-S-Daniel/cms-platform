@@ -122,6 +122,17 @@ def test_valid_paths_are_served(path):
         "/rollups/",
         "/logs/2026-12-13.json",
         "/rollups/2026-12-13.json?x=1",
+        "/reports/",
+        "/reports/index.html",
+        "/reports/0d-people.json",
+        "/reports/1000d-people.json",
+        "/reports/30d-People.json",
+        "/reports/30d-people.htm",
+        "/reports/30d-../x.json",
+        "/reports/30d-people.json/",
+        "/reports/30d-people.goaccess.json",
+        "/archive/scrambled-ips/v1/2026/12/2026-12-13.jsonl.gz",
+        "/archive-salts/scrambled-ips/2026-12",
         "",
     ],
 )
@@ -130,6 +141,46 @@ def test_other_paths_are_404_before_github_or_s3(path):
     assert resp["statusCode"] == 404
     assert github.calls == []
     assert s3.keys == []
+
+
+@pytest.mark.parametrize("path", ["/reports/index.json", "/reports/30d-people.json", "/reports/365d-all.json"])
+def test_report_json_is_served(path):
+    s3 = FakeS3({path.lstrip("/"): '{"version":1}'})
+    resp, _, s3 = run(event(path), s3=s3)
+    assert resp["statusCode"] == 200
+    assert resp["headers"]["Content-Type"] == "application/json"
+    assert s3.keys == [path.lstrip("/")]
+
+
+def test_report_html_is_an_attachment_that_cannot_run_scripts():
+    s3 = FakeS3({"reports/30d-people.html": "<!DOCTYPE html><title>x</title>"})
+    resp, _, _ = run(event("/reports/30d-people.html"), s3=s3)
+    assert resp["statusCode"] == 200
+    assert resp["body"] == "<!DOCTYPE html><title>x</title>"
+    headers = resp["headers"]
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert headers["Content-Disposition"] == 'attachment; filename="analytics-report-30d-people.html"'
+    assert headers["Content-Security-Policy"] == "sandbox"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Access-Control-Allow-Origin"] == ORIGIN
+
+
+def test_reports_need_the_same_sign_in():
+    resp, github, s3 = run(event("/reports/index.json", token=None))
+    assert resp["statusCode"] == 401 and github.calls == [] and s3.keys == []
+    resp, _, s3 = run(event("/reports/index.json"), github=FakeGitHub(push=False))
+    assert resp["statusCode"] == 403 and s3.keys == []
+
+
+def test_missing_report_is_404():
+    resp, _, _ = run(event("/reports/7d-people.json"))
+    assert resp["statusCode"] == 404
+
+
+def test_oversized_report_is_413(monkeypatch):
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", 10)
+    resp, _, _ = run(event("/reports/7d-all.html"), s3=FakeS3({"reports/7d-all.html": "x" * 11}))
+    assert resp["statusCode"] == 413
 
 
 def test_missing_rollup_is_404():

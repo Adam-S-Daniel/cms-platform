@@ -37,6 +37,7 @@ const ACCEPTED = [
   "Gemfile.lock",
   "e2e/package-lock.json",
   ".github/workflows/ci.yml",
+  "scripts/analytics_modules/goaccess/Dockerfile",
 ];
 const REJECTED = [
   "scripts/build.py",
@@ -44,6 +45,9 @@ const REJECTED = [
   "requirements.txt.bak",
   "docs/notes.txt",
   "scripts/requirements-hooks/run.txt",
+  "Dockerfile",
+  "scripts/analytics_modules/Dockerfile",
+  "scripts/analytics_modules/goaccess/run.sh",
 ];
 
 for (const f of ACCEPTED) {

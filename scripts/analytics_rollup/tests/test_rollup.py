@@ -13,9 +13,11 @@ from analytics_rollup.rollup import (
     device_class,
     grouped,
     is_bot,
+    is_probe_path,
     iter_records,
     referrer_domain,
     rollup_day,
+    scanner_clients,
     update_index,
 )
 
@@ -68,6 +70,62 @@ def test_excluded_traffic():
     assert not any(p.startswith("/assets") for p in pages)
     assert "/wp-login.php" not in dict(rollup["not_found"])  # a bot's 404
     assert "example.com" not in dict(rollup["referrers"])  # self-referral
+
+
+def _miss(path, ip, ua=CHROME):
+    return {"date": DAY, "cs-method": "GET", "cs-uri-stem": path, "sc-status": "404", "cs(User-Agent)": ua,
+            "x-host-header": "example.com", "sc-content-type": "text/html", "c-ip": ip}
+
+
+def test_a_scanners_404s_are_not_broken_links():
+    # Regression (2026-12): one client with an ordinary browser user agent
+    # asked for hundreds of `.env` and `.aws` files a day, and the admin
+    # page's "Pages not found" list showed them as broken links.
+    scanner = [_miss(p, "203.0.113.9") for p in ("/.env", "/.aws/credentials", "/.env.production", "/old-link/")]
+    people = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    rollup, _ = rollup_day(scanner + people, DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
+def test_many_404s_in_a_day_make_a_scanner():
+    guesses = [_miss(f"/guess-{i}/", "203.0.113.9") for i in range(20)]
+    real = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    assert scanner_clients(guesses + real) == {"203.0.113.9"}
+    assert scanner_clients(guesses[:19] + real) == set()
+    rollup, _ = rollup_day(guesses + real, DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
+def test_old_platform_links_stay_listed():
+    # Review finding (2026-12): a wider rule hid real broken links left
+    # over from a WordPress site, such as /wp-content/ images and .php pages.
+    people = [_miss(p, f"192.0.2.{i}") for i in range(1, 6) for p in ("/wp-content/uploads/a.jpg", "/about.php")]
+    rollup, _ = rollup_day(people, DAY, "example.com")
+    assert dict(rollup["not_found"]) == {"/wp-content/uploads/a.jpg": 5, "/about.php": 5}
+
+
+def test_probe_404s_without_a_client_address_are_not_listed():
+    real = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    rollup, _ = rollup_day([_miss("/.env", ""), _miss("/.env", "-"), *real], DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
+@pytest.mark.parametrize(
+    "path, probe",
+    [
+        ("/.env", True), ("/.env.local", True), ("/.aws/credentials", True), ("/.git/config", True),
+        ("/wp-login.php", True), ("/wp-admin/", True), ("/%2Eenv", True), ("/phpmyadmin/", True),
+        ("/xmlrpc.php", True), ("/cgi-bin/luci", True), ("/vendor/phpunit/x", True), ("/actuator/health", True),
+        # A site moved from WordPress or another platform keeps old links
+        # like these, and they are the broken links the list is for.
+        ("/blog/x.php", False), ("/backup.sql", False), ("/wp-content/uploads/2019/a.jpg", False),
+        ("/index.php?p=12", False), ("/old/page.asp", False),
+        ("/", False), ("/blog/", False), ("/blog/environment-notes/", False), ("/about/", False),
+        ("/.well-known/security.txt", False), ("/assets/app.js", False), ("/blog/github-actions/", False),
+    ],
+)
+def test_is_probe_path(path, probe):
+    assert is_probe_path(path) is probe
 
 
 def test_other_hosts_are_ignored():

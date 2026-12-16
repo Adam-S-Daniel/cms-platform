@@ -118,10 +118,15 @@
   class ApiError extends Error {
     constructor(status) { super('analytics API ' + status); this.status = status; }
   }
-  async function apiGet(name) {
+  function apiGet(name) { return apiFetch(`rollups/${name}.json`, 'json'); }
+  // Other scripts on this page (reports.js) read the API through this, with
+  // the same sign-in. `path` is a file under the API root, such as
+  // 'reports/index.json'; null means 404. `as` is 'json' or 'text'.
+  async function apiFetch(path, as) {
+    if (!/^(rollups|reports)\/[A-Za-z0-9_-]+\.(json|html)$/.test(path)) throw new ApiError(404);
     const token = getToken();
     if (!token) throw new ApiError(401);
-    const res = await fetch(`${API}/rollups/${name}.json`, {
+    const res = await fetch(`${API}/${path}`, {
       headers: { Authorization: 'Bearer ' + token },
       cache: 'no-cache',
       credentials: 'omit',
@@ -129,7 +134,7 @@
     if (res.status === 404) return null;
     if (res.status === 401) clearToken(token);
     if (!res.ok) throw new ApiError(res.status);
-    return res.json();
+    return as === 'text' ? res.text() : res.json();
   }
   function handleApiError(err) {
     const status = err && err.status;
@@ -424,6 +429,10 @@
     }
     show('dashboard');
     render();
+    // Optional sections (reports.js) start here; without them this page is
+    // whole. They get the API reader and the shared error screens.
+    window.CMS_ANALYTICS = Object.freeze({ apiFetch, handleApiError, toast });
+    document.dispatchEvent(new CustomEvent('cms-analytics:ready'));
   }
 
   init();
