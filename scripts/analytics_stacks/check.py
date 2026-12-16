@@ -147,6 +147,8 @@ def fix_for(finding: Finding, site: Site, release: str, context: str) -> str:
                 "or dispatch `Analytics stacks` (Actions > Analytics stacks > Run workflow)"
             )
         return "deploying it now"
+    if finding.state == "blocked" and finding.message.endswith("_IN_PROGRESS") and "REVIEW_IN_PROGRESS" not in finding.message:
+        return "an operation is in progress on it; re-run when it settles (do not deploy over it)"
     return "deploy by hand (docs/SITE-ANALYTICS.md, Keeping the stacks current): " + hand_deploy(finding.stack, site, release)
 
 

@@ -174,3 +174,16 @@ def test_stale_fix_in_the_rollup_names_the_analytics_stacks_run(tmp_path: Path, 
     main(["--root", str(ROOT), "--config", str(cfg), "--repository", "Owner/example.com", "--release", "v1",
           "--context", "rollup"], aws=Aws(fake(infra_params(TemplateDigest=""))))
     assert "`Analytics stacks`" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("status", "hand"), [("UPDATE_IN_PROGRESS", False), ("UPDATE_ROLLBACK_IN_PROGRESS", False),
+                                              ("REVIEW_IN_PROGRESS", True), ("UPDATE_ROLLBACK_FAILED", True)])
+def test_an_operation_in_progress_says_wait_not_deploy_by_hand(tmp_path: Path, capsys, status: str, hand: bool) -> None:
+    cfg = tmp_path / "_config.yml"
+    cfg.write_text(CONFIG)
+    f = fake(api_desc=stack("example-com-analytics-api", api_params(), status=status))
+    main(["--root", str(ROOT), "--config", str(cfg), "--repository", "Owner/example.com", "--release", "v1.2.3",
+          "--context", "rollup"], aws=Aws(f))
+    out = capsys.readouterr().out
+    assert ("deploy by hand" in out) is hand
+    assert ("re-run when it settles" in out) is not hand

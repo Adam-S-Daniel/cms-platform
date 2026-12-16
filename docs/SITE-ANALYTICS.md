@@ -418,14 +418,22 @@ overwritten object.
   `Modify` with `Replacement: False` and static evaluation, of an
   `AWS::IAM::Role`'s `Policies` or `Description`, or an
   `AWS::Lambda::Function`'s `Code` or `Environment`
-  (`scripts/analytics_stacks/changeset.py`).
+  (`scripts/analytics_stacks/changeset.py`). The knock-on changes
+  CloudFormation lists after one also pass: a resource whose every detail is
+  a `Dynamic` reference to `<id>` or `<id>.Arn` of a resource that same
+  change set updates routinely in place (the HTTP API's `Body`, the event
+  permissions, the function's `Role`). An in-place update keeps the name and
+  ARN, so the reference does not change. Until a real API change set has
+  been seen, expect the first API redeploy to wait for approval anyway if
+  CloudFormation shapes it differently.
 - **Anything else** waits for Adam at the site's `aws` environment. That
   includes an `Add` or `Remove`, a replacement, a trust policy or boundary,
   the bucket, its policy or lifecycle rules, `AWS::Logs::*`, Route 53, ACM and
   API Gateway.
 - **A removal or replacement** also needs a dispatch with
   `allow_destructive: true`.
-- **An empty change set** is deleted, and nothing else runs.
+- **An empty change set** is deleted; the other stack's change set, if
+  any, goes on.
 - **A superseded run.** An approved run whose release `platform.lock` on
   `main` no longer names deletes its change sets and ends green.
 - **A collision.** Executing a change set deletes the others on that stack.

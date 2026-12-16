@@ -14,6 +14,19 @@ trust policy or boundary, the bucket or its policy, lifecycle rules,
 AWS::Logs::*, Route 53, ACM, API Gateway. Grants are why these stacks change,
 and the boundary caps any grant.
 
+One exception covers the knock-on CloudFormation lists after such a change:
+a resource that only REFERENCES a routinely modified one (the HTTP API's
+`Body` naming `${AnalyticsApiFunction.Arn}`, the function's `Role` naming
+`AnalyticsApiRole.Arn`, the event permissions naming the function) shows up as
+a `Modify` whose every detail is `Dynamic`, from `ResourceAttribute` or
+`ResourceReference`, caused by `<LogicalId>` or `<LogicalId>.Arn`. CloudFormation
+cannot tell the new value, so it may mark the reference `Conditional`; but a
+role or function updated in place keeps its name and ARN, so the reference
+resolves to what it already holds. Such a resource is routine, not
+destructive, when every cause is a resource in the SAME change set that is
+itself a routine, unreplaced change. Any other detail on it, a `True`
+replacement or any other cause still needs approval.
+
 A change set is DESTRUCTIVE when it removes a resource or may replace one;
 that also needs a dispatch with `allow_destructive: true`.
 
@@ -51,8 +64,51 @@ def _property_name(target: dict) -> str:
     return ""
 
 
+STABLE_ATTRIBUTES = frozenset({"", "Arn"})
+DEPENDENT_SOURCES = frozenset({"ResourceAttribute", "ResourceReference"})
+
+
+def _cause(detail: dict) -> str | None:
+    """The logical id a dependent detail names, or None if not that shape."""
+    if detail.get("Evaluation") != "Dynamic" or detail.get("ChangeSource") not in DEPENDENT_SOURCES:
+        return None
+    if (detail.get("Target") or {}).get("Attribute") != "Properties":
+        return None
+    entity = detail.get("CausingEntity")
+    if not isinstance(entity, str) or not entity:
+        return None
+    logical, _, attribute = entity.partition(".")
+    if not logical or attribute not in STABLE_ATTRIBUTES:
+        return None
+    return logical
+
+
 def classify(changes: list[dict]) -> Verdict:
-    """`changes` is DescribeChangeSet's `Changes`, every page joined."""
+    """`changes` is DescribeChangeSet's `Changes`, every page joined.
+
+    `stable` grows to a fixed point: the logical ids whose own change is
+    routine and replaces nothing, so their name and ARN hold. A dependent
+    detail caused by one of them is a no-op.
+    """
+    stable: set[str] = set()
+    while True:
+        verdicts = [classify_one(c, stable) for c in changes]
+        grown = {v.rows[0][0] for v in verdicts if v.routine and v.rows and v.rows[0][3] == "False"}
+        if grown <= stable:
+            break
+        stable |= grown
+    v = Verdict()
+    for one in verdicts:
+        v.rows += one.rows
+        v.destructive = v.destructive or one.destructive
+        if not one.routine:
+            v.routine = False
+            v.reasons += [r for r in one.reasons if r not in v.reasons]
+    return v
+
+
+def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
+    """One change on its own, given the logical ids known `stable`."""
     v = Verdict()
 
     def refuse(reason: str) -> None:
@@ -60,49 +116,59 @@ def classify(changes: list[dict]) -> Verdict:
         if reason not in v.reasons:
             v.reasons.append(reason)
 
-    for change in changes:
-        if not isinstance(change, dict) or change.get("Type") != "Resource":
-            refuse("a change that is not a resource change")
-            continue
-        rc = change.get("ResourceChange") or {}
-        logical = str(rc.get("LogicalResourceId") or "?")
-        rtype = str(rc.get("ResourceType") or "?")
-        action = str(rc.get("Action") or "?")
-        replacement = str(rc.get("Replacement") or ("False" if action != "Modify" else "?"))
-        details = rc.get("Details") or []
-        names = sorted({_property_name(d.get("Target") or {}) or "?" for d in details if isinstance(d, dict)})
-        v.rows.append((logical, rtype, action, replacement, ", ".join(names) or "-"))
+    if not isinstance(change, dict) or change.get("Type") != "Resource":
+        refuse("a change that is not a resource change")
+        return v
+    rc = change.get("ResourceChange") or {}
+    logical = str(rc.get("LogicalResourceId") or "?")
+    rtype = str(rc.get("ResourceType") or "?")
+    action = str(rc.get("Action") or "?")
+    replacement = str(rc.get("Replacement") or ("False" if action != "Modify" else "?"))
+    details = rc.get("Details") or []
+    names = sorted({_property_name(d.get("Target") or {}) or "?" for d in details if isinstance(d, dict)})
+    v.rows.append((logical, rtype, action, replacement, ", ".join(names) or "-"))
 
-        if action == "Remove" or (action == "Modify" and replacement in {"True", "Conditional"}):
-            v.destructive = True
-        if action != "Modify":
-            refuse(f"{logical}: {action}")
+    if action != "Modify":
+        v.destructive = action == "Remove"
+        refuse(f"{logical}: {action}")
+        return v
+    scope = rc.get("Scope") or []
+    if not scope or any(s != "Properties" for s in scope):
+        refuse(f"{logical}: a change outside its properties ({', '.join(map(str, scope)) or 'none listed'})")
+    if not details:
+        refuse(f"{logical}: a change with no details")
+    if any(not isinstance(d, dict) for d in details):
+        refuse(f"{logical}: an unreadable change detail")
+        details = []
+    causes = {_cause(d) for d in details}
+    own = [d for d in details if _cause(d) is None]
+    if details and not own and v.routine and replacement in {"False", "Conditional"} and causes <= stable - {logical}:
+        # Only references to resources updated in place: a no-op.
+        v.rows[0] = (logical, rtype, action, f"{replacement} (references {', '.join(sorted(causes))})", v.rows[0][4])
+        return v
+    if replacement in {"True", "Conditional"}:
+        v.destructive = True
+        refuse(f"{logical}: replacement {replacement}")
+    elif replacement != "False":
+        refuse(f"{logical}: replacement {replacement}")
+    allowed = ROUTINE_PROPERTIES.get(rtype)
+    if allowed is None:
+        refuse(f"{logical}: a {rtype} change")
+        return v
+    for d in details:
+        target = d.get("Target") or {}
+        name = _property_name(target)
+        cause = _cause(d)
+        if cause is not None and cause in stable and cause != logical:
             continue
-        if replacement != "False":
-            refuse(f"{logical}: replacement {replacement}")
-        allowed = ROUTINE_PROPERTIES.get(rtype)
-        if allowed is None:
-            refuse(f"{logical}: a {rtype} change")
-            continue
-        scope = rc.get("Scope") or []
-        if not scope or any(s != "Properties" for s in scope):
-            refuse(f"{logical}: a change outside its properties ({', '.join(map(str, scope)) or 'none listed'})")
-        if not details:
-            refuse(f"{logical}: a change with no details")
-        for d in details:
-            if not isinstance(d, dict):
-                refuse(f"{logical}: an unreadable change detail")
-                continue
-            target = d.get("Target") or {}
-            name = _property_name(target)
-            if d.get("Evaluation") != "Static":
-                refuse(f"{logical}: {name or 'a property'} evaluated {d.get('Evaluation') or 'unknown'}")
-            if target.get("Attribute") != "Properties":
-                refuse(f"{logical}: a change to its {target.get('Attribute') or 'unknown attribute'}")
-            if name not in allowed:
-                refuse(f"{logical}: {name or 'an unnamed property'}")
-            if target.get("RequiresRecreation") not in (None, "Never"):
-                refuse(f"{logical}: {name or 'a property'} may require recreation")
+        if d.get("Evaluation") != "Static":
+            refuse(f"{logical}: {name or 'a property'} evaluated {d.get('Evaluation') or 'unknown'}")
+        if target.get("Attribute") != "Properties":
+            refuse(f"{logical}: a change to its {target.get('Attribute') or 'unknown attribute'}")
+        if name not in allowed:
+            refuse(f"{logical}: {name or 'an unnamed property'}")
+        if target.get("RequiresRecreation") not in (None, "Never"):
+            refuse(f"{logical}: {name or 'a property'} may require recreation")
     return v
 
 

@@ -90,6 +90,13 @@ test.describe("analytics-stacks.yml (#1331)", () => {
     expect(verify.run).toContain("--environment aws --require-reviewers");
   });
 
+  test("deploy deletes its change sets on a failure or a cancel (a timeout cancels)", () => {
+    const cleanup = steps(stacks.jobs.deploy).find((s) => String(s.run || "").includes("deploy discard"));
+    expect(cleanup, "a step running `deploy discard`").toBeTruthy();
+    expect(String(cleanup.if)).toContain("failure()");
+    expect(String(cleanup.if)).toContain("cancelled()");
+  });
+
   test("every job checks the platform out at the job context's commit", () => {
     for (const [name, job] of Object.entries(stacks.jobs)) {
       const checkouts = platformCheckouts(job);

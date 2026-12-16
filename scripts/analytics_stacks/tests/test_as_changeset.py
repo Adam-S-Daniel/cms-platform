@@ -109,3 +109,68 @@ def test_summary_names_logical_ids_and_properties_never_physical_ids_or_values()
 
 def test_empty_summary() -> None:
     assert "No changes" in summarize("x", classify([]))
+
+
+# The knock-on CloudFormation lists after an in-place update (review of #1333).
+API = "AWS::ApiGatewayV2::Api"
+PERM = "AWS::Lambda::Permission"
+
+
+def ref(name: str, cause: str, *, source: str = "ResourceAttribute", recreation: str = "Never") -> dict:
+    d = detail(name, evaluation="Dynamic", recreation=recreation)
+    d["ChangeSource"] = source
+    d["CausingEntity"] = cause
+    return d
+
+
+def code_only(*extra: dict) -> list[dict]:
+    return [
+        change("AnalyticsApiFunction", FN, detail("Code"), detail("Environment")),
+        change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn")),
+        change("AnalyticsApiFunctionHitPermission", PERM,
+               ref("FunctionName", "AnalyticsApiFunction", source="ResourceReference", recreation="Always"),
+               replacement="Conditional"),
+        *extra,
+    ]
+
+
+def test_a_code_change_and_its_references_are_routine() -> None:
+    v = classify(code_only())
+    assert v.routine and not v.destructive, v.reasons
+    assert any("references AnalyticsApiFunction" in r[3] for r in v.rows)
+
+
+def test_a_policy_change_reaches_the_function_role_and_stays_routine() -> None:
+    v = classify([
+        change("AnalyticsApiRole", ROLE, detail("Policies")),
+        change("AnalyticsApiFunction", FN, detail("Code"), ref("Role", "AnalyticsApiRole.Arn")),
+        change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn")),
+    ])
+    assert v.routine and not v.destructive, v.reasons
+
+
+DEPENDENT_NOT_ROUTINE = {
+    "cause not in the change set": [change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn"))],
+    "cause replaced": [
+        change("AnalyticsApiFunction", FN, detail("Code"), replacement="True"),
+        change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn")),
+    ],
+    "cause not routine": [
+        change("AnalyticsApiRole", ROLE, detail("AssumeRolePolicyDocument")),
+        change("AnalyticsApiFunction", FN, detail("Code"), ref("Role", "AnalyticsApiRole.Arn")),
+    ],
+    "another attribute": code_only(change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.FunctionUrl"))),
+    "a direct detail beside the reference": code_only(
+        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), detail("CorsConfiguration"))),
+    "a static reference detail": code_only(change("AnalyticsHttpApi2", API, detail("Body"))),
+    "replacement true": code_only(
+        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), replacement="True")),
+    "its own cause": [change("AnalyticsApiFunction", FN, ref("Code", "AnalyticsApiFunction.Arn"))],
+    "a direct modification evaluated dynamic": code_only(
+        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn", source="DirectModification"))),
+}
+
+
+@pytest.mark.parametrize("key", sorted(DEPENDENT_NOT_ROUTINE))
+def test_dependent_not_routine(key: str) -> None:
+    assert not classify(DEPENDENT_NOT_ROUTINE[key]).routine

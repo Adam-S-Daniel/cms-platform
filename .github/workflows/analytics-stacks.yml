@@ -316,8 +316,8 @@ jobs:
         if: steps.prepare.outputs.route == 'approval'
         run: echo "::notice::the change sets are not routine (see the summary); they wait for approval at the aws environment"
 
-      - name: Delete the change sets after a failure
-        if: failure() && steps.prepare.outputs.change_sets != '' && steps.prepare.outputs.change_sets != '[]'
+      - name: Delete the change sets after a failure or cancel
+        if: (failure() || cancelled()) && steps.prepare.outputs.change_sets != '' && steps.prepare.outputs.change_sets != '[]'
         env:
           PYTHONPATH: .cms-platform/scripts
           REPOSITORY: ${{ github.repository }}
