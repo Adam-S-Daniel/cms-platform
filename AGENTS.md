@@ -105,7 +105,7 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 | `docs/CROSS-POST-WATCHER.md` | the cross-post watcher routine: its procedure, its claude.ai settings, the prompt to paste, what the routine may write. |
 | `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`: checks, config, secrets. |
 | `docs/MEDIA-ARCHIVE.md` | the private PDF archive, the `pdf_public` gate. |
-| `docs/SITE-ANALYTICS.md` | `/admin/analytics/`, `analytics-api/`, `infrastructure/analytics/`, `analytics-rollup.yml`, `analytics-stacks.yml`: privacy, auth, IAM grants, rollout, stack currency. |
+| `docs/SITE-ANALYTICS.md` | `/admin/analytics/`, `analytics-api/`, `infrastructure/analytics/`, `analytics-*.yml`: privacy, auth, IAM, rollout, stack currency. |
 | `docs/HEALTH-AUDIT-CLOSE-RULE.md` | when the health audit closes. |
 | `docs/DECAP-CARET-SELECTION.md` | the editor caret jumping. |
 | `docs/CONTRIBUTING.md` | the definition of done, self-CI lanes, porting a workflow, the AST-lint rule. |
