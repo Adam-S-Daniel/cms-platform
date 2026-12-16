@@ -191,6 +191,9 @@ invalidates `/*` afterwards. Check: `curl -sSI https://<apex>/feed.xml | grep -i
 - A file keeps its old header until a deploy re-uploads it (`aws s3 sync` re-uploads on
   size change or a newer local copy; CI-built pages are always newer, and gem-sourced
   static documents are re-uploaded when a bump reinstalls the gem).
+  So every deploy uploads the whole site, and each preview uploads it again:
+  S3 PUTs are most of a site's deploy cost and scale with its file count
+  (Dec 2026: jodidaniel.com, ~3x the files, cost ~3x adamdaniel.ai).
 - Filters are case-sensitive: only lower-case `.html`, `.xml`, `.txt`, `.json` count as
   documents. `.htm`, `.atom`, `.rss` or a web manifest would get the day-long header
   (neither consumer publishes one).
