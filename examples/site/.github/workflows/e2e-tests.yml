@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   e2e:
-    uses: Adam-S-Daniel/cms-platform/.github/workflows/e2e-tests.yml@v0.1.232
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/e2e-tests.yml@v0.1.233
     with:
       # The HEAVY lane: target `local` builds + serves THIS site (real
       # `jekyll build` + decap-server) and runs the FULL Playwright matrix,
@@ -51,7 +51,7 @@ jobs:
       # Gate for prod-mutate / real-loop specs; leave empty for normal PR runs.
       prod_playground_mode: ""
       # Pin to the SAME ref as the `uses:` pin above so the harness matches.
-      platform_ref: v0.1.232
+      platform_ref: v0.1.233
       # Paths nothing in the suite can observe, one per line: an exact path
       # or `dir/**`. Tune per site; anything that reaches the rendered site
       # stays out, and a path under .github/workflows/ is never ignored.
