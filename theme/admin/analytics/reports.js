@@ -18,13 +18,13 @@
   const SEGMENT_NOTES = {
     people: 'Requests from ordinary browsers, after test runs, scanners and crawlers are taken out.',
     crawlers: 'Search engines, link previews, monitors and other programs that say what they are.',
-    tests: 'The platform’s own automated test runs, which visit the live site.',
+    tests: 'Automated browser test runs, such as the platform’s own, which visit the live site.',
     scanners: 'Clients probing for files such as .env or wp-login.php, or getting many pages not found in a day.',
     all: 'Every request, before anything is taken out.',
   };
   const SEGMENT_TITLES = { people: 'People', crawlers: 'Crawlers', tests: 'Test runs', scanners: 'Scanners', all: 'Everything' };
   const NAME_RE = /^[1-9][0-9]{0,2}d-[a-z]{1,20}$/;
-  const PATH_PANELS = new Set(['pages', 'not_found', 'files', 'referrers']);
+  const PATH_PANELS = new Set(['pages', 'not_found', 'files']);
   const ROWS_SHOWN = 10;
 
   const fmt = new Intl.NumberFormat();
@@ -55,8 +55,8 @@
     const segments = (Array.isArray(raw.segments) ? raw.segments : []).filter((s) => typeof s === 'string' && /^[a-z]{1,20}$/.test(s));
     if (!windows.length || !segments.length) return null;
     return {
-      engine: typeof raw.engine === 'string' ? raw.engine : 'report',
-      engineVersion: typeof raw.engine_version === 'string' ? raw.engine_version : '',
+      engine: typeof raw.engine === 'string' && /^[a-z0-9-]{1,20}$/.test(raw.engine) ? raw.engine : 'report',
+      engineVersion: typeof raw.engine_version === 'string' && /^[0-9][0-9.]{0,15}$/.test(raw.engine_version) ? raw.engine_version : '',
       generatedAt: typeof raw.generated_at === 'string' ? raw.generated_at : '',
       source: raw.source === 'archive' ? 'archive' : 'logs',
       lastDay: isDay(raw.last_day) ? raw.last_day : '',
@@ -235,7 +235,9 @@
     try {
       const html = await api.apiFetch(`reports/${e.download}`, 'text');
       if (html === null) { api.toast('That report is not there any more. Reload the page.'); return; }
-      const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      // application/octet-stream: the browser saves the file and never
+      // opens it inside the admin origin. It opens later from disk.
+      const url = URL.createObjectURL(new Blob([html], { type: 'application/octet-stream' }));
       const a = el('a');
       a.href = url;
       a.download = `${index.engine}-${e.download}`;

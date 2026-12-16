@@ -96,12 +96,30 @@ def test_many_404s_in_a_day_make_a_scanner():
     assert rollup["not_found"] == [["/old-link/", 3]]
 
 
+def test_old_platform_links_stay_listed():
+    # Review finding (2026-12): a wider rule hid real broken links left
+    # over from a WordPress site, such as /wp-content/ images and .php pages.
+    people = [_miss(p, f"192.0.2.{i}") for i in range(1, 6) for p in ("/wp-content/uploads/a.jpg", "/about.php")]
+    rollup, _ = rollup_day(people, DAY, "example.com")
+    assert dict(rollup["not_found"]) == {"/wp-content/uploads/a.jpg": 5, "/about.php": 5}
+
+
+def test_probe_404s_without_a_client_address_are_not_listed():
+    real = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    rollup, _ = rollup_day([_miss("/.env", ""), _miss("/.env", "-"), *real], DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
 @pytest.mark.parametrize(
     "path, probe",
     [
         ("/.env", True), ("/.env.local", True), ("/.aws/credentials", True), ("/.git/config", True),
-        ("/wp-login.php", True), ("/wp-admin/", True), ("/blog/x.php", True), ("/%2Eenv", True),
-        ("/xmlrpc.php", True), ("/cgi-bin/luci", True), ("/backup.sql", True),
+        ("/wp-login.php", True), ("/wp-admin/", True), ("/%2Eenv", True), ("/phpmyadmin/", True),
+        ("/xmlrpc.php", True), ("/cgi-bin/luci", True), ("/vendor/phpunit/x", True), ("/actuator/health", True),
+        # A site moved from WordPress or another platform keeps old links
+        # like these, and they are the broken links the list is for.
+        ("/blog/x.php", False), ("/backup.sql", False), ("/wp-content/uploads/2019/a.jpg", False),
+        ("/index.php?p=12", False), ("/old/page.asp", False),
         ("/", False), ("/blog/", False), ("/blog/environment-notes/", False), ("/about/", False),
         ("/.well-known/security.txt", False), ("/assets/app.js", False), ("/blog/github-actions/", False),
     ],

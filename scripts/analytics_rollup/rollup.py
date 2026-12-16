@@ -45,15 +45,17 @@ _BOT_RE = re.compile(
 )
 _ASSET_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 
-# Paths only a vulnerability scanner asks for on a static site: dot-files that
-# hold secrets, other platforms' admin pages, server scripts. A client that
-# asks for one, or gets SCANNER_404S or more 404s in a day, is a scanner for
-# that day, and none of its 404s are listed as broken links.
+# Paths only a vulnerability scanner asks for: dot-files that hold secrets,
+# other platforms' login and admin pages, server internals. No link a person
+# follows points at one, so they are never listed as broken links, and a
+# client that asks for one, or gets SCANNER_404S or more 404s in a day, is a
+# scanner for that day: none of its 404s are listed. Deliberately narrow: an
+# old /wp-content/... or /page.php link from a site's previous platform is a
+# real broken link and stays listed.
 _PROBE_RE = re.compile(
     r"(?:^|/)(?:\.(?:env|git|aws|ssh|svn|hg|docker|vscode|idea|DS_Store|htaccess|htpasswd|npmrc|pypirc)|"
-    r"wp-(?:admin|login|content|includes|json)|xmlrpc|phpmyadmin|phpinfo|cgi-bin|vendor/phpunit|"
-    r"actuator|server-status|id_rsa)(?:[/._-]|$)"
-    r"|\.(?:php\d?|asp|aspx|jsp|cgi|sql|bak|old|swp)$",
+    r"wp-(?:admin|login)|xmlrpc|phpmyadmin|phpinfo|cgi-bin|vendor/phpunit|"
+    r"actuator|server-status|id_rsa)(?:[/._-]|$)",
     re.IGNORECASE,
 )
 SCANNER_404S = 20
@@ -231,7 +233,7 @@ def rollup_day(records: Iterable[dict], day: str, site_host: str, self_domains: 
         bot = is_bot(ua)
 
         if status == "404":
-            if not bot and _value(r, "c-ip") not in scanners:
+            if not bot and _value(r, "c-ip") not in scanners and not is_probe_path(path):
                 not_found[path] += 1
             continue
         if not (status.startswith("2") or status == "304") or method != "GET":

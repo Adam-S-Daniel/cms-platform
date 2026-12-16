@@ -24,8 +24,15 @@ def test_plan_stays_inside_the_raw_logs_and_caps_a_run():
     today = dt.date(2026, 12, 16)
     days, months, new_months = archive.plan(today, set())
     assert days[0] == (today - dt.timedelta(days=archive.OLDEST_DAYS_AGO)).isoformat()
-    assert len(days) == archive.MAX_DAYS_PER_RUN
-    assert months == new_months == ["2026-09", "2026-10"]
+    assert days[-1] == (today - dt.timedelta(days=archive.NEWEST_DAYS_AGO)).isoformat()
+    assert len(days) == archive.MAX_DAYS_PER_RUN == 87  # every day the raw logs hold, in one run
+    assert months == new_months == ["2026-09", "2026-10", "2026-11", "2026-12"]
+
+
+def test_plan_caps_a_run(monkeypatch):
+    monkeypatch.setattr(archive, "MAX_DAYS_PER_RUN", 5)
+    days, _, _ = archive.plan(dt.date(2026, 12, 16), set())
+    assert len(days) == 5 and days[0] == "2026-09-19"
 
 
 def test_archived_days_reads_keys():

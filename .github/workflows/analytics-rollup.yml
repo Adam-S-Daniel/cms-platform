@@ -235,9 +235,10 @@ jobs:
   # gated on its own name, so adding, swapping or removing one touches only
   # its own steps. Nightly only: the `date` input does not apply here.
   #
-  # ubuntu-24.04, not ubuntu-latest: its apt GoAccess (1.8.1) is the version
-  # the converter was written against
-  # (scripts/analytics_modules/tests/fixtures/goaccess-1.8.1.json).
+  # GoAccess does not come from the runner image: it runs in the container
+  # that scripts/analytics_modules/goaccess/Dockerfile pins, so the runner
+  # only needs Docker. The converter is tested against that version's output
+  # (scripts/analytics_modules/tests/fixtures/goaccess-<version>.json).
   modules:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -390,7 +391,9 @@ jobs:
             for folder in "$day" "$(date -u -d "$day + 1 day" +%F)"; do
               dest="$RUNNER_TEMP/archive/logs/$folder"
               [[ -d "$dest" ]] && continue
-              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$dest/" --recursive --only-show-errors
+              # Errors are not printed: they name S3 keys, and the repo is public.
+              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$dest/" --recursive --only-show-errors 2>/dev/null \
+                || { echo "::error::archive: a log download failed"; exit 1; }
             done
           done
           echo "Downloaded $(find "$RUNNER_TEMP/archive/logs" -type f | wc -l) log files"
@@ -439,7 +442,7 @@ jobs:
       # pins by tag and digest (Dependabot keeps it current, 7 days after each
       # release). A pull by digest gets those exact bytes or fails.
       - name: "Report: pull the pinned GoAccess image"
-        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess'
+        if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess' }}
         env:
           PYTHONPATH: .cms-platform/scripts
         run: |
@@ -450,7 +453,7 @@ jobs:
 
       - name: "Report: download the source"
         id: report
-        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess'
+        if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess' }}
         env:
           BUCKET: ${{ steps.settings.outputs.bucket }}
           ARCHIVE: ${{ steps.settings.outputs.log_archive }}
@@ -459,17 +462,25 @@ jobs:
           src="$RUNNER_TEMP/report/src"
           mkdir -p "$src"
           last_day="$(date -u -d '2 days ago' +%F)"
+          # Errors are not printed: they name S3 keys, and the repo is public.
+          fetch() { aws s3 cp "$1" "$2" --recursive --only-show-errors 2>/dev/null \
+                      || { echo "::error::report: a download failed"; exit 1; }; }
           if [[ "$ARCHIVE" == "scrambled-ips" ]]; then
             source=archive windows="7 30 90 365" span=365
             for i in $(seq 0 12); do
               month="$(date -u -d "$(date -u +%Y-%m-01) - $i month" +%Y/%m)"
-              aws s3 cp "s3://$BUCKET/archive/scrambled-ips/v1/$month/" "$src/$month/" --recursive --only-show-errors
+              fetch "s3://$BUCKET/archive/scrambled-ips/v1/$month/" "$src/$month/"
             done
           else
-            source=logs windows="7 30 90" span=90
-            for i in $(seq -1 89); do
-              folder="$(date -u -d "$last_day - $i day" +%F)"
-              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$src/$folder/" --recursive --only-show-errors
+            # Raw logs are kept 90 days and the newest complete day is two
+            # days back, so 60 days is the longest window they always cover.
+            source=logs windows="7 30 60" span=60
+            # A day's requests can land in the next day's folder, so read
+            # that one too.
+            folders=("$(date -u -d "$last_day + 1 day" +%F)")
+            for i in $(seq 0 $((span - 1))); do folders+=("$(date -u -d "$last_day - $i day" +%F)"); done
+            for folder in "${folders[@]}"; do
+              fetch "s3://$BUCKET/logs/${folder//-//}/" "$src/$folder/"
             done
           fi
           echo "Downloaded $(find "$src" -type f | wc -l) $source files"
@@ -481,7 +492,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: "Report: build"
-        if: steps.report.outcome == 'success'
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         env:
           SOURCE: ${{ steps.report.outputs.source }}
           WINDOWS: ${{ steps.report.outputs.windows }}
@@ -505,20 +516,21 @@ jobs:
           exit "${PIPESTATUS[0]}"
 
       - name: "Report: upload"
-        if: steps.report.outcome == 'success'
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         env:
           BUCKET: ${{ steps.settings.outputs.bucket }}
         run: |
           set -euo pipefail
           # --delete: a window or engine that is gone leaves no stale file.
-          aws s3 sync "$RUNNER_TEMP/report/out/" "s3://$BUCKET/reports/" --delete --only-show-errors
+          aws s3 sync "$RUNNER_TEMP/report/out/" "s3://$BUCKET/reports/" --delete --only-show-errors 2>/dev/null \
+            || { echo "::error::report: the upload failed"; exit 1; }
           echo "Uploaded $(find "$RUNNER_TEMP/report/out" -type f | wc -l) report files"
 
       # Turning the report module off removes its reports, so /admin stops
       # showing numbers that are no longer kept up to date. A stack without
       # the reports/ grants (deployed before modules existed) is skipped.
       - name: "Report: remove reports left from a module now off"
-        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == ''
+        if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == '' }}
         env:
           BUCKET: ${{ steps.settings.outputs.bucket }}
         run: |
@@ -532,5 +544,6 @@ jobs:
             echo "No reports to remove"
             exit 0
           fi
-          aws s3 rm "s3://$BUCKET/reports/" --recursive --only-show-errors
+          aws s3 rm "s3://$BUCKET/reports/" --recursive --only-show-errors 2>/dev/null \
+            || { echo "::error::report: removing the old reports failed"; exit 1; }
           echo "Removed the old reports"

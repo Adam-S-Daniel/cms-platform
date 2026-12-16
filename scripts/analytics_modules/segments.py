@@ -9,7 +9,7 @@ Segments, decided per client per UTC day (a client is one c-ip), first match
 wins:
 
   tests     A client that sent any request from a test browser
-            (HeadlessChrome, Playwright, ...), with a referrer on a local
+            (Playwright, Puppeteer, ...), with a referrer on a local
             development host, or for an e2e canary page. Its other requests
             that day count here too: a test run's WebKit and Firefox
             browsers send ordinary user agents.
@@ -35,7 +35,9 @@ from analytics_rollup.rollup import SCANNER_404S, is_bot, is_probe_path
 SEGMENTS = ("people", "crawlers", "tests", "scanners")
 ALL = "all"
 
-_TEST_UA_RE = re.compile(r"HeadlessChrome|Playwright|Puppeteer|Cypress|Selenium|WebDriver", re.IGNORECASE)
+# Not plain "HeadlessChrome": scrapers send it too, and is_bot counts them
+# as crawlers. The platform's own runs are also caught by the canary path.
+_TEST_UA_RE = re.compile(r"Playwright|Puppeteer|Cypress|Selenium|WebDriver", re.IGNORECASE)
 _TEST_REFERRER_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 _TEST_PATH_RE = re.compile(r"/e2e-[^/]*canary", re.IGNORECASE)
 

@@ -60,7 +60,9 @@ def test_scrub_fills_missing_or_odd_values():
 @pytest.mark.parametrize(
     "record, test",
     [
-        (rec(ua="Mozilla/5.0%20HeadlessChrome/131.0"), True),
+        (rec(ua="Mozilla/5.0%20HeadlessChrome/131.0%20Playwright/1.49"), True),
+        # Plain HeadlessChrome is a crawler (is_bot), not one of our runs.
+        (rec(ua="Mozilla/5.0%20HeadlessChrome/131.0"), False),
         (rec(ua=SAFARI, ref="http://localhost:4000/"), True),
         (rec(ua=SAFARI, ref="http://127.0.0.1:4000/blog/"), True),
         (rec(path="/blog/e2e-unpublish-canary/"), True),
@@ -75,16 +77,19 @@ def test_is_test_request(record, test):
 
 def test_classify_by_client_and_day():
     records = [
-        rec(ip="198.51.100.1", ua="Mozilla/5.0%20HeadlessChrome/131.0"),
+        rec(ip="198.51.100.1", ua="Mozilla/5.0%20HeadlessChrome/131.0%20Playwright/1.49"),
         rec(ip="198.51.100.1", ua=SAFARI, path="/blog/"),  # same test runner, ordinary agent
         rec(ip="203.0.113.9", path="/.env", status="404"),
         rec(ip="203.0.113.9", path="/"),  # the scanner's other requests count with it
         rec(ip="192.0.2.50", ua="Googlebot/2.1"),
         rec(ip="192.0.2.1"),
-        rec(ip="-", ua="Mozilla/5.0%20HeadlessChrome/131.0"),
+        rec(ip="-", ua="Mozilla/5.0%20HeadlessChrome/131.0%20Playwright/1.49"),
         rec(ip="-"),  # no address: not pulled in by the line above
+        rec(ip="192.0.2.60", ua="Mozilla/5.0%20HeadlessChrome/131.0"),
     ]
-    assert [s for s, _ in classify(records)] == ["tests", "tests", "scanners", "scanners", "crawlers", "people", "tests", "people"]
+    assert [s for s, _ in classify(records)] == [
+        "tests", "tests", "scanners", "scanners", "crawlers", "people", "tests", "people", "crawlers",
+    ]
 
 
 def test_many_404s_make_a_scanner():

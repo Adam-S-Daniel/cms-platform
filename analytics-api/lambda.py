@@ -216,8 +216,9 @@ def _report_response(name: str, body: str, origin: str) -> dict:
         return _response(413, {"error": "that report is too large to serve"}, origin)
     response = _response(200, body, origin)
     if name.endswith(".html"):
-        # Fetched by the page and saved as a file, never shown in a frame or
-        # opened from here: an attachment, with no scripts allowed to run.
+        # The admin page fetches this with its token and saves it as a file
+        # itself (reports.js), so these headers matter only if the address is
+        # opened directly: then it is an attachment, with no scripts allowed.
         response["headers"].update(
             {
                 "Content-Type": "text/html; charset=utf-8",

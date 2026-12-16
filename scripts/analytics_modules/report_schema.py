@@ -5,7 +5,7 @@ so a report engine can be swapped without touching the page.
 
 reports/index.json:
 
-    {"version": 1, "engine": "goaccess", "engine_version": "1.8.1",
+    {"version": 1, "engine": "goaccess", "engine_version": "1.13.1",
      "generated_at": "2026-12-16T06:12:00Z", "source": "archive" | "logs",
      "last_day": "2026-12-14", "windows": [7, 30, 90, 365],
      "segments": ["people", "crawlers", "tests", "scanners", "all"],

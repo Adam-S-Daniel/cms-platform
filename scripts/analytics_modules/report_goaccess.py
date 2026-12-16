@@ -19,8 +19,10 @@ FEED/<segment>/<YYYY-MM-DD>.jsonl, one GoAccess-readable JSON object a line.
 files and writes OUT/<N>d-<segment>.json in the neutral shape
 (report_schema.py), GoAccess's own HTML report as OUT/<N>d-<segment>.html for
 download, and OUT/index.json. A segment with no records gets an empty report
-without running GoAccess. GoAccess's HOSTS panel (the scrambled addresses) is
-turned off; its other panels are kept.
+without running GoAccess. Five of GoAccess's panels are turned off
+(IGNORED_PANELS): HOSTS (the scrambled addresses), REFERRERS (full referring
+URLs, which can name one person's page or search), and three this log format
+leaves empty (REMOTE_USER, KEYPHRASES, GEO_LOCATION). Referring sites, by domain, stay on.
 
 `--sandbox` runs GoAccess from the image that goaccess/Dockerfile pins by tag
 and digest (Dependabot's docker ecosystem keeps it current, after the 7-day
@@ -67,13 +69,12 @@ LOG_FORMAT = (
     '"sc-status":"%s","cs(Referer)":"%R","cs(User-Agent)":"%u","x-host-header":"%v",'
     '"sc-content-type":"%M"}'
 )
-IGNORED_PANELS = ("HOSTS", "REMOTE_USER", "KEYPHRASES", "GEO_LOCATION")
+IGNORED_PANELS = ("HOSTS", "REFERRERS", "REMOTE_USER", "KEYPHRASES", "GEO_LOCATION")
 # GoAccess JSON key -> (neutral id, title). Order is the page's order.
 PANELS = (
     ("requests", "pages", "Pages"),
     ("not_found", "not_found", "Not found (404)"),
     ("referring_sites", "referring_sites", "Referring sites"),
-    ("referrers", "referrers", "Referring pages"),
     ("browsers", "browsers", "Browsers"),
     ("os", "systems", "Operating systems"),
     ("status_codes", "status_codes", "Response codes"),

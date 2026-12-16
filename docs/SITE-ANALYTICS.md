@@ -175,14 +175,20 @@ modules run in their own job of `analytics-rollup.yml` (`modules`), so a
 module that fails never stops the daily counts, and each module's steps stand
 alone: removing one means deleting its steps, its file and its `KINDS` entry.
 A second implementation of a kind (another report engine, say) is a new file
-that writes the same output, and the site switches by name.
+that writes the same output, and the site switches by name. One coupling is
+deliberate: `report: goaccess` reads the archive's own layout
+(`archive/scrambled-ips/v1/`) when that archive is on, so a new archive
+implementation needs a matching reader in the report module. Turning
+`cms.analytics` off altogether stops both jobs and leaves `archive/` and
+`reports/` in the bucket; turning only `report` off removes `reports/`.
 
 ### log_archive: scrambled-ips
 
 Keeps a copy of each day's logs after the raw logs expire, with every address
-replaced. Each record keeps 11 fields (date, time, method, path, status,
-bytes, time taken, host, content type, referrer reduced to
-`scheme://host/path`, user agent); the address becomes a pseudonym, an IPv6
+replaced. Each record keeps 11 fields (`scramble.FIELDS`: date, time, the
+address as a pseudonym, method, path, status, referrer reduced to
+`scheme://host/path`, user agent, host, content type, country). The
+pseudonym is an IPv6
 address in `fd00::/8` made with HMAC-SHA256 under a salt for that month. One
 visitor keeps the same pseudonym for a month, so visits can still be counted,
 and no pseudonym can be traced back once the month's salt is gone.
@@ -194,9 +200,8 @@ and no pseudonym can be traced back once the month's salt is gone.
   job, kept 40 days by the bucket's lifecycle and then deleted. A day whose
   month's salt is gone is skipped with a warning, never archived with a new
   salt.
-- Each run archives the days from 88 to 2 days back that are missing, up to
-  31 a run, so a site that turns it on late still archives what the raw logs
-  still hold.
+- Each run archives every missing day from 88 to 2 days back, so the first
+  run archives all that the raw logs still hold.
 - To remove it: drop `log_archive` from `_config.yml`, then, if wanted, delete
   `archive/` from the bucket by hand. Nothing deletes it on its own.
 
@@ -204,20 +209,24 @@ and no pseudonym can be traced back once the month's salt is gone.
 
 [GoAccess](https://goaccess.io/) builds reports each night from the archive
 (windows of 7, 30, 90 and 365 days) or, without the archive, from the raw logs
-scrambled in memory first with a salt kept only for that run (7, 30 and 90
-days). Every report is made four ways and once for all of them: people,
-crawlers (known bots), tests (headless browsers, local referrers, the e2e
-canary) and scanners (clients asking for attack paths or many missing pages).
+scrambled in memory first with a salt kept only for that run (7, 30 and 60
+days, the longest the 90-day raw logs always cover). Every report is made
+four ways and once for all of them: people, crawlers (known bots and plain
+headless browsers), tests (Playwright and other test drivers, local
+referrers, the e2e canary) and scanners (clients asking for attack paths or many missing pages).
 Reports end two days back, the newest day whose logs are complete.
 
 - Files: `reports/index.json`, `reports/<N>d-<segment>.json` in a neutral
   shape (`report_schema.py`) that `/admin/analytics/` draws itself, and
   `reports/<N>d-<segment>.html`, GoAccess's own page, offered as a download
   because the admin's content security policy allows no inline script. The
-  API serves the HTML as an attachment with `Content-Security-Policy:
-  sandbox`.
-- The address panel is turned off, so no report lists even the scrambled
-  addresses.
+  page saves it as a plain file (`application/octet-stream`), so it never
+  opens inside the admin site; it opens from disk. The API also serves it as
+  an attachment with `Content-Security-Policy: sandbox`, for anyone who opens
+  the address directly.
+- The address panel and the full referring-URL panel are turned off, so no
+  report lists even the scrambled addresses or one person's referring page.
+  Referring sites are listed by domain.
 - Turning it off removes `reports/` on the next run.
 
 **Where GoAccess comes from.** `scripts/analytics_modules/goaccess/Dockerfile`
@@ -254,11 +263,14 @@ converted.
   month's salt is deleted after 40 days, and referrers cut to their path.
 - Only counts leave the bucket. A rollup holds no IP, no user agent, no
   referrer URL (only its domain) and no per-visitor row. Rare values are
-  grouped as `other`.
+  grouped as `other`. GoAccess reports (optional, above) also list pages,
+  referring sites by domain, and browser and system names, each with counts,
+  but never an address, a full referring URL or a per-visitor row.
 - Nothing about visitors reaches a GitHub repository, a CI log or a workflow
   summary. The job prints a status and counts, never an S3 key, a path, an
   IP or a referrer. A traceback's file paths are cut from the log, the
-  bucket name is masked, and the S3 CLI runs with `--only-show-errors`.
+  bucket name is masked, and the S3 CLI runs with `--only-show-errors`; in
+  the module steps its error text is dropped too, since it names keys.
   GoAccess's own error text is never printed, and nothing is saved as a run
   artifact.
 

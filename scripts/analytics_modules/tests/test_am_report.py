@@ -217,3 +217,10 @@ def test_report_names():
     for bad in ((0, "people"), (30, "../x"), (1000, "people"), (7, "People")):
         with pytest.raises(ValueError):
             report_schema.report_name(*bad)
+
+
+def test_full_referring_urls_are_turned_off():
+    # Review finding (2026-12): GoAccess's REFERRERS panel lists whole
+    # referring URLs, which can name one person's page or search.
+    assert "REFERRERS" in report.IGNORED_PANELS and "HOSTS" in report.IGNORED_PANELS
+    assert "referrers" not in {key for key, _, _ in report.PANELS}

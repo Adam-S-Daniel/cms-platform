@@ -47,7 +47,9 @@ SALT_PREFIX = "archive-salts/scrambled-ips"
 NEWEST_DAYS_AGO = 2
 # The day's own folder must still exist: logs/ expires at 90 days.
 OLDEST_DAYS_AGO = 88
-MAX_DAYS_PER_RUN = 31
+# Every day the raw logs still hold, so the first run archives all of them
+# and an archive-sourced report has its full history from the start.
+MAX_DAYS_PER_RUN = OLDEST_DAYS_AGO - NEWEST_DAYS_AGO + 1
 _KEY_DAY_RE = re.compile(r"(?:^|/)(\d{4}-\d{2}-\d{2})\.jsonl\.gz$")
 
 
@@ -133,7 +135,7 @@ def cmd_write(args) -> int:
     for day in sorted({d.isoformat() for d in args.date}):
         salt = _read_salt(args.salts_dir, day[:7])
         if salt is None:
-            print(f"::warning::archive: {day} skipped, its month has no salt (docs/SITE-ANALYTICS.md, Optional modules)")
+            print(f"::warning::archive: {day} skipped, its month has no salt (see Optional modules in the site analytics guide)")
             skipped += 1
             continue
         files = _day_files(args.logs_dir, day)
