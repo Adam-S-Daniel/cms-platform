@@ -191,10 +191,12 @@ test.describe("analytics-rollup.yml currency gate (#1331)", () => {
     expect(input.required).toBe(false);
   });
 
-  test("the report cleanup no longer skips a stack that cannot list reports/", () => {
+  test("the report cleanup fails on a refused listing unless stack currency is unknown", () => {
     const cleanup = steps(rollup.jobs.modules).find((s) => /remove reports left/.test(String(s.name || "")));
     expect(cleanup.run).not.toContain("cannot list reports/");
     expect(cleanup.run).toContain("listing the old reports failed");
+    expect(cleanup.env.CURRENCY).toBe("${{ needs.currency.outputs.state }}");
+    expect(cleanup.run).toContain('"$CURRENCY" == "unknown"');
   });
 
   test("the example caller passes no platform_ref and does pass the check role", () => {

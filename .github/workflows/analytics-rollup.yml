@@ -723,17 +723,23 @@ jobs:
           echo "Uploaded $(find "$RUNNER_TEMP/report/out" -type f | wc -l) report files"
 
       # Turning the report module off removes its reports, so /admin stops
-      # showing numbers that are no longer kept up to date. The currency gate
-      # guarantees the stack holds the reports/ grants, so a failed listing
-      # is an error, not a stack to skip.
+      # showing numbers that are no longer kept up to date. When the currency
+      # gate read `current`, the stack holds the reports/ grants, so a failed
+      # listing is an error. When it read `unknown` (no check role secret), a
+      # stack older than the reports/ grant may refuse the listing: a notice.
       - name: "Report: remove reports left from a module now off"
         if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == '' }}
         env:
           BUCKET: ${{ steps.settings.outputs.bucket }}
+          CURRENCY: ${{ needs.currency.outputs.state }}
         run: |
           set -euo pipefail
           if ! found="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix reports/ --max-keys 1 \
                  --no-paginate --query 'Contents[0].Key' --output text 2>/dev/null)"; then
+            if [[ "$CURRENCY" == "unknown" ]]; then
+              echo "::notice::report: listing the old reports failed and stack currency is unknown (no check role); set ANALYTICS_STACKS_CHECK_ROLE_ARN"
+              exit 0
+            fi
             echo "::error::report: listing the old reports failed"
             exit 1
           fi
