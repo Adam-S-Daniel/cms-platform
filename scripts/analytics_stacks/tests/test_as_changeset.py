@@ -301,6 +301,9 @@ SHADOW_NOT_ROUTINE = {
     "a shadow of a property off the routine list": [change(
         "AnalyticsRollupRole", ROLE,
         *shadowed("AssumeRolePolicyDocument", "/Properties/AssumeRolePolicyDocument", "a", "b"))],
+    "a twin that may require recreation": [change(
+        "AnalyticsApiFunction", FN,
+        *shadowed("Environment", "/Properties/Environment/Variables/X", "a", "b", RequiresRecreation="Always"))],
     "a shadow on a type off the routine list": [change(
         "Bucket", "AWS::S3::Bucket", *shadowed("BucketName", "/Properties/BucketName", "a", "a"))],
 }
@@ -337,6 +340,10 @@ LABEL_NOT_ROUTINE = {
                                                                  detail("Tags"), scope=["Metadata", "Properties"])],
     "the label on a resource being replaced": [change("AnalyticsApiCertificate", CERT, meta(),
                                                       scope=["Metadata"], replacement="True")],
+    "a label that may require recreation beside code": [change(
+        "AnalyticsApiFunction", FN, detail("Code"),
+        meta(Target={"Attribute": "Metadata", "RequiresRecreation": "Always", "Path": "/Metadata/SamResourceId"}),
+        scope=["Metadata", "Properties"])],
     "metadata scope with no label": [change("AnalyticsApiFunction", FN, detail("Code"),
                                             scope=["Metadata", "Properties"])],
     "a label from a dynamic source": [change("AnalyticsApiRole", ROLE,
@@ -347,3 +354,15 @@ LABEL_NOT_ROUTINE = {
 @pytest.mark.parametrize("key", sorted(LABEL_NOT_ROUTINE))
 def test_sam_label_not_routine(key: str) -> None:
     assert not classify(LABEL_NOT_ROUTINE[key]).routine
+
+
+@pytest.mark.parametrize("replacement", ["True", "Conditional"])
+def test_a_label_on_a_resource_that_may_be_replaced_is_destructive(replacement: str) -> None:
+    v = classify([change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"], replacement=replacement)])
+    assert not v.routine and v.destructive
+
+
+def test_the_summary_names_the_label() -> None:
+    v = classify(fixture("first-run-api.json"))
+    out = summarize("example-com-analytics-api", v)
+    assert "Metadata/SamResourceId" in out and "| ? |" not in out and "?, " not in out

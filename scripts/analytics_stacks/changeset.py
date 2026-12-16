@@ -35,15 +35,17 @@ tests/fixtures/ are those change sets, sanitized):
     listed twice: a `Static` `ParameterReference` detail and a `Dynamic`
     `DirectModification` detail on the same path. The `Dynamic` one is
     skipped only when a `Static` `ParameterReference` detail on the same
-    path carries the identical before and after values; that detail is then
-    held to the rules above like any other.
+    path carries the identical before and after values and the same
+    `RequiresRecreation`; that detail is then held to the rules above like
+    any other.
   - The `sam build` label. `analytics-api/deploy.sh` (the hand deploy) builds
     with `sam build`, which writes `Metadata: {SamResourceId: <id>}` on every
     resource; CI's `cloudformation package` does not, so the first CI change
     set after a hand deploy drops it everywhere. A `Static` change to exactly
     `/Metadata/SamResourceId`, `RequiresRecreation: Never`, is skipped; any
-    other Metadata is not. A resource whose only change is that label is
-    routine, whatever its type.
+    other Metadata is not. A resource whose only change is that label, with
+    `Replacement: False`, is routine whatever its type (a widening of section
+    C's list, flagged to the owner: the label is read only by the SAM CLI).
 
 A change set is DESTRUCTIVE when it removes a resource or may replace one;
 that also needs a dispatch with `allow_destructive: true`.
@@ -83,6 +85,14 @@ def _property_name(target: dict) -> str:
         parts = [p for p in path.split("/") if p]
         if len(parts) >= 2 and parts[0] == "Properties":
             return parts[1]
+    return ""
+
+
+def _metadata_name(target: dict) -> str:
+    """`Metadata/<key>` for a Metadata detail, for the summary only."""
+    path = target.get("Path")
+    if target.get("Attribute") == "Metadata" and isinstance(path, str) and path.startswith("/Metadata/"):
+        return path.strip("/")
     return ""
 
 
@@ -192,7 +202,8 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
     action = str(rc.get("Action") or "?")
     replacement = str(rc.get("Replacement") or ("False" if action != "Modify" else "?"))
     details = rc.get("Details") or []
-    names = sorted({_property_name(d.get("Target") or {}) or "?" for d in details if isinstance(d, dict)})
+    names = sorted({_property_name(d.get("Target") or {}) or _metadata_name(d.get("Target") or {}) or "?"
+                    for d in details if isinstance(d, dict)})
     v.rows.append((logical, rtype, action, replacement, ", ".join(names) or "-"))
 
     if action != "Modify":
@@ -216,7 +227,8 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
             v.in_place = logical
         return v
     if labels and not details:
-        refuse(f"{logical}: a label change that is not in place")
+        v.destructive = replacement in {"True", "Conditional"}
+        refuse(f"{logical}: a label change that is not in place (replacement {replacement})")
         return v
     causes = {_cause(d, rtype) for d in details}
     own = [d for d in details if _cause(d, rtype) is None]

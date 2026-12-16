@@ -437,9 +437,12 @@ overwritten object.
   on any resource, both seen on the first real run and kept as test
   fixtures: a parameter's `Dynamic` `DirectModification` twin (passed over
   only beside a `Static` `ParameterReference` detail on the same path with
-  identical before and after values), and the removal or change of exactly
-  `/Metadata/SamResourceId`, the label `sam build` (the hand deploy) writes
-  and CI's `cloudformation package` does not; any other Metadata waits.
+  identical before and after values and `RequiresRecreation`), and the
+  removal or change of exactly `/Metadata/SamResourceId`, the label `sam
+  build` (the hand deploy) writes and CI's `cloudformation package` does
+  not, on a resource not being replaced; any other Metadata waits. The label
+  pass applies to any resource type (ACM, logs and API Gateway included),
+  a deliberate widening of the routine list: only the SAM CLI reads it.
 - **Anything else** waits for Adam at the site's `aws` environment. That
   includes an `Add` or `Remove`, a replacement, a trust policy or boundary,
   the bucket, its policy or lifecycle rules, `AWS::Logs::*`, Route 53, ACM and
