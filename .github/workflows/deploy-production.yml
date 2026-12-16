@@ -68,6 +68,16 @@ on:
         required: false
         type: string
         default: ""
+      force_full_upload:
+        description: >
+          Upload every file, even ones the bucket already holds byte for byte.
+          Each sync normally skips those (scripts/s3-sync-skip-unchanged.js),
+          and a skipped object keeps the Cache-Control it was uploaded with,
+          so after a release that changes a `--cache-control` value run one
+          deploy with this set (a manual dispatch of the caller is enough).
+        required: false
+        type: boolean
+        default: false
     secrets:
       AWS_ROLE_ARN:
         description: "OIDC role to assume for S3/CloudFront."
@@ -98,6 +108,8 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.PRODUCTION_CLOUDFRONT_ID }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
 
     steps:
       # A caller's `workflow_dispatch` accepts any ref, so without this a
@@ -239,6 +251,48 @@ jobs:
         if: inputs.media_archive_bucket != ''
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
+      - name: Resolve the platform commit this reusable was called at
+        # For the skip-unchanged helper the syncs below run. Not
+        # `inputs.platform_ref`: a caller passes it only with a media archive
+        # or a launch preview, and its default is `main`, unpinned. The job
+        # context names the commit this file was called at. toJSON(job), never
+        # `job.workflow_*` in an expression: actionlint does not know those
+        # properties yet (rhysd/actionlint#647). Unlike scheduled-run-health,
+        # a context without them is not an error: the helper is skipped and
+        # every file is uploaded, as before it existed.
+        id: self
+        env:
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          if [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            { echo "repository=${repo}"; echo "sha=${sha}"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No platform commit in the job context; every file will be uploaded."
+          fi
+
+      - name: Check out the skip-unchanged helper
+        # One file, at the commit above. If this fails the syncs run without
+        # the helper and upload every file: a slower deploy, not a broken one.
+        id: helper
+        if: steps.self.outputs.sha != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform-sync
+          sparse-checkout: scripts/s3-sync-skip-unchanged.js
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Node for the skip-unchanged helper
+        if: steps.helper.outcome == 'success'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3
         # `admin/*` is excluded and uploaded by the "Upload admin (not
         # cacheable)" step below with a no-cache header. Under the day-long
@@ -283,7 +337,21 @@ jobs:
         # `404.html` and `admin/*` again (both end in `.html` or hold HTML).
         # `--delete` in each pass removes only keys its own filters cover, so
         # a deleted page is pruned by pass 2 and a deleted image by pass 1.
+        #
+        # SKIPPING UNCHANGED FILES. A fresh build makes every file newer than
+        # its object, so each sync uploaded the whole site on every deploy.
+        # The helper first sets each file whose bytes the bucket already holds
+        # back to that object's time, and the sync skips it. One listing of
+        # the bucket serves both passes: each key is in exactly one. It never
+        # touches `--delete`, which works from the listing, so a removed or
+        # renamed file is still pruned. A skipped object keeps its old
+        # Cache-Control: see the `force_full_upload` input.
+        # e2e/s3-sync-skip-unchanged.test.js holds every sync in this file and
+        # deploy-preview.yml to a helper call on the same source and prefix.
+        env:
+          SKIP_UNCHANGED: ${{ steps.helper.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
+          if [ -n "$SKIP_UNCHANGED" ]; then node "$SKIP_UNCHANGED" ./_site "s3://${PRODUCTION_BUCKET}/"; fi
           aws s3 sync ./_site "s3://${PRODUCTION_BUCKET}/" \
             --delete \
             --cache-control "public, max-age=86400" \
@@ -324,9 +392,13 @@ jobs:
         # load. `--delete` prunes removed admin files, since the root sync no
         # longer reaches admin/. The dev-only excludes keep the local and test
         # shells out of the public bucket; "Remove stale dev-only admin
-        # objects" below still cleans up older copies.
+        # objects" below still cleans up older copies. The helper runs again
+        # against this prefix, as before every sync (see "Sync to S3").
+        env:
+          SKIP_UNCHANGED: ${{ steps.helper.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
           if [ -d ./_site/admin ]; then
+            if [ -n "$SKIP_UNCHANGED" ]; then node "$SKIP_UNCHANGED" ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/"; fi
             aws s3 sync ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/" \
               --delete \
               --cache-control "no-cache, must-revalidate" \
@@ -433,6 +505,8 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       PREVIEW_SLUG: ${{ inputs.launch_preview_slug }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
 
     steps:
       - name: Validate the preview slug and bucket
@@ -540,9 +614,10 @@ jobs:
         run: bundle exec jekyll build
 
       - name: Check out platform scripts
-        # For scripts/preview-robots.txt, and for the PDF script below when the
-        # site has a media archive. Pinned to `platform_ref`, which pin
-        # consistency requires alongside `launch_preview_slug`.
+        # For scripts/preview-robots.txt, the skip-unchanged helper the sync
+        # runs, and the PDF script below when the site has a media archive.
+        # Pinned to `platform_ref`, which pin consistency requires alongside
+        # `launch_preview_slug`.
         if: steps.coming_soon.outputs.off == 'true'
         timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -581,10 +656,22 @@ jobs:
         timeout-minutes: 4
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
+      - name: Set up Node for the skip-unchanged helper
+        if: steps.coming_soon.outputs.off == 'true'
+        timeout-minutes: 2
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3 — launch preview
         timeout-minutes: 8
         if: steps.coming_soon.outputs.off == 'true'
+        # Skips files the prefix already holds, as in the deploy job; the
+        # helper comes from the platform checkout above (`platform_ref`).
+        env:
+          SKIP_UNCHANGED: ./.cms-platform/scripts/s3-sync-skip-unchanged.js
         run: |
+          node "$SKIP_UNCHANGED" ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
           aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
             --delete \
             --cache-control "no-cache, must-revalidate"

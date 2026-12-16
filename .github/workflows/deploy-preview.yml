@@ -52,6 +52,15 @@ on:
         required: false
         type: string
         default: main
+      force_full_upload:
+        description: >
+          Upload every file, even ones the preview prefix already holds byte
+          for byte. Each sync normally skips those
+          (scripts/s3-sync-skip-unchanged.js); a skipped object keeps the
+          Cache-Control it was uploaded with.
+        required: false
+        type: boolean
+        default: false
     secrets:
       AWS_ROLE_ARN:
         required: true
@@ -84,6 +93,10 @@ jobs:
       # substituted into the command TEXT before bash parses it, so no `run:`
       # body may carry one. Three steps below read "$PR_NUMBER" from here.
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      # The skip-unchanged helper both syncs run first, from the platform
+      # checkout; FORCE_FULL_UPLOAD=true makes it skip nothing.
+      SKIP_UNCHANGED: ./.cms-platform/scripts/s3-sync-skip-unchanged.js
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
 
     steps:
       - name: Checkout
@@ -365,11 +378,22 @@ jobs:
         # e2e/preview-robots.test.js holds every preview upload path to it.
         run: cp ./.cms-platform/scripts/preview-robots.txt ./_site_preview/robots.txt
 
+      - name: Set up Node for the skip-unchanged helper
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3
         # The regression.* excludes spare what visual-regression.yml uploads
         # under this same prefix: without them --delete removes the review
         # video and pictures whenever this job finishes after that one.
+        #
+        # The helper first sets each file the prefix already holds byte for
+        # byte back to its object's time, so the sync skips it instead of
+        # uploading the whole build again (deploy-production.yml "Sync to S3"
+        # has the long form). `--delete` is untouched.
         run: |
+          node "$SKIP_UNCHANGED" ./_site_preview "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/"
           aws s3 sync ./_site_preview \
             "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/" \
             --delete \
@@ -396,8 +420,13 @@ jobs:
         # Same shape as HEAD_REF earlier in this job.
         env:
           CMS_SLUG: ${{ steps.cms_slug.outputs.slug }}
+        #
+        # The helper runs again for this prefix. It also gives every file it
+        # does not skip a fresh time, undoing what the pass above set back for
+        # the pr-<N>/ prefix, so a file that differs here is still uploaded.
         run: |
           SLUG="$CMS_SLUG"
+          node "$SKIP_UNCHANGED" ./_site_preview "s3://${PREVIEW_BUCKET}/cms-${SLUG}/"
           aws s3 sync ./_site_preview \
             "s3://${PREVIEW_BUCKET}/cms-${SLUG}/" \
             --delete \
