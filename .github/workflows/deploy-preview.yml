@@ -52,6 +52,17 @@ on:
         required: false
         type: string
         default: main
+      force_full_upload:
+        description: >
+          Upload every file, even ones the preview prefix already holds byte
+          for byte. Each sync normally skips those
+          (scripts/s3-sync-skip-unchanged.js); a skipped object keeps the
+          Cache-Control it was uploaded with, but a change to the upload
+          rules is detected and uploads every file once by itself
+          (deploy-production.yml "Sync to S3"). A manual override only.
+        required: false
+        type: boolean
+        default: false
     secrets:
       AWS_ROLE_ARN:
         required: true
@@ -84,6 +95,9 @@ jobs:
       # substituted into the command TEXT before bash parses it, so no `run:`
       # body may carry one. Three steps below read "$PR_NUMBER" from here.
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      # Read by scripts/s3-sync-skip-unchanged.js, which both syncs run
+      # first: true skips nothing.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
 
     steps:
       - name: Checkout
@@ -365,11 +379,36 @@ jobs:
         # e2e/preview-robots.test.js holds every preview upload path to it.
         run: cp ./.cms-platform/scripts/preview-robots.txt ./_site_preview/robots.txt
 
+      - name: Set up Node for the skip-unchanged helper
+        # Soft: if Node cannot be set up, the syncs below upload every file.
+        id: node
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3
         # The regression.* excludes spare what visual-regression.yml uploads
         # under this same prefix: without them --delete removes the review
         # video and pictures whenever this job finishes after that one.
+        #
+        # The helper first sets each file the prefix already holds byte for
+        # byte back to its object's time, so the sync skips it instead of
+        # uploading the whole build again (deploy-production.yml "Sync to S3"
+        # has the long form, including the upload-rules record `--commit`
+        # writes after the sync). `--delete` is untouched.
+        # Here the helper and the rules it fingerprints come from the
+        # `.cms-platform` checkout at `platform_ref`, which pin consistency
+        # holds equal to this workflow's own pin.
+        env:
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site_preview "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site_preview \
             "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/" \
             --delete \
@@ -380,7 +419,11 @@ jobs:
             --exclude 'admin/config-test.yml' \
             --exclude 'regression.mp4' \
             --exclude 'regression.json' \
-            --exclude 'regression/*'
+            --exclude 'regression/*' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/"
+          fi
 
       - name: Sync to S3 — per-CMS-slug alias
         if: steps.cms_slug.outputs.slug != ''
@@ -394,10 +437,20 @@ jobs:
         # it, so a slug containing a quote would close the literal and execute
         # the remainder under the OIDC deploy role assumed a few steps above.
         # Same shape as HEAD_REF earlier in this job.
+        #
+        # The helper runs again for this prefix. It also gives every file it
+        # does not skip a fresh time, undoing what the pass above set back for
+        # the pr-<N>/ prefix, so a file that differs here is still uploaded.
         env:
           CMS_SLUG: ${{ steps.cms_slug.outputs.slug }}
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
           SLUG="$CMS_SLUG"
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site_preview "s3://${PREVIEW_BUCKET}/cms-${SLUG}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site_preview \
             "s3://${PREVIEW_BUCKET}/cms-${SLUG}/" \
             --delete \
@@ -405,7 +458,11 @@ jobs:
             --exclude 'admin/index-local.html' \
             --exclude 'admin/config-local.yml' \
             --exclude 'admin/index-test.html' \
-            --exclude 'admin/config-test.yml'
+            --exclude 'admin/config-test.yml' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/cms-${SLUG}/"
+          fi
 
       - name: Register GitHub Deployment for the preview URL
         # Registers a GH Deployment so the per-PR Environment row exists and

@@ -887,6 +887,10 @@ const PLATFORM_META_SPECS = [
   "preview-robots.test.js",
   // The launch preview job's shape: same reason.
   "deploy-production-launch-preview.test.js",
+  // The deploys skip files the bucket already holds: unit tests of
+  // scripts/s3-sync-skip-unchanged.js plus the platform's deploy-production.yml
+  // and deploy-preview.yml DEFINITIONS. Platform tree only.
+  "s3-sync-skip-unchanged.test.js",
   // The launch preview freshness check: parses the platform's
   // page-frame-live.yml DEFINITION and runs a platform script.
   "launch-preview-freshness.test.js",

@@ -204,10 +204,12 @@ function events(onValue) {
   return Object.keys(onValue);
 }
 
-// Shell words of every `aws ...` command in a run script: continuations are
-// joined, full-line comments dropped, and quotes stripped from each word.
+// Shell words of every line that runs `<name>`, in order, from that word to
+// the end of the line: continuations are joined, full-line comments dropped,
+// and quotes stripped from each word. Words are split on whitespace only, so
+// a trailing `;`, `|| true` or `fi` stays in the list for the caller to see.
 // Lexical by design — it reads shell tokens, not code structure.
-function awsCommands(script) {
+function shellCommands(script, name) {
   const joined = String(script || "").replace(/\\\r?\n/g, " ");
   const out = [];
   for (const raw of joined.split(/\r?\n/)) {
@@ -216,10 +218,14 @@ function awsCommands(script) {
     const words = (line.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) =>
       w.replace(/^(["'])(.*)\1$/, "$2"),
     );
-    const at = words.indexOf("aws");
+    const at = words.indexOf(name);
     if (at !== -1) out.push(words.slice(at));
   }
   return out;
+}
+
+function awsCommands(script) {
+  return shellCommands(script, "aws");
 }
 
 function flagValues(words, flag) {
@@ -254,6 +260,7 @@ function exampleSchedulerCrons(name) {
 module.exports = {
   exampleSchedulerCrons,
   awsCommands,
+  shellCommands,
   flagValues,
   isLongCache,
   isUncacheable,

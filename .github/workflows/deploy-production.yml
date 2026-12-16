@@ -68,6 +68,18 @@ on:
         required: false
         type: string
         default: ""
+      force_full_upload:
+        description: >
+          Upload every file, even ones the bucket already holds byte for byte.
+          Each sync normally skips those (scripts/s3-sync-skip-unchanged.js),
+          and a skipped object keeps the Cache-Control it was uploaded with,
+          but a change to the upload rules (a header, a filter, the helper) is
+          detected and uploads every file once by itself. This is only a
+          manual override. The examples/site caller's `workflow_dispatch`
+          declares an input of the same name, which this workflow also reads.
+        required: false
+        type: boolean
+        default: false
     secrets:
       AWS_ROLE_ARN:
         description: "OIDC role to assume for S3/CloudFront."
@@ -98,6 +110,11 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.PRODUCTION_CLOUDFRONT_ID }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing. Set by
+      # the input, or by the caller's own `workflow_dispatch` input of the
+      # same name (examples/site declares it), so a site can force one full
+      # upload from the Run workflow form with no `with:` change.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload || github.event.inputs.force_full_upload == 'true' }}
 
     steps:
       # A caller's `workflow_dispatch` accepts any ref, so without this a
@@ -239,6 +256,57 @@ jobs:
         if: inputs.media_archive_bucket != ''
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
+      - name: Resolve the platform commit this reusable was called at
+        # For the skip-unchanged helper the syncs below run. Not
+        # `inputs.platform_ref`: a caller passes it only with a media archive
+        # or a launch preview, and its default is `main`, unpinned. The job
+        # context names the commit this file was called at. toJSON(job), never
+        # `job.workflow_*` in an expression: actionlint does not know those
+        # properties yet (rhysd/actionlint#647). Unlike scheduled-run-health,
+        # a context without them is not an error: the helper is skipped and
+        # every file is uploaded, as before it existed.
+        id: self
+        env:
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          if [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            { echo "repository=${repo}"; echo "sha=${sha}"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No platform commit in the job context; every file will be uploaded."
+          fi
+
+      - name: Check out the skip-unchanged helper
+        # One file, at the commit above. If this fails the syncs run without
+        # the helper and upload every file: a slower deploy, not a broken one.
+        id: helper
+        if: steps.self.outputs.sha != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform-sync
+          # The helper, and the two files its fingerprint of the upload
+          # rules covers (FINGERPRINT_FILES in the script).
+          sparse-checkout: |
+            scripts/s3-sync-skip-unchanged.js
+            .github/workflows/deploy-production.yml
+            .github/workflows/deploy-preview.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Node for the skip-unchanged helper
+        # Soft: if Node cannot be set up, the syncs below upload every file.
+        id: node
+        if: steps.helper.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3
         # `admin/*` is excluded and uploaded by the "Upload admin (not
         # cacheable)" step below with a no-cache header. Under the day-long
@@ -283,7 +351,33 @@ jobs:
         # `404.html` and `admin/*` again (both end in `.html` or hold HTML).
         # `--delete` in each pass removes only keys its own filters cover, so
         # a deleted page is pruned by pass 2 and a deleted image by pass 1.
+        #
+        # SKIPPING UNCHANGED FILES. A fresh build makes every file newer than
+        # its object, so each sync uploaded the whole site on every deploy.
+        # The helper first sets each file whose bytes the bucket already holds
+        # back to that object's time, and the sync skips it. One listing of
+        # the bucket serves both passes: each key is in exactly one. It never
+        # touches `--delete`, which works from the listing, so a removed or
+        # renamed file is still pruned.
+        #
+        # A skipped object keeps the headers it was uploaded with, so the
+        # helper also records the upload rules: after both passes succeed,
+        # `--commit` writes a fingerprint of this file, deploy-preview.yml
+        # and the helper to `.cms-platform/upload-policy`. If that record is
+        # missing or differs on the next deploy (a release changed a header,
+        # a filter or the helper), nothing is skipped and every file is
+        # uploaded under the new rules. No manual step. Each sync excludes
+        # `.cms-platform/*` so `--delete` never removes the record.
+        # e2e/s3-sync-skip-unchanged.test.js holds every sync in this file and
+        # deploy-preview.yml to a helper call on the same source and prefix.
+        env:
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site "s3://${PRODUCTION_BUCKET}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site "s3://${PRODUCTION_BUCKET}/" \
             --delete \
             --cache-control "public, max-age=86400" \
@@ -292,7 +386,8 @@ jobs:
             --exclude '*.txt' \
             --exclude '*.json' \
             --exclude '404.html' \
-            --exclude 'admin/*'
+            --exclude 'admin/*' \
+            --exclude '.cms-platform/*'
           aws s3 sync ./_site "s3://${PRODUCTION_BUCKET}/" \
             --delete \
             --cache-control "public, max-age=0, s-maxage=86400, must-revalidate" \
@@ -302,7 +397,11 @@ jobs:
             --include '*.txt' \
             --include '*.json' \
             --exclude '404.html' \
-            --exclude 'admin/*'
+            --exclude 'admin/*' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PRODUCTION_BUCKET}/"
+          fi
 
       - name: Upload 404 page (not cacheable)
         # See the exclude above: the error page must never be cached, or a
@@ -324,16 +423,28 @@ jobs:
         # load. `--delete` prunes removed admin files, since the root sync no
         # longer reaches admin/. The dev-only excludes keep the local and test
         # shells out of the public bucket; "Remove stale dev-only admin
-        # objects" below still cleans up older copies.
+        # objects" below still cleans up older copies. The helper runs again
+        # against this prefix, as before every sync (see "Sync to S3").
+        env:
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
           if [ -d ./_site/admin ]; then
+            if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+              node "$SKIP_UNCHANGED" ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/"
+            else
+              echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+            fi
             aws s3 sync ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/" \
               --delete \
               --cache-control "no-cache, must-revalidate" \
               --exclude 'index-local.html' \
               --exclude 'config-local.yml' \
               --exclude 'index-test.html' \
-              --exclude 'config-test.yml'
+              --exclude 'config-test.yml' \
+              --exclude '.cms-platform/*'
+            if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+              node "$SKIP_UNCHANGED" --commit "s3://${PRODUCTION_BUCKET}/admin/"
+            fi
           else
             echo "No _site/admin; nothing to upload."
           fi
@@ -433,6 +544,11 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       PREVIEW_SLUG: ${{ inputs.launch_preview_slug }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing. Set by
+      # the input, or by the caller's own `workflow_dispatch` input of the
+      # same name (examples/site declares it), so a site can force one full
+      # upload from the Run workflow form with no `with:` change.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload || github.event.inputs.force_full_upload == 'true' }}
 
     steps:
       - name: Validate the preview slug and bucket
@@ -540,9 +656,10 @@ jobs:
         run: bundle exec jekyll build
 
       - name: Check out platform scripts
-        # For scripts/preview-robots.txt, and for the PDF script below when the
-        # site has a media archive. Pinned to `platform_ref`, which pin
-        # consistency requires alongside `launch_preview_slug`.
+        # For scripts/preview-robots.txt, the skip-unchanged helper the sync
+        # runs, and the PDF script below when the site has a media archive.
+        # Pinned to `platform_ref`, which pin consistency requires alongside
+        # `launch_preview_slug`.
         if: steps.coming_soon.outputs.off == 'true'
         timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -581,13 +698,36 @@ jobs:
         timeout-minutes: 4
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
+      - name: Set up Node for the skip-unchanged helper
+        # Soft: if Node cannot be set up, the syncs below upload every file.
+        id: node
+        if: steps.coming_soon.outputs.off == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
       - name: Sync to S3 — launch preview
         timeout-minutes: 8
         if: steps.coming_soon.outputs.off == 'true'
+        # Skips files the prefix already holds, as in the deploy job; the
+        # helper comes from the platform checkout above (`platform_ref`).
+        env:
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
             --delete \
-            --cache-control "no-cache, must-revalidate"
+            --cache-control "no-cache, must-revalidate" \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
+          fi
           echo "::notice::Launch preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"
 
       - name: Record the launch preview deployment
