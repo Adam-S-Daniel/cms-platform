@@ -78,6 +78,16 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# The stamp the nightly check compares (docs/SITE-ANALYTICS.md, "Keeping the
+# stacks current"): a digest of the files this stack is built from, and the
+# platform release they came from. A hand deploy stamps the stack the same
+# way the Analytics stacks workflow does.
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+command -v python3 >/dev/null 2>&1 || error "python3 not found (it computes the template digest)."
+TEMPLATE_DIGEST="$(PYTHONPATH="$REPO_ROOT/scripts" python3 -P -m analytics_stacks.digest --root "$REPO_ROOT" api)" \
+  || error "Could not compute the template digest; nothing was deployed."
+[[ "$TEMPLATE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || error "The template digest is malformed; nothing was deployed."
+
 if [[ -z "$HOSTED_ZONE_ID" ]]; then
   info "Looking up the Route 53 hosted zone for ${APEX_DOMAIN}…"
   HOSTED_ZONE_ID="$(aws route53 list-hosted-zones-by-name --dns-name "$APEX_DOMAIN" \
@@ -117,6 +127,7 @@ DEPLOY_ARGS=(
   "HostedZoneId=${HOSTED_ZONE_ID}"
   "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}"
   "PlatformRelease=${RELEASE}"
+  "TemplateDigest=${TEMPLATE_DIGEST}"
 )
 info "Deploying stack ${ANALYTICS_API_STACK_NAME} to ${AWS_REGION} (platform ${RELEASE}, origins ${ALLOWED_ORIGINS})"
 sam deploy "${DEPLOY_ARGS[@]}"

@@ -71,6 +71,21 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# The stamp the nightly check compares (docs/SITE-ANALYTICS.md, "Keeping the
+# stacks current"): a digest of the files this stack is built from, and the
+# platform release they came from. A hand deploy stamps the stack the same
+# way the Analytics stacks workflow does.
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+command -v python3 >/dev/null 2>&1 || error "python3 not found (it computes the template digest)."
+TEMPLATE_DIGEST="$(PYTHONPATH="$REPO_ROOT/scripts" python3 -P -m analytics_stacks.digest --root "$REPO_ROOT" infrastructure)" \
+  || error "Could not compute the template digest; nothing was deployed."
+[[ "$TEMPLATE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || error "The template digest is malformed; nothing was deployed."
+
+if ! RELEASE="$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null)"; then
+  RELEASE="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || RELEASE="unknown"
+fi
+[[ "$RELEASE" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]] || RELEASE="unknown"
+
 if [[ -z "$PRODUCTION_DISTRIBUTION_ID" ]]; then
   info "Reading the production distribution id from stack ${BOOTSTRAP_STACK_NAME}…"
   # Never echo the CLI's error: it can carry an ARN (account id).
@@ -90,7 +105,7 @@ if [[ -n "$CFN_ROLE_ARN" ]]; then
   info "Deploying through the CloudFormation service role"
 fi
 
-info "Deploying stack ${ANALYTICS_STACK_NAME} to ${AWS_REGION}"
+info "Deploying stack ${ANALYTICS_STACK_NAME} to ${AWS_REGION} (platform ${RELEASE})"
 aws cloudformation deploy \
   --template-file template.yaml \
   --stack-name "$ANALYTICS_STACK_NAME" \
@@ -103,7 +118,9 @@ aws cloudformation deploy \
   "GitHubRepo=${GITHUB_REPO}" \
   "ResourcePrefix=${RESOURCE_PREFIX}" \
   "ProductionDistributionId=${PRODUCTION_DISTRIBUTION_ID}" \
-  "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}"
+  "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}" \
+  "PlatformRelease=${RELEASE}" \
+  "TemplateDigest=${TEMPLATE_DIGEST}"
 
 info "Done. Next (docs/SITE-ANALYTICS.md, Rollout):"
 info "  - repository secret ANALYTICS_ROLLUP_ROLE_ARN = the stack's AnalyticsRollupRoleArn output"

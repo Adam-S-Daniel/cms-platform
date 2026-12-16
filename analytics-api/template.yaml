@@ -62,6 +62,16 @@ Parameters:
     AllowedPattern: "^[A-Za-z0-9._/+-]{1,100}$"
     Description: "The cms-platform tag this API was deployed from (deploy.sh sets it)"
 
+  # The stamp the nightly check compares with the platform's
+  # (scripts/analytics_stacks/digest.py, docs/SITE-ANALYTICS.md "Keeping the
+  # stacks current"). It lands on the function's environment, because a
+  # parameter-only change counts as "no changes" and would never be written.
+  TemplateDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9a-f]{64}$"
+    Description: "sha256 of the files this stack was built from (deploy.sh and the Analytics stacks workflow set it)"
+
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
 
@@ -133,6 +143,7 @@ Resources:
           GITHUB_REPOSITORY: !Ref GitHubRepository
           ALLOWED_ORIGINS: !Ref AllowedOrigins
           PLATFORM_RELEASE: !Ref PlatformRelease
+          TEMPLATE_DIGEST: !Ref TemplateDigest
       Events:
         GetRollup:
           Type: HttpApi
