@@ -50,6 +50,9 @@ class Verdict:
     destructive: bool = False
     reasons: list[str] = field(default_factory=list)
     rows: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+    # classify_one only: the logical id, when its change is routine and
+    # replaces nothing, so its name and ARN hold (a cause others may name).
+    in_place: str | None = None
 
 
 def _property_name(target: dict) -> str:
@@ -65,11 +68,24 @@ def _property_name(target: dict) -> str:
 
 
 STABLE_ATTRIBUTES = frozenset({"", "Arn"})
+# The only (type, property) pairs a reference knock-on may touch: what the
+# analytics-api template (and SAM's expansion of it) wires by reference.
+# A trust policy, a bucket or anything else naming a changed resource still
+# waits for approval.
+DEPENDENT_PROPERTIES: dict[str, frozenset[str]] = {
+    "AWS::ApiGatewayV2::Api": frozenset({"Body"}),
+    "AWS::ApiGatewayV2::Stage": frozenset({"ApiId"}),
+    "AWS::ApiGatewayV2::ApiMapping": frozenset({"ApiId"}),
+    "AWS::Lambda::Permission": frozenset({"FunctionName", "SourceArn"}),
+    "AWS::Lambda::Function": frozenset({"Role"}),
+}
 DEPENDENT_SOURCES = frozenset({"ResourceAttribute", "ResourceReference"})
 
 
-def _cause(detail: dict) -> str | None:
+def _cause(detail: dict, rtype: str) -> str | None:
     """The logical id a dependent detail names, or None if not that shape."""
+    if _property_name(detail.get("Target") or {}) not in DEPENDENT_PROPERTIES.get(rtype, ()):
+        return None
     if detail.get("Evaluation") != "Dynamic" or detail.get("ChangeSource") not in DEPENDENT_SOURCES:
         return None
     if (detail.get("Target") or {}).get("Attribute") != "Properties":
@@ -93,7 +109,7 @@ def classify(changes: list[dict]) -> Verdict:
     stable: set[str] = set()
     while True:
         verdicts = [classify_one(c, stable) for c in changes]
-        grown = {v.rows[0][0] for v in verdicts if v.routine and v.rows and v.rows[0][3] == "False"}
+        grown = {v.in_place for v in verdicts if v.routine and v.in_place}
         if grown <= stable:
             break
         stable |= grown
@@ -140,11 +156,12 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
     if any(not isinstance(d, dict) for d in details):
         refuse(f"{logical}: an unreadable change detail")
         details = []
-    causes = {_cause(d) for d in details}
-    own = [d for d in details if _cause(d) is None]
+    causes = {_cause(d, rtype) for d in details}
+    own = [d for d in details if _cause(d, rtype) is None]
     if details and not own and v.routine and replacement in {"False", "Conditional"} and causes <= stable - {logical}:
         # Only references to resources updated in place: a no-op.
         v.rows[0] = (logical, rtype, action, f"{replacement} (references {', '.join(sorted(causes))})", v.rows[0][4])
+        v.in_place = logical if replacement == "False" else None
         return v
     if replacement in {"True", "Conditional"}:
         v.destructive = True
@@ -158,7 +175,7 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
     for d in details:
         target = d.get("Target") or {}
         name = _property_name(target)
-        cause = _cause(d)
+        cause = _cause(d, rtype)
         if cause is not None and cause in stable and cause != logical:
             continue
         if d.get("Evaluation") != "Static":
@@ -169,6 +186,7 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
             refuse(f"{logical}: {name or 'an unnamed property'}")
         if target.get("RequiresRecreation") not in (None, "Never"):
             refuse(f"{logical}: {name or 'a property'} may require recreation")
+    v.in_place = logical if v.routine and replacement == "False" else None
     return v
 
 

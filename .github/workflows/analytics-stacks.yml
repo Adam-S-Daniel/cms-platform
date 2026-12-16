@@ -18,9 +18,11 @@
 #                   run here, unattended (scripts/analytics_stacks/changeset.py
 #                   has the list); empty ones are deleted.
 #   deploy-approved anything not routine waits for the owner at the site's
-#                   `aws` environment, then runs the same change sets. A run
-#                   that a newer bump superseded deletes its change sets and
-#                   ends green.
+#                   `aws` environment, then runs the same change sets.
+# SUPERSEDED. Only the release platform.lock on main names may deploy: both
+# deploy jobs read it before running anything, and `deploy` again just before
+# a routine execute. A superseded run deletes its change sets and ends green,
+# so an older run (queued late, or re-run) never overwrites a newer release.
 # A removal or replacement also needs a dispatch with allow_destructive.
 #
 # WHICH RELEASE. The commit this reusable was called at, resolved from the job
@@ -257,7 +259,33 @@ jobs:
       - name: Install the YAML parser
         run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
 
+      # Runs queue on the group in the order their checks finish, not push
+      # order, and a re-run of an old run looks stale too. Only the release
+      # platform.lock on main names may deploy: an older one never overwrites it.
+      - name: Is this run superseded?
+        id: lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          lock="$RUNNER_TEMP/platform.lock"
+          if ! gh api "repos/$REPOSITORY/contents/platform.lock?ref=main" \
+               -H "Accept: application/vnd.github.raw+json" > "$lock" 2>/dev/null; then
+            echo "::error::could not read platform.lock on main"
+            exit 1
+          fi
+          python3 -P -m analytics_stacks.deploy superseded --lock "$lock" --release "$RELEASE" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Skip a superseded run
+        if: steps.lock.outputs.superseded == 'true'
+        run: echo "::notice::platform.lock on main no longer names this run's release; a newer bump's run deploys its own"
+
       - name: Assume the analytics stack deploy role
+        if: steps.lock.outputs.superseded == 'false'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ secrets.deploy_role_arn }}
@@ -268,6 +296,7 @@ jobs:
       # `change_sets` and the job summary. Masks the account id first.
       - name: Prepare the change sets
         id: prepare
+        if: steps.lock.outputs.superseded == 'false'
         env:
           PYTHONPATH: .cms-platform/scripts
           REPOSITORY: ${{ github.repository }}
@@ -281,8 +310,41 @@ jobs:
             --repository "$REPOSITORY" --release "$RELEASE" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
             --allow-destructive "$ALLOW_DESTRUCTIVE" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
-      - name: Run the routine change sets
+      # Preparing takes minutes: a newer bump may have landed meanwhile.
+      - name: Is this run superseded now?
+        id: relock
         if: steps.prepare.outputs.route == 'routine'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          lock="$RUNNER_TEMP/platform.lock"
+          if ! gh api "repos/$REPOSITORY/contents/platform.lock?ref=main" \
+               -H "Accept: application/vnd.github.raw+json" > "$lock" 2>/dev/null; then
+            echo "::error::could not read platform.lock on main"
+            exit 1
+          fi
+          python3 -P -m analytics_stacks.deploy superseded --lock "$lock" --release "$RELEASE" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Delete the superseded routine change sets
+        if: steps.prepare.outputs.route == 'routine' && steps.relock.outputs.superseded == 'true'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          CHANGE_SETS: ${{ steps.prepare.outputs.change_sets }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy discard --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --change-sets "$CHANGE_SETS"
+          echo "::notice::platform.lock on main no longer names $RELEASE; a newer bump's run deploys its own release"
+
+      - name: Run the routine change sets
+        if: steps.prepare.outputs.route == 'routine' && steps.relock.outputs.superseded == 'false'
         env:
           PYTHONPATH: .cms-platform/scripts
           REPOSITORY: ${{ github.repository }}

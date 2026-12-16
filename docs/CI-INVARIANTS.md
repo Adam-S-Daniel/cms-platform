@@ -323,9 +323,11 @@ concurrency group, and neither has the workflow or its `examples/site` caller.
 The job before it, `deploy`, keeps a job-level group
 (`analytics-stacks-deploy`, `cancel-in-progress: false`): it never waits on a
 person, and it stops two runs building change sets on one stack at once. A
-newer bump's run therefore never queues behind an unapproved one. The parked
-run, once approved, reads `platform.lock` on `main` and deletes its change sets
-if a newer bump has superseded it. `deploy` also checks the `aws` environment
+newer bump's run therefore never queues behind an unapproved one. The group
+queues runs in the order their checks finish, not push order, so both deploy
+jobs read `platform.lock` on `main` first (and `deploy` again before a routine
+execute): a superseded run deletes its change sets and ends green, and an
+older release never overwrites a newer one. `deploy` also checks the `aws` environment
 exists with a required reviewer and a `main`-only branch policy
 (`scripts/verify-repo-settings-environment.js`) before `deploy-approved` can
 name it, because naming a missing environment creates it unprotected. Locked by

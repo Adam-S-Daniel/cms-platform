@@ -421,9 +421,11 @@ overwritten object.
   (`scripts/analytics_stacks/changeset.py`). The knock-on changes
   CloudFormation lists after one also pass: a resource whose every detail is
   a `Dynamic` reference to `<id>` or `<id>.Arn` of a resource that same
-  change set updates routinely in place (the HTTP API's `Body`, the event
-  permissions, the function's `Role`). An in-place update keeps the name and
-  ARN, so the reference does not change. Until a real API change set has
+  change set updates routinely in place, on one of the wired-by-reference
+  properties only (the HTTP API's `Body`, a stage's or API mapping's
+  `ApiId`, the event permissions' `FunctionName` or `SourceArn`, the
+  function's `Role`). An in-place update keeps the name and ARN, so the
+  reference does not change. Until a real API change set has
   been seen, expect the first API redeploy to wait for approval anyway if
   CloudFormation shapes it differently.
 - **Anything else** waits for Adam at the site's `aws` environment. That
@@ -434,8 +436,11 @@ overwritten object.
   `allow_destructive: true`.
 - **An empty change set** is deleted; the other stack's change set, if
   any, goes on.
-- **A superseded run.** An approved run whose release `platform.lock` on
-  `main` no longer names deletes its change sets and ends green.
+- **A superseded run.** Only the release `platform.lock` on `main` names
+  deploys. Both deploy jobs read it before anything else, and the routine
+  path again just before it executes; a run that no longer matches (queued
+  behind a newer bump, re-run later, or approved late) deletes its change
+  sets and ends green, so an older release never overwrites a newer one.
 - **A collision.** Executing a change set deletes the others on that stack.
   When a run finds its change set gone, it checks again, and `current` counts
   as success.

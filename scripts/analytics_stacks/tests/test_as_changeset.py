@@ -166,6 +166,16 @@ DEPENDENT_NOT_ROUTINE = {
     "replacement true": code_only(
         change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), replacement="True")),
     "its own cause": [change("AnalyticsApiFunction", FN, ref("Code", "AnalyticsApiFunction.Arn"))],
+    "a trust policy naming the function": code_only(
+        change("SomeRole", ROLE, ref("AssumeRolePolicyDocument", "AnalyticsApiFunction.Arn"))),
+    "a bucket naming the function": code_only(
+        change("SomeBucket", "AWS::S3::Bucket", ref("BucketName", "AnalyticsApiFunction", recreation="Always"),
+               replacement="Conditional")),
+    "a stage behind an api that may be replaced": code_only(
+        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), replacement="Conditional"),
+        change("Stage2", "AWS::ApiGatewayV2::Stage",
+               ref("ApiId", "AnalyticsHttpApi2", source="ResourceReference", recreation="Always"),
+               replacement="Conditional")),
     "a direct modification evaluated dynamic": code_only(
         change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn", source="DirectModification"))),
 }
@@ -174,3 +184,10 @@ DEPENDENT_NOT_ROUTINE = {
 @pytest.mark.parametrize("key", sorted(DEPENDENT_NOT_ROUTINE))
 def test_dependent_not_routine(key: str) -> None:
     assert not classify(DEPENDENT_NOT_ROUTINE[key]).routine
+
+
+def test_a_reference_chain_through_an_api_updated_in_place_stays_routine() -> None:
+    v = classify(code_only(change("AnalyticsHttpApiApiGatewayDefaultStage", "AWS::ApiGatewayV2::Stage",
+                                  ref("ApiId", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
+                                  replacement="Conditional")))
+    assert v.routine and not v.destructive, v.reasons

@@ -90,9 +90,30 @@ test.describe("analytics-stacks.yml (#1331)", () => {
     expect(verify.run).toContain("--environment aws --require-reviewers");
   });
 
+  test("both deploy jobs read platform.lock on main before they run anything; deploy again before execute", () => {
+    const isLockRead = (s) => String(s.run || "").includes("analytics_stacks.deploy superseded");
+    const runsStacks = (s) => /analytics_stacks\.deploy (prepare|execute)\b/.test(String(s.run || ""));
+    for (const name of ["deploy", "deploy-approved"]) {
+      const st = steps(stacks.jobs[name]);
+      const firstLock = st.findIndex(isLockRead);
+      const firstCreds = st.findIndex((s) => String(s.uses || "").startsWith("aws-actions/configure-aws-credentials@"));
+      expect(firstLock, `${name} reads platform.lock`).toBeGreaterThanOrEqual(0);
+      expect(firstLock, `${name} reads it before assuming the role`).toBeLessThan(firstCreds);
+      for (const s of st.filter(runsStacks)) expect(String(s.if), `${s.name} is gated on the lock`).toContain("superseded == 'false'");
+    }
+    const st = steps(stacks.jobs.deploy);
+    const exec = st.findIndex((s) => String(s.run || "").includes("analytics_stacks.deploy execute"));
+    const relock = st.findIndex((s, i) => i > st.findIndex((x) => String(x.run || "").includes("deploy prepare")) && isLockRead(s));
+    expect(relock).toBeGreaterThan(0);
+    expect(relock).toBeLessThan(exec);
+    expect(String(st[exec].if)).toContain(`steps.${st[relock].id}.outputs.superseded == 'false'`);
+  });
+
   test("deploy deletes its change sets on a failure or a cancel (a timeout cancels)", () => {
-    const cleanup = steps(stacks.jobs.deploy).find((s) => String(s.run || "").includes("deploy discard"));
-    expect(cleanup, "a step running `deploy discard`").toBeTruthy();
+    const cleanup = steps(stacks.jobs.deploy).find(
+      (s) => String(s.run || "").includes("deploy discard") && String(s.if || "").includes("failure()"),
+    );
+    expect(cleanup, "a failure step running `deploy discard`").toBeTruthy();
     expect(String(cleanup.if)).toContain("failure()");
     expect(String(cleanup.if)).toContain("cancelled()");
   });
