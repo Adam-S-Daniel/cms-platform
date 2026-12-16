@@ -6,7 +6,7 @@
         --feed FEED --out OUT --last-day D --window 7 --window 30 ... \\
         [--source archive|logs] [--sandbox | --goaccess /usr/bin/goaccess]
     python3 -m analytics_modules.report_goaccess image
-    python3 -m analytics_modules.report_goaccess pull
+    python3 -m analytics_modules.report_goaccess pull [--archive FILE]
 
 `feed` reads a day range from the scrambled archive (archive/scrambled-ips/v1
 layout: YYYY/MM/YYYY-MM-DD.jsonl.gz) or from downloaded raw log folders
@@ -31,12 +31,15 @@ cooldown in .github/dependabot.yml), in a container with no network, no
 capabilities, a read-only root, the feed mounted read-only and one empty
 scratch folder to write to. GoAccess parses text that anyone on the internet
 can put in a request, so the job gives it nothing else to reach. `image`
-prints that pinned reference; `pull` pulls it. A pull that Docker Hub refuses
-is tried once more with no stored registry login (an empty DOCKER_CONFIG):
-a runner can carry a Docker Hub login that the registry rejects, while the
-image is public. Either way the reference is pulled by digest, so the bytes
-are the pinned ones or the pull fails. `--goaccess` runs a
-local binary instead, for development.
+prints that pinned reference; `pull` makes it present. With `--archive` (a
+file the workflow keeps in actions/cache, keyed by the digest) it loads the
+image from there and asks Docker Hub only when that file is missing or holds
+anything but the pinned digest, then saves what it pulled. A pull Docker Hub
+refuses is retried with no stored registry login (an empty DOCKER_CONFIG: a
+runner can carry a Docker Hub login the registry rejects, while the image is
+public), in up to three rounds that back off. Either way the image is named by
+digest, so the bytes are the pinned ones or the step fails. `--goaccess` runs
+a local binary instead, for development.
 
 Output names counts only, never a path, address, user agent or referrer.
 """
@@ -53,6 +56,7 @@ import secrets
 import subprocess  # nosec B404  # runs GoAccess with an argument list, no shell
 import sys
 import tempfile
+import time
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass
@@ -422,20 +426,80 @@ def cmd_image(args) -> int:
     return 0
 
 
-def pull_image(image: str, run=subprocess.run) -> bool:
-    """Pull `image`; on failure, once more without any stored registry login."""
-    cmd = ["docker", "pull", "--quiet", image]
-    if run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:  # nosec B603
+# Seconds to wait before each round of pulls. A round tries the runner's
+# stored registry login, then none. Docker Hub refusals come in bursts (a
+# rejected login, then 429s on the token endpoint), so later rounds wait.
+PULL_BACKOFF = (0, 20, 60)
+
+
+def _quiet(run, cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, **kwargs)  # nosec B603
+
+
+def load_archive(image: str, archive: Path, run=subprocess.run) -> bool:
+    """Load `archive` (a `docker save` of `image`) and confirm it is the pinned image.
+
+    Docker resolves `name:tag@sha256:...` only against content whose digest
+    matches, so an archive holding anything else fails the inspect and the
+    caller pulls instead."""
+    if not archive.is_file():
+        return False
+    if _quiet(run, ["docker", "load", "--quiet", "--input", str(archive)]).returncode == 0 and \
+            _quiet(run, ["docker", "image", "inspect", "--format", "{{.Id}}", image]).returncode == 0:
         return True
-    print("::notice::report: the image pull was refused; trying again with no registry login")
-    with tempfile.TemporaryDirectory() as empty:
-        env = {**os.environ, "DOCKER_CONFIG": empty}
-        result = run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, env=env)  # nosec B603
-    if result.returncode == 0:
+    print("::notice::report: the cached image is not the pinned one; pulling instead")
+    return False
+
+
+def save_archive(image: str, archive: Path, run=subprocess.run) -> bool:
+    """Write the pulled `image` to `archive` for the next run's cache.
+
+    Saved by its tag, not its digest: an archive saved by digest loads as an
+    unnamed image that the pinned reference no longer finds."""
+    name = image.split("@", 1)[0]
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if _quiet(run, ["docker", "tag", image, name]).returncode == 0 and \
+            _quiet(run, ["docker", "save", "--output", str(archive), name]).returncode == 0:
         return True
+    archive.unlink(missing_ok=True)
+    print("::warning::report: could not save the image for the cache; the next run pulls again")
+    return False
+
+
+def pull_image(image: str, run=subprocess.run, sleep=time.sleep) -> bool:
+    """Pull `image` by digest, in rounds: the stored registry login, then none.
+
+    The runner's stored Docker Hub login is sometimes refused although the
+    image is public, so each round retries with an empty DOCKER_CONFIG."""
+    result = None
+    for wait in PULL_BACKOFF:
+        if wait:
+            print(f"::notice::report: the image pull was refused; trying again in {wait}s")
+            sleep(wait)
+        cmd = ["docker", "pull", "--quiet", image]
+        if (result := _quiet(run, cmd)).returncode == 0:
+            return True
+        with tempfile.TemporaryDirectory() as empty:
+            if (result := _quiet(run, cmd, env={**os.environ, "DOCKER_CONFIG": empty})).returncode == 0:
+                return True
     reason = (result.stderr or b"").decode("utf-8", "replace").strip().splitlines()
     print(f"report: docker pull failed: {reason[-1] if reason else 'no reason given'}", file=sys.stderr)
     return False
+
+
+def fetch_image(image: str, archive: Path | None = None, run=subprocess.run, sleep=time.sleep) -> str | None:
+    """Make the pinned `image` present: from `archive` if it holds it, else a pull.
+
+    Returns "cache" or "pull", or None when neither worked. After a pull the
+    image is saved to `archive`, so Docker Hub is asked once per digest, not
+    once per run."""
+    if archive is not None and load_archive(image, archive, run):
+        return "cache"
+    if not pull_image(image, run, sleep):
+        return None
+    if archive is not None:
+        save_archive(image, archive, run)
+    return "pull"
 
 
 def cmd_pull(args) -> int:
@@ -444,9 +508,10 @@ def cmd_pull(args) -> int:
     except (OSError, ValueError) as err:
         print(f"report: {err}", file=sys.stderr)
         return 1
-    if not pull_image(image):
+    how = fetch_image(image, Path(args.archive) if args.archive else None)
+    if how is None:
         return 1
-    print(f"Pulled {image.split('@', 1)[0]}")
+    print(f"{'Loaded' if how == 'cache' else 'Pulled'} {image.split('@', 1)[0]}{' from the cache' if how == 'cache' else ''}")
     return 0
 
 
@@ -484,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("image")
     i.set_defaults(func=cmd_image)
     p = sub.add_parser("pull")
+    p.add_argument("--archive", help="a docker save of the image: loaded if it holds the pinned one, written after a pull")
     p.set_defaults(func=cmd_pull)
     args = parser.parse_args(argv)
     return args.func(args)

@@ -636,14 +636,49 @@ jobs:
       # it they read the raw logs, scrambled in memory first.
       # GoAccess comes from the image that analytics_modules/goaccess/Dockerfile
       # pins by tag and digest (Dependabot keeps it current, 7 days after each
-      # release). A pull by digest gets those exact bytes or fails.
-      - name: "Report: pull the pinned GoAccess image"
+      # release). A pull by digest gets those exact bytes or fails. The image
+      # is kept in this repository's actions/cache under its digest, so Docker
+      # Hub is asked once per GoAccess release rather than every night;
+      # `pull --archive` checks the cached image's digest before using it.
+      - name: "Report: GoAccess image cache key"
+        id: goaccess
         if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess' }}
         env:
           PYTHONPATH: .cms-platform/scripts
         run: |
           set -euo pipefail
-          python3 -P -m analytics_modules.report_goaccess pull
+          image="$(python3 -P -m analytics_modules.report_goaccess image)"
+          echo "key=goaccess-image-${RUNNER_OS}-${RUNNER_ARCH}-${image##*@sha256:}" >> "$GITHUB_OUTPUT"
+          echo "archive=${RUNNER_TEMP}/goaccess-image/image.tar" >> "$GITHUB_OUTPUT"
+
+      # Fail-open: a cache-service error is a miss, and a miss is a pull.
+      - name: "Report: restore the GoAccess image"
+        id: goaccess-restore
+        if: ${{ !cancelled() && steps.goaccess.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/goaccess-image
+          key: ${{ steps.goaccess.outputs.key }}
+
+      - name: "Report: pull the pinned GoAccess image"
+        id: goaccess-pull
+        if: ${{ !cancelled() && steps.goaccess.outcome == 'success' }}
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          ARCHIVE: ${{ steps.goaccess.outputs.archive }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_modules.report_goaccess pull --archive "$ARCHIVE"
+          [[ -s "$ARCHIVE" ]] && echo "saved=true" >> "$GITHUB_OUTPUT" || true
+
+      - name: "Report: save the GoAccess image"
+        if: ${{ !cancelled() && steps.goaccess-restore.outputs.cache-hit != 'true' && steps.goaccess-pull.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/goaccess-image
+          key: ${{ steps.goaccess.outputs.key }}
 
       - name: "Report: download the source"
         id: report

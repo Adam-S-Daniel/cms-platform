@@ -235,7 +235,12 @@ Reports end two days back, the newest day whose logs are complete.
 pins the image the upstream project publishes
 (`docker.io/allinurl/goaccess`) by tag and digest. Nothing builds that file:
 the workflow pulls the image on its `FROM` line, and a pull by digest gets
-those exact bytes or fails. Dependabot's docker ecosystem keeps the pin
+those exact bytes or fails. The pulled image is kept in the repository's
+actions/cache under its digest, so Docker Hub is asked once per release, not
+every night or every CI run: `report_goaccess pull --archive` loads the cached
+copy when its digest matches and pulls (retrying with no runner login, then
+backing off) only when it does not. Docker Hub refused CI pulls for an hour on
+2026-12-16. Dependabot's docker ecosystem keeps the pin
 current, 7 days after each release (`.github/dependabot.yml`; docker takes no
 longer wait for a major release). The manifest-path allowlist names that
 Dockerfile by exact path, so a bump auto-merges once `self-ci` passes, and
