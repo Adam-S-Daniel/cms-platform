@@ -643,9 +643,7 @@ jobs:
           PYTHONPATH: .cms-platform/scripts
         run: |
           set -euo pipefail
-          image="$(python3 -P -m analytics_modules.report_goaccess image)"
-          docker pull --quiet "$image" >/dev/null
-          echo "Pulled ${image%%@*}"
+          python3 -P -m analytics_modules.report_goaccess pull
 
       - name: "Report: download the source"
         id: report

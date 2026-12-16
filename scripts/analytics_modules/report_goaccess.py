@@ -6,6 +6,7 @@
         --feed FEED --out OUT --last-day D --window 7 --window 30 ... \\
         [--source archive|logs] [--sandbox | --goaccess /usr/bin/goaccess]
     python3 -m analytics_modules.report_goaccess image
+    python3 -m analytics_modules.report_goaccess pull
 
 `feed` reads a day range from the scrambled archive (archive/scrambled-ips/v1
 layout: YYYY/MM/YYYY-MM-DD.jsonl.gz) or from downloaded raw log folders
@@ -30,7 +31,11 @@ cooldown in .github/dependabot.yml), in a container with no network, no
 capabilities, a read-only root, the feed mounted read-only and one empty
 scratch folder to write to. GoAccess parses text that anyone on the internet
 can put in a request, so the job gives it nothing else to reach. `image`
-prints that pinned reference for the workflow to pull. `--goaccess` runs a
+prints that pinned reference; `pull` pulls it. A pull that Docker Hub refuses
+is tried once more with no stored registry login (an empty DOCKER_CONFIG):
+a runner can carry a Docker Hub login that the registry rejects, while the
+image is public. Either way the reference is pulled by digest, so the bytes
+are the pinned ones or the pull fails. `--goaccess` runs a
 local binary instead, for development.
 
 Output names counts only, never a path, address, user agent or referrer.
@@ -417,6 +422,34 @@ def cmd_image(args) -> int:
     return 0
 
 
+def pull_image(image: str, run=subprocess.run) -> bool:
+    """Pull `image`; on failure, once more without any stored registry login."""
+    cmd = ["docker", "pull", "--quiet", image]
+    if run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:  # nosec B603
+        return True
+    print("::notice::report: the image pull was refused; trying again with no registry login")
+    with tempfile.TemporaryDirectory() as empty:
+        env = {**os.environ, "DOCKER_CONFIG": empty}
+        result = run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, env=env)  # nosec B603
+    if result.returncode == 0:
+        return True
+    reason = (result.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+    print(f"report: docker pull failed: {reason[-1] if reason else 'no reason given'}", file=sys.stderr)
+    return False
+
+
+def cmd_pull(args) -> int:
+    try:
+        image = image_from_dockerfile()
+    except (OSError, ValueError) as err:
+        print(f"report: {err}", file=sys.stderr)
+        return 1
+    if not pull_image(image):
+        return 1
+    print(f"Pulled {image.split('@', 1)[0]}")
+    return 0
+
+
 def _window(value: str) -> int:
     try:
         n = int(value)
@@ -450,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     b.set_defaults(func=cmd_build)
     i = sub.add_parser("image")
     i.set_defaults(func=cmd_image)
+    p = sub.add_parser("pull")
+    p.set_defaults(func=cmd_pull)
     args = parser.parse_args(argv)
     return args.func(args)
 

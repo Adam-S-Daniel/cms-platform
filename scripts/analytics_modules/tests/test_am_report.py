@@ -224,3 +224,54 @@ def test_full_referring_urls_are_turned_off():
     # referring URLs, which can name one person's page or search.
     assert "REFERRERS" in report.IGNORED_PANELS and "HOSTS" in report.IGNORED_PANELS
     assert "referrers" not in {key for key, _, _ in report.PANELS}
+
+
+class _FakeRun:
+    """Stands in for subprocess.run: records calls, answers with set return codes."""
+
+    def __init__(self, codes, stderr=b""):
+        self.codes = list(codes)
+        self.stderr = stderr
+        self.calls = []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, self.codes.pop(0), stdout=None, stderr=self.stderr)
+
+
+IMAGE = "docker.io/example/goaccess:1.0@sha256:" + "a" * 64
+
+
+def test_pull_succeeds_first_time_without_retry():
+    run = _FakeRun([0])
+    assert report.pull_image(IMAGE, run=run) is True
+    assert len(run.calls) == 1
+    assert run.calls[0][0] == ["docker", "pull", "--quiet", IMAGE]
+    assert "env" not in run.calls[0][1]
+
+
+def test_refused_pull_retries_once_with_an_empty_docker_config(capsys):
+    run = _FakeRun([1, 0])
+    assert report.pull_image(IMAGE, run=run) is True
+    assert len(run.calls) == 2
+    cmd, kwargs = run.calls[1]
+    assert cmd == ["docker", "pull", "--quiet", IMAGE]
+    config = kwargs["env"]["DOCKER_CONFIG"]
+    assert config and config != os.environ.get("DOCKER_CONFIG")
+    assert not Path(config).exists()  # the empty folder is removed afterwards
+    assert "no registry login" in capsys.readouterr().out
+
+
+def test_pull_fails_when_both_tries_fail(capsys):
+    run = _FakeRun([1, 1], stderr=b"line one\nauthentication required\n")
+    assert report.pull_image(IMAGE, run=run) is False
+    assert len(run.calls) == 2
+    assert "authentication required" in capsys.readouterr().err
+
+
+def test_pull_command_uses_the_pinned_reference(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(report, "pull_image", lambda image: seen.append(image) or True)
+    assert report.main(["pull"]) == 0
+    assert seen == [report.image_from_dockerfile()]
+    assert "@" not in capsys.readouterr().out

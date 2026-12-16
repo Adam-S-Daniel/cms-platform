@@ -590,9 +590,7 @@ jobs:
           PYTHONPATH: scripts
         run: |
           set -euo pipefail
-          image="$(python3 -P -m analytics_modules.report_goaccess image)"
-          docker pull --quiet "$image" >/dev/null
-          echo "Pulled ${image%%@*}"
+          python3 -P -m analytics_modules.report_goaccess pull
 
       - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup, analytics_modules, analytics_stacks and oauth-proxy tests
         if: ${{ steps.salience.outputs.run != 'false' }}
