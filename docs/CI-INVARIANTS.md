@@ -315,6 +315,22 @@ This is not the "a required check gets no `concurrency` group" rule
 anything that can occupy a group indefinitely turns every later run into a
 silent, job-less cancellation.
 
+### `analytics-stacks.yml`: the second human-gated job (#1331)
+
+`analytics-stacks.yml`'s `deploy-approved` job waits at the site's `aws`
+environment for every analytics stack change that is not routine. It has no
+concurrency group, and neither has the workflow or its `examples/site` caller.
+The job before it, `deploy`, keeps a job-level group
+(`analytics-stacks-deploy`, `cancel-in-progress: false`): it never waits on a
+person, and it stops two runs building change sets on one stack at once. A
+newer bump's run therefore never queues behind an unapproved one. The parked
+run, once approved, reads `platform.lock` on `main` and deletes its change sets
+if a newer bump has superseded it. `deploy` also checks the `aws` environment
+exists with a required reviewer and a `main`-only branch policy
+(`scripts/verify-repo-settings-environment.js`) before `deploy-approved` can
+name it, because naming a missing environment creates it unprotected. Locked by
+`e2e/analytics-stacks-workflows.test.js`. It publishes no required context.
+
 ### The sequel: a constant group across a MATRIX is the same bug, renamed
 
 `apply` is a two-leg matrix (one per owner; an installation token is per

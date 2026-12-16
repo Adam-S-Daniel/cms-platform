@@ -376,6 +376,34 @@ CFN_SERVICE_ROLE_ARN=<service role arn> PERMISSIONS_BOUNDARY_ARN=<boundary arn> 
   bash infrastructure/bootstrap/deploy.sh
 ```
 
+### Analytics stack roles and the `aws` environment (#1331)
+
+Two more secrets per site, for `analytics-stacks.yml` (deploys the analytics
+stacks when a bump merges) and `analytics-rollup.yml`'s `currency` gate. Their
+values are outputs of aws-estate's `site-deploy-bootstrap` stack
+(`infrastructure/site-deploy-bootstrap.yml`), deployed under `admin`:
+
+| Secret | Output (`Site1` = adamdaniel.ai, `Site2` = jodidaniel.com) | Role |
+|---|---|---|
+| `ANALYTICS_STACKS_CHECK_ROLE_ARN` | `Site<N>AnalyticsCheckRoleArn` | `gha-analytics-check-<prefix>`: describes the two analytics stacks, nothing else |
+| `ANALYTICS_STACKS_DEPLOY_ROLE_ARN` | `Site<N>AnalyticsDeployRoleArn` | `gha-analytics-deploy-<prefix>`: change sets on the two analytics stacks through `cfn-site-stacks` |
+
+Secrets, not variables: the site repositories are public (aws-estate keeps
+its own role ARNs in variables only because it is private). Without them,
+`Analytics stacks` ends green with a notice and the rollup's modules run
+ungated.
+
+**The `aws` environment** (`repo-settings.yml`, applied with a human
+`node scripts/audit-repo-settings.js --fix --yes`): Adam as required reviewer,
+`prevent_self_review: false` (a run he dispatches must stay approvable by
+him), deployments from `main` only (`deployment_branches: [main]`). Set
+`ANALYTICS_STACKS_DEPLOY_ROLE_ARN` only after
+`gh api repos/<owner>/<repo>/environments/aws` shows the reviewer: a job naming
+a missing environment creates it unprotected. The workflow also refuses to
+route to approval while the environment is missing or unprotected, and the
+deploy role's trust requires the `main` ref even on the `environment:aws`
+subject.
+
 ## Repository **variables** (not secrets) — site identity the workflows read via `vars.*`
 
 Don't set these by hand: the platform setter derives each from `APEX_DOMAIN` in the
