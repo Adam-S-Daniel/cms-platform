@@ -2,8 +2,7 @@
 
 A change set is ROUTINE, and applies with no approval, only when every change
 is a `Modify` of a logical id already in the stack, with `Replacement: False`,
-every detail `Evaluation: Static`, and touches only (plus the function's
-`sam build` Metadata, METADATA_OK):
+every detail `Evaluation: Static`, and touches only:
 
   - AWS::IAM::Role       Policies or Description (permission policies only,
                          never the trust policy or the boundary);
@@ -28,6 +27,26 @@ destructive, when every cause is a resource in the SAME change set that is
 itself a routine, unreplaced change. Any other detail on it, a `True`
 replacement or any other cause still needs approval.
 
+Two shapes CloudFormation lists that change nothing are passed over, on any
+resource (both seen on jodidaniel.com's first run, 2026-12-16; the fixtures in
+tests/fixtures/ are those change sets, sanitized):
+
+  - A parameter's shadow. A property whose value comes from a parameter is
+    listed twice: a `Static` `ParameterReference` detail and a `Dynamic`
+    `DirectModification` detail on the same path. The `Dynamic` one is
+    skipped only when a `Static` `ParameterReference` detail on the same
+    path carries the identical before and after values and the same
+    `RequiresRecreation`; that detail is then held to the rules above like
+    any other.
+  - The `sam build` label. `analytics-api/deploy.sh` (the hand deploy) builds
+    with `sam build`, which writes `Metadata: {SamResourceId: <id>}` on every
+    resource; CI's `cloudformation package` does not, so the first CI change
+    set after a hand deploy drops it everywhere. A `Static` change to exactly
+    `/Metadata/SamResourceId`, `RequiresRecreation: Never`, is skipped; any
+    other Metadata is not. A resource whose only change is that label, with
+    `Replacement: False`, is routine whatever its type (a widening of section
+    C's list, flagged to the owner: the label is read only by the SAM CLI).
+
 A change set is DESTRUCTIVE when it removes a resource or may replace one;
 that also needs a dispatch with `allow_destructive: true`.
 
@@ -43,11 +62,7 @@ ROUTINE_PROPERTIES: dict[str, frozenset[str]] = {
     "AWS::IAM::Role": frozenset({"Policies", "Description"}),
     "AWS::Lambda::Function": frozenset({"Code", "Environment"}),
 }
-# `sam build` (analytics-api/deploy.sh, the hand deploy) stamps the function
-# with `Metadata: {SamResourceId: ...}`; CI's `cloudformation package` does
-# not, so the first CI change set after a hand deploy drops it. Resource
-# metadata changes nothing the function does.
-METADATA_OK = frozenset({"AWS::Lambda::Function"})
+SAM_LABEL_PATH = "/Metadata/SamResourceId"
 
 
 @dataclass
@@ -71,6 +86,46 @@ def _property_name(target: dict) -> str:
         if len(parts) >= 2 and parts[0] == "Properties":
             return parts[1]
     return ""
+
+
+def _metadata_name(target: dict) -> str:
+    """`Metadata/<key>` for a Metadata detail, for the summary only."""
+    path = target.get("Path")
+    if target.get("Attribute") == "Metadata" and isinstance(path, str) and path.startswith("/Metadata/"):
+        return path.strip("/")
+    return ""
+
+
+def _is_sam_label(d: dict) -> bool:
+    """`sam build`'s SamResourceId label, and nothing else (see the header)."""
+    t = d.get("Target") or {}
+    return (
+        t.get("Attribute") == "Metadata"
+        and t.get("Path") == SAM_LABEL_PATH
+        and d.get("Evaluation") == "Static"
+        and d.get("ChangeSource") == "DirectModification"
+        and t.get("RequiresRecreation") in (None, "Never")
+    )
+
+
+def _is_parameter_shadow(d: dict, details: list[dict]) -> bool:
+    """A Dynamic DirectModification twin of a Static ParameterReference detail."""
+    t = d.get("Target") or {}
+    path = t.get("Path")
+    if (d.get("Evaluation") != "Dynamic" or d.get("ChangeSource") != "DirectModification"
+            or t.get("Attribute") != "Properties" or not isinstance(path, str) or not path
+            or "AfterValue" not in t):
+        return False
+    for other in details:
+        o = other.get("Target") or {}
+        if (other is not d and other.get("Evaluation") == "Static"
+                and other.get("ChangeSource") == "ParameterReference"
+                and o.get("Attribute") == "Properties" and o.get("Path") == path
+                and "AfterValue" in o and o.get("AfterValue") == t.get("AfterValue")
+                and o.get("BeforeValue") == t.get("BeforeValue")
+                and o.get("RequiresRecreation") == t.get("RequiresRecreation")):
+            return True
+    return False
 
 
 STABLE_ATTRIBUTES = frozenset({"", "Arn"})
@@ -147,7 +202,8 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
     action = str(rc.get("Action") or "?")
     replacement = str(rc.get("Replacement") or ("False" if action != "Modify" else "?"))
     details = rc.get("Details") or []
-    names = sorted({_property_name(d.get("Target") or {}) or "?" for d in details if isinstance(d, dict)})
+    names = sorted({_property_name(d.get("Target") or {}) or _metadata_name(d.get("Target") or {}) or "?"
+                    for d in details if isinstance(d, dict)})
     v.rows.append((logical, rtype, action, replacement, ", ".join(names) or "-"))
 
     if action != "Modify":
@@ -155,14 +211,25 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
         refuse(f"{logical}: {action}")
         return v
     scope = rc.get("Scope") or []
-    scopes_ok = {"Properties", "Metadata"} if rtype in METADATA_OK else {"Properties"}
-    if not scope or any(s not in scopes_ok for s in scope):
-        refuse(f"{logical}: a change outside its properties ({', '.join(map(str, scope)) or 'none listed'})")
     if not details:
         refuse(f"{logical}: a change with no details")
     if any(not isinstance(d, dict) for d in details):
         refuse(f"{logical}: an unreadable change detail")
         details = []
+    # The two shapes that change nothing (header): drop them, then judge the rest.
+    labels = [d for d in details if _is_sam_label(d)]
+    details = [d for d in details if not _is_sam_label(d) and not _is_parameter_shadow(d, details)]
+    scopes_ok = {"Properties", "Metadata"} if labels else {"Properties"}
+    if not scope or any(s not in scopes_ok for s in scope) or ("Metadata" in scope and not labels):
+        refuse(f"{logical}: a change outside its properties ({', '.join(map(str, scope)) or 'none listed'})")
+    if labels and "Properties" not in scope and not details and replacement == "False":
+        if v.routine:
+            v.in_place = logical
+        return v
+    if labels and not details:
+        v.destructive = replacement in {"True", "Conditional"}
+        refuse(f"{logical}: a label change that is not in place (replacement {replacement})")
+        return v
     causes = {_cause(d, rtype) for d in details}
     own = [d for d in details if _cause(d, rtype) is None]
     if details and not own and v.routine and replacement in {"False", "Conditional"} and causes <= stable - {logical}:
@@ -187,10 +254,6 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
         name = _property_name(target)
         cause = _cause(d, rtype)
         if cause is not None and cause in stable and cause != logical:
-            continue
-        if target.get("Attribute") == "Metadata" and rtype in METADATA_OK:
-            if d.get("Evaluation") != "Static" or target.get("RequiresRecreation") not in (None, "Never"):
-                refuse(f"{logical}: a metadata change that is not static")
             continue
         if d.get("Evaluation") != "Static":
             refuse(f"{logical}: {name or 'a property'} evaluated {d.get('Evaluation') or 'unknown'}")
