@@ -229,49 +229,128 @@ def test_full_referring_urls_are_turned_off():
 class _FakeRun:
     """Stands in for subprocess.run: records calls, answers with set return codes."""
 
-    def __init__(self, codes, stderr=b""):
+    def __init__(self, codes, stderr=b"", on_call=None):
         self.codes = list(codes)
         self.stderr = stderr
         self.calls = []
+        self.on_call = on_call
 
     def __call__(self, cmd, **kwargs):
         self.calls.append((cmd, kwargs))
-        return subprocess.CompletedProcess(cmd, self.codes.pop(0), stdout=None, stderr=self.stderr)
+        if self.on_call:
+            self.on_call(cmd)
+        stdout = b"c0ffee\n" if cmd[:2] == ["docker", "create"] else None
+        return subprocess.CompletedProcess(cmd, self.codes.pop(0), stdout=stdout, stderr=self.stderr)
 
 
 IMAGE = "docker.io/example/goaccess:1.0@sha256:" + "a" * 64
+PULL = ["docker", "pull", "--quiet", IMAGE]
+
+
+def _no_sleep(waits):
+    return waits.append
 
 
 def test_pull_succeeds_first_time_without_retry():
     run = _FakeRun([0])
-    assert report.pull_image(IMAGE, run=run) is True
-    assert len(run.calls) == 1
-    assert run.calls[0][0] == ["docker", "pull", "--quiet", IMAGE]
+    assert report.pull_image(IMAGE, run=run, sleep=_no_sleep([])) is True
+    assert [c for c, _ in run.calls] == [PULL]
     assert "env" not in run.calls[0][1]
 
 
-def test_refused_pull_retries_once_with_an_empty_docker_config(capsys):
+def test_refused_pull_retries_with_an_empty_docker_config(capsys):
     run = _FakeRun([1, 0])
-    assert report.pull_image(IMAGE, run=run) is True
-    assert len(run.calls) == 2
-    cmd, kwargs = run.calls[1]
-    assert cmd == ["docker", "pull", "--quiet", IMAGE]
-    config = kwargs["env"]["DOCKER_CONFIG"]
+    waits = []
+    assert report.pull_image(IMAGE, run=run, sleep=_no_sleep(waits)) is True
+    assert [c for c, _ in run.calls] == [PULL, PULL]
+    config = run.calls[1][1]["env"]["DOCKER_CONFIG"]
     assert config and config != os.environ.get("DOCKER_CONFIG")
     assert not Path(config).exists()  # the empty folder is removed afterwards
-    assert "no registry login" in capsys.readouterr().out
+    assert waits == []  # the anonymous try comes at once
 
 
-def test_pull_fails_when_both_tries_fail(capsys):
-    run = _FakeRun([1, 1], stderr=b"line one\nauthentication required\n")
-    assert report.pull_image(IMAGE, run=run) is False
-    assert len(run.calls) == 2
-    assert "authentication required" in capsys.readouterr().err
+def test_pull_backs_off_between_rounds_then_succeeds(capsys):
+    run = _FakeRun([1, 1, 1, 1, 1, 0])
+    waits = []
+    assert report.pull_image(IMAGE, run=run, sleep=_no_sleep(waits)) is True
+    assert len(run.calls) == 6
+    assert waits == [w for w in report.PULL_BACKOFF if w]
+    assert "trying again in" in capsys.readouterr().out
 
 
-def test_pull_command_uses_the_pinned_reference(monkeypatch, capsys):
+def test_pull_fails_after_every_round(capsys):
+    run = _FakeRun([1] * 6, stderr=b"line one\n429 Too Many Requests\n")
+    assert report.pull_image(IMAGE, run=run, sleep=_no_sleep([])) is False
+    assert len(run.calls) == 2 * len(report.PULL_BACKOFF)
+    assert "429 Too Many Requests" in capsys.readouterr().err
+
+
+def test_fetch_uses_a_matching_archive_without_pulling(tmp_path):
+    archive = tmp_path / "image.tar"
+    archive.write_bytes(b"tar")
+    run = _FakeRun([0, 0, 0])
+    assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "cache"
+    assert [c for c, _ in run.calls] == [
+        ["docker", "load", "--quiet", "--input", str(archive)],
+        ["docker", "create", "--pull=never", "--entrypoint=/goaccess-cache-check", IMAGE],
+        ["docker", "rm", "--force", "c0ffee"],
+    ]
+
+
+def test_fetch_pulls_when_the_archive_is_not_the_pinned_image(tmp_path, capsys):
+    archive = tmp_path / "image.tar"
+    archive.write_bytes(b"tar")
+    # load ok, create by digest fails (rm of nothing skipped), pull ok, tag ok, save ok
+    run = _FakeRun([0, 1, 0, 0, 0, 0])
+    assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "pull"
+    cmds = [c for c, _ in run.calls]
+    assert cmds[1] == ["docker", "create", "--pull=never", "--entrypoint=/goaccess-cache-check", IMAGE]
+    assert cmds[3] == PULL
+    assert cmds[4] == ["docker", "tag", IMAGE, IMAGE.split("@")[0]]
+    assert cmds[5] == ["docker", "save", "--output", str(archive), IMAGE.split("@")[0]]
+    assert "not the pinned one" in capsys.readouterr().out
+
+
+def test_an_archive_that_loads_but_cannot_run_is_not_used(tmp_path):
+    # `docker load` exits 0 on an archive with a missing layer, and the
+    # name still resolves; only creating a container shows it is broken.
+    archive = tmp_path / "image.tar"
+    archive.write_bytes(b"tar")
+    run = _FakeRun([0, 1, 0, 0, 0, 0])
+    assert report.load_archive(IMAGE, archive, run=run) is False
+    assert [c[1] for c, _ in run.calls] == ["load", "create", "rm"]
+
+
+def test_fetch_with_no_archive_pulls_and_saves_it(tmp_path):
+    archive = tmp_path / "cache" / "image.tar"
+    run = _FakeRun([0, 0, 0])
+    assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "pull"
+    assert [c[0] for c, _ in run.calls] == ["docker"] * 3
+    assert [c[1] for c, _ in run.calls] == ["pull", "tag", "save"]
+    assert archive.parent.is_dir()
+
+
+def test_a_failed_save_leaves_no_partial_archive_and_still_succeeds(tmp_path, capsys):
+    archive = tmp_path / "image.tar"
+    run = _FakeRun([0, 0, 1], on_call=lambda cmd: cmd[1] == "save" and archive.write_bytes(b"partial"))
+    assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "pull"
+    assert not archive.exists()
+    assert "::warning::" in capsys.readouterr().out
+
+
+def test_fetch_fails_when_no_archive_and_every_pull_fails(tmp_path):
+    run = _FakeRun([1] * 6)
+    assert report.fetch_image(IMAGE, tmp_path / "missing.tar", run=run, sleep=_no_sleep([])) is None
+    assert all(c[1] == "pull" for c, _ in run.calls)
+
+
+def test_pull_command_uses_the_pinned_reference(monkeypatch, capsys, tmp_path):
     seen = []
-    monkeypatch.setattr(report, "pull_image", lambda image: seen.append(image) or True)
+    monkeypatch.setattr(report, "fetch_image", lambda image, archive: seen.append((image, archive)) or "cache")
+    assert report.main(["pull", "--archive", str(tmp_path / "a.tar")]) == 0
+    assert seen == [(report.image_from_dockerfile(), tmp_path / "a.tar")]
+    out = capsys.readouterr().out
+    assert "@" not in out and "from the cache" in out
+    seen.clear()
     assert report.main(["pull"]) == 0
-    assert seen == [report.image_from_dockerfile()]
-    assert "@" not in capsys.readouterr().out
+    assert seen == [(report.image_from_dockerfile(), None)]

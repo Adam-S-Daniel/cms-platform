@@ -584,13 +584,51 @@ jobs:
       # network), so the image is pulled here, and
       # ANALYTICS_REQUIRE_GOACCESS_IMAGE makes that test fail rather than skip
       # when it is missing. That is what gates a Dependabot bump of the image.
-      - name: Pull the pinned GoAccess image
+      #
+      # Docker Hub is asked once per digest, not once per run: the image is
+      # kept in actions/cache under its digest, and `pull --archive` loads it
+      # from there (checking the digest) before it tries Docker Hub. Docker
+      # Hub refused this pull on 2026-12-16 (a rejected runner login, then
+      # 429s), failing every run of this lane for an hour.
+      - name: GoAccess image cache key
+        id: goaccess
         if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           PYTHONPATH: scripts
         run: |
           set -euo pipefail
-          python3 -P -m analytics_modules.report_goaccess pull
+          image="$(python3 -P -m analytics_modules.report_goaccess image)"
+          echo "key=goaccess-image-${RUNNER_OS}-${RUNNER_ARCH}-${image##*@sha256:}" >> "$GITHUB_OUTPUT"
+          echo "archive=${RUNNER_TEMP}/goaccess-image/image.tar" >> "$GITHUB_OUTPUT"
+
+      # Fail-open: a cache-service error is a miss, and a miss is a pull.
+      - name: Restore the GoAccess image
+        id: goaccess-restore
+        if: ${{ steps.salience.outputs.run != 'false' }}
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/goaccess-image
+          key: ${{ steps.goaccess.outputs.key }}
+
+      - name: Pull the pinned GoAccess image
+        id: goaccess-pull
+        if: ${{ steps.salience.outputs.run != 'false' }}
+        env:
+          PYTHONPATH: scripts
+          ARCHIVE: ${{ steps.goaccess.outputs.archive }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_modules.report_goaccess pull --archive "$ARCHIVE"
+          [[ -s "$ARCHIVE" ]] && echo "saved=true" >> "$GITHUB_OUTPUT" || true
+
+      - name: Save the GoAccess image
+        if: ${{ steps.salience.outputs.run != 'false' && steps.goaccess-restore.outputs.cache-hit != 'true' && steps.goaccess-pull.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/goaccess-image
+          key: ${{ steps.goaccess.outputs.key }}
 
       - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup, analytics_modules, analytics_stacks and oauth-proxy tests
         if: ${{ steps.salience.outputs.run != 'false' }}
