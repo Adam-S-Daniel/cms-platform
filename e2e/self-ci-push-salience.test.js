@@ -57,6 +57,8 @@ test.describe("self-ci-push-salience.sh: decisions", () => {
     [{ "examples/site/.github/workflows/e2e-tests.yml": "x\n" }, ["actionlint", "ruby-theme-specs", "python-unit-tests"]],
     [{ "theme/_layouts/post.html": "x\n" }, ["ruby-theme-specs"]],
     [{ "infrastructure/rum/template.yaml": "x\n" }, ["cfn-lint"]],
+    // scripts/analytics_stacks' pytest suite reads these (#1331).
+    [{ "infrastructure/analytics/template.yaml": "x\n" }, ["cfn-lint", "python-unit-tests"]],
     [{ "oauth-proxy/lambda.py": "x\n" }, ["cfn-lint", "python-unit-tests"]],
     [{ "analytics-api/lambda.py": "x\n" }, ["cfn-lint", "python-unit-tests"]],
     [{ "skills/x/SKILL.md": "x\n" }, ["plugin-validate", "python-unit-tests"]],

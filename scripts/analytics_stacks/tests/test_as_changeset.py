@@ -171,8 +171,8 @@ DEPENDENT_NOT_ROUTINE = {
     "a bucket naming the function": code_only(
         change("SomeBucket", "AWS::S3::Bucket", ref("BucketName", "AnalyticsApiFunction", recreation="Always"),
                replacement="Conditional")),
-    "a stage behind an api that may be replaced": code_only(
-        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), replacement="Conditional"),
+    "a stage behind an api that is replaced": code_only(
+        change("AnalyticsHttpApi2", API, ref("Body", "AnalyticsApiFunction.Arn"), replacement="True"),
         change("Stage2", "AWS::ApiGatewayV2::Stage",
                ref("ApiId", "AnalyticsHttpApi2", source="ResourceReference", recreation="Always"),
                replacement="Conditional")),
@@ -191,3 +191,51 @@ def test_a_reference_chain_through_an_api_updated_in_place_stays_routine() -> No
                                   ref("ApiId", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
                                   replacement="Conditional")))
     assert v.routine and not v.destructive, v.reasons
+
+
+def meta(**over: str) -> dict:
+    d = {"Target": {"Attribute": "Metadata", "RequiresRecreation": "Never", "Path": "/Metadata/SamResourceId"},
+         "Evaluation": "Static", "ChangeSource": "DirectModification"}
+    d.update(over)
+    return d
+
+
+def full_sam_expansion() -> list[dict]:
+    """What a code-only deploy plausibly lists, from the SAM translation of
+    analytics-api/template.yaml: the function, its four event permissions,
+    the HTTP API, its default stage and the API mapping naming both."""
+    perms = [change(f"AnalyticsApiFunction{e}Permission", PERM,
+                    ref("FunctionName", "AnalyticsApiFunction", source="ResourceReference", recreation="Always"),
+                    ref("SourceArn", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
+                    replacement="Conditional") for e in ("Hit", "Summary", "Report", "Health")]
+    return [
+        change("AnalyticsApiFunction", FN, detail("Code"), detail("Environment")),
+        *perms,
+        change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn")),
+        change("AnalyticsHttpApiApiGatewayDefaultStage", "AWS::ApiGatewayV2::Stage",
+               ref("ApiId", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
+               replacement="Conditional"),
+        change("AnalyticsHttpApiApiMapping", "AWS::ApiGatewayV2::ApiMapping",
+               ref("ApiId", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
+               ref("Stage", "AnalyticsHttpApiApiGatewayDefaultStage", source="ResourceReference", recreation="Always"),
+               replacement="Conditional"),
+    ]
+
+
+def test_the_full_sam_expansion_of_a_code_only_deploy_is_routine() -> None:
+    v = classify(full_sam_expansion())
+    assert v.routine and not v.destructive, v.reasons
+
+
+def test_the_first_ci_deploy_after_a_sam_build_drops_its_metadata_routinely() -> None:
+    v = classify([change("AnalyticsApiFunction", FN, detail("Code"), meta(), scope=["Properties", "Metadata"])])
+    assert v.routine and not v.destructive, v.reasons
+
+
+@pytest.mark.parametrize("changes", [
+    [change("AnalyticsApiRole", ROLE, meta(), scope=["Metadata"])],
+    [change("AnalyticsApiFunction", FN, meta(Evaluation="Dynamic"), scope=["Metadata"])],
+    [change("AnalyticsApiFunction", FN, detail("Code"), scope=["Properties", "Tags"])],
+])
+def test_metadata_is_routine_only_on_the_function_and_only_static(changes: list[dict]) -> None:
+    assert not classify(changes).routine

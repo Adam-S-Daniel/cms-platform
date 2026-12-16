@@ -2,7 +2,8 @@
 
 A change set is ROUTINE, and applies with no approval, only when every change
 is a `Modify` of a logical id already in the stack, with `Replacement: False`,
-every detail `Evaluation: Static`, and touches only:
+every detail `Evaluation: Static`, and touches only (plus the function's
+`sam build` Metadata, METADATA_OK):
 
   - AWS::IAM::Role       Policies or Description (permission policies only,
                          never the trust policy or the boundary);
@@ -42,6 +43,11 @@ ROUTINE_PROPERTIES: dict[str, frozenset[str]] = {
     "AWS::IAM::Role": frozenset({"Policies", "Description"}),
     "AWS::Lambda::Function": frozenset({"Code", "Environment"}),
 }
+# `sam build` (analytics-api/deploy.sh, the hand deploy) stamps the function
+# with `Metadata: {SamResourceId: ...}`; CI's `cloudformation package` does
+# not, so the first CI change set after a hand deploy drops it. Resource
+# metadata changes nothing the function does.
+METADATA_OK = frozenset({"AWS::Lambda::Function"})
 
 
 @dataclass
@@ -75,7 +81,7 @@ STABLE_ATTRIBUTES = frozenset({"", "Arn"})
 DEPENDENT_PROPERTIES: dict[str, frozenset[str]] = {
     "AWS::ApiGatewayV2::Api": frozenset({"Body"}),
     "AWS::ApiGatewayV2::Stage": frozenset({"ApiId"}),
-    "AWS::ApiGatewayV2::ApiMapping": frozenset({"ApiId"}),
+    "AWS::ApiGatewayV2::ApiMapping": frozenset({"ApiId", "Stage"}),
     "AWS::Lambda::Permission": frozenset({"FunctionName", "SourceArn"}),
     "AWS::Lambda::Function": frozenset({"Role"}),
 }
@@ -149,7 +155,8 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
         refuse(f"{logical}: {action}")
         return v
     scope = rc.get("Scope") or []
-    if not scope or any(s != "Properties" for s in scope):
+    scopes_ok = {"Properties", "Metadata"} if rtype in METADATA_OK else {"Properties"}
+    if not scope or any(s not in scopes_ok for s in scope):
         refuse(f"{logical}: a change outside its properties ({', '.join(map(str, scope)) or 'none listed'})")
     if not details:
         refuse(f"{logical}: a change with no details")
@@ -161,7 +168,10 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
     if details and not own and v.routine and replacement in {"False", "Conditional"} and causes <= stable - {logical}:
         # Only references to resources updated in place: a no-op.
         v.rows[0] = (logical, rtype, action, f"{replacement} (references {', '.join(sorted(causes))})", v.rows[0][4])
-        v.in_place = logical if replacement == "False" else None
+        # Its only replacement trigger is a reference to a resource proven to
+        # keep its id, so it keeps its own: a cause in turn (the API mapping
+        # naming the default stage).
+        v.in_place = logical
         return v
     if replacement in {"True", "Conditional"}:
         v.destructive = True
@@ -177,6 +187,10 @@ def classify_one(change: dict, stable: set[str] = frozenset()) -> Verdict:
         name = _property_name(target)
         cause = _cause(d, rtype)
         if cause is not None and cause in stable and cause != logical:
+            continue
+        if target.get("Attribute") == "Metadata" and rtype in METADATA_OK:
+            if d.get("Evaluation") != "Static" or target.get("RequiresRecreation") not in (None, "Never"):
+                refuse(f"{logical}: a metadata change that is not static")
             continue
         if d.get("Evaluation") != "Static":
             refuse(f"{logical}: {name or 'a property'} evaluated {d.get('Evaluation') or 'unknown'}")

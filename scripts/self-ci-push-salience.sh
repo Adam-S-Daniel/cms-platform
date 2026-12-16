@@ -37,7 +37,7 @@ case "$lane" in
   ruby-theme-specs)  lane_re='^theme/|^scripts/|^e2e/fixture-site|^examples/|^Gemfile' ;;
   plugin-validate)   lane_re='^plugin\.json$|^\.claude-plugin/|^skills/|^commands/|^agents/|^hooks/|^\.mcp\.json$' ;;
   cfn-lint)          lane_re='^infrastructure/|^oauth-proxy/|^analytics-api/' ;;
-  python-unit-tests) lane_re='^scripts/|^oauth-proxy/|^analytics-api/|^skills/|^docs/skill-impact\.md$|^\.github/|^examples/site/\.github/|requirements[^/]*\.txt$' ;;
+  python-unit-tests) lane_re='^scripts/|^oauth-proxy/|^analytics-api/|^infrastructure/analytics/|^skills/|^docs/skill-impact\.md$|^\.github/|^examples/site/\.github/|requirements[^/]*\.txt$' ;;
   *) say true ;;
 esac
 # Salient for every lane: the workflow that runs them, its composite actions,

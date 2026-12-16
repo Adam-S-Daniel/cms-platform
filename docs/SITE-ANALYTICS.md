@@ -422,10 +422,13 @@ overwritten object.
   CloudFormation lists after one also pass: a resource whose every detail is
   a `Dynamic` reference to `<id>` or `<id>.Arn` of a resource that same
   change set updates routinely in place, on one of the wired-by-reference
-  properties only (the HTTP API's `Body`, a stage's or API mapping's
-  `ApiId`, the event permissions' `FunctionName` or `SourceArn`, the
-  function's `Role`). An in-place update keeps the name and ARN, so the
-  reference does not change. Until a real API change set has
+  properties only (the HTTP API's `Body`, a stage's `ApiId`, the API
+  mapping's `ApiId` or `Stage`, the event permissions' `FunctionName` or
+  `SourceArn`, the function's `Role`). An in-place update keeps the name and
+  ARN, so the reference does not change, and such a resource can be the
+  cause of the next one in the chain. The function's `sam build` Metadata,
+  which the hand deploy writes and CI's `cloudformation package` drops, is
+  routine too. Until a real API change set has
   been seen, expect the first API redeploy to wait for approval anyway if
   CloudFormation shapes it differently.
 - **Anything else** waits for Adam at the site's `aws` environment. That
