@@ -73,10 +73,10 @@ on:
           Upload every file, even ones the bucket already holds byte for byte.
           Each sync normally skips those (scripts/s3-sync-skip-unchanged.js),
           and a skipped object keeps the Cache-Control it was uploaded with,
-          so after a release that changes a `--cache-control` value each site
-          needs one deploy with this set. The examples/site caller's
-          `workflow_dispatch` declares an input of the same name, which this
-          workflow also reads, so ticking it on the Run workflow form is enough.
+          but a change to the upload rules (a header, a filter, the helper) is
+          detected and uploads every file once by itself. This is only a
+          manual override. The examples/site caller's `workflow_dispatch`
+          declares an input of the same name, which this workflow also reads.
         required: false
         type: boolean
         default: false
@@ -289,7 +289,12 @@ jobs:
           repository: ${{ steps.self.outputs.repository }}
           ref: ${{ steps.self.outputs.sha }}
           path: .cms-platform-sync
-          sparse-checkout: scripts/s3-sync-skip-unchanged.js
+          # The helper, and the two files its fingerprint of the upload
+          # rules covers (FINGERPRINT_FILES in the script).
+          sparse-checkout: |
+            scripts/s3-sync-skip-unchanged.js
+            .github/workflows/deploy-production.yml
+            .github/workflows/deploy-preview.yml
           sparse-checkout-cone-mode: false
 
       - name: Set up Node for the skip-unchanged helper
@@ -353,8 +358,16 @@ jobs:
         # back to that object's time, and the sync skips it. One listing of
         # the bucket serves both passes: each key is in exactly one. It never
         # touches `--delete`, which works from the listing, so a removed or
-        # renamed file is still pruned. A skipped object keeps its old
-        # Cache-Control: see the `force_full_upload` input.
+        # renamed file is still pruned.
+        #
+        # A skipped object keeps the headers it was uploaded with, so the
+        # helper also records the upload rules: after both passes succeed,
+        # `--commit` writes a fingerprint of this file, deploy-preview.yml
+        # and the helper to `.cms-platform/upload-policy`. If that record is
+        # missing or differs on the next deploy (a release changed a header,
+        # a filter or the helper), nothing is skipped and every file is
+        # uploaded under the new rules. No manual step. Each sync excludes
+        # `.cms-platform/*` so `--delete` never removes the record.
         # e2e/s3-sync-skip-unchanged.test.js holds every sync in this file and
         # deploy-preview.yml to a helper call on the same source and prefix.
         env:
@@ -373,7 +386,8 @@ jobs:
             --exclude '*.txt' \
             --exclude '*.json' \
             --exclude '404.html' \
-            --exclude 'admin/*'
+            --exclude 'admin/*' \
+            --exclude '.cms-platform/*'
           aws s3 sync ./_site "s3://${PRODUCTION_BUCKET}/" \
             --delete \
             --cache-control "public, max-age=0, s-maxage=86400, must-revalidate" \
@@ -383,7 +397,11 @@ jobs:
             --include '*.txt' \
             --include '*.json' \
             --exclude '404.html' \
-            --exclude 'admin/*'
+            --exclude 'admin/*' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PRODUCTION_BUCKET}/"
+          fi
 
       - name: Upload 404 page (not cacheable)
         # See the exclude above: the error page must never be cached, or a
@@ -422,7 +440,11 @@ jobs:
               --exclude 'index-local.html' \
               --exclude 'config-local.yml' \
               --exclude 'index-test.html' \
-              --exclude 'config-test.yml'
+              --exclude 'config-test.yml' \
+              --exclude '.cms-platform/*'
+            if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+              node "$SKIP_UNCHANGED" --commit "s3://${PRODUCTION_BUCKET}/admin/"
+            fi
           else
             echo "No _site/admin; nothing to upload."
           fi
@@ -701,7 +723,11 @@ jobs:
           fi
           aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
             --delete \
-            --cache-control "no-cache, must-revalidate"
+            --cache-control "no-cache, must-revalidate" \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
+          fi
           echo "::notice::Launch preview: https://preview-cms-${PREVIEW_SLUG}.${APEX_DOMAIN}/"
 
       - name: Record the launch preview deployment

@@ -28,10 +28,10 @@ on:
   # Manual force-deploy (workflow_dispatch ignores paths-ignore).
   workflow_dispatch:
     inputs:
-      # Read by the reusable from the dispatch event, so no `with:` key: a
-      # deploy normally skips files the bucket already holds, and a skipped
-      # file keeps its old Cache-Control. Tick this once after a platform
-      # release that changes a cache header.
+      # Read by the reusable from the dispatch event, so no `with:` key. A
+      # manual override only: a deploy skips files the bucket already holds,
+      # and re-uploads all of them by itself after a release changes how
+      # files are uploaded.
       force_full_upload:
         description: "Upload every file, even unchanged ones"
         type: boolean

@@ -18,9 +18,22 @@
  * renamed file still disappears from the bucket.
  *
  * An object the sync skips keeps the Cache-Control and Content-Type it was
- * uploaded with. A change to a `--cache-control` value reaches unchanged
- * files only through one deploy with the reusable's `force_full_upload`
- * input, which sets FORCE_FULL_UPLOAD=true here.
+ * uploaded with, so a change to how files are uploaded must reach every
+ * object once. That is automatic. The UPLOAD RULES are this script and the
+ * two reusable deploy workflows that hold every sync command, filter and
+ * header (FINGERPRINT_FILES); their SHA-256 is the fingerprint. After every
+ * sync to a prefix succeeds, `--commit` writes it to the marker object
+ * `<prefix>.cms-platform/upload-policy` (MARKER). Before the next sync, a
+ * marker that is missing, unreadable or different from the running
+ * fingerprint means nothing is skipped: the whole build is uploaded under
+ * the current rules. A failed deploy leaves the old marker, so the next one
+ * uploads in full again. Every sync excludes `.cms-platform/*`, so
+ * `--delete` never prunes the marker; no build writes there (Jekyll leaves
+ * dot directories out of `_site`). The marker is public like the rest of
+ * the bucket and holds only that hash of public files.
+ *
+ * The reusables' `force_full_upload` input (FORCE_FULL_UPLOAD=true here)
+ * still forces a full upload by hand; nothing needs it after a rule change.
  *
  * It never makes the sync upload less than it should. Every file it does not
  * skip gets a time newer than the listing's newest object, set before any
@@ -31,9 +44,13 @@
  * another prefix might then leave a changed file looking unchanged. It logs
  * counts only.
  *
- * Usage: node s3-sync-skip-unchanged.js <local-dir> s3://<bucket>/<prefix>
- *   The destination must be the one the following sync uploads to.
- *   FORCE_FULL_UPLOAD=true: skip nothing; every file gets the current time.
+ * Usage:
+ *   node s3-sync-skip-unchanged.js <local-dir> s3://<bucket>/<prefix>
+ *     Before a sync; the destination must be the one that sync uploads to.
+ *     FORCE_FULL_UPLOAD=true: skip nothing; every file gets the current time.
+ *   node s3-sync-skip-unchanged.js --commit s3://<bucket>/<prefix>
+ *     After EVERY sync to that destination has succeeded: write the marker.
+ *     A failure is a warning and exit 0 (the next deploy uploads in full).
  */
 "use strict";
 
@@ -43,6 +60,15 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+// Under the destination prefix. Every sync excludes `.cms-platform/*`.
+const MARKER = ".cms-platform/upload-policy";
+// Relative to this script. Changing any byte of these re-uploads every file
+// once per prefix: they hold every sync command, filter and header.
+const FINGERPRINT_FILES = [
+  "s3-sync-skip-unchanged.js",
+  "../.github/workflows/deploy-production.yml",
+  "../.github/workflows/deploy-preview.yml",
+];
 const MD5_ETAG_RE = /^[0-9a-f]{32}$/;
 
 // s3://bucket/prefix -> { bucket, prefix }, prefix "" or ending in "/".
@@ -114,6 +140,29 @@ function planTouches({ local, remote, prefix, md5, now }) {
   return { touches, counts };
 }
 
+// SHA-256 over the upload rules' files, each length-prefixed. Throws when
+// one cannot be read: no fingerprint, no skipping.
+function fingerprint(scriptDir = __dirname, read = fs.readFileSync) {
+  const h = crypto.createHash("sha256");
+  for (const rel of FINGERPRINT_FILES) {
+    const bytes = read(path.join(scriptDir, rel));
+    h.update(`${rel}\0${bytes.length}\0`);
+    h.update(bytes);
+  }
+  return h.digest("hex");
+}
+
+// The marker's body; its single-part ETag is the MD5 of these bytes.
+const markerBody = (print) => `${print}\n`;
+
+// Whether the listing shows a marker written under this fingerprint.
+function markerMatches(remote, prefix, print) {
+  const o = remote.find((x) => x && x.Key === prefix + MARKER);
+  if (!o) return false;
+  const etag = String(o.ETag || "").replace(/^"|"$/g, "").toLowerCase();
+  return etag === crypto.createHash("md5").update(markerBody(print)).digest("hex");
+}
+
 // The destination's objects. `aws` v2 follows every page itself when the
 // output is JSON, so one call returns the whole prefix.
 function listRemote({ bucket, prefix }, run = execFileSync) {
@@ -125,7 +174,23 @@ function listRemote({ bucket, prefix }, run = execFileSync) {
   return doc.Contents || [];
 }
 
-function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync } = {}) {
+function commit(argv, { run, log, print }) {
+  try {
+    if (argv.length !== 1) throw new Error("usage: s3-sync-skip-unchanged.js --commit s3://<bucket>/<prefix>");
+    const dest = parseDest(argv[0]);
+    run("aws", [
+      "s3", "cp", "-", `s3://${dest.bucket}/${dest.prefix}${MARKER}`,
+      "--content-type", "text/plain; charset=utf-8", "--cache-control", "no-store", "--only-show-errors",
+    ], { input: markerBody(print()), encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+    log("skip-unchanged: recorded the upload rules for this prefix.");
+  } catch (err) {
+    log(`::warning::skip-unchanged: could not record the upload rules (${err.code || err.name}); the next deploy uploads every file.`);
+  }
+  return 0;
+}
+
+function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync, print = fingerprint } = {}) {
+  if (argv[0] === "--commit") return commit(argv.slice(1), { run, log, print });
   let dir;
   let dest;
   let local;
@@ -143,18 +208,32 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
   }
   // Every file gets a fresh time when nothing is provably unchanged, which
   // also undoes what an earlier pass on another prefix set back.
-  const everyFile = () => ({
-    touches: local.map((f) => ({ rel: f.rel, mtime: new Date(now), skip: false })),
-    counts: { matched: 0, changed: local.length, new: 0, multipart: 0 },
-  });
+  // With a listing, "fresh" is also newer than its newest object.
+  const everyFile = (remote = []) => {
+    const newest = remote.reduce((m, o) => {
+      const t = Date.parse(o && o.LastModified);
+      return Number.isNaN(t) ? m : Math.max(m, t);
+    }, 0);
+    const fresh = new Date(Math.max(now, newest + 2000));
+    return {
+      touches: local.map((f) => ({ rel: f.rel, mtime: fresh, skip: false })),
+      counts: { matched: 0, changed: local.length, new: 0, multipart: 0 },
+    };
+  };
   let plan;
   if (String(env.FORCE_FULL_UPLOAD || "").toLowerCase() === "true") {
     log("skip-unchanged: FORCE_FULL_UPLOAD is set; every file will be uploaded.");
     plan = everyFile();
   } else {
     try {
+      const current = print();
       const remote = listRemote(dest, run);
-      plan = planTouches({ local, remote, prefix: dest.prefix, md5: (rel) => md5Of(path.join(dir, rel)), now });
+      if (markerMatches(remote, dest.prefix, current)) {
+        plan = planTouches({ local, remote, prefix: dest.prefix, md5: (rel) => md5Of(path.join(dir, rel)), now });
+      } else {
+        log("skip-unchanged: the upload rules changed since this prefix was last deployed (or it has no record); every file will be uploaded.");
+        plan = everyFile(remote);
+      }
     } catch (err) {
       log(`::warning::skip-unchanged: could not compare with the bucket (${err.code || err.name}); every file will be uploaded.`);
       plan = everyFile();
@@ -183,7 +262,7 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
   return 0;
 }
 
-module.exports = { parseDest, listLocal, planTouches, listRemote, main };
+module.exports = { MARKER, FINGERPRINT_FILES, parseDest, listLocal, planTouches, listRemote, fingerprint, markerBody, markerMatches, main };
 
 if (require.main === module) {
   process.exitCode = main();

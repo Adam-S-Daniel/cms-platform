@@ -57,9 +57,9 @@ on:
           Upload every file, even ones the preview prefix already holds byte
           for byte. Each sync normally skips those
           (scripts/s3-sync-skip-unchanged.js); a skipped object keeps the
-          Cache-Control it was uploaded with. The examples/site preview
-          caller runs only on pull requests and does not pass it; a preview
-          prefix lives only as long as its pull request.
+          Cache-Control it was uploaded with, but a change to the upload
+          rules is detected and uploads every file once by itself
+          (deploy-production.yml "Sync to S3"). A manual override only.
         required: false
         type: boolean
         default: false
@@ -396,7 +396,8 @@ jobs:
         # The helper first sets each file the prefix already holds byte for
         # byte back to its object's time, so the sync skips it instead of
         # uploading the whole build again (deploy-production.yml "Sync to S3"
-        # has the long form). `--delete` is untouched.
+        # has the long form, including the upload-rules record `--commit`
+        # writes after the sync). `--delete` is untouched.
         env:
           SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
@@ -415,7 +416,11 @@ jobs:
             --exclude 'admin/config-test.yml' \
             --exclude 'regression.mp4' \
             --exclude 'regression.json' \
-            --exclude 'regression/*'
+            --exclude 'regression/*' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/"
+          fi
 
       - name: Sync to S3 — per-CMS-slug alias
         if: steps.cms_slug.outputs.slug != ''
@@ -450,7 +455,11 @@ jobs:
             --exclude 'admin/index-local.html' \
             --exclude 'admin/config-local.yml' \
             --exclude 'admin/index-test.html' \
-            --exclude 'admin/config-test.yml'
+            --exclude 'admin/config-test.yml' \
+            --exclude '.cms-platform/*'
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" --commit "s3://${PREVIEW_BUCKET}/cms-${SLUG}/"
+          fi
 
       - name: Register GitHub Deployment for the preview URL
         # Registers a GH Deployment so the per-PR Environment row exists and

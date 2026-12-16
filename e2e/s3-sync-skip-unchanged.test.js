@@ -16,16 +16,19 @@
 //   4. every `aws s3 sync` in deploy-production.yml and deploy-preview.yml
 //      runs the helper first on the same source and destination, and every
 //      job that syncs passes `force_full_upload` through;
-//   5. a changed `--cache-control` value, or a file moved between passes, is
-//      noticed: a skipped object keeps its old header until a deploy with
-//      `force_full_upload`, which the example caller's dispatch form sets.
+//   5. a change to the upload rules uploads everything once, by itself: the
+//      helper skips nothing unless the prefix's marker holds the current
+//      fingerprint of the rules (the helper and both deploy workflows), and
+//      each sync writes the marker only after it succeeds and never prunes it.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("./base");
 const { loadWorkflow, parseYaml, awsCommands, shellCommands, flagValues } = require("./workflow-yaml-utils");
-const { parseDest, planTouches, main } = require("../scripts/s3-sync-skip-unchanged.js");
+const {
+  MARKER, FINGERPRINT_FILES, parseDest, planTouches, fingerprint, markerBody, main,
+} = require("../scripts/s3-sync-skip-unchanged.js");
 
 const md5 = (text) => crypto.createHash("md5").update(text).digest("hex");
 const OLD = "2026-12-01T10:00:00.000Z";
@@ -42,11 +45,17 @@ function tree(files) {
 const object = (Key, text, extra = {}) => ({
   Key, ETag: `"${md5(text)}"`, Size: Buffer.byteLength(text), LastModified: OLD, ...extra,
 });
+// The running rules' fingerprint in these tests, and the marker a prefix
+// holds when it was last deployed under them.
+const FP = "f".repeat(64);
+const marker = (prefix = "", print = FP) => ({
+  Key: prefix + MARKER, ETag: `"${md5(markerBody(print))}"`, Size: 65, LastModified: OLD,
+});
 const fakeAws = (contents) => () => JSON.stringify({ Contents: contents });
 const mtime = (dir, rel) => fs.statSync(path.join(dir, rel)).mtimeMs;
 function run(argv, opts = {}) {
   const lines = [];
-  const code = main(argv, { env: {}, now: NOW, log: (l) => lines.push(l), ...opts });
+  const code = main(argv, { env: {}, now: NOW, print: () => FP, log: (l) => lines.push(l), ...opts });
   return { code, lines };
 }
 
@@ -103,7 +112,7 @@ test.describe("skip-unchanged: the command", () => {
   test("sets unchanged files back and leaves the rest fresh; logs counts, never a key", () => {
     const dir = tree({ "index.html": "home", "css/site.css": "body{}", "new.html": "new" });
     const { code, lines } = run([dir, "s3://site-production/"], {
-      run: fakeAws([object("index.html", "old home"), object("css/site.css", "body{}")]),
+      run: fakeAws([marker(), object("index.html", "old home"), object("css/site.css", "body{}")]),
     });
     expect(code).toBe(0);
     expect(mtime(dir, "css/site.css")).toBe(Date.parse(OLD));
@@ -154,11 +163,11 @@ test.describe("skip-unchanged: the command", () => {
 
   test("a second pass on another prefix uploads a file the first pass set back", () => {
     const dir = tree({ "post.html": "v2" });
-    run([dir, "s3://site-previews/pr-12/"], { run: fakeAws([object("pr-12/post.html", "v2")]) });
+    run([dir, "s3://site-previews/pr-12/"], { run: fakeAws([marker("pr-12/"), object("pr-12/post.html", "v2")]) });
     expect(mtime(dir, "post.html")).toBe(Date.parse(OLD));
     // The cms- prefix holds an older version of the same size, uploaded later.
     run([dir, "s3://site-previews/cms-posts-a/"], {
-      run: fakeAws([object("cms-posts-a/post.html", "v1", { LastModified: "2026-12-10T00:00:00.000Z" })]),
+      run: fakeAws([marker("cms-posts-a/"), object("cms-posts-a/post.html", "v1", { LastModified: "2026-12-10T00:00:00.000Z" })]),
     });
     expect(mtime(dir, "post.html")).toBeGreaterThan(Date.parse("2026-12-10T00:00:00.000Z"));
   });
@@ -172,7 +181,7 @@ test.describe("skip-unchanged: the command", () => {
     const dir = tree({ "same.css": "same", "edited.html": "new" });
     const order = [];
     const { code, lines } = run([dir, "s3://site-production/"], {
-      run: fakeAws([object("same.css", "same"), object("edited.html", "old")]),
+      run: fakeAws([marker(), object("same.css", "same"), object("edited.html", "old")]),
       utimes: (file) => {
         order.push(path.basename(file));
         if (file.endsWith("edited.html")) { const e = new Error("EPERM"); e.code = "EPERM"; throw e; }
@@ -186,7 +195,7 @@ test.describe("skip-unchanged: the command", () => {
   test("a failed set-back only uploads that file", () => {
     const dir = tree({ "same.css": "same" });
     const { code, lines } = run([dir, "s3://site-production/"], {
-      run: fakeAws([object("same.css", "same")]),
+      run: fakeAws([marker(), object("same.css", "same")]),
       utimes: () => { const e = new Error("EPERM"); e.code = "EPERM"; throw e; },
     });
     expect(code).toBe(0);
@@ -196,10 +205,97 @@ test.describe("skip-unchanged: the command", () => {
   test("a link to nothing is left alone; the rest still compares", () => {
     const dir = tree({ "same.css": "same" });
     fs.symlinkSync(path.join(dir, "missing.png"), path.join(dir, "dangling.png"));
-    const { code, lines } = run([dir, "s3://site-production/"], { run: fakeAws([object("same.css", "same")]) });
+    const { code, lines } = run([dir, "s3://site-production/"], { run: fakeAws([marker(), object("same.css", "same")]) });
     expect(code).toBe(0);
     expect(mtime(dir, "same.css")).toBe(Date.parse(OLD));
     expect(lines.join("\n")).toContain("1 unchanged (skipped), 0 changed, 0 new");
+  });
+});
+
+test.describe("skip-unchanged: a change to the upload rules uploads everything once", () => {
+  for (const [name, listing] of [
+    ["the prefix has no marker", [object("a.css", "same")]],
+    ["the marker was written under other rules", [marker("", "0".repeat(64)), object("a.css", "same")]],
+    ["the marker belongs to another prefix", [marker("pr-1/"), object("a.css", "same")]],
+  ]) {
+    test(`when ${name}, nothing is skipped`, () => {
+      const dir = tree({ "a.css": "same" });
+      const { code, lines } = run([dir, "s3://site-production/"], { run: fakeAws(listing) });
+      expect(code).toBe(0);
+      expect(mtime(dir, "a.css")).toBeGreaterThan(Date.parse(OLD));
+      expect(lines.join("\n")).toContain("upload rules changed");
+    });
+  }
+
+  test("when the marker holds the running rules, unchanged files are skipped", () => {
+    const dir = tree({ "a.css": "same" });
+    run([dir, "s3://site-production/"], { run: fakeAws([marker(), object("a.css", "same")]) });
+    expect(mtime(dir, "a.css")).toBe(Date.parse(OLD));
+  });
+
+  test("when the rules cannot be fingerprinted, nothing is skipped and the step passes", () => {
+    const dir = tree({ "a.css": "same" });
+    const { code, lines } = run([dir, "s3://site-production/"], {
+      run: fakeAws([marker(), object("a.css", "same")]),
+      print: () => { const e = new Error("gone"); e.code = "ENOENT"; throw e; },
+    });
+    expect(code).toBe(0);
+    expect(mtime(dir, "a.css")).toBe(NOW);
+    expect(lines.join("\n")).toContain("::warning::");
+  });
+
+  test("--commit writes the running fingerprint to the prefix's marker", () => {
+    let call;
+    const { code } = run(["--commit", "s3://site-previews/pr-12/"], { run: (cmd, args, opts) => { call = { cmd, args, input: opts.input }; return ""; } });
+    expect(code).toBe(0);
+    expect(call.cmd).toBe("aws");
+    expect(call.args.slice(0, 4)).toEqual(["s3", "cp", "-", `s3://site-previews/pr-12/${MARKER}`]);
+    expect(call.input).toBe(markerBody(FP));
+    // What it writes is what the next run reads as a match.
+    const dir = tree({ "a.css": "same" });
+    run([dir, "s3://site-previews/pr-12/"], { run: fakeAws([marker("pr-12/"), object("pr-12/a.css", "same")]) });
+    expect(mtime(dir, "a.css")).toBe(Date.parse(OLD));
+  });
+
+  test("a failed --commit is a warning; the next deploy then uploads in full", () => {
+    const { code, lines } = run(["--commit", "s3://site-production/"], { run: () => { throw Object.assign(new Error("x"), { code: "EPIPE" }); } });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain("::warning::");
+    expect(run(["--commit", "not-a-dest"], { run: () => "" }).code).toBe(0);
+  });
+
+  test("the marker key is outside anything a build or a sync can write", () => {
+    expect(MARKER.startsWith(".cms-platform/")).toBe(true);
+  });
+
+  test("the fingerprint changes when any byte of the rules changes, a cache header included", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "skip-unchanged-rules-"));
+    const scripts = path.join(root, "scripts");
+    for (const rel of FINGERPRINT_FILES) {
+      const to = path.join(scripts, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, "..", "scripts", rel), to);
+    }
+    const before = fingerprint(scripts);
+    expect(before).toBe(fingerprint(path.join(__dirname, "..", "scripts")));
+    const wf = path.join(scripts, "../.github/workflows/deploy-production.yml");
+    const text = fs.readFileSync(wf, "utf8");
+    fs.writeFileSync(wf, text.replace('"public, max-age=86400"', '"public, max-age=3600"'));
+    expect(fingerprint(scripts)).not.toBe(before);
+    fs.writeFileSync(wf, text);
+    expect(fingerprint(scripts)).toBe(before);
+    fs.appendFileSync(path.join(scripts, "s3-sync-skip-unchanged.js"), "\n");
+    expect(fingerprint(scripts)).not.toBe(before);
+  });
+
+  test("the fingerprint covers every workflow that runs the helper", () => {
+    const dir = path.join(__dirname, "..", ".github", "workflows");
+    const covered = FINGERPRINT_FILES.filter((f) => f.startsWith("../.github/workflows/")).map((f) => path.basename(f));
+    for (const name of fs.readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+      const runsHelper = Object.values(loadWorkflow(name).jobs || {}).some((job) =>
+        (job.steps || []).some((step) => shellCommands(step.run, "node").some((w) => w[1] === "$SKIP_UNCHANGED")));
+      if (runsHelper) expect(covered, name).toContain(name);
+    }
   });
 });
 
@@ -223,20 +319,26 @@ test.describe("skip-unchanged: the deploy workflows run it before every sync", (
           if (!awsCommands(step.run).some((w) => w[1] === "s3" && w[2] === "sync")) return;
           const where = `${file} ${jobName} "${step.name}"`;
           const ls = lineWords(step.run);
-          const isCall = (w) => w[0] === "node";
-          // Each helper call is exactly `node "$SKIP_UNCHANGED" <src> <dest>`
-          // (nothing after it, so no `|| true`), inside the guard with its
-          // warning branch.
+          const isCall = (w) => w[0] === "node" && w[2] !== "--commit";
+          const isCommit = (w) => w[0] === "node" && w[2] === "--commit";
+          // Each call is exactly `node "$SKIP_UNCHANGED" <src> <dest>` or
+          // `node "$SKIP_UNCHANGED" --commit <dest>` (nothing after it, so no
+          // `|| true`), inside the guard; a pre-sync call has the warning
+          // branch.
           ls.forEach((w, at) => {
             if (!w.includes("node")) return;
             expect(w, where).toEqual(["node", "$SKIP_UNCHANGED", w[2], w[3]]);
             expect(w.length, where).toBe(4);
             expect(ls[at - 1], `${where}: guarded`).toEqual(GUARD);
-            expect(ls[at + 1], where).toEqual(["else"]);
-            expect(ls[at + 2], where).toEqual(["echo", WARN]);
-            expect(ls[at + 3], where).toEqual(["fi"]);
+            if (isCommit(w)) {
+              expect(ls[at + 1], where).toEqual(["fi"]);
+            } else {
+              expect(ls[at + 1], where).toEqual(["else"]);
+              expect(ls[at + 2], where).toEqual(["echo", WARN]);
+              expect(ls[at + 3], where).toEqual(["fi"]);
+            }
           });
-          expect(shellCommands(step.run, "node").length, where).toBe(ls.filter(isCall).length);
+          expect(shellCommands(step.run, "node").length, where).toBe(ls.filter((w) => w[0] === "node").length);
           // Each sync's nearest earlier helper call names its own source and
           // destination (the root's two passes share one listing).
           ls.forEach((w, i) => {
@@ -246,6 +348,18 @@ test.describe("skip-unchanged: the deploy workflows run it before every sync", (
             const call = ls.slice(0, i).filter(isCall).pop();
             expect(call, `${where}: a helper call before the sync`).toBeTruthy();
             expect([call[2], call[3]], where).toEqual([w[a + 3], w[a + 4]]);
+            // The marker is never pruned or uploaded by a sync: its exclude
+            // is the LAST filter, since the last matching filter wins.
+            const filters = [];
+            w.forEach((x, j) => { if (x === "--exclude" || x === "--include") filters.push([x, w[j + 1]]); });
+            expect(filters[filters.length - 1], `${where}: marker excluded last`).toEqual(["--exclude", ".cms-platform/*"]);
+            // Its record is written after this sync and every other sync to
+            // the same destination, and not before any of them.
+            const dest = w[a + 4];
+            const syncsTo = ls.map((x, j) => [x, j]).filter(([x]) => x.includes("aws") && x.includes("sync") && x.includes(dest)).map(([, j]) => j);
+            const commits = ls.map((x, j) => [x, j]).filter(([x]) => isCommit(x) && x[3] === dest).map(([, j]) => j);
+            expect(commits.length, `${where}: one --commit for ${dest}`).toBe(1);
+            expect(commits[0], `${where}: --commit after every sync to ${dest}`).toBeGreaterThan(Math.max(...syncsTo));
           });
           // The helper path is set only when Node was set up, by an earlier
           // soft step in the same job.
@@ -276,7 +390,9 @@ test.describe("skip-unchanged: the deploy workflows run it before every sync", (
     expect(shellCommands(self.run, "exit")).toEqual([]);
     expect(helper).toMatchObject({ "continue-on-error": true });
     expect(helper.with.ref).toBe("${{ steps.self.outputs.sha }}");
-    expect(helper.with["sparse-checkout"]).toBe("scripts/s3-sync-skip-unchanged.js");
+    // The helper and every file its fingerprint reads, at the same commit.
+    const want = FINGERPRINT_FILES.map((f) => path.posix.normalize(path.posix.join("scripts", f)));
+    expect(helper.with["sparse-checkout"].split("\n").filter(Boolean).sort()).toEqual(want.sort());
     expect(node.if).toBe("steps.helper.outcome == 'success'");
     expect(steps.indexOf(self)).toBeLessThan(steps.indexOf(helper));
     expect(steps.indexOf(helper)).toBeLessThan(steps.indexOf(node));
@@ -295,34 +411,5 @@ test.describe("skip-unchanged: the deploy workflows run it before every sync", (
     // Read from the event, not passed: a new `with:` key would be call-
     // interface drift on every site until it copied the line.
     expect(Object.keys(caller.jobs.deploy.with)).not.toContain("force_full_upload");
-  });
-
-  // A skipped object keeps the header it was uploaded with. If this fails, a
-  // `--cache-control` value changed or a file pattern moved to another pass:
-  // say in the release's VERSION-HISTORY consumer effect that each site needs
-  // one deploy with `force_full_upload` (the caller's Run workflow form has
-  // the box), then update the record below.
-  test("each sync's destination, filters and cache header are the ones recorded here", () => {
-    const seen = [];
-    for (const file of ["deploy-production.yml", "deploy-preview.yml"]) {
-      for (const [jobName, job] of Object.entries(loadWorkflow(file).jobs || {})) {
-        for (const step of job.steps || []) {
-          for (const w of awsCommands(step.run)) {
-            if (w[1] !== "s3" || w[2] !== "sync") continue;
-            const filters = [];
-            w.forEach((x, i) => { if (x === "--exclude" || x === "--include") filters.push(`${x} ${w[i + 1]}`); });
-            seen.push(`${file} ${jobName} ${w[4]} [${flagValues(w, "--cache-control").join()}] ${filters.join(" ")}`);
-          }
-        }
-      }
-    }
-    expect(seen).toEqual([
-      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/ [public, max-age=86400] --exclude *.html --exclude *.xml --exclude *.txt --exclude *.json --exclude 404.html --exclude admin/*",
-      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/ [public, max-age=0, s-maxage=86400, must-revalidate] --exclude * --include *.html --include *.xml --include *.txt --include *.json --exclude 404.html --exclude admin/*",
-      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/admin/ [no-cache, must-revalidate] --exclude index-local.html --exclude config-local.yml --exclude index-test.html --exclude config-test.yml",
-      "deploy-production.yml launch-preview s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/ [no-cache, must-revalidate] ",
-      "deploy-preview.yml deploy-preview s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/ [no-cache, must-revalidate] --exclude admin/index-local.html --exclude admin/config-local.yml --exclude admin/index-test.html --exclude admin/config-test.yml --exclude regression.mp4 --exclude regression.json --exclude regression/*",
-      "deploy-preview.yml deploy-preview s3://${PREVIEW_BUCKET}/cms-${SLUG}/ [no-cache, must-revalidate] --exclude admin/index-local.html --exclude admin/config-local.yml --exclude admin/index-test.html --exclude admin/config-test.yml",
-    ]);
   });
 });
