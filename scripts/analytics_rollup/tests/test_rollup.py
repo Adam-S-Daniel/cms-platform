@@ -13,9 +13,11 @@ from analytics_rollup.rollup import (
     device_class,
     grouped,
     is_bot,
+    is_probe_path,
     iter_records,
     referrer_domain,
     rollup_day,
+    scanner_clients,
     update_index,
 )
 
@@ -68,6 +70,44 @@ def test_excluded_traffic():
     assert not any(p.startswith("/assets") for p in pages)
     assert "/wp-login.php" not in dict(rollup["not_found"])  # a bot's 404
     assert "example.com" not in dict(rollup["referrers"])  # self-referral
+
+
+def _miss(path, ip, ua=CHROME):
+    return {"date": DAY, "cs-method": "GET", "cs-uri-stem": path, "sc-status": "404", "cs(User-Agent)": ua,
+            "x-host-header": "example.com", "sc-content-type": "text/html", "c-ip": ip}
+
+
+def test_a_scanners_404s_are_not_broken_links():
+    # Regression (2026-12): one client with an ordinary browser user agent
+    # asked for hundreds of `.env` and `.aws` files a day, and the admin
+    # page's "Pages not found" list showed them as broken links.
+    scanner = [_miss(p, "203.0.113.9") for p in ("/.env", "/.aws/credentials", "/.env.production", "/old-link/")]
+    people = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    rollup, _ = rollup_day(scanner + people, DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
+def test_many_404s_in_a_day_make_a_scanner():
+    guesses = [_miss(f"/guess-{i}/", "203.0.113.9") for i in range(20)]
+    real = [_miss("/old-link/", ip) for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")]
+    assert scanner_clients(guesses + real) == {"203.0.113.9"}
+    assert scanner_clients(guesses[:19] + real) == set()
+    rollup, _ = rollup_day(guesses + real, DAY, "example.com")
+    assert rollup["not_found"] == [["/old-link/", 3]]
+
+
+@pytest.mark.parametrize(
+    "path, probe",
+    [
+        ("/.env", True), ("/.env.local", True), ("/.aws/credentials", True), ("/.git/config", True),
+        ("/wp-login.php", True), ("/wp-admin/", True), ("/blog/x.php", True), ("/%2Eenv", True),
+        ("/xmlrpc.php", True), ("/cgi-bin/luci", True), ("/backup.sql", True),
+        ("/", False), ("/blog/", False), ("/blog/environment-notes/", False), ("/about/", False),
+        ("/.well-known/security.txt", False), ("/assets/app.js", False), ("/blog/github-actions/", False),
+    ],
+)
+def test_is_probe_path(path, probe):
+    assert is_probe_path(path) is probe
 
 
 def test_other_hosts_are_ignored():
