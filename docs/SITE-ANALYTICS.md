@@ -107,8 +107,10 @@ Every list folds values seen fewer than 3 times that day, and anything past
 the top 100, into `other`. `index.json` keeps each day's three headline counts
 for the last 400 days.
 
-The reusable checks the platform out at `platform_ref`, as the other
-reusables do, and runs `scripts/analytics_rollup` with `python3 -P`, so
+The reusable checks its scripts out at the commit it was called at, resolved
+from `job.workflow_sha` as `oauth-proxy-build.yml` does (#424; its
+`platform_ref` input is accepted but unused, and a checkout must never go
+back to it, #283), and runs `scripts/analytics_rollup` with `python3 -P`, so
 nothing is imported from the site checkout. Tests: `python3 -m pytest
 scripts/analytics_rollup -q`, on fixture logs that use `example.com` hosts and
 documentation IP ranges.
