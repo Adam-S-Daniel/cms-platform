@@ -440,14 +440,22 @@ def load_archive(image: str, archive: Path, run=subprocess.run) -> bool:
     """Load `archive` (a `docker save` of `image`) and confirm it is the pinned image.
 
     Docker resolves `name:tag@sha256:...` only against content whose digest
-    matches, so an archive holding anything else fails the inspect and the
-    caller pulls instead."""
+    matches, so an archive holding anything else fails and the caller pulls
+    instead. The check creates (and removes) a container rather than only
+    inspecting the name: `docker load` can succeed on an archive with a
+    missing or damaged layer, and the name still resolves, but the image
+    cannot run."""
     if not archive.is_file():
         return False
-    if _quiet(run, ["docker", "load", "--quiet", "--input", str(archive)]).returncode == 0 and \
-            _quiet(run, ["docker", "image", "inspect", "--format", "{{.Id}}", image]).returncode == 0:
-        return True
-    print("::notice::report: the cached image is not the pinned one; pulling instead")
+    if _quiet(run, ["docker", "load", "--quiet", "--input", str(archive)]).returncode == 0:
+        created = run(["docker", "create", "--pull=never", "--entrypoint=/goaccess-cache-check", image], stdout=subprocess.PIPE,  # nosec B603
+                      stderr=subprocess.DEVNULL, check=False)
+        container = (created.stdout or b"").decode("ascii", "replace").strip()
+        if container:
+            _quiet(run, ["docker", "rm", "--force", container])
+        if created.returncode == 0:
+            return True
+    print("::notice::report: the cached image is missing, damaged or not the pinned one; pulling instead")
     return False
 
 

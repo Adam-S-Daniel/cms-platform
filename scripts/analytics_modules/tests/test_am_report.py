@@ -239,7 +239,8 @@ class _FakeRun:
         self.calls.append((cmd, kwargs))
         if self.on_call:
             self.on_call(cmd)
-        return subprocess.CompletedProcess(cmd, self.codes.pop(0), stdout=None, stderr=self.stderr)
+        stdout = b"c0ffee\n" if cmd[:2] == ["docker", "create"] else None
+        return subprocess.CompletedProcess(cmd, self.codes.pop(0), stdout=stdout, stderr=self.stderr)
 
 
 IMAGE = "docker.io/example/goaccess:1.0@sha256:" + "a" * 64
@@ -287,25 +288,37 @@ def test_pull_fails_after_every_round(capsys):
 def test_fetch_uses_a_matching_archive_without_pulling(tmp_path):
     archive = tmp_path / "image.tar"
     archive.write_bytes(b"tar")
-    run = _FakeRun([0, 0])
+    run = _FakeRun([0, 0, 0])
     assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "cache"
     assert [c for c, _ in run.calls] == [
         ["docker", "load", "--quiet", "--input", str(archive)],
-        ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        ["docker", "create", "--pull=never", "--entrypoint=/goaccess-cache-check", IMAGE],
+        ["docker", "rm", "--force", "c0ffee"],
     ]
 
 
 def test_fetch_pulls_when_the_archive_is_not_the_pinned_image(tmp_path, capsys):
     archive = tmp_path / "image.tar"
     archive.write_bytes(b"tar")
-    # load ok, inspect by digest fails, pull ok, tag ok, save ok
-    run = _FakeRun([0, 1, 0, 0, 0])
+    # load ok, create by digest fails (rm of nothing skipped), pull ok, tag ok, save ok
+    run = _FakeRun([0, 1, 0, 0, 0, 0])
     assert report.fetch_image(IMAGE, archive, run=run, sleep=_no_sleep([])) == "pull"
     cmds = [c for c, _ in run.calls]
-    assert cmds[2] == PULL
-    assert cmds[3] == ["docker", "tag", IMAGE, IMAGE.split("@")[0]]
-    assert cmds[4] == ["docker", "save", "--output", str(archive), IMAGE.split("@")[0]]
+    assert cmds[1] == ["docker", "create", "--pull=never", "--entrypoint=/goaccess-cache-check", IMAGE]
+    assert cmds[3] == PULL
+    assert cmds[4] == ["docker", "tag", IMAGE, IMAGE.split("@")[0]]
+    assert cmds[5] == ["docker", "save", "--output", str(archive), IMAGE.split("@")[0]]
     assert "not the pinned one" in capsys.readouterr().out
+
+
+def test_an_archive_that_loads_but_cannot_run_is_not_used(tmp_path):
+    # `docker load` exits 0 on an archive with a missing layer, and the
+    # name still resolves; only creating a container shows it is broken.
+    archive = tmp_path / "image.tar"
+    archive.write_bytes(b"tar")
+    run = _FakeRun([0, 1, 0, 0, 0, 0])
+    assert report.load_archive(IMAGE, archive, run=run) is False
+    assert [c[1] for c, _ in run.calls] == ["load", "create", "rm"]
 
 
 def test_fetch_with_no_archive_pulls_and_saves_it(tmp_path):
