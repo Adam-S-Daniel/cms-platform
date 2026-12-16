@@ -27,6 +27,15 @@ on:
       - 'scripts/**'
   # Manual force-deploy (workflow_dispatch ignores paths-ignore).
   workflow_dispatch:
+    inputs:
+      # Read by the reusable from the dispatch event, so no `with:` key: a
+      # deploy normally skips files the bucket already holds, and a skipped
+      # file keeps its old Cache-Control. Tick this once after a platform
+      # release that changes a cache header.
+      force_full_upload:
+        description: "Upload every file, even unchanged ones"
+        type: boolean
+        default: false
 
 # Reusable workflows are capped by the caller's token permissions — grant here
 # what deploy-production.yml declares it needs.

@@ -16,14 +16,15 @@
 //   4. every `aws s3 sync` in deploy-production.yml and deploy-preview.yml
 //      runs the helper first on the same source and destination, and every
 //      job that syncs passes `force_full_upload` through;
-//   5. a changed `--cache-control` value is noticed: a skipped object keeps
-//      its old header until a deploy with `force_full_upload`.
+//   5. a changed `--cache-control` value, or a file moved between passes, is
+//      noticed: a skipped object keeps its old header until a deploy with
+//      `force_full_upload`, which the example caller's dispatch form sets.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("./base");
-const { loadWorkflow, awsCommands, flagValues } = require("./workflow-yaml-utils");
+const { loadWorkflow, parseYaml, awsCommands, shellCommands, flagValues } = require("./workflow-yaml-utils");
 const { parseDest, planTouches, main } = require("../scripts/s3-sync-skip-unchanged.js");
 
 const md5 = (text) => crypto.createHash("md5").update(text).digest("hex");
@@ -167,46 +168,98 @@ test.describe("skip-unchanged: the command", () => {
     expect(run([tree({ "a": "a" }), "site-production"], { run: fakeAws([]) }).code).toBe(1);
     expect(run([], { run: fakeAws([]) }).code).toBe(1);
   });
+  test("fresh times are set before any file is set back, and a failed fresh time stops it", () => {
+    const dir = tree({ "same.css": "same", "edited.html": "new" });
+    const order = [];
+    const { code, lines } = run([dir, "s3://site-production/"], {
+      run: fakeAws([object("same.css", "same"), object("edited.html", "old")]),
+      utimes: (file) => {
+        order.push(path.basename(file));
+        if (file.endsWith("edited.html")) { const e = new Error("EPERM"); e.code = "EPERM"; throw e; }
+      },
+    });
+    expect(code).toBe(1);
+    expect(order).toEqual(["edited.html"]);
+    expect(lines.join("\n")).toContain("::error::");
+  });
+
+  test("a failed set-back only uploads that file", () => {
+    const dir = tree({ "same.css": "same" });
+    const { code, lines } = run([dir, "s3://site-production/"], {
+      run: fakeAws([object("same.css", "same")]),
+      utimes: () => { const e = new Error("EPERM"); e.code = "EPERM"; throw e; },
+    });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain("0 unchanged (skipped)");
+  });
+
+  test("a link to nothing is left alone; the rest still compares", () => {
+    const dir = tree({ "same.css": "same" });
+    fs.symlinkSync(path.join(dir, "missing.png"), path.join(dir, "dangling.png"));
+    const { code, lines } = run([dir, "s3://site-production/"], { run: fakeAws([object("same.css", "same")]) });
+    expect(code).toBe(0);
+    expect(mtime(dir, "same.css")).toBe(Date.parse(OLD));
+    expect(lines.join("\n")).toContain("1 unchanged (skipped), 0 changed, 0 new");
+  });
 });
 
 test.describe("skip-unchanged: the deploy workflows run it before every sync", () => {
-  const HELPER = /(^|\/)scripts\/s3-sync-skip-unchanged\.js$/;
+  const HELPER = /^\.\/\.cms-platform(-sync)?\/scripts\/s3-sync-skip-unchanged\.js$/;
+  const GUARD = ["if", "[", "-n", "$SKIP_UNCHANGED", "]", "&&", "[", "-f", "$SKIP_UNCHANGED", "];", "then"];
+  const WARN = "::warning::The skip-unchanged helper is unavailable; every file will be uploaded.";
 
-  // Shell words of each line of a run script, continuations joined.
-  function lines(script) {
-    return String(script || "").replace(/\\\r?\n/g, " ").split(/\r?\n/)
-      .map((l) => (l.trim().match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2")))
-      .filter((w) => w.length && !w[0].startsWith("#"));
-  }
-  // The helper's source and destination on one line, or null.
-  function helperCall(words) {
-    const at = words.indexOf("node");
-    if (at === -1 || words[at + 1] !== "$SKIP_UNCHANGED") return null;
-    return { src: words[at + 2], dest: words[at + 3] };
-  }
+  // Shell words of every line of a run script, quotes stripped.
+  const lineWords = (script) => String(script || "").replace(/\\\r?\n/g, " ").split(/\r?\n/)
+    .map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
+    .map((l) => (l.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2")));
 
   for (const file of ["deploy-production.yml", "deploy-preview.yml"]) {
-    test(`${file}: each sync follows a helper call on its own source and destination`, () => {
+    test(`${file}: each sync follows a guarded helper call on its own source and destination`, () => {
       const wf = loadWorkflow(file);
       let syncs = 0;
       for (const [jobName, job] of Object.entries(wf.jobs || {})) {
-        for (const step of job.steps || []) {
-          const ls = lines(step.run);
-          ls.forEach((words, i) => {
-            const at = words.indexOf("aws");
-            if (at === -1 || words[at + 1] !== "s3" || words[at + 2] !== "sync") return;
-            syncs += 1;
-            const where = `${file} ${jobName} "${step.name}"`;
-            const call = ls.slice(0, i).map(helperCall).filter(Boolean).pop();
-            expect(call, `${where}: no helper call before the sync`).toBeTruthy();
-            expect(call, where).toEqual({ src: words[at + 3], dest: words[at + 4] });
-            const helper = String((step.env || {}).SKIP_UNCHANGED || (job.env || {}).SKIP_UNCHANGED || "");
-            const paths = helper.match(/[./\w-]*scripts\/s3-sync-skip-unchanged\.js/g) || [];
-            expect(paths.length, `${where}: SKIP_UNCHANGED names the helper`).toBe(1);
-            expect(paths[0]).toMatch(HELPER);
-            expect(String((job.env || {}).FORCE_FULL_UPLOAD), `${where}: FORCE_FULL_UPLOAD`).toBe("${{ inputs.force_full_upload }}");
+        const steps = job.steps || [];
+        steps.forEach((step, index) => {
+          if (!awsCommands(step.run).some((w) => w[1] === "s3" && w[2] === "sync")) return;
+          const where = `${file} ${jobName} "${step.name}"`;
+          const ls = lineWords(step.run);
+          const isCall = (w) => w[0] === "node";
+          // Each helper call is exactly `node "$SKIP_UNCHANGED" <src> <dest>`
+          // (nothing after it, so no `|| true`), inside the guard with its
+          // warning branch.
+          ls.forEach((w, at) => {
+            if (!w.includes("node")) return;
+            expect(w, where).toEqual(["node", "$SKIP_UNCHANGED", w[2], w[3]]);
+            expect(w.length, where).toBe(4);
+            expect(ls[at - 1], `${where}: guarded`).toEqual(GUARD);
+            expect(ls[at + 1], where).toEqual(["else"]);
+            expect(ls[at + 2], where).toEqual(["echo", WARN]);
+            expect(ls[at + 3], where).toEqual(["fi"]);
           });
-        }
+          expect(shellCommands(step.run, "node").length, where).toBe(ls.filter(isCall).length);
+          // Each sync's nearest earlier helper call names its own source and
+          // destination (the root's two passes share one listing).
+          ls.forEach((w, i) => {
+            const a = w.indexOf("aws");
+            if (a === -1 || w[a + 1] !== "s3" || w[a + 2] !== "sync") return;
+            syncs += 1;
+            const call = ls.slice(0, i).filter(isCall).pop();
+            expect(call, `${where}: a helper call before the sync`).toBeTruthy();
+            expect([call[2], call[3]], where).toEqual([w[a + 3], w[a + 4]]);
+          });
+          // The helper path is set only when Node was set up, by an earlier
+          // soft step in the same job.
+          const helper = String((step.env || {}).SKIP_UNCHANGED || "");
+          const m = /^\$\{\{ steps\.node\.outcome == 'success' && '([^']+)' \|\| '' \}\}$/.exec(helper);
+          expect(m, `${where}: SKIP_UNCHANGED`).toBeTruthy();
+          expect(m[1]).toMatch(HELPER);
+          const node = steps.findIndex((s) => s.id === "node");
+          expect(node, `${where}: setup-node`).toBeGreaterThan(-1);
+          expect(node).toBeLessThan(index);
+          expect(steps[node]).toMatchObject({ "continue-on-error": true });
+          expect(steps[node]["timeout-minutes"]).toBeGreaterThan(0);
+          expect(String(job.env && job.env.FORCE_FULL_UPLOAD), where).toMatch(/^\$\{\{ inputs\.force_full_upload( \|\||\s\}\})/);
+        });
       }
       expect(syncs, `${file} has syncs`).toBeGreaterThanOrEqual(2);
       const input = wf.on.workflow_call.inputs.force_full_upload;
@@ -218,37 +271,58 @@ test.describe("skip-unchanged: the deploy workflows run it before every sync", (
     const steps = loadWorkflow("deploy-production.yml").jobs.deploy.steps;
     const self = steps.find((s) => s.id === "self");
     const helper = steps.find((s) => s.id === "helper");
+    const node = steps.find((s) => s.id === "node");
     expect(self.env.JOB_CONTEXT).toBe("${{ toJSON(job) }}");
-    expect(self.run).not.toMatch(/exit 1/);
+    expect(shellCommands(self.run, "exit")).toEqual([]);
     expect(helper).toMatchObject({ "continue-on-error": true });
     expect(helper.with.ref).toBe("${{ steps.self.outputs.sha }}");
     expect(helper.with["sparse-checkout"]).toBe("scripts/s3-sync-skip-unchanged.js");
+    expect(node.if).toBe("steps.helper.outcome == 'success'");
     expect(steps.indexOf(self)).toBeLessThan(steps.indexOf(helper));
-    for (const s of steps.filter((x) => x.env && "SKIP_UNCHANGED" in x.env)) {
-      expect(s.env.SKIP_UNCHANGED).toContain("steps.helper.outcome == 'success'");
-      expect(s.run).toMatch(/if \[ -n "\$SKIP_UNCHANGED" \]; then node "\$SKIP_UNCHANGED"/);
-    }
+    expect(steps.indexOf(helper)).toBeLessThan(steps.indexOf(node));
   });
 
-  // A skipped object keeps the header it was uploaded with. If this fails,
-  // a `--cache-control` value changed: say in the release's VERSION-HISTORY
-  // consumer effect that each site needs one deploy with
-  // `force_full_upload: true`, then update the list below.
-  test("the cache headers the syncs set are the ones recorded here", () => {
+  test("a site can force a full production upload from its Run workflow form", () => {
+    const wf = loadWorkflow("deploy-production.yml");
+    for (const job of ["deploy", "launch-preview"]) {
+      expect(wf.jobs[job].env.FORCE_FULL_UPLOAD).toBe(
+        "${{ inputs.force_full_upload || github.event.inputs.force_full_upload == 'true' }}",
+      );
+    }
+    const caller = parseYaml(fs.readFileSync(
+      path.join(__dirname, "..", "examples", "site", ".github", "workflows", "deploy-production.yml"), "utf8"));
+    expect(caller.on.workflow_dispatch.inputs.force_full_upload).toMatchObject({ type: "boolean", default: false });
+    // Read from the event, not passed: a new `with:` key would be call-
+    // interface drift on every site until it copied the line.
+    expect(Object.keys(caller.jobs.deploy.with)).not.toContain("force_full_upload");
+  });
+
+  // A skipped object keeps the header it was uploaded with. If this fails, a
+  // `--cache-control` value changed or a file pattern moved to another pass:
+  // say in the release's VERSION-HISTORY consumer effect that each site needs
+  // one deploy with `force_full_upload` (the caller's Run workflow form has
+  // the box), then update the record below.
+  test("each sync's destination, filters and cache header are the ones recorded here", () => {
     const seen = [];
     for (const file of ["deploy-production.yml", "deploy-preview.yml"]) {
-      for (const job of Object.values(loadWorkflow(file).jobs || {})) {
+      for (const [jobName, job] of Object.entries(loadWorkflow(file).jobs || {})) {
         for (const step of job.steps || []) {
-          for (const words of awsCommands(step.run)) {
-            if (words[1] === "s3" && words[2] === "sync") seen.push(...flagValues(words, "--cache-control"));
+          for (const w of awsCommands(step.run)) {
+            if (w[1] !== "s3" || w[2] !== "sync") continue;
+            const filters = [];
+            w.forEach((x, i) => { if (x === "--exclude" || x === "--include") filters.push(`${x} ${w[i + 1]}`); });
+            seen.push(`${file} ${jobName} ${w[4]} [${flagValues(w, "--cache-control").join()}] ${filters.join(" ")}`);
           }
         }
       }
     }
-    expect([...new Set(seen)].sort()).toEqual([
-      "no-cache, must-revalidate",
-      "public, max-age=0, s-maxage=86400, must-revalidate",
-      "public, max-age=86400",
+    expect(seen).toEqual([
+      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/ [public, max-age=86400] --exclude *.html --exclude *.xml --exclude *.txt --exclude *.json --exclude 404.html --exclude admin/*",
+      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/ [public, max-age=0, s-maxage=86400, must-revalidate] --exclude * --include *.html --include *.xml --include *.txt --include *.json --exclude 404.html --exclude admin/*",
+      "deploy-production.yml deploy s3://${PRODUCTION_BUCKET}/admin/ [no-cache, must-revalidate] --exclude index-local.html --exclude config-local.yml --exclude index-test.html --exclude config-test.yml",
+      "deploy-production.yml launch-preview s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/ [no-cache, must-revalidate] ",
+      "deploy-preview.yml deploy-preview s3://${PREVIEW_BUCKET}/pr-${PR_NUMBER}/ [no-cache, must-revalidate] --exclude admin/index-local.html --exclude admin/config-local.yml --exclude admin/index-test.html --exclude admin/config-test.yml --exclude regression.mp4 --exclude regression.json --exclude regression/*",
+      "deploy-preview.yml deploy-preview s3://${PREVIEW_BUCKET}/cms-${SLUG}/ [no-cache, must-revalidate] --exclude admin/index-local.html --exclude admin/config-local.yml --exclude admin/index-test.html --exclude admin/config-test.yml",
     ]);
   });
 });

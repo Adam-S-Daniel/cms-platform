@@ -61,7 +61,14 @@ function listLocal(dir) {
     for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
       const child = rel ? `${rel}/${entry.name}` : entry.name;
       const full = path.join(dir, child);
-      const stat = fs.statSync(full); // follows links, as `aws s3 sync` does
+      let stat;
+      try {
+        stat = fs.statSync(full); // follows links, as `aws s3 sync` does
+      } catch (err) {
+        // A link to nothing: the sync cannot upload it either. Leave it alone.
+        if (err.code === "ENOENT" && entry.isSymbolicLink()) continue;
+        throw err;
+      }
       if (stat.isDirectory()) walk(child);
       else if (stat.isFile()) out.push({ rel: child, size: stat.size });
     }
@@ -118,7 +125,7 @@ function listRemote({ bucket, prefix }, run = execFileSync) {
   return doc.Contents || [];
 }
 
-function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now() } = {}) {
+function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync } = {}) {
   let dir;
   let dest;
   let local;
@@ -158,7 +165,7 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
   let failedSkips = 0;
   for (const t of ordered) {
     try {
-      fs.utimesSync(path.join(dir, t.rel), t.mtime, t.mtime);
+      utimes(path.join(dir, t.rel), t.mtime, t.mtime);
     } catch (err) {
       if (!t.skip) {
         // An earlier pass may have set this file back; the sync could skip a

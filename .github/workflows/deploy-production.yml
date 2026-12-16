@@ -73,8 +73,10 @@ on:
           Upload every file, even ones the bucket already holds byte for byte.
           Each sync normally skips those (scripts/s3-sync-skip-unchanged.js),
           and a skipped object keeps the Cache-Control it was uploaded with,
-          so after a release that changes a `--cache-control` value run one
-          deploy with this set (a manual dispatch of the caller is enough).
+          so after a release that changes a `--cache-control` value each site
+          needs one deploy with this set. The examples/site caller's
+          `workflow_dispatch` declares an input of the same name, which this
+          workflow also reads, so ticking it on the Run workflow form is enough.
         required: false
         type: boolean
         default: false
@@ -108,8 +110,11 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.PRODUCTION_CLOUDFRONT_ID }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
-      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing.
-      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing. Set by
+      # the input, or by the caller's own `workflow_dispatch` input of the
+      # same name (examples/site declares it), so a site can force one full
+      # upload from the Run workflow form with no `with:` change.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload || github.event.inputs.force_full_upload == 'true' }}
 
     steps:
       # A caller's `workflow_dispatch` accepts any ref, so without this a
@@ -288,7 +293,11 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Set up Node for the skip-unchanged helper
+        # Soft: if Node cannot be set up, the syncs below upload every file.
+        id: node
         if: steps.helper.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"
@@ -349,9 +358,13 @@ jobs:
         # e2e/s3-sync-skip-unchanged.test.js holds every sync in this file and
         # deploy-preview.yml to a helper call on the same source and prefix.
         env:
-          SKIP_UNCHANGED: ${{ steps.helper.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
-          if [ -n "$SKIP_UNCHANGED" ]; then node "$SKIP_UNCHANGED" ./_site "s3://${PRODUCTION_BUCKET}/"; fi
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site "s3://${PRODUCTION_BUCKET}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site "s3://${PRODUCTION_BUCKET}/" \
             --delete \
             --cache-control "public, max-age=86400" \
@@ -395,10 +408,14 @@ jobs:
         # objects" below still cleans up older copies. The helper runs again
         # against this prefix, as before every sync (see "Sync to S3").
         env:
-          SKIP_UNCHANGED: ${{ steps.helper.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform-sync/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
           if [ -d ./_site/admin ]; then
-            if [ -n "$SKIP_UNCHANGED" ]; then node "$SKIP_UNCHANGED" ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/"; fi
+            if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+              node "$SKIP_UNCHANGED" ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/"
+            else
+              echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+            fi
             aws s3 sync ./_site/admin "s3://${PRODUCTION_BUCKET}/admin/" \
               --delete \
               --cache-control "no-cache, must-revalidate" \
@@ -505,8 +522,11 @@ jobs:
       APEX_DOMAIN: ${{ inputs.apex_domain }}
       PREVIEW_SLUG: ${{ inputs.launch_preview_slug }}
       MEDIA_ARCHIVE_BUCKET: ${{ inputs.media_archive_bucket }}
-      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing.
-      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload }}
+      # Read by scripts/s3-sync-skip-unchanged.js: true skips nothing. Set by
+      # the input, or by the caller's own `workflow_dispatch` input of the
+      # same name (examples/site declares it), so a site can force one full
+      # upload from the Run workflow form with no `with:` change.
+      FORCE_FULL_UPLOAD: ${{ inputs.force_full_upload || github.event.inputs.force_full_upload == 'true' }}
 
     steps:
       - name: Validate the preview slug and bucket
@@ -657,7 +677,10 @@ jobs:
         run: bash ./.cms-platform/scripts/publish-opted-in-pdfs.sh ./_site
 
       - name: Set up Node for the skip-unchanged helper
+        # Soft: if Node cannot be set up, the syncs below upload every file.
+        id: node
         if: steps.coming_soon.outputs.off == 'true'
+        continue-on-error: true
         timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -669,9 +692,13 @@ jobs:
         # Skips files the prefix already holds, as in the deploy job; the
         # helper comes from the platform checkout above (`platform_ref`).
         env:
-          SKIP_UNCHANGED: ./.cms-platform/scripts/s3-sync-skip-unchanged.js
+          SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
-          node "$SKIP_UNCHANGED" ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
+          if [ -n "$SKIP_UNCHANGED" ] && [ -f "$SKIP_UNCHANGED" ]; then
+            node "$SKIP_UNCHANGED" ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/"
+          else
+            echo "::warning::The skip-unchanged helper is unavailable; every file will be uploaded."
+          fi
           aws s3 sync ./_site "s3://${PREVIEW_BUCKET}/cms-${PREVIEW_SLUG}/" \
             --delete \
             --cache-control "no-cache, must-revalidate"
