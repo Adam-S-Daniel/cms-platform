@@ -1,0 +1,58 @@
+{
+  "_source": "DescribeChangeSet --include-property-values Changes, first Analytics stacks run on a consumer site, 2026-12-16; sanitized (ARNs, account id, physical ids, site names and S3 keys replaced)",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsRollupRole",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": [
+          "Properties"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Description",
+              "AfterValue": "Analytics rollup (platform v0.1.233, template dc834b2c79c3baa07c990ad189f24570539ed1f20abb0a3fef3cb31d69766f2e)",
+              "AttributeChangeType": "Add"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "PlatformRelease"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Description",
+              "AfterValue": "Analytics rollup (platform v0.1.233, template dc834b2c79c3baa07c990ad189f24570539ed1f20abb0a3fef3cb31d69766f2e)",
+              "AttributeChangeType": "Add"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Description",
+              "AfterValue": "Analytics rollup (platform v0.1.233, template dc834b2c79c3baa07c990ad189f24570539ed1f20abb0a3fef3cb31d69766f2e)",
+              "AttributeChangeType": "Add"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "TemplateDigest"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    }
+  ]
+}

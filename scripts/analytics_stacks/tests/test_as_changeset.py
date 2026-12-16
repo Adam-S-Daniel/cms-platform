@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
 import pytest
 
 from analytics_stacks.changeset import classify, summarize
@@ -233,9 +237,113 @@ def test_the_first_ci_deploy_after_a_sam_build_drops_its_metadata_routinely() ->
 
 
 @pytest.mark.parametrize("changes", [
-    [change("AnalyticsApiRole", ROLE, meta(), scope=["Metadata"])],
     [change("AnalyticsApiFunction", FN, meta(Evaluation="Dynamic"), scope=["Metadata"])],
     [change("AnalyticsApiFunction", FN, detail("Code"), scope=["Properties", "Tags"])],
 ])
-def test_metadata_is_routine_only_on_the_function_and_only_static(changes: list[dict]) -> None:
+def test_a_label_change_must_be_static_and_nothing_outside_properties_or_metadata(changes: list[dict]) -> None:
     assert not classify(changes).routine
+
+
+# The first real run (jodidaniel.com, 2026-12-16), sanitized: both change sets
+# held only the stamps, the repackaged code and `sam build`'s label going away.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def fixture(name: str) -> list[dict]:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))["Changes"]
+
+
+@pytest.mark.parametrize("name", ["first-run-infrastructure.json", "first-run-api.json"])
+def test_the_first_real_change_sets_are_routine(name: str) -> None:
+    v = classify(fixture(name))
+    assert v.routine and not v.destructive, v.reasons
+
+
+def test_the_fixtures_carry_no_account_id_arn_or_site_name() -> None:
+    for f in FIXTURES.glob("*.json"):
+        text = f.read_text(encoding="utf-8")
+        assert "arn:aws:" not in text.replace("arn:aws:example", ""), f.name
+        assert "jodidaniel" not in text and "adamdaniel" not in text, f.name
+        assert not re.search(r"\b(?!123456789012)\d{12}\b", text), f.name
+
+
+def shadowed(name: str, path: str, before: str | None, after: str, **over) -> list[dict]:
+    """A Static ParameterReference detail and its Dynamic DirectModification twin."""
+    def d(evaluation: str, source: str) -> dict:
+        t = {"Attribute": "Properties", "Name": name, "Path": path, "RequiresRecreation": "Never", "AfterValue": after}
+        if before is not None:
+            t["BeforeValue"] = before
+        out = {"Target": t, "Evaluation": evaluation, "ChangeSource": source}
+        if source == "ParameterReference":
+            out["CausingEntity"] = "TemplateDigest"
+        return out
+    ref, twin = d("Static", "ParameterReference"), d("Dynamic", "DirectModification")
+    for key, value in over.items():
+        twin["Target"][key] = value
+    return [ref, twin]
+
+
+def test_a_parameter_shadow_is_routine() -> None:
+    v = classify([change("AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x"))])
+    assert v.routine, v.reasons
+
+
+SHADOW_NOT_ROUTINE = {
+    "no matching parameter reference": [change(
+        "AnalyticsRollupRole", ROLE, shadowed("Description", "/Properties/Description", "", "x")[1])],
+    "a different after value": [change(
+        "AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x", AfterValue="y"))],
+    "a different before value": [change(
+        "AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "a", "x", BeforeValue="b"))],
+    "a different path": [change(
+        "AnalyticsRollupRole", ROLE,
+        *shadowed("Description", "/Properties/Description", "", "x", Path="/Properties/AssumeRolePolicyDocument"))],
+    "a shadow of a property off the routine list": [change(
+        "AnalyticsRollupRole", ROLE,
+        *shadowed("AssumeRolePolicyDocument", "/Properties/AssumeRolePolicyDocument", "a", "b"))],
+    "a shadow on a type off the routine list": [change(
+        "Bucket", "AWS::S3::Bucket", *shadowed("BucketName", "/Properties/BucketName", "a", "a"))],
+}
+
+
+@pytest.mark.parametrize("key", sorted(SHADOW_NOT_ROUTINE))
+def test_parameter_shadow_not_routine(key: str) -> None:
+    assert not classify(SHADOW_NOT_ROUTINE[key]).routine
+
+
+CERT = "AWS::CertificateManager::Certificate"
+
+
+def test_the_sam_label_alone_is_routine_on_any_type() -> None:
+    v = classify([change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"]),
+                  change("AnalyticsApiRole", ROLE, meta(), scope=["Metadata"]),
+                  change("AnalyticsHttpApi", API, meta(), scope=["Metadata"])])
+    assert v.routine and not v.destructive, v.reasons
+
+
+LABEL_NOT_ROUTINE = {
+    "another metadata key": [change("AnalyticsApiCertificate", CERT,
+                                    meta(Target={"Attribute": "Metadata", "RequiresRecreation": "Never",
+                                                 "Path": "/Metadata/AWS::CloudFormation::Init"}),
+                                    scope=["Metadata"])],
+    "a metadata key under the label": [change("AnalyticsApiCertificate", CERT,
+                                              meta(Target={"Attribute": "Metadata", "RequiresRecreation": "Never",
+                                                           "Path": "/Metadata/SamResourceId/x"}),
+                                              scope=["Metadata"])],
+    "the label beside a certificate property": [change("AnalyticsApiCertificate", CERT, meta(),
+                                                       detail("DomainName", recreation="Always"),
+                                                       scope=["Metadata", "Properties"], replacement="True")],
+    "the label beside an in-place certificate property": [change("AnalyticsApiCertificate", CERT, meta(),
+                                                                 detail("Tags"), scope=["Metadata", "Properties"])],
+    "the label on a resource being replaced": [change("AnalyticsApiCertificate", CERT, meta(),
+                                                      scope=["Metadata"], replacement="True")],
+    "metadata scope with no label": [change("AnalyticsApiFunction", FN, detail("Code"),
+                                            scope=["Metadata", "Properties"])],
+    "a label from a dynamic source": [change("AnalyticsApiRole", ROLE,
+                                             meta(ChangeSource="ResourceAttribute"), scope=["Metadata"])],
+}
+
+
+@pytest.mark.parametrize("key", sorted(LABEL_NOT_ROUTINE))
+def test_sam_label_not_routine(key: str) -> None:
+    assert not classify(LABEL_NOT_ROUTINE[key]).routine

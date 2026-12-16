@@ -433,11 +433,13 @@ overwritten object.
   mapping's `ApiId` or `Stage`, the event permissions' `FunctionName` or
   `SourceArn`, the function's `Role`). An in-place update keeps the name and
   ARN, so the reference does not change, and such a resource can be the
-  cause of the next one in the chain. The function's `sam build` Metadata,
-  which the hand deploy writes and CI's `cloudformation package` drops, is
-  routine too. Until a real API change set has
-  been seen, expect the first API redeploy to wait for approval anyway if
-  CloudFormation shapes it differently.
+  cause of the next one in the chain. Two shapes that change nothing pass
+  on any resource, both seen on the first real run and kept as test
+  fixtures: a parameter's `Dynamic` `DirectModification` twin (passed over
+  only beside a `Static` `ParameterReference` detail on the same path with
+  identical before and after values), and the removal or change of exactly
+  `/Metadata/SamResourceId`, the label `sam build` (the hand deploy) writes
+  and CI's `cloudformation package` does not; any other Metadata waits.
 - **Anything else** waits for Adam at the site's `aws` environment. That
   includes an `Add` or `Remove`, a replacement, a trust policy or boundary,
   the bucket, its policy or lifecycle rules, `AWS::Logs::*`, Route 53, ACM and

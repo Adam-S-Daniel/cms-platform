@@ -1,0 +1,201 @@
+{
+  "_source": "DescribeChangeSet --include-property-values Changes, first Analytics stacks run on a consumer site, 2026-12-16; sanitized (ARNs, account id, physical ids, site names and S3 keys replaced)",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsApiCertificate",
+        "ResourceType": "AWS::CertificateManager::Certificate",
+        "Replacement": "False",
+        "Scope": [
+          "Metadata"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Metadata",
+              "RequiresRecreation": "Never",
+              "Path": "/Metadata/SamResourceId",
+              "BeforeValue": "AnalyticsApiCertificate",
+              "AttributeChangeType": "Remove"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsApiFunction",
+        "ResourceType": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Scope": [
+          "Metadata",
+          "Properties"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Environment/Variables/PLATFORM_RELEASE",
+              "BeforeValue": "v0.1.230",
+              "AfterValue": "v0.1.233",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Environment/Variables/TEMPLATE_DIGEST",
+              "AfterValue": "394f193d6af75b2775e30879f7f304576b22e77835af240ad70feae38d1d38cf",
+              "AttributeChangeType": "Add"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Environment/Variables/PLATFORM_RELEASE",
+              "BeforeValue": "v0.1.230",
+              "AfterValue": "v0.1.233",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "PlatformRelease"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Environment/Variables/TEMPLATE_DIGEST",
+              "AfterValue": "394f193d6af75b2775e30879f7f304576b22e77835af240ad70feae38d1d38cf",
+              "AttributeChangeType": "Add"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "TemplateDigest"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Code",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Code/S3Key",
+              "BeforeValue": "775c876ebce06fa7751a2dfc28fa5d0f",
+              "AfterValue": "analytics-api/1-1/0123456789abcdef0123456789abcdef",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Metadata",
+              "RequiresRecreation": "Never",
+              "Path": "/Metadata/SamResourceId",
+              "BeforeValue": "AnalyticsApiFunction",
+              "AttributeChangeType": "Remove"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsApiLogGroup",
+        "ResourceType": "AWS::Logs::LogGroup",
+        "Replacement": "False",
+        "Scope": [
+          "Metadata"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Metadata",
+              "RequiresRecreation": "Never",
+              "Path": "/Metadata/SamResourceId",
+              "BeforeValue": "AnalyticsApiLogGroup",
+              "AttributeChangeType": "Remove"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsApiRole",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": [
+          "Metadata"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Metadata",
+              "RequiresRecreation": "Never",
+              "Path": "/Metadata/SamResourceId",
+              "BeforeValue": "AnalyticsApiRole",
+              "AttributeChangeType": "Remove"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AnalyticsHttpApi",
+        "ResourceType": "AWS::ApiGatewayV2::Api",
+        "Replacement": "False",
+        "Scope": [
+          "Metadata"
+        ],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Metadata",
+              "RequiresRecreation": "Never",
+              "Path": "/Metadata/SamResourceId",
+              "BeforeValue": "AnalyticsHttpApi",
+              "AttributeChangeType": "Remove"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "PhysicalResourceId": "example-physical-id"
+      }
+    }
+  ]
+}
