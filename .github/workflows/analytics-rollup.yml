@@ -23,7 +23,19 @@
 #
 # AWS ACCESS. The role (infrastructure/analytics/template.yaml) trusts only
 # this reusable at a release tag (`job_workflow_ref`), called from the site's
-# main branch. It can list logs/ and rollups/, read both, and write rollups/.
+# main branch. It can list logs/ and rollups/, read both, and write rollups/;
+# for the modules below it can also read and add (never replace) archive/ and
+# archive-salts/, and write and delete reports/.
+#
+# MODULES. The `modules` job runs the optional modules a site turns on in
+# _config.yml (`cms.analytics.modules`, scripts/analytics_modules/): each is a
+# separate group of steps, off unless named, so removing or swapping one
+# touches only its own steps. `log_archive: scrambled-ips` keeps a copy of
+# each day's logs with every address scrambled (kept after the raw logs
+# expire); `report: goaccess` builds GoAccess reports for /admin. GoAccess
+# runs from an image pinned by digest, in a sandbox with no network and no
+# credentials. The job is separate from `rollup`, so a module failing never
+# stops the daily counts.
 #
 # PUBLIC LOGS. Site repositories are public. The job prints a status and row
 # counts only: never an S3 key, an IP, a user agent or a referrer. Nothing
@@ -215,3 +227,310 @@ jobs:
           aws s3 cp "$RUNNER_TEMP/analytics/out/" "s3://$BUCKET/rollups/" --recursive \
             --content-type application/json --only-show-errors
           echo "Uploaded $(find "$RUNNER_TEMP/analytics/out" -type f | wc -l) rollup files"
+
+  # ── Optional modules (scripts/analytics_modules/, docs/SITE-ANALYTICS.md) ──
+  # Independent of `rollup`: either job can fail without stopping the other,
+  # and a site without `cms.analytics.modules` runs only the settings step
+  # here (plus a check that no old reports are left). Each module's steps are
+  # gated on its own name, so adding, swapping or removing one touches only
+  # its own steps. Nightly only: the `date` input does not apply here.
+  #
+  # ubuntu-24.04, not ubuntu-latest: its apt GoAccess (1.8.1) is the version
+  # the converter was written against
+  # (scripts/analytics_modules/tests/fixtures/goaccess-1.8.1.json).
+  modules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Adam-S-Daniel/cms-platform
+          ref: ${{ inputs.platform_ref }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_modules
+          sparse-checkout-cone-mode: false
+
+      # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # PyYAML 6.0.3 (2025-09-25), the pin python-unit-tests uses.
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet 'pyyaml==6.0.3'
+
+      # The same opt-in and bucket as the rollup job, then which modules are
+      # on (scripts/analytics_modules/config.py prints only names it knows,
+      # and stops the job with a message on a name it does not).
+      - name: Read the site's analytics settings
+        id: settings
+        env:
+          ROLE_ARN: ${{ secrets.rollup_role_arn }}
+          BUCKET_OVERRIDE: ${{ vars.ANALYTICS_BUCKET }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          out="$(python3 -P -m analytics_rollup.settings _config.yml)"
+          mapfile -t settings <<<"$out"
+          enabled="${settings[0]:-false}"
+          site_host="${settings[1]:-}"
+          if [[ "$enabled" != "true" ]]; then
+            echo "::notice::analytics is not turned on for this site; no modules to run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          modules="$(python3 -P -m analytics_modules.config _config.yml)"
+          echo "$modules" >> "$GITHUB_OUTPUT"
+          echo "Modules: $(echo "$modules" | tr '\n' ' ')"
+          if [[ -z "$ROLE_ARN" ]]; then
+            echo "::notice::the ANALYTICS_ROLLUP_ROLE_ARN secret is not set; no modules to run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bucket="${BUCKET_OVERRIDE:-${site_host//./-}-analytics-logs}"
+          if ! [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
+            echo "::error::the analytics bucket name is not a valid S3 bucket name (check vars.ANALYTICS_BUCKET)"
+            exit 1
+          fi
+          echo "::add-mask::$bucket"
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Assume the analytics rollup role
+        if: steps.settings.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.rollup_role_arn }}
+          aws-region: us-east-1
+
+      # ── log_archive: scrambled-ips ──────────────────────────────────────
+      # Days whose logs are complete and not yet archived, oldest first; the
+      # month salts they need, made once per month and never rewritten
+      # (scripts/analytics_modules/log_archive_scrambled_ips.py). The role can
+      # create an archive or salt object but not replace one: every write
+      # sends If-None-Match, and the policy refuses a write without it.
+      - name: "Archive: plan the days and fetch the salts"
+        id: archive
+        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.log_archive == 'scrambled-ips'
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/archive"
+          mkdir -p "$work/salts" "$work/logs" "$work/out"
+          aws s3api list-objects-v2 --bucket "$BUCKET" --prefix archive/scrambled-ips/v1/ \
+            --query 'Contents[].Key' --output text > "$work/keys.txt"
+          first_key="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix logs/ --max-items 1 \
+            --query 'Contents[0].Key' --output text)"
+          args=(--today "$(date -u +%F)" --existing "$work/keys.txt")
+          if [[ "$first_key" =~ ^logs/([0-9]{4})/([0-9]{2})/([0-9]{2})/ ]]; then
+            args+=(--first-log-day "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}")
+          else
+            echo "No logs yet; nothing to archive"
+            echo "days=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          plan="$(python3 -P -m analytics_modules.log_archive_scrambled_ips plan "${args[@]}")"
+          echo "$plan"
+          days="$(sed -n 's/^days=//p' <<<"$plan")"
+          months="$(sed -n 's/^months=//p' <<<"$plan")"
+          new_months=" $(sed -n 's/^new_months=//p' <<<"$plan") "
+          echo "days=$days" >> "$GITHUB_OUTPUT"
+          read -r -a month_list <<<"$months"
+          for month in "${month_list[@]}"; do
+            key="archive-salts/scrambled-ips/$month"
+            if aws s3api get-object --bucket "$BUCKET" --key "$key" "$work/salts/$month" >/dev/null 2>&1; then
+              continue
+            fi
+            if [[ "$new_months" != *" $month "* ]]; then
+              # Its salt has expired and some of its days are archived: a new
+              # salt would give the rest of the month other pseudonyms.
+              echo "::warning::archive: the salt for $month has expired; its remaining days stay unarchived"
+              continue
+            fi
+            head -c 32 /dev/urandom > "$work/new-salt"
+            if aws s3api put-object --bucket "$BUCKET" --key "$key" --body "$work/new-salt" \
+                 --if-none-match '*' >/dev/null 2>&1; then
+              mv "$work/new-salt" "$work/salts/$month"
+              echo "Made the salt for $month"
+            else
+              # Another run made it first, or the write was refused: use
+              # whatever is there, or leave the month for the next run.
+              rm -f "$work/new-salt"
+              aws s3api get-object --bucket "$BUCKET" --key "$key" "$work/salts/$month" >/dev/null 2>&1 \
+                || echo "::warning::archive: could not make the salt for $month"
+            fi
+          done
+
+      - name: "Archive: download the logs"
+        if: steps.archive.outputs.days != ''
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          DAYS: ${{ steps.archive.outputs.days }}
+        run: |
+          set -euo pipefail
+          read -r -a day_list <<<"$DAYS"
+          for day in "${day_list[@]}"; do
+            for folder in "$day" "$(date -u -d "$day + 1 day" +%F)"; do
+              dest="$RUNNER_TEMP/archive/logs/$folder"
+              [[ -d "$dest" ]] && continue
+              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$dest/" --recursive --only-show-errors
+            done
+          done
+          echo "Downloaded $(find "$RUNNER_TEMP/archive/logs" -type f | wc -l) log files"
+
+      - name: "Archive: scramble"
+        if: steps.archive.outputs.days != ''
+        env:
+          DAYS: ${{ steps.archive.outputs.days }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/archive"
+          args=(write --logs-dir "$work/logs" --salts-dir "$work/salts" --out-dir "$work/out")
+          read -r -a day_list <<<"$DAYS"
+          for day in "${day_list[@]}"; do args+=(--date "$day"); done
+          python3 -P -m analytics_modules.log_archive_scrambled_ips "${args[@]}" 2>&1 | sed -E 's#(/[^ ]+)+#<path>#g'
+          exit "${PIPESTATUS[0]}"
+
+      - name: "Archive: upload"
+        if: steps.archive.outputs.days != ''
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/archive/out"
+          added=0 kept=0
+          while IFS= read -r -d '' file; do
+            key="archive/scrambled-ips/v1/${file#"$out/"}"
+            if err="$(aws s3api put-object --bucket "$BUCKET" --key "$key" --body "$file" \
+                 --content-type application/gzip --if-none-match '*' 2>&1 >/dev/null)"; then
+              added=$((added + 1))
+            elif [[ "$err" == *PreconditionFailed* ]]; then
+              kept=$((kept + 1))  # already archived by another run; left as it was
+            else
+              echo "::error::archive: an upload was refused"
+              exit 1
+            fi
+          done < <(find "$out" -type f -name '*.jsonl.gz' -print0 | sort -z)
+          echo "Archived $added days ($kept were already there)"
+
+      # ── report: goaccess ────────────────────────────────────────────────
+      # Reports end two days back (the newest day whose logs are complete).
+      # With the archive on they read it and add a 365-day window; without
+      # it they read the raw logs, scrambled in memory first.
+      # GoAccess comes from the image that analytics_modules/goaccess/Dockerfile
+      # pins by tag and digest (Dependabot keeps it current, 7 days after each
+      # release). A pull by digest gets those exact bytes or fails.
+      - name: "Report: pull the pinned GoAccess image"
+        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          image="$(python3 -P -m analytics_modules.report_goaccess image)"
+          docker pull --quiet "$image" >/dev/null
+          echo "Pulled ${image%%@*}"
+
+      - name: "Report: download the source"
+        id: report
+        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == 'goaccess'
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          ARCHIVE: ${{ steps.settings.outputs.log_archive }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/report/src"
+          mkdir -p "$src"
+          last_day="$(date -u -d '2 days ago' +%F)"
+          if [[ "$ARCHIVE" == "scrambled-ips" ]]; then
+            source=archive windows="7 30 90 365" span=365
+            for i in $(seq 0 12); do
+              month="$(date -u -d "$(date -u +%Y-%m-01) - $i month" +%Y/%m)"
+              aws s3 cp "s3://$BUCKET/archive/scrambled-ips/v1/$month/" "$src/$month/" --recursive --only-show-errors
+            done
+          else
+            source=logs windows="7 30 90" span=90
+            for i in $(seq -1 89); do
+              folder="$(date -u -d "$last_day - $i day" +%F)"
+              aws s3 cp "s3://$BUCKET/logs/${folder//-//}/" "$src/$folder/" --recursive --only-show-errors
+            done
+          fi
+          echo "Downloaded $(find "$src" -type f | wc -l) $source files"
+          {
+            echo "source=$source"
+            echo "windows=$windows"
+            echo "last_day=$last_day"
+            echo "first_day=$(date -u -d "$last_day - $((span - 1)) day" +%F)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: "Report: build"
+        if: steps.report.outcome == 'success'
+        env:
+          SOURCE: ${{ steps.report.outputs.source }}
+          WINDOWS: ${{ steps.report.outputs.windows }}
+          FIRST_DAY: ${{ steps.report.outputs.first_day }}
+          LAST_DAY: ${{ steps.report.outputs.last_day }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/report"
+          python3 -P -m analytics_modules.report_goaccess feed --source "$SOURCE" --in "$work/src" \
+            --out "$work/feed" --first-day "$FIRST_DAY" --last-day "$LAST_DAY" 2>&1 | sed -E 's#(/[^ ]+)+#<path>#g'
+          [[ "${PIPESTATUS[0]}" == 0 ]] || exit 1
+          args=(build --feed "$work/feed" --out "$work/out" --last-day "$LAST_DAY" --source "$SOURCE")
+          read -r -a window_list <<<"$WINDOWS"
+          for w in "${window_list[@]}"; do args+=(--window "$w"); done
+          # --sandbox: GoAccess runs in the pinned image with no network, no
+          # capabilities and no environment from this job, so the AWS
+          # credentials above never reach it (report_goaccess.SANDBOX_FLAGS).
+          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+            python3 -P -m analytics_modules.report_goaccess "${args[@]}" --sandbox 2>&1 | sed -E 's#(/[^ ]+)+#<path>#g'
+          exit "${PIPESTATUS[0]}"
+
+      - name: "Report: upload"
+        if: steps.report.outcome == 'success'
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          # --delete: a window or engine that is gone leaves no stale file.
+          aws s3 sync "$RUNNER_TEMP/report/out/" "s3://$BUCKET/reports/" --delete --only-show-errors
+          echo "Uploaded $(find "$RUNNER_TEMP/report/out" -type f | wc -l) report files"
+
+      # Turning the report module off removes its reports, so /admin stops
+      # showing numbers that are no longer kept up to date. A stack without
+      # the reports/ grants (deployed before modules existed) is skipped.
+      - name: "Report: remove reports left from a module now off"
+        if: steps.settings.outputs.run == 'true' && steps.settings.outputs.report == ''
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          if ! found="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix reports/ --max-items 1 \
+                 --query 'Contents[0].Key' --output text 2>/dev/null)"; then
+            echo "This stack cannot list reports/; nothing to remove"
+            exit 0
+          fi
+          if [[ "$found" == "None" || -z "$found" ]]; then
+            echo "No reports to remove"
+            exit 0
+          fi
+          aws s3 rm "s3://$BUCKET/reports/" --recursive --only-show-errors
+          echo "Removed the old reports"

@@ -72,8 +72,14 @@ def test_log_bucket_is_private_encrypted_and_expires_raw_logs_at_90_days():
     assert len(props["PublicAccessBlockConfiguration"]) == 4
     sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"][0]
     assert sse["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
-    [rule] = props["LifecycleConfiguration"]["Rules"]
-    assert (rule["Prefix"], rule["ExpirationInDays"], rule["Status"]) == ("logs/", 90, "Enabled")
+    rules = {r["Id"]: r for r in props["LifecycleConfiguration"]["Rules"]}
+    assert set(rules) == {"ExpireRawLogs", "ExpireArchiveSalts"}
+    raw = rules["ExpireRawLogs"]
+    assert (raw["Prefix"], raw["ExpirationInDays"], raw["Status"]) == ("logs/", 90, "Enabled")
+    # The scrambled archive's month salts: once gone, pseudonyms cannot be
+    # linked back to addresses. archive/ itself never expires.
+    salts = rules["ExpireArchiveSalts"]
+    assert (salts["Prefix"], salts["ExpirationInDays"], salts["Status"]) == ("archive-salts/", 40, "Enabled")
 
 
 def test_bucket_policy_is_tls_only_and_lets_log_delivery_write_logs_only():
@@ -125,21 +131,41 @@ def test_rollup_role_trust_pins_repo_branch_and_reusable_workflow():
     }
 
 
-def test_rollup_role_reads_logs_and_rollups_and_writes_rollups_only():
+def test_rollup_role_grants_exactly_the_rollup_and_module_prefixes():
     [policy] = INFRA["Resources"]["AnalyticsRollupRole"]["Properties"]["Policies"]
     assert policy["PolicyDocument"]["Statement"] == [
         {
             "Effect": "Allow",
             "Action": "s3:ListBucket",
             "Resource": {"!GetAtt": "AnalyticsLogBucket.Arn"},
-            "Condition": {"StringLike": {"s3:prefix": ["logs/*", "rollups/*"]}},
+            "Condition": {"StringLike": {"s3:prefix": ["logs/*", "rollups/*", "archive/*", "archive-salts/*", "reports/*"]}},
         },
         {
             "Effect": "Allow",
             "Action": "s3:GetObject",
-            "Resource": [{"!Sub": BUCKET + "/logs/*"}, {"!Sub": BUCKET + "/rollups/*"}],
+            "Resource": [
+                {"!Sub": BUCKET + "/logs/*"},
+                {"!Sub": BUCKET + "/rollups/*"},
+                {"!Sub": BUCKET + "/archive/*"},
+                {"!Sub": BUCKET + "/archive-salts/*"},
+            ],
         },
         {"Effect": "Allow", "Action": "s3:PutObject", "Resource": {"!Sub": BUCKET + "/rollups/*"}},
+        # Write-once: a PutObject without If-None-Match is refused, and no
+        # statement deletes from archive/ or archive-salts/.
+        {
+            "Sid": "ModulesArchiveWriteOnce",
+            "Effect": "Allow",
+            "Action": "s3:PutObject",
+            "Resource": [{"!Sub": BUCKET + "/archive/*"}, {"!Sub": BUCKET + "/archive-salts/*"}],
+            "Condition": {"Null": {"s3:if-none-match": "false"}},
+        },
+        {
+            "Sid": "ModulesReports",
+            "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:DeleteObject"],
+            "Resource": {"!Sub": BUCKET + "/reports/*"},
+        },
     ]
 
 
@@ -153,7 +179,7 @@ def test_every_new_role_takes_the_permissions_boundary():
             assert r["Properties"]["PermissionsBoundary"] == boundary
 
 
-def test_api_role_reads_rollups_and_writes_its_own_log_group_only():
+def test_api_role_reads_rollups_and_reports_and_writes_its_own_log_group_only():
     res = API["Resources"]
     role = res["AnalyticsApiRole"]["Properties"]
     assert role["RoleName"] == {"!Sub": "${ResourcePrefix}-analytics-api"}
@@ -162,7 +188,10 @@ def test_api_role_reads_rollups_and_writes_its_own_log_group_only():
         {
             "Effect": "Allow",
             "Action": "s3:GetObject",
-            "Resource": {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"},
+            "Resource": [
+                {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"},
+                {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/reports/*"},
+            ],
         },
         {
             "Effect": "Allow",
@@ -184,3 +213,8 @@ def test_api_is_reachable_only_on_its_own_host_under_the_apex():
     assert api["DisableExecuteApiEndpoint"] is True
     assert api["Domain"]["DomainName"] == {"!Ref": "ApiDomainName"}
     assert "CorsConfiguration" not in api  # the function decides CORS
+    events = API["Resources"]["AnalyticsApiFunction"]["Properties"]["Events"]
+    assert sorted((e["Properties"]["Path"], e["Properties"]["Method"]) for e in events.values()) == [
+        ("/reports/{file}", "GET"), ("/reports/{file}", "OPTIONS"),
+        ("/rollups/{file}", "GET"), ("/rollups/{file}", "OPTIONS"),
+    ]

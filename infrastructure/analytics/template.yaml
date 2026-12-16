@@ -65,6 +65,9 @@ Resources:
   # axis, ACLs disabled (BucketOwnerEnforced), SSE-S3, TLS-only, and raw logs
   # expire after 90 days. rollups/ holds aggregate counts only and does not
   # expire. Retained on stack delete: the rollups are the only history.
+  # The optional modules (scripts/analytics_modules/, docs/SITE-ANALYTICS.md)
+  # add archive/ (logs with IPs scrambled, kept for good), archive-salts/
+  # (expire at 40 days) and reports/ (rewritten nightly).
   #
   # SSE-S3, not SSE-KMS: vended-log delivery to a KMS bucket needs a customer
   # managed key with a delivery.logs.amazonaws.com key-policy statement (an
@@ -97,6 +100,14 @@ Resources:
             ExpirationInDays: 90
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # The optional scrambled archive's month salts
+          # (scripts/analytics_modules/log_archive_scrambled_ips.py): once a
+          # salt is gone, nobody can link that month's pseudonyms back to
+          # addresses. 40 days leaves a month's last days time to be archived.
+          - Id: ExpireArchiveSalts
+            Status: Enabled
+            Prefix: archive-salts/
+            ExpirationInDays: 40
 
   # Who may write: CloudWatch Logs' vended-log delivery service, to logs/
   # only, and only for this account's one delivery source (the statement the
@@ -230,14 +241,40 @@ Resources:
                     "s3:prefix":
                       - logs/*
                       - rollups/*
+                      - archive/*
+                      - archive-salts/*
+                      - reports/*
               - Effect: Allow
                 Action: s3:GetObject
                 Resource:
                   - !Sub "${AnalyticsLogBucket.Arn}/logs/*"
                   - !Sub "${AnalyticsLogBucket.Arn}/rollups/*"
+                  - !Sub "${AnalyticsLogBucket.Arn}/archive/*"
+                  - !Sub "${AnalyticsLogBucket.Arn}/archive-salts/*"
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub "${AnalyticsLogBucket.Arn}/rollups/*"
+              # Optional modules (job `modules` of the reusable workflow).
+              # The archive and its salts are write-once: a write must send
+              # If-None-Match, so it can make an object but never replace
+              # one, and nothing here can delete them.
+              - Sid: ModulesArchiveWriteOnce
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "${AnalyticsLogBucket.Arn}/archive/*"
+                  - !Sub "${AnalyticsLogBucket.Arn}/archive-salts/*"
+                Condition:
+                  "Null":
+                    "s3:if-none-match": "false"
+              # Reports are rebuilt nightly and removed when the module is
+              # turned off.
+              - Sid: ModulesReports
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${AnalyticsLogBucket.Arn}/reports/*"
 
 Outputs:
 

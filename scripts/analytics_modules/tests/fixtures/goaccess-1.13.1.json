@@ -1,0 +1,1302 @@
+{
+ "browsers": {
+  "data": [
+   {
+    "data": "Chrome",
+    "hits": {
+     "count": 11,
+     "percent": "57.89"
+    },
+    "items": [
+     {
+      "data": "Chrome/131.0",
+      "hits": {
+       "count": 11,
+       "percent": "57.89"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "Safari",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "items": [
+     {
+      "data": "Safari/604.1",
+      "hits": {
+       "count": 3,
+       "percent": "15.79"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "Crawlers",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "items": [
+     {
+      "data": "Googlebot/2.1",
+      "hits": {
+       "count": 3,
+       "percent": "15.79"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "Firefox",
+    "hits": {
+     "count": 2,
+     "percent": "10.53"
+    },
+    "items": [
+     {
+      "data": "Firefox/133.0",
+      "hits": {
+       "count": 2,
+       "percent": "10.53"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 4
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "21.05",
+     "value": 4
+    },
+    "max": {
+     "percent": "57.89",
+     "value": 11
+    },
+    "min": {
+     "percent": "10.53",
+     "value": 2
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "min": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "total": {
+     "value": 4
+    }
+   }
+  }
+ },
+ "general": {
+  "analyzed_requests": 19,
+  "bandwidth": 0,
+  "end_date": "13/Dec/2026",
+  "excluded_asn_hits": 0,
+  "excluded_hits": 0,
+  "failed_requests": 0,
+  "http_errors": 5,
+  "start_date": "13/Dec/2026",
+  "static_requests": 1,
+  "total_requests": 19,
+  "unique_files": 7,
+  "unique_not_found": 3,
+  "unique_referrers": 6,
+  "unique_static_files": 1,
+  "unique_visitors": 4,
+  "valid_requests": 19
+ },
+ "ip_version": {
+  "data": [
+   {
+    "data": "IPv6",
+    "hits": {
+     "count": 19,
+     "percent": "100.00"
+    },
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 1
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "total": {
+     "value": 4
+    }
+   }
+  }
+ },
+ "mime_type": {
+  "data": [
+   {
+    "data": "text",
+    "hits": {
+     "count": 17,
+     "percent": "89.47"
+    },
+    "items": [
+     {
+      "data": "text/html",
+      "hits": {
+       "count": 16,
+       "percent": "84.21"
+      },
+      "visitors": {
+       "count": 4,
+       "percent": "100.00"
+      }
+     },
+     {
+      "data": "text/css",
+      "hits": {
+       "count": 1,
+       "percent": "05.26"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 5,
+     "percent": "125.00"
+    }
+   },
+   {
+    "data": "application",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "items": [
+     {
+      "data": "application/javascript",
+      "hits": {
+       "count": 1,
+       "percent": "05.26"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 3
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "33.33",
+     "value": 6
+    },
+    "max": {
+     "percent": "88.89",
+     "value": 16
+    },
+    "min": {
+     "percent": "05.56",
+     "value": 1
+    },
+    "total": {
+     "value": 18
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "33.33",
+     "value": 2
+    },
+    "max": {
+     "percent": "66.67",
+     "value": 4
+    },
+    "min": {
+     "percent": "16.67",
+     "value": 1
+    },
+    "total": {
+     "value": 6
+    }
+   }
+  }
+ },
+ "not_found": {
+  "data": [
+   {
+    "data": "/old-link/",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 0,
+     "percent": "00.00"
+    }
+   },
+   {
+    "data": "/missing-page",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 0,
+     "percent": "00.00"
+    }
+   },
+   {
+    "data": "/wp-login.php",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 0,
+     "percent": "00.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 3
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "60.00",
+     "value": 3
+    },
+    "min": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "total": {
+     "value": 5
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "max": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "min": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "total": {
+     "value": 0
+    }
+   }
+  }
+ },
+ "os": {
+  "data": [
+   {
+    "data": "Windows",
+    "hits": {
+     "count": 11,
+     "percent": "57.89"
+    },
+    "items": [
+     {
+      "data": "Windows NT 10.0",
+      "hits": {
+       "count": 11,
+       "percent": "57.89"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "iOS",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "items": [
+     {
+      "data": "iPhone OS 18.1",
+      "hits": {
+       "count": 3,
+       "percent": "15.79"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "Crawlers",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "items": [
+     {
+      "data": "Googlebot/2.1",
+      "hits": {
+       "count": 3,
+       "percent": "15.79"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "Linux",
+    "hits": {
+     "count": 2,
+     "percent": "10.53"
+    },
+    "items": [
+     {
+      "data": "Linux",
+      "hits": {
+       "count": 2,
+       "percent": "10.53"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 4
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "21.05",
+     "value": 4
+    },
+    "max": {
+     "percent": "57.89",
+     "value": 11
+    },
+    "min": {
+     "percent": "10.53",
+     "value": 2
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "min": {
+     "percent": "25.00",
+     "value": 1
+    },
+    "total": {
+     "value": 4
+    }
+   }
+  }
+ },
+ "referrers": {
+  "data": [
+   {
+    "data": "-",
+    "hits": {
+     "count": 12,
+     "percent": "63.16"
+    },
+    "visitors": {
+     "count": 2,
+     "percent": "50.00"
+    }
+   },
+   {
+    "data": "https://search.example.net/q",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "https://news.example.org/story",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "https://example.com/",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "https://www.example.com/blog/",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "https://rare.example.com/x",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 6
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "15.79",
+     "value": 3
+    },
+    "max": {
+     "percent": "63.16",
+     "value": 12
+    },
+    "min": {
+     "percent": "05.26",
+     "value": 1
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "14.29",
+     "value": 1
+    },
+    "max": {
+     "percent": "28.57",
+     "value": 2
+    },
+    "min": {
+     "percent": "14.29",
+     "value": 1
+    },
+    "total": {
+     "value": 7
+    }
+   }
+  }
+ },
+ "referring_sites": {
+  "data": [
+   {
+    "data": "search.example.net",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "news.example.org",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "example.com",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "www.example.com",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "rare.example.com",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 5
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "14.29",
+     "value": 1
+    },
+    "max": {
+     "percent": "42.86",
+     "value": 3
+    },
+    "min": {
+     "percent": "14.29",
+     "value": 1
+    },
+    "total": {
+     "value": 7
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "min": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "total": {
+     "value": 5
+    }
+   }
+  }
+ },
+ "requests": {
+  "data": [
+   {
+    "data": "/",
+    "hits": {
+     "count": 5,
+     "percent": "26.32"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   },
+   {
+    "data": "/blog/",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 3,
+     "percent": "75.00"
+    }
+   },
+   {
+    "data": "/blog/first-post/",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "/assets/js/app.js",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "/blog/index.html",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "/admin/",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   },
+   {
+    "data": "/",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "POST",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 7
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "07.69",
+     "value": 1
+    },
+    "max": {
+     "percent": "38.46",
+     "value": 5
+    },
+    "min": {
+     "percent": "07.69",
+     "value": 1
+    },
+    "total": {
+     "value": 13
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "08.33",
+     "value": 1
+    },
+    "max": {
+     "percent": "33.33",
+     "value": 4
+    },
+    "min": {
+     "percent": "08.33",
+     "value": 1
+    },
+    "total": {
+     "value": 12
+    }
+   }
+  }
+ },
+ "static_requests": {
+  "data": [
+   {
+    "data": "/assets/css/site.css",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "method": "GET",
+    "protocol": "---",
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 1
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "total": {
+     "value": 1
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 1
+    },
+    "total": {
+     "value": 1
+    }
+   }
+  }
+ },
+ "status_codes": {
+  "data": [
+   {
+    "data": "2xx Success",
+    "hits": {
+     "count": 13,
+     "percent": "68.42"
+    },
+    "items": [
+     {
+      "data": "200 - OK: The request sent by the client was successful",
+      "hits": {
+       "count": 13,
+       "percent": "68.42"
+      },
+      "visitors": {
+       "count": 4,
+       "percent": "100.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   },
+   {
+    "data": "4xx Client Errors",
+    "hits": {
+     "count": 5,
+     "percent": "26.32"
+    },
+    "items": [
+     {
+      "data": "404 - Not Found: Requested resource could not be found",
+      "hits": {
+       "count": 5,
+       "percent": "26.32"
+      },
+      "visitors": {
+       "count": 0,
+       "percent": "00.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 0,
+     "percent": "00.00"
+    }
+   },
+   {
+    "data": "3xx Redirection",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "items": [
+     {
+      "data": "304 - Not Modified: Resource has not been modified",
+      "hits": {
+       "count": 1,
+       "percent": "05.26"
+      },
+      "visitors": {
+       "count": 1,
+       "percent": "25.00"
+      }
+     }
+    ],
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 3
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "31.58",
+     "value": 6
+    },
+    "max": {
+     "percent": "68.42",
+     "value": 13
+    },
+    "min": {
+     "percent": "05.26",
+     "value": 1
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "80.00",
+     "value": 4
+    },
+    "min": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "total": {
+     "value": 5
+    }
+   }
+  }
+ },
+ "utm_campaigns": {
+  "data": [],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 0
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "max": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "min": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "total": {
+     "value": 0
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "max": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "min": {
+     "percent": "00.00",
+     "value": 0
+    },
+    "total": {
+     "value": 0
+    }
+   }
+  }
+ },
+ "vhosts": {
+  "data": [
+   {
+    "data": "example.com",
+    "hits": {
+     "count": 15,
+     "percent": "78.95"
+    },
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   },
+   {
+    "data": "www.example.com",
+    "hits": {
+     "count": 3,
+     "percent": "15.79"
+    },
+    "visitors": {
+     "count": 0,
+     "percent": "00.00"
+    }
+   },
+   {
+    "data": "d111111abcdef8.cloudfront.net",
+    "hits": {
+     "count": 1,
+     "percent": "05.26"
+    },
+    "visitors": {
+     "count": 1,
+     "percent": "25.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 3
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "31.58",
+     "value": 6
+    },
+    "max": {
+     "percent": "78.95",
+     "value": 15
+    },
+    "min": {
+     "percent": "05.26",
+     "value": 1
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "max": {
+     "percent": "80.00",
+     "value": 4
+    },
+    "min": {
+     "percent": "20.00",
+     "value": 1
+    },
+    "total": {
+     "value": 5
+    }
+   }
+  }
+ },
+ "visit_time": {
+  "data": [
+   {
+    "data": "10",
+    "hits": {
+     "count": 19,
+     "percent": "100.00"
+    },
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 1
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "total": {
+     "value": 4
+    }
+   }
+  }
+ },
+ "visitors": {
+  "data": [
+   {
+    "data": "20261213",
+    "hits": {
+     "count": 19,
+     "percent": "100.00"
+    },
+    "visitors": {
+     "count": 4,
+     "percent": "100.00"
+    }
+   }
+  ],
+  "metadata": {
+   "data": {
+    "total": {
+     "value": 1
+    }
+   },
+   "hits": {
+    "avg": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 19
+    },
+    "total": {
+     "value": 19
+    }
+   },
+   "visitors": {
+    "avg": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "max": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "min": {
+     "percent": "100.00",
+     "value": 4
+    },
+    "total": {
+     "value": 4
+    }
+   }
+  }
+ }
+}

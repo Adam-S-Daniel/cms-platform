@@ -91,8 +91,20 @@
 .an-meter span { display: block; height: 100%; border-radius: 2px; background: var(--cms-ui-accent); }
 .an-list-empty { color: var(--cms-ui-muted); font-size: var(--cms-ui-text-sm); }
 
+/* The GoAccess reports section (reports.js): its own heading row, two button
+ * groups (segment, window) that reuse .an-range, and a grid of panel cards
+ * where the hour and day charts span the whole row. */
+.an-reports { margin-top: var(--cms-ui-space-5); padding-top: var(--cms-ui-space-4); border-top: 1px solid var(--cms-ui-line); }
+.an-reports-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--cms-ui-space-3); margin-bottom: var(--cms-ui-space-3); }
+.an-reports-head h2 { margin: 0; font-size: var(--cms-ui-text-lg); }
+.an-reports-controls { display: flex; flex-wrap: wrap; gap: var(--cms-ui-space-2); }
+.an-panel-title { font-size: var(--cms-ui-text-sm); font-weight: 600; margin: 0 0 var(--cms-ui-space-2); }
+.an-grid > .an-wide { grid-column: 1 / -1; }
+.an-reports-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cms-ui-space-3); margin: var(--cms-ui-space-3) 0 0; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-muted); }
+
 @media (max-width: 600px) {
   .an-card { padding: var(--cms-ui-space-3) var(--cms-ui-space-4); }
   .an-range { width: 100%; }
   .an-range .btn { flex: 1; }
+  .an-reports-controls { width: 100%; }
 }

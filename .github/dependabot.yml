@@ -69,6 +69,23 @@ updates:
       actions-security:
         applies-to: security-updates
         patterns: ["*"]
+  # The GoAccess image the analytics report module runs
+  # (scripts/analytics_modules/goaccess/Dockerfile: one FROM line, tag plus
+  # digest; Dependabot bumps both). docker supports only `default-days`, like
+  # github-actions: a `semver-*-days` key here is a schema error that disables
+  # the entry, so a major GoAccess release waits the same 7 days. GoAccess
+  # parses text anyone can put in a request, so the workflow runs it with no
+  # network, no capabilities and none of the job's credentials whatever the
+  # version (report_goaccess.SANDBOX_FLAGS). The manifest-path allowlist
+  # (scripts/check-dependabot-manifest-paths.sh) names this Dockerfile by exact
+  # path, so its bumps auto-merge once self-ci passes, the end-to-end test of
+  # the pinned image included.
+  - package-ecosystem: docker
+    directory: "/scripts/analytics_modules/goaccess"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: "/e2e"
     schedule:

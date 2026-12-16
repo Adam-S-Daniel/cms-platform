@@ -78,6 +78,29 @@
         <section class="an-card" aria-labelledby="notfound-title"><h2 id="notfound-title">Pages not found</h2><ol class="an-list" id="list-not_found"></ol></section>
       </div>
       <p class="an-caveat">Values seen fewer than 3 times in a day are grouped as "Other".</p>
+
+      <!-- Optional: the nightly report module (cms.analytics.modules.report,
+           docs/SITE-ANALYTICS.md). reports.js shows it only when the site
+           has reports; remove both and the page above is unchanged. -->
+      <section id="reports" class="an-reports" aria-labelledby="reports-title" hidden>
+        <div class="an-reports-head">
+          <div>
+            <h2 id="reports-title">Detailed reports</h2>
+            <p class="an-caveat" id="reports-note"></p>
+          </div>
+          <div class="an-reports-controls">
+            <div class="an-range" role="group" aria-label="Who sent the requests" id="reports-segments"></div>
+            <div class="an-range" role="group" aria-label="Report range" id="reports-windows"></div>
+          </div>
+        </div>
+        <p class="an-caveat" id="reports-segment-note"></p>
+        <section class="an-stats" aria-label="Totals for the report" id="reports-stats"></section>
+        <div class="an-grid" id="reports-panels"></div>
+        <p class="an-reports-foot">
+          <button class="btn" type="button" id="reports-download" disabled>Download the full report</button>
+          <span class="an-caveat">Addresses are scrambled before a report is made, and reports leave them out.</span>
+        </p>
+      </section>
     </div>
 
     <div id="loading" class="page-loading">
@@ -89,5 +112,6 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script src="analytics.js"></script>
+  <script src="reports.js"></script>
 </body>
 </html>
