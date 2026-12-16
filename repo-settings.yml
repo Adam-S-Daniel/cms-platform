@@ -611,6 +611,22 @@ repos:
     rulesets:
       main: consumer-main
       cms-feature-branches: cms-feature-branches
+    environments:
+      aws:
+        # why: gates the analytics stack deploys that are not routine
+        # (cms-platform#1331, analytics-stacks.yml's deploy-approved job).
+        # The site's deploy role trusts `environment:aws`, a subject that
+        # names no branch, so the main-only branch policy matters as much as
+        # the reviewer. prevent_self_review false: a run Adam dispatches
+        # himself must still be approvable by him. Not fix-forbidden: nothing
+        # in this repo's apply path is gated by it; an update to it is gated
+        # by scripts/repo-settings-write-risk.js (only a create is safe).
+        # id 4205216 = Adam-S-Daniel.
+        reviewers:
+          - { type: User, id: 4205216 }
+        wait_timer: 0
+        prevent_self_review: false
+        deployment_branches: [main]
   jodidaniel/jodidaniel.com:
     rulesets:
       # why: converged 2026-07-22 per phase 2 of #109 (issue #172) — jodidaniel
@@ -623,3 +639,19 @@ repos:
       main: consumer-main
       cms-feature-branches: cms-feature-branches
       persistent branches: persistent-branches
+    environments:
+      aws:
+        # why: gates the analytics stack deploys that are not routine
+        # (cms-platform#1331, analytics-stacks.yml's deploy-approved job).
+        # The site's deploy role trusts `environment:aws`, a subject that
+        # names no branch, so the main-only branch policy matters as much as
+        # the reviewer. prevent_self_review false: a run Adam dispatches
+        # himself must still be approvable by him. Not fix-forbidden: nothing
+        # in this repo's apply path is gated by it; an update to it is gated
+        # by scripts/repo-settings-write-risk.js (only a create is safe).
+        # id 4205216 = Adam-S-Daniel.
+        reviewers:
+          - { type: User, id: 4205216 }
+        wait_timer: 0
+        prevent_self_review: false
+        deployment_branches: [main]

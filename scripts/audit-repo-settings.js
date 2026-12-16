@@ -189,7 +189,21 @@ const CODEQL_DEFAULT_SETUP_ENDPOINT = "code-scanning/default-setup";
 // gate"). loadManifest() hard-fails on any other environment key, and on a
 // reviewer entry missing `type` or carrying a non-numeric `id`. A 404 GET is
 // DRIFT (desired-but-absent), never an operational skip.
-const MANAGED_ENVIRONMENT_KEYS = ["reviewers", "wait_timer", "prevent_self_review"];
+//
+// `deployment_branches` (#1331) is the environment's deployment branch
+// policy as a list of branch names: `[main]` means custom branch policies
+// with exactly one policy, branch `main`. It is not a field of the
+// environment body: the PUT carries `deployment_branch_policy`
+// ({protected_branches:false, custom_branch_policies:true}) and each name is
+// a separate POST/DELETE on .../deployment-branch-policies, applied after the
+// PUT (applyEnvironmentBranches). An `environment:` OIDC subject names no
+// branch, so this is what keeps a protected environment's jobs on `main`.
+const MANAGED_ENVIRONMENT_KEYS = ["reviewers", "wait_timer", "prevent_self_review", "deployment_branches"];
+
+// A branch-policy name the manifest may declare: a plain branch name, no
+// wildcard (a pattern would widen who can deploy) and nothing that needs
+// URL-encoding.
+const DEPLOYMENT_BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
 // Environments --fix must AUDIT (drift is still a finding, still reaches the
 // tracking issue) but never UPDATE once they exist (create-only; buildFixPlan
@@ -668,6 +682,17 @@ function sortReviewers(list) {
 // []) — never drift against nothing.
 function normalizeEnvironment(live) {
   const rules = (live && live.protection_rules) || [];
+  // deployment_branches: null = any branch (no policy), "protected" =
+  // protected branches only, otherwise the sorted custom policy names
+  // (a tag policy as "tag:<name>", so it never matches a branch name).
+  const dbp = live && live.deployment_branch_policy;
+  let deploymentBranches = null;
+  if (dbp && dbp.protected_branches) deploymentBranches = "protected";
+  else if (dbp && dbp.custom_branch_policies) {
+    deploymentBranches = ((live && live.branch_policies) || [])
+      .map((b) => (b.type === "tag" ? `tag:${b.name}` : b.name))
+      .sort();
+  }
   const reviewersRule = rules.find((r) => r.type === "required_reviewers");
   const waitRule = rules.find((r) => r.type === "wait_timer");
   const reviewers = ((reviewersRule && reviewersRule.reviewers) || []).map((r) => ({
@@ -679,6 +704,7 @@ function normalizeEnvironment(live) {
     wait_timer: (waitRule && waitRule.wait_timer) || 0,
     prevent_self_review:
       (reviewersRule && reviewersRule.prevent_self_review) || false,
+    deployment_branches: deploymentBranches,
   };
 }
 
@@ -695,7 +721,12 @@ function diffEnvironments(repo, desired, live, findings, informational) {
     const normalized = absent ? null : normalizeEnvironment(liveEnv);
     const fixForbidden = ENV_FIX_FORBIDDEN.includes(name);
     for (const key of Object.keys(body || {})) {
-      const desiredVal = key === "reviewers" ? sortReviewers(body.reviewers) : body[key];
+      const desiredVal =
+        key === "reviewers"
+          ? sortReviewers(body.reviewers)
+          : key === "deployment_branches"
+            ? [...body.deployment_branches].sort()
+            : body[key];
       const liveVal = absent ? null : normalized[key];
       if (absent || !deepEqual(liveVal, desiredVal)) {
         findings.push({
@@ -1072,6 +1103,19 @@ function loadManifest(manifestPath) {
           );
         }
       }
+      if (envBody && Object.prototype.hasOwnProperty.call(envBody, "deployment_branches")) {
+        const branches = envBody.deployment_branches;
+        if (
+          !Array.isArray(branches) ||
+          branches.length === 0 ||
+          !branches.every((b) => typeof b === "string" && DEPLOYMENT_BRANCH_RE.test(b)) ||
+          new Set(branches).size !== branches.length
+        ) {
+          throw new Error(
+            `${envPrefix}.deployment_branches must be a non-empty list of distinct plain branch names (no wildcards)`,
+          );
+        }
+      }
       for (const reviewer of (envBody && envBody.reviewers) || []) {
         if (
           !reviewer ||
@@ -1379,8 +1423,32 @@ function fetchEnvironments(repo, declaredNames, token, api = ghApi) {
       }
       throw e;
     }
+    // Custom branch policies live on their own endpoint (#1331); fetched only
+    // when the environment uses them, so other environments cost no call.
+    const dbp = out[name].deployment_branch_policy;
+    if (dbp && dbp.custom_branch_policies) {
+      const policies = JSON.parse(
+        api(`${endpoint}/deployment-branch-policies?per_page=100`, { token }),
+      );
+      out[name].branch_policies = (policies && policies.branch_policies) || [];
+    }
   }
   return out;
+}
+
+// The environment PUT body for a manifest declaration: the managed keys
+// GitHub's PUT takes as they are, and `deployment_branches` as the custom
+// branch-policy mode (its names are separate writes, applyEnvironmentBranches).
+function environmentPutBody(declared) {
+  const body = {};
+  for (const [key, value] of Object.entries(declared || {})) {
+    if (key === "deployment_branches") {
+      body.deployment_branch_policy = { protected_branches: false, custom_branch_policies: true };
+    } else {
+      body[key] = value;
+    }
+  }
+  return body;
 }
 
 function findTrackingIssue(label, api = ghApi) {
@@ -1824,11 +1892,21 @@ function buildFixPlan(manifest, results) {
       if (!s.forbidden || (s.absent && !s.drifted)) envNamesToFix.push(name);
       else envManualOnly.push(name);
     }
-    const envPuts = envNamesToFix.map((name) => ({
-      environment: name,
-      endpoint: `repos/${r.repo}/environments/${name}`,
-      body: envDesired[name],
-    }));
+    const envPuts = envNamesToFix.map((name) => {
+      const s = envState.get(name);
+      const put = {
+        environment: name,
+        endpoint: `repos/${r.repo}/environments/${name}`,
+        body: environmentPutBody(envDesired[name]),
+        // Absent and nothing else: the write-risk classifier lets only a
+        // CREATE through unattended (an update could remove a reviewer).
+        create: s.absent && !s.drifted,
+      };
+      if (envDesired[name] && envDesired[name].deployment_branches) {
+        put.deployment_branches = [...envDesired[name].deployment_branches].sort();
+      }
+      return put;
+    });
     // Security-analysis writes. The ORDER is a real dependency, not cosmetics:
     // `automated_security_fixes` REQUIRES `vulnerability_alerts` (Dependabot
     // cannot open a PR resolving an alert that doesn't exist), and push
@@ -1949,8 +2027,13 @@ function printFixPlan(plan, informational = []) {
       );
     }
     for (const put of p.envPuts || []) {
-      console.log(`   PUT ${put.endpoint} with the manifest body:`);
+      console.log(`   PUT ${put.endpoint} with the manifest body${put.create ? " (create)" : ""}:`);
       console.log(`     ${JSON.stringify(put.body)}`);
+      if (put.deployment_branches) {
+        console.log(
+          `   then ${put.endpoint}/deployment-branch-policies: exactly ${JSON.stringify(put.deployment_branches)} (POST missing, DELETE extra)`,
+        );
+      }
     }
     for (const name of p.envManualOnly || []) {
       console.log(
@@ -2032,11 +2115,32 @@ function applyFixPlan(plan) {
     // them out of envPuts (see ENV_FIX_FORBIDDEN above).
     for (const put of p.envPuts || []) {
       applyWrite(put.endpoint, "PUT", put.body);
+      if (put.deployment_branches) applyEnvironmentBranches(put);
     }
     // The Dependabot entries carry NO body — the method IS the value; the
     // codeql and secret scanning PATCHes carry a JSON `body`.
     for (const w of p.securityWrites || []) {
       applyWrite(w.endpoint, w.method, w.body);
+    }
+  }
+}
+
+// Make an environment's custom branch policies exactly `put.deployment_branches`
+// (#1331): POST each missing branch, then DELETE every other policy (a tag
+// policy or an extra branch widens who can deploy). Adds come first, so a
+// failure part-way never leaves the environment with no deployable branch;
+// the failed write stops the apply and the next audit reports what is left.
+function applyEnvironmentBranches(put, api = ghApi, write = applyWrite) {
+  const base = `${put.endpoint}/deployment-branch-policies`;
+  const live = JSON.parse(api(`${base}?per_page=100`));
+  const policies = (live && live.branch_policies) || [];
+  const have = new Set(policies.filter((b) => b.type !== "tag").map((b) => b.name));
+  for (const name of put.deployment_branches) {
+    if (!have.has(name)) write(base, "POST", { name, type: "branch" });
+  }
+  for (const b of policies) {
+    if (b.type === "tag" || !put.deployment_branches.includes(b.name)) {
+      write(`${base}/${b.id}`, "DELETE", undefined);
     }
   }
 }
@@ -2283,6 +2387,8 @@ module.exports = {
   FORK_PR_APPROVAL_ENDPOINT,
   WORKFLOW_PERMISSIONS_ENDPOINT,
   MANAGED_ENVIRONMENT_KEYS,
+  applyEnvironmentBranches,
+  environmentPutBody,
   ENV_FIX_FORBIDDEN,
   MANAGED_SECURITY_ANALYSIS_KEYS,
   VULNERABILITY_ALERTS_ENDPOINT,
