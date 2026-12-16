@@ -1,0 +1,448 @@
+# Reusable: keep the site's two analytics stacks current (cms-platform#1331;
+# docs/SITE-ANALYTICS.md, "Keeping the stacks current").
+#
+# THE GAP. A platform release can carry analytics scripts that need a newer
+# `<prefix>-analytics` or `<prefix>-analytics-api` stack than the one
+# deployed. The scripts reach the site with each bump; the stacks used to
+# change only when someone ran the deploy scripts by hand.
+#
+# WHAT THIS DOES. The thin caller runs on the bump merge (a push to main that
+# changes platform.lock) and on dispatch. Three jobs:
+#   check           scripts/analytics_stacks/check.py under the describe-only
+#                   role: current (done), stale (deploy), blocked or drift
+#                   (red: a hand deploy), unknown (a role secret is not set:
+#                   green with a notice, because the bump merge runs this
+#                   before the secrets exist).
+#   deploy          one change set per stack through cfn-site-stacks
+#                   (scripts/analytics_stacks/deploy.py). ROUTINE change sets
+#                   run here, unattended (scripts/analytics_stacks/changeset.py
+#                   has the list); empty ones are deleted.
+#   deploy-approved anything not routine waits for the owner at the site's
+#                   `aws` environment, then runs the same change sets. A run
+#                   that a newer bump superseded deletes its change sets and
+#                   ends green.
+# A removal or replacement also needs a dispatch with allow_destructive.
+#
+# WHICH RELEASE. The commit this reusable was called at, resolved from the job
+# context as oauth-proxy-build.yml does (#424), so the scripts, the templates
+# they deploy and the digests they compare are one commit.
+#
+# AWS ACCESS (aws-estate infrastructure/site-deploy-bootstrap.yml). The check
+# role trusts this reusable or analytics-rollup.yml at a release tag, from the
+# site's main branch, and can only describe the two stacks. The deploy role
+# trusts this reusable at a release tag from main or the `aws` environment,
+# and can only create, run and delete change sets on the two stacks through
+# cfn-site-stacks. Before any job names `environment: aws`, `deploy` checks
+# that the environment exists with a required reviewer and a main-only branch
+# policy: naming a missing environment creates it unprotected.
+#
+# PUBLIC LOGS. Site repositories are public. The account id is masked as soon
+# as it is known; the scripts print logical ids, actions and property names,
+# never ARNs, physical ids or the account id; CLI errors are reduced to an
+# error code. Nothing from `inputs`, `secrets` or `vars` is interpolated into
+# a `run:` body.
+#
+# CONCURRENCY. `deploy` has a job-level group so two runs never build change
+# sets on one stack at once. `deploy-approved` has NONE: it waits on a person,
+# and a group would hold every later run behind it (#313). Not a required
+# status context (a push to main and dispatch only).
+name: Analytics stacks (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      allow_destructive:
+        description: "Allow a change set that removes or may replace a resource (still waits for approval)."
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      check_role_arn:
+        description: "The site's analytics stack check role (aws-estate site-deploy-bootstrap output Site<N>AnalyticsCheckRoleArn)."
+        required: false
+      deploy_role_arn:
+        description: "The site's analytics stack deploy role (aws-estate site-deploy-bootstrap output Site<N>AnalyticsDeployRoleArn)."
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      state: ${{ steps.check.outputs.state || steps.settings.outputs.state }}
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the platform scripts and templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_stacks
+            scripts/requirements/pyyaml.txt
+            infrastructure/analytics
+            analytics-api
+          sparse-checkout-cone-mode: false
+
+      # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # Hashed (#1197): this job holds AWS credentials.
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
+
+      - name: Read the site's analytics settings
+        id: settings
+        env:
+          CHECK_ROLE_ARN: ${{ secrets.check_role_arn }}
+          DEPLOY_ROLE_ARN: ${{ secrets.deploy_role_arn }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          out="$(python3 -P -m analytics_rollup.settings _config.yml)"
+          mapfile -t settings <<<"$out"
+          if [[ "${settings[0]:-false}" != "true" ]]; then
+            echo "::notice::analytics is not turned on for this site (no cms.analytics in _config.yml); nothing to deploy"
+            echo "state=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          missing=()
+          [[ -n "$CHECK_ROLE_ARN" ]] || missing+=(ANALYTICS_STACKS_CHECK_ROLE_ARN)
+          [[ -n "$DEPLOY_ROLE_ARN" ]] || missing+=(ANALYTICS_STACKS_DEPLOY_ROLE_ARN)
+          if (( ${#missing[@]} )); then
+            echo "::notice::the ${missing[*]} secret(s) are not set, so the analytics stacks are not checked or deployed (docs/SITE-ANALYTICS.md, Keeping the stacks current)"
+            echo "state=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Assume the analytics stack check role
+        if: steps.settings.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.check_role_arn }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: Check the stacks
+        id: check
+        if: steps.settings.outputs.run == 'true'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.check --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --context stacks --github-output "$GITHUB_OUTPUT"
+          state="$(sed -n 's/^state=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          case "$state" in
+            current|stale) ;;
+            *) exit 1 ;;
+          esac
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.state == 'stale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    # Two runs never build change sets on one stack at once. Evaluated in the
+    # caller's repository. Not on deploy-approved (see the header).
+    concurrency:
+      group: analytics-stacks-deploy
+      cancel-in-progress: false
+    outputs:
+      route: ${{ steps.prepare.outputs.route }}
+      change_sets: ${{ steps.prepare.outputs.change_sets }}
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the platform scripts and templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_stacks
+            scripts/requirements/pyyaml.txt
+            scripts/verify-repo-settings-environment.js
+            infrastructure/analytics
+            analytics-api
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
+
+      - name: Assume the analytics stack deploy role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.deploy_role_arn }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      # Makes and classifies the change sets; writes `route` and
+      # `change_sets` and the job summary. Masks the account id first.
+      - name: Prepare the change sets
+        id: prepare
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy prepare --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
+            --allow-destructive "$ALLOW_DESTRUCTIVE" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the routine change sets
+        if: steps.prepare.outputs.route == 'routine'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          CHANGE_SETS: ${{ steps.prepare.outputs.change_sets }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy execute --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --change-sets "$CHANGE_SETS" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Node
+        if: steps.prepare.outputs.route == 'approval'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
+      # Naming a missing environment creates it with no protection, and the
+      # deploy role trusts `environment:aws`: refuse before deploy-approved
+      # can name it.
+      - name: Check the aws environment is protected
+        if: steps.prepare.outputs.route == 'approval'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node .cms-platform/scripts/verify-repo-settings-environment.js \
+            --repo "$REPOSITORY" --environment aws --require-reviewers
+
+      - name: Ask for approval
+        if: steps.prepare.outputs.route == 'approval'
+        run: echo "::notice::the change sets are not routine (see the summary); they wait for approval at the aws environment"
+
+      - name: Delete the change sets after a failure
+        if: failure() && steps.prepare.outputs.change_sets != '' && steps.prepare.outputs.change_sets != '[]'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          CHANGE_SETS: ${{ steps.prepare.outputs.change_sets }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy discard --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --change-sets "$CHANGE_SETS"
+
+  deploy-approved:
+    needs: [check, deploy]
+    if: needs.deploy.outputs.route == 'approval'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: aws
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the platform scripts and templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_stacks
+            scripts/requirements/pyyaml.txt
+            infrastructure/analytics
+            analytics-api
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
+
+      # The approval can come long after the bump. If a newer bump has landed,
+      # its own run deploys its own release: this one must not.
+      - name: Is this run superseded?
+        id: lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          lock="$RUNNER_TEMP/platform.lock"
+          if ! gh api "repos/$REPOSITORY/contents/platform.lock?ref=main" \
+               -H "Accept: application/vnd.github.raw+json" > "$lock" 2>/dev/null; then
+            echo "::error::could not read platform.lock on main"
+            exit 1
+          fi
+          python3 -P -m analytics_stacks.deploy superseded --lock "$lock" --release "$RELEASE" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Assume the analytics stack deploy role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.deploy_role_arn }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: Delete the superseded change sets
+        if: steps.lock.outputs.superseded == 'true'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          CHANGE_SETS: ${{ needs.deploy.outputs.change_sets }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy discard --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --change-sets "$CHANGE_SETS"
+          echo "::notice::platform.lock on main no longer names $RELEASE; a newer bump's run deploys its own release"
+
+      - name: Run the approved change sets
+        if: steps.lock.outputs.superseded == 'false'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          CHANGE_SETS: ${{ needs.deploy.outputs.change_sets }}
+          ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.deploy execute --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --change-sets "$CHANGE_SETS" \
+            --allow-destructive "$ALLOW_DESTRUCTIVE" --summary "$GITHUB_STEP_SUMMARY"

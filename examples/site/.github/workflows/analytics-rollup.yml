@@ -9,9 +9,13 @@
 #   - secret ANALYTICS_ROLLUP_ROLE_ARN — the stack's AnalyticsRollupRoleArn.
 #   - variable ANALYTICS_BUCKET (optional) — only when the bucket is not
 #     <apex with dots as hyphens>-analytics-logs.
-# The role trusts only the platform's reusable at a release tag, run from this
-# repository's main branch. Keep `platform_ref` equal to the `@vX.Y.Z` pin on
-# the `uses:` line.
+#   - secret ANALYTICS_STACKS_CHECK_ROLE_ARN — the describe-only role that
+#     gates the optional modules on the analytics stacks being current
+#     (docs/SITE-ANALYTICS.md, "Keeping the stacks current"). Unset, the
+#     modules run ungated.
+# The roles trust only the platform's reusables at a release tag, run from
+# this repository's main branch. The reusable checks its scripts out at the
+# commit it was called at, so the `uses:` pin is the only version here.
 name: Analytics rollup
 run-name: >-
   ${{ github.event_name == 'schedule'
@@ -34,7 +38,7 @@ jobs:
   rollup:
     uses: Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@v0.1.232
     with:
-      platform_ref: v0.1.232
       date: ${{ inputs.date || '' }}
     secrets:
       rollup_role_arn: ${{ secrets.ANALYTICS_ROLLUP_ROLE_ARN }}
+      check_role_arn: ${{ secrets.ANALYTICS_STACKS_CHECK_ROLE_ARN }}
