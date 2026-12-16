@@ -26,8 +26,10 @@
  * `<prefix>.cms-platform/upload-policy` (MARKER). Before the next sync, a
  * marker that is missing, unreadable or different from the running
  * fingerprint means nothing is skipped: the whole build is uploaded under
- * the current rules. A failed deploy leaves the old marker, so the next one
- * uploads in full again. Every sync excludes `.cms-platform/*`, so
+ * the current rules; the marker is removed first, so a deploy that then
+ * fails leaves no record and the next one uploads in full again (even a
+ * rollback to the old rules). The fingerprint also covers the AWS CLI's
+ * version and the runner's /etc/mime.types, which decide Content-Type. Every sync excludes `.cms-platform/*`, so
  * `--delete` never prunes the marker; no build writes there (Jekyll leaves
  * dot directories out of `_site`). The marker is public like the rest of
  * the bucket and holds only that hash of public files.
@@ -62,6 +64,7 @@ const { execFileSync } = require("node:child_process");
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 // Under the destination prefix. Every sync excludes `.cms-platform/*`.
 const MARKER = ".cms-platform/upload-policy";
+const MIME_TYPES = "/etc/mime.types";
 // Relative to this script. Changing any byte of these re-uploads every file
 // once per prefix: they hold every sync command, filter and header.
 const FINGERPRINT_FILES = [
@@ -142,18 +145,47 @@ function planTouches({ local, remote, prefix, md5, now }) {
 
 // SHA-256 over the upload rules' files, each length-prefixed. Throws when
 // one cannot be read: no fingerprint, no skipping.
-function fingerprint(scriptDir = __dirname, read = fs.readFileSync) {
+//
+// The runner's side of the rules is in it too: the AWS CLI picks each
+// object's Content-Type from its version's tables and the image's
+// /etc/mime.types, so a new CLI or image uploads everything once (the
+// image changes about weekly; a full upload is a few hundred requests).
+function fingerprint(scriptDir = __dirname, read = fs.readFileSync, run = execFileSync) {
   const h = crypto.createHash("sha256");
-  for (const rel of FINGERPRINT_FILES) {
-    const bytes = read(path.join(scriptDir, rel));
-    h.update(`${rel}\0${bytes.length}\0`);
+  const part = (name, bytes) => {
+    h.update(`${name}\0${bytes.length}\0`);
     h.update(bytes);
+  };
+  for (const rel of FINGERPRINT_FILES) part(rel, read(path.join(scriptDir, rel)));
+  part("aws --version", Buffer.from(String(run("aws", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })).trim()));
+  let mime;
+  try {
+    mime = read(MIME_TYPES);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    mime = Buffer.from("(none)");
   }
+  part(MIME_TYPES, mime);
   return h.digest("hex");
 }
 
 // The marker's body; its single-part ETag is the MD5 of these bytes.
 const markerBody = (print) => `${print}\n`;
+
+// Before a full upload: remove the prefix's marker, so a deploy that fails
+// midway leaves no record. Otherwise the old rules' marker would survive a
+// run that re-uploaded files under new rules, and a later deploy under the
+// old rules (a rollback) would trust it and skip those files with the new
+// rules' headers. A failure here is a warning: this run still uploads
+// everything, and only a failed run followed by a rollback is exposed.
+function clearMarker(dest, run, log) {
+  try {
+    run("aws", ["s3", "rm", `s3://${dest.bucket}/${dest.prefix}${MARKER}`, "--only-show-errors"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (err) {
+    log(`::warning::skip-unchanged: could not clear the upload-rules record (${err.code || err.name}).`);
+  }
+}
 
 // Whether the listing shows a marker written under this fingerprint.
 function markerMatches(remote, prefix, print) {
@@ -189,7 +221,7 @@ function commit(argv, { run, log, print }) {
   return 0;
 }
 
-function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync, print = fingerprint } = {}) {
+function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync, print = () => fingerprint(__dirname, fs.readFileSync, run) } = {}) {
   if (argv[0] === "--commit") return commit(argv.slice(1), { run, log, print });
   let dir;
   let dest;
@@ -223,6 +255,7 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
   let plan;
   if (String(env.FORCE_FULL_UPLOAD || "").toLowerCase() === "true") {
     log("skip-unchanged: FORCE_FULL_UPLOAD is set; every file will be uploaded.");
+    clearMarker(dest, run, log);
     plan = everyFile();
   } else {
     try {
@@ -232,10 +265,12 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
         plan = planTouches({ local, remote, prefix: dest.prefix, md5: (rel) => md5Of(path.join(dir, rel)), now });
       } else {
         log("skip-unchanged: the upload rules changed since this prefix was last deployed (or it has no record); every file will be uploaded.");
+        if (remote.some((o) => o && o.Key === dest.prefix + MARKER)) clearMarker(dest, run, log);
         plan = everyFile(remote);
       }
     } catch (err) {
       log(`::warning::skip-unchanged: could not compare with the bucket (${err.code || err.name}); every file will be uploaded.`);
+      clearMarker(dest, run, log);
       plan = everyFile();
     }
   }
@@ -262,7 +297,7 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
   return 0;
 }
 
-module.exports = { MARKER, FINGERPRINT_FILES, parseDest, listLocal, planTouches, listRemote, fingerprint, markerBody, markerMatches, main };
+module.exports = { MARKER, MIME_TYPES, clearMarker, FINGERPRINT_FILES, parseDest, listLocal, planTouches, listRemote, fingerprint, markerBody, markerMatches, main };
 
 if (require.main === module) {
   process.exitCode = main();

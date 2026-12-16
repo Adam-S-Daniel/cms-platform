@@ -27,7 +27,7 @@ const path = require("node:path");
 const { test, expect } = require("./base");
 const { loadWorkflow, parseYaml, awsCommands, shellCommands, flagValues } = require("./workflow-yaml-utils");
 const {
-  MARKER, FINGERPRINT_FILES, parseDest, planTouches, fingerprint, markerBody, main,
+  MARKER, MIME_TYPES, FINGERPRINT_FILES, parseDest, planTouches, fingerprint, markerBody, main,
 } = require("../scripts/s3-sync-skip-unchanged.js");
 
 const md5 = (text) => crypto.createHash("md5").update(text).digest("hex");
@@ -154,7 +154,7 @@ test.describe("skip-unchanged: the command", () => {
     let listed = false;
     const { code } = run([dir, "s3://site-production/"], {
       env: { FORCE_FULL_UPLOAD: "true" },
-      run: () => { listed = true; return JSON.stringify({ Contents: [object("a.css", "same")] }); },
+      run: (cmd, args) => { if (args[0] === "s3api") listed = true; return JSON.stringify({ Contents: [object("a.css", "same")] }); },
     });
     expect(code).toBe(0);
     expect(listed).toBe(false);
@@ -276,16 +276,88 @@ test.describe("skip-unchanged: a change to the upload rules uploads everything o
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(path.join(__dirname, "..", "scripts", rel), to);
     }
-    const before = fingerprint(scripts);
-    expect(before).toBe(fingerprint(path.join(__dirname, "..", "scripts")));
+    const cli = () => "aws-cli/2.0.0 Python/3.13";
+    const fp = (dir) => fingerprint(dir, fs.readFileSync, cli);
+    const before = fp(scripts);
+    expect(before).toBe(fp(path.join(__dirname, "..", "scripts")));
     const wf = path.join(scripts, "../.github/workflows/deploy-production.yml");
     const text = fs.readFileSync(wf, "utf8");
     fs.writeFileSync(wf, text.replace('"public, max-age=86400"', '"public, max-age=3600"'));
-    expect(fingerprint(scripts)).not.toBe(before);
+    expect(fp(scripts)).not.toBe(before);
     fs.writeFileSync(wf, text);
-    expect(fingerprint(scripts)).toBe(before);
+    expect(fp(scripts)).toBe(before);
     fs.appendFileSync(path.join(scripts, "s3-sync-skip-unchanged.js"), "\n");
-    expect(fingerprint(scripts)).not.toBe(before);
+    expect(fp(scripts)).not.toBe(before);
+  });
+
+  test("a new AWS CLI or a new mime table changes the fingerprint: they decide Content-Type", () => {
+    const scripts = path.join(__dirname, "..", "scripts");
+    const readWith = (mime) => (file) => (file === MIME_TYPES ? Buffer.from(mime) : fs.readFileSync(file));
+    const base = fingerprint(scripts, readWith("image/avif avif"), () => "aws-cli/2.0.0");
+    expect(fingerprint(scripts, readWith("image/avif avif"), () => "aws-cli/2.0.1")).not.toBe(base);
+    expect(fingerprint(scripts, readWith("image/avif avif\ntext/javascript mjs"), () => "aws-cli/2.0.0")).not.toBe(base);
+    const noFile = (file) => { if (file === MIME_TYPES) throw Object.assign(new Error("x"), { code: "ENOENT" }); return fs.readFileSync(file); };
+    expect(fingerprint(scripts, noFile, () => "aws-cli/2.0.0")).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => fingerprint(scripts, fs.readFileSync, () => { throw new Error("no aws"); })).toThrow();
+  });
+
+  // A small fake bucket: list, rm and cp of the marker, as the helper calls them.
+  function fakeBucket(objects) {
+    const calls = [];
+    const runner = (cmd, args, opts) => {
+      calls.push(args.slice(0, 2).join(" "));
+      if (args[0] === "s3api") {
+        const prefix = args[args.indexOf("--prefix") + 1] || "";
+        return JSON.stringify({ Contents: [...objects.values()].filter((o) => args.includes("--prefix") ? o.Key.startsWith(prefix) : true) });
+      }
+      const key = String(args[args[1] === "cp" ? 3 : 2]).replace(/^s3:\/\/[^/]+\//, "");
+      if (args[1] === "rm") objects.delete(key);
+      else if (args[1] === "cp") objects.set(key, { Key: key, ETag: `"${md5(opts.input)}"`, Size: opts.input.length, LastModified: OLD });
+      return "";
+    };
+    return { runner, calls };
+  }
+
+  test("a deploy under new rules that fails before --commit leaves no record, so a rollback uploads in full", () => {
+    const A = "a".repeat(64);
+    const B = "b".repeat(64);
+    const objects = new Map([["a.png", object("a.png", "png")], [MARKER, marker("", A)]]);
+    const bucket = fakeBucket(objects);
+    // Release B: the record says A, so B uploads everything (with B's
+    // headers) and fails before --commit.
+    const dirB = tree({ "a.png": "png" });
+    run([dirB, "s3://site-production/"], { run: bucket.runner, print: () => B });
+    expect(objects.has(MARKER)).toBe(false);
+    expect(mtime(dirB, "a.png")).toBeGreaterThan(Date.parse(OLD));
+    // Rolled back to A: no record, so nothing is skipped and A's headers return.
+    const dirA = tree({ "a.png": "png" });
+    const { lines } = run([dirA, "s3://site-production/"], { run: bucket.runner, print: () => A });
+    expect(mtime(dirA, "a.png")).toBeGreaterThan(Date.parse(OLD));
+    expect(lines.join("\n")).toContain("upload rules changed");
+    // A completes and records A; the next A deploy skips again.
+    run(["--commit", "s3://site-production/"], { run: bucket.runner, print: () => A });
+    const dirA2 = tree({ "a.png": "png" });
+    run([dirA2, "s3://site-production/"], { run: bucket.runner, print: () => A });
+    expect(mtime(dirA2, "a.png")).toBe(Date.parse(OLD));
+  });
+
+  test("a forced full upload and a failed listing clear the record too", () => {
+    for (const opts of [{ env: { FORCE_FULL_UPLOAD: "true" } }, { listFails: true }]) {
+      const objects = new Map([["a.png", object("a.png", "png")], [MARKER, marker()]]);
+      const bucket = fakeBucket(objects);
+      const runner = opts.listFails
+        ? (cmd, args, o) => { if (args[0] === "s3api") throw new Error("throttled"); return bucket.runner(cmd, args, o); }
+        : bucket.runner;
+      run([tree({ "a.png": "png" }), "s3://site-production/"], { env: opts.env || {}, run: runner });
+      expect(objects.has(MARKER), JSON.stringify(opts)).toBe(false);
+    }
+  });
+
+  test("a matching record is not touched before the sync", () => {
+    const objects = new Map([["a.png", object("a.png", "png")], [MARKER, marker()]]);
+    const bucket = fakeBucket(objects);
+    run([tree({ "a.png": "png" }), "s3://site-production/"], { run: bucket.runner });
+    expect(bucket.calls).toEqual(["s3api list-objects-v2"]);
   });
 
   test("the fingerprint covers every workflow that runs the helper", () => {

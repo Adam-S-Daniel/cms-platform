@@ -398,6 +398,9 @@ jobs:
         # uploading the whole build again (deploy-production.yml "Sync to S3"
         # has the long form, including the upload-rules record `--commit`
         # writes after the sync). `--delete` is untouched.
+        # Here the helper and the rules it fingerprints come from the
+        # `.cms-platform` checkout at `platform_ref`, which pin consistency
+        # holds equal to this workflow's own pin.
         env:
           SKIP_UNCHANGED: ${{ steps.node.outcome == 'success' && './.cms-platform/scripts/s3-sync-skip-unchanged.js' || '' }}
         run: |
