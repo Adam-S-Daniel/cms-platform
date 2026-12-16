@@ -18,6 +18,11 @@ How platform changes reach sites, and how site-side improvements get back.
 | Skills (`skills/`) | **not a down-sync**: a marketplace bundle ([Skills](#skills--federated-not-synced-v0183)) |
 | AWS infra templates | re-run `infrastructure/*/deploy.sh` |
 
+**Never change platform-owned files in a consumer repo** (callers, workflows,
+anything meant for more than one site): ship it here, then release and bump
+(owner rule, 2026-12-14). Site-owned settings (`_config.yml`, e.g. the
+`cms.analytics` opt-in; `admin/collections.site.yml`) take a site PR.
+
 **Flow.** A human cuts a release (`release.yml`, `workflow_dispatch` with
 `vX.Y.Z`). The release job dispatches each consumer's `platform-bump`
 (fail-open: a missing `BUMP_DISPATCH_<CONSUMER>` secret or failed dispatch only
