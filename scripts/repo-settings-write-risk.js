@@ -135,7 +135,7 @@ function safe(reason) {
 //   { kind:"actions-permission", key, live, desired }
 //   { kind:"ruleset-put",        name, live, desired }   // projected bodies
 //   { kind:"ruleset-post",       name, desired }
-//   { kind:"environment-put",    name, desired }
+//   { kind:"environment-put",    name, create, desired }
 function classifyWrite(w) {
   switch (w && w.kind) {
     case "flag":
@@ -202,11 +202,13 @@ function classifyWrite(w) {
       return safe(`new ruleset "${w.name}" (rulesets union, so this only adds)`);
 
     case "environment-put":
-      // Reached only on the CREATE path: buildFixPlan never emits an
-      // environment PUT for a name that exists and has drifted
-      // (ENV_FIX_FORBIDDEN). The body is the manifest's, so the only reachable
-      // outcome is the declared, protected state.
-      return safe(`create environment "${w.name}" from the manifest`);
+      // A CREATE only adds: the body is the manifest's, so the only reachable
+      // outcome is the declared, protected state. An UPDATE of an existing
+      // environment can remove a required reviewer or widen its deployment
+      // branches (a fix-forbidden one is never updated at all; any other one,
+      // such as a site's `aws` environment, #1331), so a human approves it.
+      if (w.create === true) return safe(`create environment "${w.name}" from the manifest`);
+      return gated(`update existing environment "${w.name}" (could remove a reviewer or widen its branches)`);
 
     case "ruleset-put":
       return classifyRulesetPut(w);
@@ -502,7 +504,10 @@ function planWrites(plan) {
         repo: p.repo,
         kind: "environment-put",
         name: put.environment,
-        desired: put.body,
+        create: put.create === true,
+        desired: put.deployment_branches
+          ? { ...put.body, deployment_branches: put.deployment_branches }
+          : put.body,
       });
     for (const w of p.securityWrites || [])
       writes.push({

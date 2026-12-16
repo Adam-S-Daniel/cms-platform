@@ -107,8 +107,10 @@ Every list folds values seen fewer than 3 times that day, and anything past
 the top 100, into `other`. `index.json` keeps each day's three headline counts
 for the last 400 days.
 
-The reusable checks the platform out at `platform_ref`, as the other
-reusables do, and runs `scripts/analytics_rollup` with `python3 -P`, so
+The reusable checks its scripts out at the commit it was called at, resolved
+from `job.workflow_sha` as `oauth-proxy-build.yml` does (#424; its
+`platform_ref` input is accepted but unused, and a checkout must never go
+back to it, #283), and runs `scripts/analytics_rollup` with `python3 -P`, so
 nothing is imported from the site checkout. Tests: `python3 -m pytest
 scripts/analytics_rollup -q`, on fixture logs that use `example.com` hosts and
 documentation IP ranges.
@@ -307,8 +309,10 @@ Both current sites predate that format.
 
 ## Rollout
 
-Every deploy waits for Adam's go. None happens in the platform pull request
-or the release.
+Every first deploy waits for Adam's go. None happens in the platform pull
+request or the release. Once a site has the analytics stack secrets, later
+redeploys follow each bump (Keeping the stacks current): routine ones
+unattended, the rest at the `aws` environment.
 
 1. Platform pull request (this change), then a release and the consumer bumps.
    The bump seeds `analytics-rollup.yml` into each site, and it stays a no-op
@@ -356,11 +360,113 @@ or the release.
    first rollup appears the next morning.
 6. After about two weeks of data, decide whether CloudWatch RUM on
    adamdaniel.ai stays (`infrastructure/rum/`).
-7. Modules. Redeploy both stacks from the release that adds them (the new
-   grants and the salt lifecycle rule), then add `modules:` under
-   `cms.analytics` in `_config.yml` (see Optional modules). The next nightly
-   run, or a dispatch, archives the days the raw logs still hold and writes
-   the first reports.
+7. Modules. The stacks must be built from the release that adds the
+   modules (the new grants and the salt lifecycle rule). Once the site has
+   the two analytics stack secrets (Keeping the stacks current, below), the
+   bump deploys them; until then, redeploy both stacks by hand. Then add
+   `modules:` under `cms.analytics` in `_config.yml` (see Optional modules).
+   The next nightly run, or a dispatch, archives the days the raw logs still
+   hold and writes the first reports. The nightly `currency` job skips the
+   modules while either stack is out of date.
+
+## Keeping the stacks current
+
+A release can carry analytics scripts that need a newer stack than the one
+deployed. Both stacks stay versioned with the rest of cms-platform (one tag),
+and each is stamped with what it was built from (#1331).
+
+**The stamp.** `scripts/analytics_stacks/digest.py`: sha256 over the stack's
+files, each as `<path> <sha256 of its bytes>`, sorted. `<prefix>-analytics`
+covers `infrastructure/analytics/template.yaml`; `<prefix>-analytics-api`
+covers `analytics-api/template.yaml` and `analytics-api/lambda.py`. A test
+fails if another deployed file lands in either folder without joining its
+list. Both templates take `TemplateDigest` and `PlatformRelease`, and each
+lands on a resource (the rollup role's `Description`; the API function's
+`TEMPLATE_DIGEST` and `PLATFORM_RELEASE` environment), because a change set
+that changes only parameters counts as "no changes". Both `deploy.sh` scripts
+stamp the stack too.
+
+**The check.** `scripts/analytics_stacks/check.py`, with the describe-only
+role `gha-analytics-check-<prefix>`, compares each stack's `TemplateDigest`
+with the digest of the platform commit the reusable runs at (resolved from
+`job.workflow_sha`):
+
+| State | Meaning | Fix |
+|---|---|---|
+| `current` | both stamps match | none |
+| `stale` | a stamp is empty or differs | approve the waiting `Analytics stacks` run, or dispatch it |
+| `blocked` | a stack is missing, not in a settled `*_COMPLETE` status, not deployed through `cfn-site-stacks`, or without `boundary-site-stacks` | the hand-deploy command the run prints |
+| `drift` | a deployed `GitHubOrg`, `GitHubRepo`, `GitHubRepository` or `ResourcePrefix` does not match the repository or the `url` in `_config.yml` | a hand deploy with the right values (a change set keeps them) |
+| `unknown` | the role secret is not set | a notice; nothing is gated |
+
+**The gate.** `analytics-rollup.yml`'s `currency` job runs the check nightly.
+`modules` runs only on `current` or `unknown`; on anything else `currency` is
+red with the fix, and the scheduled-run health audit files it on the site's
+`ci` issue. `rollup` never waits: the daily counts need no new grants. A
+skipped night is safe, because the archive and the report rebuild the days
+they missed from the raw logs, which are kept 90 days.
+
+**The deploy.** `analytics-stacks.yml`, from the thin caller
+`examples/site/.github/workflows/analytics-stacks.yml` (a push to `main` that
+changes `platform.lock`, and dispatch). When the check reads `stale`,
+`scripts/analytics_stacks/deploy.py` makes one change set per stack, run by
+`cfn-site-stacks`. Every parameter keeps its previous value except the two
+stamps; a template that adds a parameter with no default stops the run. The
+API is packaged with `aws cloudformation package` under a per-run prefix in
+`<prefix>-cfn-artifacts/analytics-api/`, so a rollback never reads an
+overwritten object.
+
+- **Routine** change sets run at once, infrastructure first: every change is a
+  `Modify` with `Replacement: False` and static evaluation, of an
+  `AWS::IAM::Role`'s `Policies` or `Description`, or an
+  `AWS::Lambda::Function`'s `Code` or `Environment`
+  (`scripts/analytics_stacks/changeset.py`). The knock-on changes
+  CloudFormation lists after one also pass: a resource whose every detail is
+  a `Dynamic` reference to `<id>` or `<id>.Arn` of a resource that same
+  change set updates routinely in place, on one of the wired-by-reference
+  properties only (the HTTP API's `Body`, a stage's `ApiId`, the API
+  mapping's `ApiId` or `Stage`, the event permissions' `FunctionName` or
+  `SourceArn`, the function's `Role`). An in-place update keeps the name and
+  ARN, so the reference does not change, and such a resource can be the
+  cause of the next one in the chain. The function's `sam build` Metadata,
+  which the hand deploy writes and CI's `cloudformation package` drops, is
+  routine too. Until a real API change set has
+  been seen, expect the first API redeploy to wait for approval anyway if
+  CloudFormation shapes it differently.
+- **Anything else** waits for Adam at the site's `aws` environment. That
+  includes an `Add` or `Remove`, a replacement, a trust policy or boundary,
+  the bucket, its policy or lifecycle rules, `AWS::Logs::*`, Route 53, ACM and
+  API Gateway.
+- **A removal or replacement** also needs a dispatch with
+  `allow_destructive: true`.
+- **An empty change set** is deleted; the other stack's change set, if
+  any, goes on.
+- **A superseded run.** Only the release `platform.lock` on `main` names
+  deploys. Both deploy jobs read it before anything else, and the routine
+  path again just before it executes; a run that no longer matches (queued
+  behind a newer bump, re-run later, or approved late) deletes its change
+  sets and ends green, so an older release never overwrites a newer one.
+- **A collision.** Executing a change set deletes the others on that stack.
+  When a run finds its change set gone, it checks again, and `current` counts
+  as success.
+
+The summary lists logical ids, actions, replacement flags and property
+names, never ARNs, physical ids or the account id.
+
+The roles are aws-estate's, per site, named outside the site prefix so
+`cfn-site-stacks` cannot change them:
+
+| Role | Trust | May |
+|---|---|---|
+| `gha-analytics-check-<prefix>` | `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `ref` `refs/heads/main`; the repository and owner ids; `job_workflow_ref` `analytics-rollup.yml` or `analytics-stacks.yml` `@refs/tags/v*` | `cloudformation:DescribeStacks` on the two analytics stacks |
+| `gha-analytics-deploy-<prefix>` | `sub` the main branch or `environment:aws`; `ref` `refs/heads/main`; the ids; `job_workflow_ref` `analytics-stacks.yml@refs/tags/v*` | create change sets on the two stacks only with `cfn-site-stacks` as the role (plus the Serverless transform); describe, run and delete them; describe the stacks; pass `cfn-site-stacks`; `s3:PutObject` on `<prefix>-cfn-artifacts/analytics-api/*` |
+
+The unattended path relaxes aws-estate's per-change approval for routine
+analytics deploys (aws-estate `docs/access-strategy.md`, principle 3's
+exception). `boundary-site-stacks` caps any grant, but it spans **both**
+sites, so its cap is not per site. Set up a site as
+`docs/CONSUMER-PROVISIONING.md` "Analytics stack roles and the `aws`
+environment" says.
 
 ## Testing
 

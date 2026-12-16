@@ -618,6 +618,10 @@ const PLATFORM_META_SPECS = [
   // against canned answers, reads oauth-proxy/lambda.py's digest, and lints the
   // oauth-proxy-build.yml reusable + its examples/site caller. Platform tree only.
   "probe-oauth-proxy-build.test.js",
+  // #1331 — the analytics stacks lint: asserts the shape of the
+  // analytics-stacks.yml reusable, analytics-rollup.yml's currency gate and
+  // their examples/site callers. Platform tree only.
+  "analytics-stacks-workflows.test.js",
   // #518 — runs this repo's oauth-proxy/deploy.sh under stub aws/sam to lock
   // its credential handling (placeholder refusal, keep-on-update). Platform
   // tree only: a consumer ships a delegating wrapper, not this script.

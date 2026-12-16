@@ -20,7 +20,8 @@
 #   4. claude plugin validate over this repo's plugin ROOT (hard-fail)
 #   5. cfn-lint over the CloudFormation templates      (hard-fail since #525)
 #   6. python-unit-tests: scripts/cross_post's, scripts/skill_gates',
-#      scripts/analytics_rollup's, scripts/analytics_modules', analytics-api's and
+#      scripts/analytics_rollup's, scripts/analytics_modules',
+#      scripts/analytics_stacks', analytics-api's and
 #      oauth-proxy's pytest suites (hard-fail), plus (pull_request only, when
 #      skills/, docs/skill-impact.md or scripts/skill_gates/ changed) the
 #      skill graduation and touch gates           (hard-fail since #946)
@@ -593,11 +594,11 @@ jobs:
           docker pull --quiet "$image" >/dev/null
           echo "Pulled ${image%%@*}"
 
-      - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup, analytics_modules and oauth-proxy tests
+      - name: Run media_discovery, cross_post, skill_gates, past_events, media_archive_capture, analytics_rollup, analytics_modules, analytics_stacks and oauth-proxy tests
         if: ${{ steps.salience.outputs.run != 'false' }}
         env:
           ANALYTICS_REQUIRE_GOACCESS_IMAGE: '1'
-        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture scripts/analytics_rollup scripts/analytics_modules oauth-proxy -q
+        run: python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture scripts/analytics_rollup scripts/analytics_modules scripts/analytics_stacks oauth-proxy -q
 
       # Its own run: analytics-api/ has a `lambda` module and a test_lambda.py
       # just like oauth-proxy/, and two same-named modules cannot share one

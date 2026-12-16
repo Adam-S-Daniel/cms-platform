@@ -1205,13 +1205,19 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   const LIVE_ENV_DRIFTED = liveEnv({ id: 999999, login: "someone-else" }, 30, true);
   const platformEnvDiff = (liveEnvs) =>
     diffEnv(PLATFORM, script.desiredEnvironments(loadManifest(), PLATFORM), liveEnvs);
-  const ENV_DEFAULTS = { reviewers: [], wait_timer: 0, prevent_self_review: false };
+  const ENV_DEFAULTS = {
+    reviewers: [],
+    wait_timer: 0,
+    prevent_self_review: false,
+    deployment_branches: null,
+  };
 
   test("normalizeEnvironment projects live protection_rules to {reviewers,wait_timer,prevent_self_review}", () => {
     expect(script.normalizeEnvironment(LIVE_ENV_MATCHED)).toEqual({
       reviewers: [{ type: "User", id: 4205216 }],
       wait_timer: 0,
       prevent_self_review: false,
+      deployment_branches: null,
     });
   });
 
@@ -1297,8 +1303,8 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   });
 
   test("fetchLive: NO environments call is made when the repo declares none (no wasted calls)", () => {
-    // adamdaniel.ai declares zero environments in the shipped manifest. There
-    // is deliberately NO route for an environments endpoint — if fetchLive
+    // Called with no declared environment names (as for a repo whose
+    // manifest entry declares none). There is deliberately NO route for an environments endpoint — if fetchLive
     // called one anyway, fakeApi's "unrouted endpoint" throw catches it.
     const live = noThrow(() => script.fetchLive(ADAM, null, fakeApi(fetchLiveRoutes(ADAM)), []));
     expect(live.liveEnvironments).toEqual({});
@@ -1466,8 +1472,137 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
         environment: "staging",
         endpoint: "repos/Owner/Repo/environments/staging",
         body: { reviewers: [{ type: "User", id: 42 }], wait_timer: 5, prevent_self_review: true },
+        create: true,
       },
     ]);
+  });
+
+  // ── deployment_branches (#1331): the environment's branch policy ──────────
+  const BRANCH_ENV = [
+    ...ENV_HEAD,
+    "        reviewers:",
+    "          - { type: User, id: 42 }",
+    "        deployment_branches: [main]",
+  ];
+  const liveWithBranches = (dbp, policies) => ({
+    protection_rules: [
+      { type: "required_reviewers", prevent_self_review: false, reviewers: [{ type: "User", reviewer: { id: 42 } }] },
+    ],
+    deployment_branch_policy: dbp,
+    branch_policies: policies,
+  });
+  const CUSTOM = { protected_branches: false, custom_branch_policies: true };
+
+  test("normalizeEnvironment: deployment_branches is null (any branch), 'protected', or the sorted custom names", () => {
+    expect(script.normalizeEnvironment(liveWithBranches(null)).deployment_branches).toBe(null);
+    expect(
+      script.normalizeEnvironment(liveWithBranches({ protected_branches: true, custom_branch_policies: false }))
+        .deployment_branches,
+    ).toBe("protected");
+    expect(
+      script.normalizeEnvironment(
+        liveWithBranches(CUSTOM, [
+          { id: 2, name: "release", type: "branch" },
+          { id: 1, name: "main", type: "branch" },
+          { id: 3, name: "main", type: "tag" },
+        ]),
+      ).deployment_branches,
+    ).toEqual(["main", "release", "tag:main"]);
+  });
+
+  test("diffEnvironments: deployment_branches drift is a finding; exactly [main] is not", () => {
+    const manifest = script.loadManifest(writeManifest(BRANCH_ENV));
+    const desired = script.desiredEnvironments(manifest, "Owner/Repo");
+    const ok = diffEnv("Owner/Repo", desired, {
+      staging: liveWithBranches(CUSTOM, [{ id: 1, name: "main", type: "branch" }]),
+    });
+    expect(ok.findings).toEqual([]);
+    for (const live of [
+      liveWithBranches(null),
+      liveWithBranches({ protected_branches: true, custom_branch_policies: false }),
+      liveWithBranches(CUSTOM, []),
+      liveWithBranches(CUSTOM, [{ id: 1, name: "main", type: "branch" }, { id: 2, name: "dev", type: "branch" }]),
+    ]) {
+      const { findings } = diffEnv("Owner/Repo", desired, { staging: live });
+      expect(findings.map((f) => f.key)).toEqual(["deployment_branches"]);
+    }
+  });
+
+  test("fetchEnvironments reads the custom branch policies only when the environment uses them", () => {
+    const base = "repos/Owner/Repo/environments/staging";
+    const out = script.fetchEnvironments(
+      "Owner/Repo",
+      ["staging"],
+      null,
+      fakeApi({
+        [base]: { deployment_branch_policy: CUSTOM, protection_rules: [] },
+        [`${base}/deployment-branch-policies?per_page=100`]: {
+          total_count: 1,
+          branch_policies: [{ id: 7, name: "main", type: "branch" }],
+        },
+      }),
+    );
+    expect(out.staging.branch_policies).toEqual([{ id: 7, name: "main", type: "branch" }]);
+    // No route for the policies endpoint: a non-custom environment must not call it.
+    expect(() =>
+      script.fetchEnvironments("Owner/Repo", ["staging"], null, fakeApi({ [base]: { deployment_branch_policy: null } })),
+    ).not.toThrow();
+  });
+
+  test("buildFixPlan: deployment_branches becomes the custom-policy PUT body plus the branch list", () => {
+    const manifest = script.loadManifest(writeManifest(BRANCH_ENV));
+    const { findings } = diffEnv("Owner/Repo", script.desiredEnvironments(manifest, "Owner/Repo"), {
+      staging: { absent: true },
+    });
+    const [p] = planOne(manifest, { repo: "Owner/Repo", findings });
+    expect(p.envPuts).toEqual([
+      {
+        environment: "staging",
+        endpoint: "repos/Owner/Repo/environments/staging",
+        body: { reviewers: [{ type: "User", id: 42 }], deployment_branch_policy: CUSTOM },
+        create: true,
+        deployment_branches: ["main"],
+      },
+    ]);
+    // An existing environment that drifted is an update, not a create.
+    const drifted = diffEnv("Owner/Repo", script.desiredEnvironments(manifest, "Owner/Repo"), {
+      staging: liveWithBranches(null),
+    });
+    expect(planOne(manifest, { repo: "Owner/Repo", findings: drifted.findings })[0].envPuts[0].create).toBe(false);
+  });
+
+  test("applyEnvironmentBranches: POSTs a missing branch first, then DELETEs extras and tag policies", () => {
+    const writes = [];
+    const api = fakeApi({
+      "repos/O/R/environments/aws/deployment-branch-policies?per_page=100": {
+        branch_policies: [
+          { id: 5, name: "dev", type: "branch" },
+          { id: 6, name: "main", type: "tag" },
+        ],
+      },
+    });
+    script.applyEnvironmentBranches(
+      { endpoint: "repos/O/R/environments/aws", deployment_branches: ["main"] },
+      api,
+      (endpoint, method, body) => writes.push([method, endpoint, body]),
+    );
+    expect(writes).toEqual([
+      ["POST", "repos/O/R/environments/aws/deployment-branch-policies", { name: "main", type: "branch" }],
+      ["DELETE", "repos/O/R/environments/aws/deployment-branch-policies/5", undefined],
+      ["DELETE", "repos/O/R/environments/aws/deployment-branch-policies/6", undefined],
+    ]);
+  });
+
+  test("the shipped manifest gives both sites an `aws` environment: Adam reviews, main only, self-review allowed", () => {
+    const manifest = loadManifest();
+    for (const repo of ["Adam-S-Daniel/adamdaniel.ai", "jodidaniel/jodidaniel.com"]) {
+      expect(script.desiredEnvironments(manifest, repo).aws).toEqual({
+        reviewers: [{ type: "User", id: 4205216 }],
+        wait_timer: 0,
+        prevent_self_review: false,
+        deployment_branches: ["main"],
+      });
+    }
   });
 
   // ── manifest validation hard-fails (mirrors the MANAGED_REPO_KEY /
@@ -2145,12 +2280,16 @@ test.describe("repo-settings write-risk classification", () => {
   test("creating a ruleset or an environment only ever adds", () => {
     // GitHub enforces the UNION of a repo's rulesets, so one that does not
     // exist yet cannot be relaxing anything by coming into existence; and
-    // buildFixPlan only ever emits an environment PUT on the CREATE path
-    // (ENV_FIX_FORBIDDEN), where the body is the manifest's own.
+    // an environment PUT on the CREATE path carries the manifest's own body.
     expect(verdict({ kind: "ruleset-post", name: "new", desired: rsc(["a / a"]) })).toBe("safe");
     expect(
-      verdict({ kind: "environment-put", name: "repo-settings", desired: { reviewers: [] } }),
+      verdict({ kind: "environment-put", name: "repo-settings", create: true, desired: { reviewers: [] } }),
     ).toBe("safe");
+  });
+
+  test("updating an existing environment is gated: it could remove a reviewer or widen its branches (#1331)", () => {
+    expect(verdict({ kind: "environment-put", name: "aws", create: false, desired: { reviewers: [] } })).toBe("gated");
+    expect(verdict({ kind: "environment-put", name: "aws", desired: { reviewers: [] } })).toBe("gated");
   });
 
   test("classifyPlan aggregates, and one gated write gates the whole plan", () => {

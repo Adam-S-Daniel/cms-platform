@@ -7,9 +7,12 @@
 #
 # A consuming site calls this from the thin caller in
 # examples/site/.github/workflows/analytics-rollup.yml (daily schedule +
-# workflow_dispatch). scripts/analytics_rollup/ lives in THIS repo, so the job
-# checks the platform out into `.cms-platform/` at `inputs.platform_ref` (pin
-# it to the same tag as the caller's `uses:`).
+# workflow_dispatch). scripts/analytics_rollup/ lives in THIS repo, so each
+# job checks the platform out into `.cms-platform/` at the commit this
+# reusable was called at, resolved from the job context (job.workflow_sha) as
+# oauth-proxy-build.yml does (#424). `inputs.platform_ref` is no longer read:
+# a caller naming the version twice could be half-bumped and run one version
+# while the currency gate checked another (#283).
 #
 # UNCONFIGURED SITES PASS IN SECONDS (a checkout and a Python setup). Without `cms.analytics` in _config.yml,
 # or without the ANALYTICS_ROLLUP_ROLE_ARN secret, every later step is skipped
@@ -26,6 +29,18 @@
 # main branch. It can list logs/ and rollups/, read both, and write rollups/;
 # for the modules below it can also read and add (never replace) archive/ and
 # archive-salts/, and write and delete reports/.
+#
+# CURRENCY (#1331). The `currency` job runs scripts/analytics_stacks/check.py
+# with the describe-only check role (secret check_role_arn): are the site's
+# two analytics stacks built from this platform commit's templates? The
+# modules need grants those stacks hold, so `modules` runs only when the
+# answer is `current`, or `unknown` (the secret is not set: a notice, and the
+# modules run as before). On `stale`, `blocked` or `drift` the job is red
+# with the fix (approve or dispatch the site's `Analytics stacks` run, or the
+# hand-deploy command), and the scheduled-run health audit files it on the
+# site's `ci` issue. `rollup` never waits on it: the daily counts need no new
+# grants. Skipping is safe: the archive and the report rebuild skipped days
+# from the raw logs, which are kept 90 days.
 #
 # MODULES. The `modules` job runs the optional modules a site turns on in
 # _config.yml (`cms.analytics.modules`, scripts/analytics_modules/): each is a
@@ -52,9 +67,10 @@ on:
   workflow_call:
     inputs:
       platform_ref:
-        description: "Tag/sha of Adam-S-Daniel/cms-platform to run scripts/analytics_rollup from (pin to the same ref as this workflow's `uses:`)."
+        description: "Unused since #1331: the scripts come from the commit this reusable was called at. Kept so an older caller still validates."
         type: string
-        required: true
+        required: false
+        default: ''
       date:
         description: "Roll up this UTC day (YYYY-MM-DD) only. Empty: the two days before today."
         type: string
@@ -63,6 +79,9 @@ on:
     secrets:
       rollup_role_arn:
         description: "The site's analytics rollup role (stack output AnalyticsRollupRoleArn)."
+        required: false
+      check_role_arn:
+        description: "The site's analytics stack check role (secret ANALYTICS_STACKS_CHECK_ROLE_ARN). Unset: the modules run without the currency gate."
         required: false
 
 permissions:
@@ -80,6 +99,31 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
       - name: Checkout site
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -90,8 +134,8 @@ jobs:
       - name: Checkout platform scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: Adam-S-Daniel/cms-platform
-          ref: ${{ inputs.platform_ref }}
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
           path: .cms-platform
           persist-credentials: false
           sparse-checkout: scripts/analytics_rollup
@@ -228,6 +272,121 @@ jobs:
             --content-type application/json --only-show-errors
           echo "Uploaded $(find "$RUNNER_TEMP/analytics/out" -type f | wc -l) rollup files"
 
+  # ── Currency gate for the optional modules (#1331) ──────────────────────
+  # See CURRENCY in the header. Red on stale, blocked or drift; `modules`
+  # waits on its `state`, `rollup` does not.
+  currency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      state: ${{ steps.check.outputs.state || steps.settings.outputs.state }}
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout platform scripts and templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_stacks
+            scripts/requirements/pyyaml.txt
+            infrastructure/analytics
+            analytics-api
+          sparse-checkout-cone-mode: false
+
+      # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # Hashed (#1197), as in analytics-stacks.yml: this job holds AWS credentials.
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
+
+      - name: Read the site's analytics settings
+        id: settings
+        env:
+          CHECK_ROLE_ARN: ${{ secrets.check_role_arn }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          out="$(python3 -P -m analytics_rollup.settings _config.yml)"
+          mapfile -t settings <<<"$out"
+          if [[ "${settings[0]:-false}" != "true" ]]; then
+            echo "::notice::analytics is not turned on for this site; no stacks to check"
+            echo "state=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$CHECK_ROLE_ARN" ]]; then
+            echo "::notice::the ANALYTICS_STACKS_CHECK_ROLE_ARN secret is not set, so the analytics stacks are not checked and the modules run ungated (docs/SITE-ANALYTICS.md, Keeping the stacks current)"
+            echo "state=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Assume the analytics stack check role
+        if: steps.settings.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.check_role_arn }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: Check the stacks
+        id: check
+        if: steps.settings.outputs.run == 'true'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.check --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --context rollup --github-output "$GITHUB_OUTPUT"
+          state="$(sed -n 's/^state=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          if [[ "$state" != "current" ]]; then
+            echo "::error::the optional analytics modules are skipped until the stacks are current (the daily counts still ran)"
+            exit 1
+          fi
+
   # ── Optional modules (scripts/analytics_modules/, docs/SITE-ANALYTICS.md) ──
   # Independent of `rollup`: either job can fail without stopping the other,
   # and a site without `cms.analytics.modules` runs only the settings step
@@ -240,12 +399,39 @@ jobs:
   # only needs Docker. The converter is tested against that version's output
   # (scripts/analytics_modules/tests/fixtures/goaccess-<version>.json).
   modules:
+    needs: currency
+    if: needs.currency.outputs.state == 'current' || needs.currency.outputs.state == 'unknown'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
     steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
       - name: Checkout site
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -256,8 +442,8 @@ jobs:
       - name: Checkout platform scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: Adam-S-Daniel/cms-platform
-          ref: ${{ inputs.platform_ref }}
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
           path: .cms-platform
           persist-credentials: false
           sparse-checkout: |
@@ -537,18 +723,25 @@ jobs:
           echo "Uploaded $(find "$RUNNER_TEMP/report/out" -type f | wc -l) report files"
 
       # Turning the report module off removes its reports, so /admin stops
-      # showing numbers that are no longer kept up to date. A stack without
-      # the reports/ grants (deployed before modules existed) is skipped.
+      # showing numbers that are no longer kept up to date. When the currency
+      # gate read `current`, the stack holds the reports/ grants, so a failed
+      # listing is an error. When it read `unknown` (no check role secret), a
+      # stack older than the reports/ grant may refuse the listing: a notice.
       - name: "Report: remove reports left from a module now off"
         if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.report == '' }}
         env:
           BUCKET: ${{ steps.settings.outputs.bucket }}
+          CURRENCY: ${{ needs.currency.outputs.state }}
         run: |
           set -euo pipefail
           if ! found="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix reports/ --max-keys 1 \
                  --no-paginate --query 'Contents[0].Key' --output text 2>/dev/null)"; then
-            echo "This stack cannot list reports/; nothing to remove"
-            exit 0
+            if [[ "$CURRENCY" == "unknown" ]]; then
+              echo "::notice::report: listing the old reports failed and stack currency is unknown (no check role); set ANALYTICS_STACKS_CHECK_ROLE_ARN"
+              exit 0
+            fi
+            echo "::error::report: listing the old reports failed"
+            exit 1
           fi
           if [[ "$found" == "None" || -z "$found" ]]; then
             echo "No reports to remove"

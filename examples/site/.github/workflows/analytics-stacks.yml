@@ -1,0 +1,51 @@
+# Thin caller — copied into a site repo as
+# `.github/workflows/analytics-stacks.yml`. Keeps the site's two analytics
+# stacks (<prefix>-analytics, <prefix>-analytics-api) built from the platform
+# release platform.lock pins (cms-platform#1331; docs/SITE-ANALYTICS.md,
+# "Keeping the stacks current").
+#
+# Runs when a platform bump merges (a push to main that changes
+# platform.lock) and on dispatch. Routine changes (a role's permission
+# policies or description, the API function's code or environment) deploy
+# unattended; anything else waits for approval at this repository's `aws`
+# environment. A removal or replacement also needs a dispatch with
+# allow_destructive.
+#
+# Secrets (aws-estate infrastructure/site-deploy-bootstrap.yml outputs):
+#   - ANALYTICS_STACKS_CHECK_ROLE_ARN  — describe-only.
+#   - ANALYTICS_STACKS_DEPLOY_ROLE_ARN — change sets through cfn-site-stacks.
+# Without them the run ends green with a notice. Set the deploy secret only
+# once the `aws` environment exists with its required reviewer and main-only
+# branch policy (repo-settings.yml).
+#
+# Not a required status check, so `on.paths` is allowed. No concurrency group
+# here: the reusable's approval job waits on a person (#313).
+name: Analytics stacks
+run-name: >-
+  ${{ github.event_name == 'push'
+        && format('push — {0} @{1}', github.ref_name, github.actor)
+   || format('manual — @{0}', github.actor) }}
+
+on:
+  push:
+    branches: [main]
+    paths: [platform.lock]
+  workflow_dispatch:
+    inputs:
+      allow_destructive:
+        description: 'Allow a change set that removes or may replace a resource (it still waits for approval)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  stacks:
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/analytics-stacks.yml@v0.1.232
+    with:
+      allow_destructive: ${{ inputs.allow_destructive || false }}
+    secrets:
+      check_role_arn: ${{ secrets.ANALYTICS_STACKS_CHECK_ROLE_ARN }}
+      deploy_role_arn: ${{ secrets.ANALYTICS_STACKS_DEPLOY_ROLE_ARN }}
