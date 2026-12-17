@@ -235,3 +235,13 @@ test("deploy-production.yml's launch-preview job writes under cms- with AWS_ROLE
   expect(targets.length, "one preview bucket target").toBeGreaterThan(0);
   for (const t of targets) expect(t).toMatch(/^s3:\/\/\$\{PREVIEW_BUCKET\}\/cms-/);
 });
+
+// #1343: the account's one GitHub OIDC provider outlives any site stack that
+// created it. Without Retain, CreateOIDCProvider=false or a stack delete would
+// delete it and break every GitHub-trusted role in the account.
+test("the GitHub OIDC provider is retained on delete and on replacement", () => {
+  const provider = template.Resources.GitHubOIDCProvider;
+  expect(provider.Type).toBe("AWS::IAM::OIDCProvider");
+  expect(provider.DeletionPolicy).toBe("Retain");
+  expect(provider.UpdateReplacePolicy).toBe("Retain");
+});

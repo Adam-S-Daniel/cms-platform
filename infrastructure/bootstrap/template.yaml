@@ -1319,9 +1319,18 @@ Resources:
   # AWS validates the full certificate chain for GitHub's OIDC provider, so the
   # thumbprint value is not security-critical — but the property is required.
   #
+  # Retained on delete and on replacement: every GitHub-trusted role in the
+  # account depends on the one provider, so a site stack that drops it (its
+  # CreateOIDCProvider set to false, or the stack deleted) must leave it in
+  # place. In the platform's own account it lives in aws-estate's
+  # `github-oidc-provider` stack, and every site deploys with
+  # CreateOIDCProvider=false (#1343).
+  #
   GitHubOIDCProvider:
     Type: AWS::IAM::OIDCProvider
     Condition: ShouldCreateOIDCProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       Url: https://token.actions.githubusercontent.com
       ClientIdList:
