@@ -9,9 +9,9 @@
 // Reads the engine-neutral shape (scripts/analytics_modules/report_schema.py),
 // so a different report engine needs no change here. Everything from the API
 // is written with textContent or SVG attributes, never as HTML. The engine's
-// own report page is offered as a download, never shown here: the admin
-// Content-Security-Policy would block its scripts, and it should not run
-// inside the admin origin anyway.
+// own report page opens in a new tab on the report bucket's host, never here:
+// the admin Content-Security-Policy would block its scripts, and it should not
+// run inside the admin origin anyway.
 (function () {
   'use strict';
 
@@ -216,7 +216,7 @@
     const dl = $('reports-download');
     const e = NAME_RE.test(name) ? entry(name) : null;
     dl.disabled = !(e && e.download);
-    dl.textContent = `Download the full ${engineName()} report`;
+    dl.textContent = `Open the full ${engineName()} report`;
     if (!e) { renderReport(null); return; }
     try {
       if (!cache.has(name)) cache.set(name, await api.apiFetch(`reports/${name}.json`, 'json'));
@@ -227,25 +227,31 @@
     }
   }
 
-  async function download() {
+  // GoAccess's page runs inline scripts, which the admin's content security
+  // policy refuses, and it must never run on the admin origin, where the
+  // editor's GitHub token lives. The API hands back a short-lived address on
+  // the report bucket's own host, and the page opens there in a new tab.
+  async function openReport() {
     const e = entry(`${windowDays}d-${segment}`);
     if (!e || !e.download) return;
     const dl = $('reports-download');
     dl.disabled = true;
+    // Opened now, inside the click, so no pop-up blocker stops it; it is
+    // sent to the report once the address arrives.
+    const tab = window.open('', '_blank');
+    if (tab) tab.opener = null;
     try {
-      const html = await api.apiFetch(`reports/${e.download}`, 'text');
-      if (html === null) { api.toast('That report is not there any more. Reload the page.'); return; }
-      // application/octet-stream: the browser saves the file and never
-      // opens it inside the admin origin. It opens later from disk.
-      const url = URL.createObjectURL(new Blob([html], { type: 'application/octet-stream' }));
-      const a = el('a');
-      a.href = url;
-      a.download = `${index.engine}-${e.download}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      const link = await api.apiFetch(`reports/${e.download.replace(/\.html$/, '.link')}`, 'json');
+      const url = link && typeof link.url === 'string' && /^https:\/\/[a-z0-9.-]+\.amazonaws\.com\//.test(link.url) ? link.url : null;
+      if (!url) {
+        if (tab) tab.close();
+        api.toast('That report could not be opened. Reload the page and try again.');
+        return;
+      }
+      if (tab) tab.location.replace(url);
+      else window.open(url, '_blank', 'noopener');
     } catch (err) {
+      if (tab) tab.close();
       api.handleApiError(err);
     } finally {
       dl.disabled = false;
@@ -275,7 +281,7 @@
     ].filter(Boolean).join(', ') + '.';
     buttons($('reports-segments'), index.segments, (s) => SEGMENT_TITLES[s] || s, segment, (s) => { segment = s; show(); });
     buttons($('reports-windows'), index.windows, (w) => (w === 365 ? '1 year' : `${w} days`), windowDays, (w) => { windowDays = w; show(); });
-    $('reports-download').addEventListener('click', download);
+    $('reports-download').addEventListener('click', openReport);
     $('reports').hidden = false;
     show();
   }

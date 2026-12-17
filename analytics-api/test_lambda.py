@@ -66,6 +66,19 @@ class FakeS3:
             raise err
         return {"Body": io.BytesIO(self.objects[Key].encode("utf-8"))}
 
+    def head_object(self, Bucket, Key):
+        assert Bucket == "example-com-analytics-logs"
+        self.keys.append(Key)
+        if Key not in self.objects:
+            err = Exception("missing")
+            err.response = {"Error": {"Code": "403"}}
+            raise err
+        return {}
+
+    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+        self.presigned = (ClientMethod, Params, ExpiresIn)
+        return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?X-Amz-Signature=example"
+
 
 def event(path="/rollups/index.json", method="GET", token=TOKEN, origin=ORIGIN, auth=None):
     headers = {}
@@ -128,6 +141,8 @@ def test_valid_paths_are_served(path):
         "/reports/1000d-people.json",
         "/reports/30d-People.json",
         "/reports/30d-people.htm",
+        "/reports/index.link",
+        "/reports/30d-people.json.link",
         "/reports/30d-../x.json",
         "/reports/30d-people.json/",
         "/reports/30d-people.goaccess.json",
@@ -163,6 +178,38 @@ def test_report_html_is_an_attachment_that_cannot_run_scripts():
     assert headers["Content-Security-Policy"] == "sandbox"
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Access-Control-Allow-Origin"] == ORIGIN
+
+
+def test_report_link_opens_the_page_on_the_bucket_host():
+    s3 = FakeS3({"reports/30d-people.html": "<!DOCTYPE html><title>x</title>"})
+    resp, _, s3 = run(event("/reports/30d-people.link"), s3=s3)
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert body == {
+        "url": "https://example-com-analytics-logs.s3.amazonaws.com/reports/30d-people.html?X-Amz-Signature=example",
+        "expires_in": api.VIEW_LINK_SECONDS,
+    }
+    method, params, expires = s3.presigned
+    assert method == "get_object"
+    assert params["Key"] == "reports/30d-people.html"
+    assert params["ResponseContentType"] == "text/html; charset=utf-8"
+    assert params["ResponseContentDisposition"] == "inline"
+    assert 0 < expires <= 900
+    assert resp["headers"]["Cache-Control"] == "private, no-store"
+
+
+def test_report_link_for_a_missing_report_is_404():
+    resp, _, s3 = run(event("/reports/30d-people.link"), s3=FakeS3({}))
+    assert resp["statusCode"] == 404
+    assert not hasattr(s3, "presigned")
+
+
+def test_report_link_needs_the_same_sign_in():
+    s3 = FakeS3({"reports/30d-people.html": "x"})
+    resp, github, s3 = run(event("/reports/30d-people.link", token=None), s3=s3)
+    assert resp["statusCode"] == 401 and github.calls == [] and s3.keys == []
+    resp, _, s3 = run(event("/reports/30d-people.link"), github=FakeGitHub(push=False), s3=s3)
+    assert resp["statusCode"] == 403 and s3.keys == []
 
 
 def test_reports_need_the_same_sign_in():

@@ -220,12 +220,17 @@ Reports end two days back, the newest day whose logs are complete.
 
 - Files: `reports/index.json`, `reports/<N>d-<segment>.json` in a neutral
   shape (`report_schema.py`) that `/admin/analytics/` draws itself, and
-  `reports/<N>d-<segment>.html`, GoAccess's own page, offered as a download
-  because the admin's content security policy allows no inline script. The
-  page saves it as a plain file (`application/octet-stream`), so it never
-  opens inside the admin site; it opens from disk. The API also serves it as
-  an attachment with `Content-Security-Policy: sandbox`, for anyone who opens
-  the address directly.
+  `reports/<N>d-<segment>.html`, GoAccess's own page. It must not open inside
+  the admin site: the admin's content security policy allows no inline
+  script, and the editor's GitHub token lives on that origin. "Open the full
+  report" asks the API for `reports/<N>d-<segment>.link`, which answers a
+  pre-signed S3 address good for 10 minutes (`VIEW_LINK_SECONDS`), and opens
+  it in a new tab on the bucket's own host (`<bucket>.s3.amazonaws.com`), an
+  origin that holds nothing else. A reload after 10 minutes shows S3's
+  "expired" error; open it again from `/admin/analytics/`. The API's own
+  `reports/<N>d-<segment>.html` answer stays an attachment with
+  `Content-Security-Policy: sandbox`, for anyone who opens that address
+  directly.
 - The address panel and the full referring-URL panel are turned off, so no
   report lists even the scrambled addresses or one person's referring page.
   Referring sites are listed by domain.

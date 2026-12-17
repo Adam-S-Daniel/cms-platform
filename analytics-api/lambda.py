@@ -5,7 +5,9 @@ Site analytics API: serves the daily rollups to signed-in editors only.
   GET /rollups/<YYYY-MM-DD>.json   one day's aggregates
   GET /reports/index.json          the optional report module's list of reports
   GET /reports/<N>d-<segment>.json one report, engine-neutral
-  GET /reports/<N>d-<segment>.html the report engine's own page, as a download
+  GET /reports/<N>d-<segment>.html the report engine's own page, as an attachment
+  GET /reports/<N>d-<segment>.link a short-lived address that opens that page
+                                   in a browser tab, on the bucket's own host
 
 Who may read (docs/SITE-ANALYTICS.md): the same people who can publish the
 site in /admin. The browser sends the editor's existing GitHub token as
@@ -53,7 +55,10 @@ PLATFORM_RELEASE = os.environ.get("PLATFORM_RELEASE", "unknown")
 # The only shapes of path served. Anchored, no `..`, no `/` inside the
 # name, no percent-encoding: anything else is a 404 before S3 is asked.
 _PATH_RE = re.compile(r"^/rollups/(index|\d{4}-\d{2}-\d{2})\.json$")
-_REPORT_RE = re.compile(r"^/reports/(index\.json|[1-9][0-9]{0,2}d-[a-z]{1,20}\.(?:json|html))$")
+_REPORT_RE = re.compile(r"^/reports/(index\.json|[1-9][0-9]{0,2}d-[a-z]{1,20}\.(?:json|html|link))$")
+# How long a report's view address works. It only has to last until the new
+# tab starts loading; a reload after that shows S3's "expired" error.
+VIEW_LINK_SECONDS = 600
 # Under Lambda's 6 MB response limit, with room for headers.
 MAX_BODY_BYTES = 5_000_000
 # GitHub token shapes (gho_, ghu_, ghp_, github_pat_, ghs_ and classic hex):
@@ -183,8 +188,15 @@ def authorize(token: str) -> tuple[int, str]:
 @functools.cache
 def _s3():
     import boto3  # in the Lambda runtime; imported late so tests need none
+    from botocore.config import Config
 
-    return boto3.client("s3")
+    # SigV4 and the bucket's own host name (<bucket>.s3.amazonaws.com), so a
+    # report opened from a view address runs on an origin of its own.
+    return boto3.client(
+        "s3",
+        region_name=os.environ.get("AWS_REGION"),
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+    )
 
 
 def read_rollup(name: str) -> str | None:
@@ -204,6 +216,36 @@ def read_object(key: str) -> str | None:
             return None
         raise
     return obj["Body"].read().decode("utf-8")
+
+
+def report_view_link(name: str) -> str | None:
+    """A pre-signed address that shows reports/<name> as a web page, or None
+    when the report does not exist.
+
+    The page is GoAccess's own HTML, with inline scripts the admin's content
+    security policy refuses, and it must never run on the admin origin, where
+    the editor's GitHub token lives. On the bucket's host it runs in an origin
+    that holds nothing but this one report.
+    """
+    key = f"reports/{name}"
+    try:
+        _s3().head_object(Bucket=BUCKET_NAME, Key=key)
+    except Exception as err:  # botocore's ClientError, without importing botocore
+        code = getattr(err, "response", {}).get("Error", {}).get("Code", "")
+        if code in ("NoSuchKey", "NotFound", "404", "403", "AccessDenied"):
+            return None
+        raise
+    return _s3().generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": BUCKET_NAME,
+            "Key": key,
+            "ResponseContentType": "text/html; charset=utf-8",
+            "ResponseContentDisposition": "inline",
+            "ResponseCacheControl": "no-store",
+        },
+        ExpiresIn=VIEW_LINK_SECONDS,
+    )
 
 
 def _valid_report(path: str) -> str | None:
@@ -277,6 +319,13 @@ def handler(event: dict, context) -> dict:
         logger.info("refused: %d", status)
         message = "sign in with GitHub" if status == 401 else "you need push access to this site"
         return _response(status, {"error": message}, origin)
+
+    if report is not None and report.endswith(".link"):
+        url = report_view_link(report[: -len(".link")] + ".html")
+        if url is None:
+            return _response(404, {"error": "no such report"}, origin)
+        logger.info("served report link")
+        return _response(200, {"url": url, "expires_in": VIEW_LINK_SECONDS}, origin)
 
     if report is not None:
         body = read_object(f"reports/{report}")
