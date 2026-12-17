@@ -1,6 +1,6 @@
 <!-- BEGIN MANAGED SECTION — DO NOT EDIT ABOVE "## Repo-specific additions" -->
 <!-- Source: _agent-guidance -->
-<!-- Sections: javascript -->
+<!-- Sections: javascript python docker -->
 <!-- Mode: stub -->
 
 # AGENTS.md
@@ -32,6 +32,25 @@ file you read; only in replies to the user.
 - Handle errors in every `catch` block — never swallow exceptions silently.
 - Use the project's existing module system (ESM or CommonJS) consistently.
 - Run the linter (`eslint`, `biome`, etc.) before considering a change complete.
+
+## Python
+
+- Use type hints on all function signatures.
+- Format with the project's configured formatter (black, ruff format, etc.) — do not mix styles.
+- Prefer `pathlib.Path` over `os.path` for filesystem operations.
+- Use context managers (`with`) for files, locks, and database connections.
+- Raise specific exceptions; never use bare `except:` or `except Exception`.
+- Use `logging` instead of `print()` for any output that is not user-facing CLI output.
+- Pin dependencies in `requirements.txt` or lock files; do not add unpinned deps.
+- `MagicMock` (3.8+) converts to `1`: a mock reaching `os.kill`, `os.killpg`, `os.waitpid` or `os.close` acts on `1`, and `killpg(1, sig)` is `kill(-1, sig)`. Patch them when mocking `subprocess`, or use `spec=subprocess.Popen` plus a `pid`.
+
+## Docker
+
+- Pin base image tags to a specific digest or version; never use `latest` in production Dockerfiles.
+- Run the application as a non-root user (`USER` directive).
+- Do not copy secrets or credentials into the image — use build-time secrets or runtime mounts.
+- Include a `.dockerignore` that excludes `.git`, `node_modules`, build artifacts, and secrets.
+- Use `HEALTHCHECK` instructions for services that run as long-lived processes.
 
 <!-- END MANAGED SECTION -->
 ## Repo-specific additions
