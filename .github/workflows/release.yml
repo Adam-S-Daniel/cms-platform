@@ -160,6 +160,10 @@ jobs:
     # in one-dispatch mode only a passed wait lets this run.
     if: ${{ !cancelled() && (needs.preflight.result == 'skipped' || needs.wait-for-candidates.result == 'success') }}
     runs-on: ubuntu-latest
+    # Holds the release-tag App's key, readable only from `main` (the
+    # environment's deployment-branch policy, declared in repo-settings.yml).
+    # No reviewer: the dispatch is the decision.
+    environment: release
     steps:
       # Needed only by the manifest-version guard inside the next step — the
       # release itself is cut server-side by `gh`, which needs no worktree.
@@ -208,9 +212,26 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The platform-release-tags ruleset refuses creating a `v*` tag to
+      # everyone but this App (its only bypass actor), so a tag can't be cut
+      # by a person's push or by another workflow's token: the AWS roles that
+      # trust `@refs/tags/v*` (aws-estate site-deploy-bootstrap.yml) trust only
+      # what this job tagged. Before the App is set up, fall back to
+      # github.token, which works until the ruleset blocks creation.
+      - name: Mint the release-tag App token
+        id: tag-token
+        if: ${{ vars.RELEASE_TAG_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.RELEASE_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Create the release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.tag-token.outputs.token || github.token }}
+          TAG_TOKEN_SOURCE: ${{ steps.tag-token.outputs.token != '' && 'app' || 'github-token' }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
@@ -241,6 +262,9 @@ jobs:
           elif ! printf '%s' "$VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::version must look like vX.Y.Z (got '${VERSION}')"
             exit 1
+          fi
+          if [ "$TAG_TOKEN_SOURCE" != "app" ]; then
+            echo "::notice::RELEASE_TAG_APP_CLIENT_ID is not set, so this tag is cut with github.token. Once the platform-release-tags ruleset blocks tag creation, that fails: set up the release-tag App (docs/OPERATIONS.md, 'The release-tag App')."
           fi
           if gh release view "$VERSION" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "::error::release ${VERSION} already exists"

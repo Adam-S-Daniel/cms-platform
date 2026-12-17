@@ -1203,8 +1203,20 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
   // Every leaf drifted: a different reviewer, a non-zero wait_timer,
   // prevent_self_review flipped true.
   const LIVE_ENV_DRIFTED = liveEnv({ id: 999999, login: "someone-else" }, 30, true);
+  // The platform's reviewer-less, main-only `release` environment, converged
+  // (release.yml's tag App key). Present by default so these cases stay about
+  // the environment each one names.
+  const LIVE_ENV_RELEASE = {
+    name: "release",
+    protection_rules: [],
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+    branch_policies: [{ name: "main", type: "branch" }],
+  };
   const platformEnvDiff = (liveEnvs) =>
-    diffEnv(PLATFORM, script.desiredEnvironments(loadManifest(), PLATFORM), liveEnvs);
+    diffEnv(PLATFORM, script.desiredEnvironments(loadManifest(), PLATFORM), {
+      release: LIVE_ENV_RELEASE,
+      ...liveEnvs,
+    });
   const ENV_DEFAULTS = {
     reviewers: [],
     wait_timer: 0,
@@ -1340,7 +1352,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const { findings } = diffEnv(
       PLATFORM,
       script.desiredEnvironments(manifest, PLATFORM),
-      liveEnvs,
+      { release: LIVE_ENV_RELEASE, ...liveEnvs },
     );
     const plan = planOne(manifest, {
       repo: PLATFORM,
@@ -1687,13 +1699,19 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // declare exactly reviewer 4205216, and that name must be the one
     // ENV_FIX_FORBIDDEN protects.
     const desired = script.desiredEnvironments(loadManifest(), PLATFORM);
-    expect(Object.keys(desired)).toEqual(["repo-settings"]);
+    expect(Object.keys(desired)).toEqual(["repo-settings", "release"]);
     expect(desired["repo-settings"]).toEqual({
       reviewers: [{ type: "User", id: 4205216 }],
       wait_timer: 0,
       prevent_self_review: false,
     });
     expect(script.ENV_FIX_FORBIDDEN).toContain("repo-settings");
+    // release.yml's tag App key: main-only, no reviewer.
+    expect(desired.release).toEqual({
+      wait_timer: 0,
+      prevent_self_review: false,
+      deployment_branches: ["main"],
+    });
   });
 
   // ── Security-analysis surface (a FIFTH managed surface: Dependabot alerts +

@@ -328,7 +328,7 @@ test("a failed release create says how far main moved, and prints no API body", 
         scratch: path.join(dir, "scratch"),
         env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_CREATE: create, STUB_COMPARE: compare },
         stepEnv: { GH_TOKEN: "stub", GH_REPO: "example/platform", VERSION: "v9.9.9-rc.1", PRERELEASE: "true",
-          TARGET: sha, GH_REF: "refs/heads/main" },
+          TARGET: sha, GH_REF: "refs/heads/main", TAG_TOKEN_SOURCE: "app" },
       });
       return { ...r, calls: fs.readFileSync(calls, "utf8").trim().split("\n") };
     } finally {
