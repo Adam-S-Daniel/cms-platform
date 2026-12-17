@@ -399,13 +399,13 @@ shared boundary). The change set modifies the guest role's
 may also show as `Dynamic` modifications because they read
 `RumGuestRole.Arn`. The ARN does not change, so those rows are expected.
 
-If the update fails after the boundary has moved, CloudFormation cannot roll
-it back: the service role may neither remove a boundary nor give the guest
-role any but its own. The stack stops at `UPDATE_ROLLBACK_FAILED`. Recover
-with `aws cloudformation continue-update-rollback --stack-name <prefix>-rum
---resources-to-skip RumGuestRole`, which leaves the role on its own (narrower)
-boundary; that is the intended way out, for this and any later failed RUM
-update.
+If an update fails after it has changed the guest role's boundary,
+CloudFormation cannot roll that back: the service role may neither remove a
+boundary nor give the guest role any but its own. The stack stops at
+`UPDATE_ROLLBACK_FAILED`. Recover with `aws cloudformation
+continue-update-rollback --stack-name <prefix>-rum --resources-to-skip
+RumGuestRole`, which leaves the role on its own (narrower) boundary. A failed
+update that never touched the role rolls back normally.
 
 The analytics deploy never changes a RUM stack unattended: its routine list
 names resources per stack (`scripts/analytics_stacks/changeset.py`,

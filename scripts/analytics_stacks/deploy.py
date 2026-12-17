@@ -381,7 +381,8 @@ def main(argv: list[str], aws: Aws | None = None, sleep: Callable[[float], None]
             and p["change_set"].startswith(f"{site.prefix}-analytics-")
             # The stack key picks the routine list (changeset.ROUTINE), so it
             # must be a known stack and name the stack it claims to.
-            and p.get("stack") in by_key and by_key[p["stack"]].name(site.prefix) == p["name"]
+            and isinstance(p.get("stack"), str) and p["stack"] in by_key
+            and by_key[p["stack"]].name(site.prefix) == p["name"]
             for p in prepared
         ):
             raise DeployError("--change-sets is not prepare's output for this site")
