@@ -376,6 +376,27 @@ CFN_SERVICE_ROLE_ARN=<service role arn> PERMISSIONS_BOUNDARY_ARN=<boundary arn> 
   bash infrastructure/bootstrap/deploy.sh
 ```
 
+**The RUM guest role takes its own boundary, never the shared one**
+(#1343). Anyone on the internet can assume it, through the identity pool's
+unauthenticated identities, so its cap must be what it needs and nothing
+more. aws-estate's `site-deploy-bootstrap` stack makes one per site,
+`boundary-rum-guest-<prefix>`, allowing only `rum:PutRumEvents` on that
+site's app monitor; the service role may give a `<prefix>-*` role that
+boundary, and refuses to give `<prefix>-rum-RumGuestRole-*` anything else.
+Move a RUM stack onto it with one redeploy, from a cms-platform checkout
+(a site's own copy of `infrastructure/rum/` predates the boundary parameter):
+
+```bash
+APEX_DOMAIN=<apex> CFN_SERVICE_ROLE_ARN=<cfn-site-stacks arn> \
+  PERMISSIONS_BOUNDARY_ARN=<boundary-rum-guest-<prefix> arn> \
+  bash infrastructure/rum/deploy.sh
+```
+
+The change set touches only the guest role's `PermissionsBoundary`. The
+analytics deploy never changes a RUM stack unattended: its routine list names
+resources per stack (`scripts/analytics_stacks/changeset.py`, `ROUTINE`), and
+the guest role is not on it.
+
 ### Analytics stack roles and the `aws` environment (#1331)
 
 Two more secrets per site, for `analytics-stacks.yml` (deploys the analytics

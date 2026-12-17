@@ -219,7 +219,7 @@ class Deployer:
                         continue
                     raise DeployError(f"the change set for {name} failed: {sanitize(reason)[:300]}")
                 changes, _ = self.describe_changes(name, cs)
-                verdict = classify(changes)
+                verdict = classify(changes, stack.key)
                 routine = routine and verdict.routine
                 destructive = destructive or verdict.destructive
                 summary.append(summarize(name, verdict))
@@ -272,7 +272,7 @@ class Deployer:
                     self.out(f"::notice::the change set on {name} was replaced by another run; the stacks are current")
                     return "superseded-current"
                 raise DeployError(f"the change set on {name} is {exec_status.lower() or 'gone'}; dispatch Analytics stacks again")
-            verdict = classify(changes)
+            verdict = classify(changes, p["stack"])
             if verdict.destructive and not allow_destructive:
                 raise DeployError(f"the change set on {name} removes or replaces a resource; dispatch with allow_destructive")
             try:

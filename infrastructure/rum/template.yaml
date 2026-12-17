@@ -45,10 +45,12 @@ Parameters:
     Default: ""
     AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$"
     Description: >
-      Managed policy every role in this stack carries as its permissions
-      boundary. Empty: no boundary. The CloudFormation service role from the
-      AWS access strategy creates roles only with its boundary, so a deploy
-      through that role must pass it.
+      Managed policy the guest role carries as its permissions boundary.
+      Empty: no boundary. The guest role is the stack's only role, and anyone
+      on the internet can assume it through the identity pool, so its boundary
+      is its own: aws-estate's `boundary-rum-guest-<prefix>`, which allows
+      only `rum:PutRumEvents` (cms-platform#1343). Never the shared site
+      boundary, which also allows bucket writes and the OAuth secret read.
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
