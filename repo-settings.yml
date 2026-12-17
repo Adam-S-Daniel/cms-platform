@@ -557,10 +557,9 @@ ruleset_library:
   # run with no pull request and no review. Updating and deleting a `v*` tag
   # is refused for everyone, admins included; a mistaken tag is fixed by
   # cutting the next version, never by moving one a site may already pin.
-  # Creation is still open until the release-tag App exists. It then gets its
-  # OWN ruleset (a `creation` rule with that App as the only bypass actor),
-  # because a bypass actor bypasses every rule in its ruleset and must not be
-  # able to move a tag (docs/OPERATIONS.md, "The release-tag App").
+  # Creation is locked by platform-release-tag-creation below, in its own
+  # ruleset because a bypass actor bypasses every rule in its ruleset and its
+  # App must not be able to move a tag.
   platform-release-tags:
     target: tag
     enforcement: active
@@ -574,12 +573,35 @@ ruleset_library:
       - type: deletion
     bypass_actors: []
 
+  # why: issue 1331 follow-up. aws-estate's analytics roles trust
+  # `analytics-*.yml@refs/tags/v*`, so whoever can create a `v*` tag chooses
+  # the code those roles run. Only the release-tag App may create one, and
+  # only release.yml's `release` job holds its key (the main-only `release`
+  # environment; docs/OPERATIONS.md, "The release-tag App"). App ID 6274426 =
+  # cms-platform-release-tags (Contents read/write, installed on this repo only).
+  platform-release-tag-creation:
+    target: tag
+    enforcement: active
+    conditions:
+      ref_name:
+        include:
+          - refs/tags/v*
+        exclude: []
+    rules:
+      - type: creation
+    bypass_actors:
+      - actor_id: 6274426
+        actor_type: Integration
+        bypass_mode: always
+
 repos:
   Adam-S-Daniel/cms-platform:
     rulesets:
       main: platform-main
       # why: see ruleset_library.platform-release-tags.
       release-tags: platform-release-tags
+      # why: see ruleset_library.platform-release-tag-creation.
+      release-tag-creation: platform-release-tag-creation
     environments:
       repo-settings:
         # why: THE self-gating environment for repo-settings-apply.yml's apply

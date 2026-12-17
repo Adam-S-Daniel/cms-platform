@@ -1,0 +1,1 @@
+{"name":"release-tag-creation","target":"tag","source_type":"Repository","source":"Adam-S-Daniel/cms-platform","enforcement":"active","conditions":{"ref_name":{"exclude":[],"include":["refs/tags/v*"]}},"rules":[{"type":"creation"}],"bypass_actors":[{"actor_id":6274426,"actor_type":"Integration","bypass_mode":"always"}]}

@@ -193,13 +193,13 @@ Set it up once (the owner, in the GitHub UI):
    creates it, main-only), add secret `RELEASE_TAG_APP_PRIVATE_KEY` (a private key
    generated on the App's page). Add repository variable `RELEASE_TAG_APP_CLIENT_ID`
    (the App's Client ID).
-4. Give the App's numeric App ID to a session, which adds a separate ruleset in
-   `repo-settings.yml`: a `creation` rule on `refs/tags/v*` with the App as its only
-   bypass actor. Separate, because a bypass actor skips every rule in its ruleset.
+4. Done Dec 17, 2026: the App is `cms-platform-release-tags` (App ID 6274426), and
+   `repo-settings.yml`'s `platform-release-tag-creation` ruleset makes it the only actor
+   that may create a `v*` tag. A separate ruleset, because a bypass actor skips every
+   rule in its ruleset.
 
-Until step 3, `release.yml` cuts the tag with `github.token` and says so in a notice.
-Once the `creation` rule is live that fallback fails with a 403, so finish step 3 before
-the ruleset change merges.
+If the App's key or Client ID goes missing, `release.yml` falls back to `github.token`
+with a notice, and the `creation` rule refuses that token's tag: restore step 3.
 
 ## Pages and feeds revalidate; only assets cache for a day
 
