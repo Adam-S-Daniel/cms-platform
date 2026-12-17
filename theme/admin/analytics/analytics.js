@@ -123,7 +123,7 @@
   // the same sign-in. `path` is a file under the API root, such as
   // 'reports/index.json'; null means 404. `as` is 'json' or 'text'.
   async function apiFetch(path, as) {
-    if (!/^(rollups|reports)\/[A-Za-z0-9_-]+\.(json|html)$/.test(path)) throw new ApiError(404);
+    if (!/^(rollups|reports)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
     const token = getToken();
     if (!token) throw new ApiError(401);
     const res = await fetch(`${API}/${path}`, {
