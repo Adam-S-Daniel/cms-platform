@@ -375,9 +375,13 @@ def main(argv: list[str], aws: Aws | None = None, sleep: Callable[[float], None]
                 return 1
             return 0
         prepared = json.loads(args.change_sets)
+        by_key = {s.key: s for s in STACKS}
         if not isinstance(prepared, list) or not all(
             isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("change_set"), str)
-            and p["name"].startswith(f"{site.prefix}-analytics") and p["change_set"].startswith(f"{site.prefix}-analytics-")
+            and p["change_set"].startswith(f"{site.prefix}-analytics-")
+            # The stack key picks the routine list (changeset.ROUTINE), so it
+            # must be a known stack and name the stack it claims to.
+            and p.get("stack") in by_key and by_key[p["stack"]].name(site.prefix) == p["name"]
             for p in prepared
         ):
             raise DeployError("--change-sets is not prepare's output for this site")

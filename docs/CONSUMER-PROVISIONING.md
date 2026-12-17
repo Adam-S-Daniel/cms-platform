@@ -392,10 +392,24 @@ APEX_DOMAIN=<apex> CFN_SERVICE_ROLE_ARN=<cfn-site-stacks arn> \
   bash infrastructure/rum/deploy.sh
 ```
 
-The change set touches only the guest role's `PermissionsBoundary`. The
-analytics deploy never changes a RUM stack unattended: its routine list names
-resources per stack (`scripts/analytics_stacks/changeset.py`, `ROUTINE`), and
-the guest role is not on it.
+Before it, read what the role carries today (`aws iam get-role --role-name
+<the stack's RumGuestRole> --query Role.PermissionsBoundary`: none, or the
+shared boundary). The change set modifies the guest role's
+`PermissionsBoundary`; `RumIdentityPoolRoleAttachment` and `RumAppMonitor`
+may also show as `Dynamic` modifications because they read
+`RumGuestRole.Arn`. The ARN does not change, so those rows are expected.
+
+If the update fails after the boundary has moved, CloudFormation cannot roll
+it back: the service role may neither remove a boundary nor give the guest
+role any but its own. The stack stops at `UPDATE_ROLLBACK_FAILED`. Recover
+with `aws cloudformation continue-update-rollback --stack-name <prefix>-rum
+--resources-to-skip RumGuestRole`, which leaves the role on its own (narrower)
+boundary; that is the intended way out, for this and any later failed RUM
+update.
+
+The analytics deploy never changes a RUM stack unattended: its routine list
+names resources per stack (`scripts/analytics_stacks/changeset.py`,
+`ROUTINE`), and the guest role is not on it.
 
 ### Analytics stack roles and the `aws` environment (#1331)
 

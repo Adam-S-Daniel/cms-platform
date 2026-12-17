@@ -217,6 +217,17 @@ def test_execute_refuses_change_sets_for_another_site(cfg: Path) -> None:
     assert rc == 1
 
 
+@pytest.mark.parametrize("entry", [
+    {"name": "example-com-analytics", "change_set": "example-com-analytics-x"},  # no stack key
+    {"stack": "rum", "name": "example-com-analytics", "change_set": "example-com-analytics-x"},
+    {"stack": "api", "name": "example-com-analytics", "change_set": "example-com-analytics-x"},
+])
+def test_execute_refuses_a_missing_unknown_or_mismatched_stack_key(cfg: Path, entry: dict) -> None:
+    rc = main(["execute", "--root", str(ROOT), "--config", str(cfg), "--repository", "Owner/example.com",
+               "--release", "v1", "--change-sets", json.dumps([entry])], aws=Aws(FakeAws()), sleep=lambda _s: None)
+    assert rc == 1
+
+
 def test_a_failed_change_set_prints_its_reason_without_arns(cfg: Path, tmp_path: Path, capsys) -> None:
     f = world(infra_changes=ROUTINE_INFRA)
     f.on("cloudformation", "describe-change-set", answer=ok({
