@@ -85,6 +85,8 @@ const LIVE = {
       // Desired state, not a live capture (security pass 2026-11-30): replace
       // it with one once an operator's `--fix --yes` has created the ruleset.
       "cms-platform.ruleset-release-tags.json",
+      // Desired state too (issue 1331 follow-up), until a live capture.
+      "cms-platform.ruleset-release-tag-creation.json",
     ],
   },
   [ADAM]: {
@@ -106,6 +108,7 @@ const LIVE = {
 // The platform's release-tags ruleset as the manifest declares it, for the
 // cases below that build cms-platform's live ruleset list by hand.
 const platformTags = () => fixture("cms-platform.ruleset-release-tags.json");
+const platformTagCreation = () => fixture("cms-platform.ruleset-release-tag-creation.json");
 
 // repo -> its captured live Actions-permissions fixtures (GET
 // actions/permissions + GET .../fork-pr-contributor-approval, 2026-07-13;
@@ -545,7 +548,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const manifest = loadManifest();
     const stray = fixture("adamdaniel.ruleset-feature.json"); // not declared for the platform repo
     const { findings, liveRepo, liveRulesets } = diffAgainstFixtures(manifest, PLATFORM, {
-      rulesets: [fixture("cms-platform.ruleset-main.json"), platformTags(), stray],
+      rulesets: [fixture("cms-platform.ruleset-main.json"), platformTags(), platformTagCreation(), stray],
     });
     expect(findings).toEqual([
       { repo: PLATFORM, kind: "ruleset-unmanaged", ruleset: "cms-feature-branches", id: stray.id },
@@ -962,15 +965,18 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const repo = PLATFORM;
     const rulesetBody = fixture("cms-platform.ruleset-main.json");
     const tagsBody = { ...platformTags(), id: 1 };
+    const creationBody = { ...platformTagCreation(), id: 2 };
     const api = fakeApi({
       // Simulate the read-only capture: the Contents-gated keys are gone.
       [`repos/${repo}`]: degradedRepo(),
       [`repos/${repo}/rulesets?per_page=100`]: [
         { id: rulesetBody.id, source_type: "Repository" },
         { id: tagsBody.id, source_type: "Repository" },
+        { id: creationBody.id, source_type: "Repository" },
       ],
       [`repos/${repo}/rulesets/${rulesetBody.id}`]: rulesetBody,
       [`repos/${repo}/rulesets/${tagsBody.id}`]: tagsBody,
+      [`repos/${repo}/rulesets/${creationBody.id}`]: creationBody,
       // actions/permissions IS readable (Administration:Read) — THE gate
       // passes; public repo -> the fork endpoint returns a value (no 422 here).
       ...actionsRoutes(repo),
@@ -1091,6 +1097,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     const { findings, informational } = diffRepo(loadManifest(), PLATFORM, degradedRepo(), [
       fixture("cms-platform.ruleset-main.json"),
       platformTags(),
+      platformTagCreation(),
     ]);
     expect(findings).toEqual([]); // clean scan — nothing is drift here
     expect(script.unverifiableKeys(informational).sort()).toEqual([...CONTENTS_GATED_KEYS].sort());
@@ -1145,7 +1152,7 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
         loadManifest(),
         repo,
         fixtureWithout("cms-platform.repo.json", "delete_branch_on_merge"),
-        [ruleset, platformTags()],
+        [ruleset, platformTags(), platformTagCreation()],
       ),
       liveRulesets: [ruleset],
     };
