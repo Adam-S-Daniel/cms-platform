@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from analytics_stacks.changeset import classify, summarize
+from analytics_stacks.changeset import ROUTINE, classify, summarize
 
 
 def detail(name: str, *, evaluation: str = "Static", attribute: str = "Properties", recreation: str = "Never") -> dict:
@@ -36,17 +36,17 @@ FN = "AWS::Lambda::Function"
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("stack", "changes"),
     [
-        [change("AnalyticsRollupRole", ROLE, detail("Description"))],
-        [change("AnalyticsRollupRole", ROLE, detail("Policies"), detail("Description"))],
-        [change("AnalyticsApiFunction", FN, detail("Code"))],
-        [change("AnalyticsApiFunction", FN, detail("Environment"), detail("Code")),
-         change("AnalyticsApiRole", ROLE, detail("Policies"))],
+        ("infrastructure", [change("AnalyticsRollupRole", ROLE, detail("Description"))]),
+        ("infrastructure", [change("AnalyticsRollupRole", ROLE, detail("Policies"), detail("Description"))]),
+        ("api", [change("AnalyticsApiFunction", FN, detail("Code"))]),
+        ("api", [change("AnalyticsApiFunction", FN, detail("Environment"), detail("Code")),
+                 change("AnalyticsApiRole", ROLE, detail("Policies"))]),
     ],
 )
-def test_routine(changes: list[dict]) -> None:
-    v = classify(changes)
+def test_routine(stack: str, changes: list[dict]) -> None:
+    v = classify(changes, stack)
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -54,19 +54,19 @@ def test_path_names_the_property_when_name_is_absent() -> None:
     d = detail("Policies")
     del d["Target"]["Name"]
     d["Target"]["Path"] = "/Properties/Policies/0/PolicyDocument/Statement/1"
-    assert classify([change("R", ROLE, d)]).routine
+    assert classify([change("AnalyticsApiRole", ROLE, d)], "api").routine
 
 
 NOT_ROUTINE = {
     "add": [change("New", ROLE, action="Add", replacement=None)],
     "remove": [change("Old", ROLE, action="Remove", replacement=None)],
-    "replacement true": [change("R", ROLE, detail("Description"), replacement="True")],
-    "replacement conditional": [change("R", ROLE, detail("Description"), replacement="Conditional")],
-    "dynamic evaluation": [change("F", FN, detail("Environment", evaluation="Dynamic"))],
-    "trust policy": [change("R", ROLE, detail("AssumeRolePolicyDocument"))],
-    "boundary": [change("R", ROLE, detail("PermissionsBoundary"))],
-    "role name": [change("R", ROLE, detail("RoleName", recreation="Always"))],
-    "max session": [change("R", ROLE, detail("MaxSessionDuration"))],
+    "replacement true": [change("AnalyticsApiRole", ROLE, detail("Description"), replacement="True")],
+    "replacement conditional": [change("AnalyticsApiRole", ROLE, detail("Description"), replacement="Conditional")],
+    "dynamic evaluation": [change("AnalyticsApiFunction", FN, detail("Environment", evaluation="Dynamic"))],
+    "trust policy": [change("AnalyticsApiRole", ROLE, detail("AssumeRolePolicyDocument"))],
+    "boundary": [change("AnalyticsApiRole", ROLE, detail("PermissionsBoundary"))],
+    "role name": [change("AnalyticsApiRole", ROLE, detail("RoleName", recreation="Always"))],
+    "max session": [change("AnalyticsApiRole", ROLE, detail("MaxSessionDuration"))],
     "bucket": [change("AnalyticsLogBucket", "AWS::S3::Bucket", detail("BucketName"))],
     "lifecycle rules": [change("AnalyticsLogBucket", "AWS::S3::Bucket", detail("LifecycleConfiguration"))],
     "bucket policy": [change("P", "AWS::S3::BucketPolicy", detail("PolicyDocument"))],
@@ -75,36 +75,37 @@ NOT_ROUTINE = {
     "route 53": [change("Rec", "AWS::Route53::RecordSet", detail("Name"))],
     "acm": [change("C", "AWS::CertificateManager::Certificate", detail("DomainName"))],
     "api gateway": [change("A", "AWS::ApiGatewayV2::Api", detail("Description"))],
-    "function runtime": [change("F", FN, detail("Runtime"))],
-    "function role": [change("F", FN, detail("Role"))],
-    "tags scope": [change("R", ROLE, detail("Description"), scope=["Properties", "Tags"])],
-    "no details": [change("R", ROLE)],
-    "metadata attribute": [change("R", ROLE, detail("Description", attribute="Metadata"))],
-    "conditional recreation": [change("F", FN, detail("Code", recreation="Conditionally"))],
+    "function runtime": [change("AnalyticsApiFunction", FN, detail("Runtime"))],
+    "function role": [change("AnalyticsApiFunction", FN, detail("Role"))],
+    "tags scope": [change("AnalyticsApiRole", ROLE, detail("Description"), scope=["Properties", "Tags"])],
+    "no details": [change("AnalyticsApiRole", ROLE)],
+    "metadata attribute": [change("AnalyticsApiRole", ROLE, detail("Description", attribute="Metadata"))],
+    "conditional recreation": [change("AnalyticsApiFunction", FN, detail("Code", recreation="Conditionally"))],
     "not a resource change": [{"Type": "HookInvocation"}],
-    "mixed with routine": [change("F", FN, detail("Code")), change("New", ROLE, action="Add", replacement=None)],
+    "mixed with routine": [change("AnalyticsApiFunction", FN, detail("Code")), change("New", ROLE, action="Add", replacement=None)],
 }
 
 
 @pytest.mark.parametrize("changes", NOT_ROUTINE.values(), ids=NOT_ROUTINE.keys())
 def test_not_routine(changes: list[dict]) -> None:
-    v = classify(changes)
+    v = classify(changes, "api")
     assert not v.routine
     assert v.reasons
 
 
 @pytest.mark.parametrize("key", ["remove", "replacement true", "replacement conditional"])
 def test_destructive(key: str) -> None:
-    assert classify(NOT_ROUTINE[key]).destructive
+    assert classify(NOT_ROUTINE[key], "api").destructive
 
 
 @pytest.mark.parametrize("key", ["add", "trust policy", "bucket", "dynamic evaluation"])
 def test_not_destructive(key: str) -> None:
-    assert not classify(NOT_ROUTINE[key]).destructive
+    assert not classify(NOT_ROUTINE[key], "api").destructive
 
 
 def test_summary_names_logical_ids_and_properties_never_physical_ids_or_values() -> None:
-    v = classify([change("AnalyticsRollupRole", ROLE, detail("Policies"), detail("AssumeRolePolicyDocument"))])
+    v = classify([change("AnalyticsRollupRole", ROLE, detail("Policies"), detail("AssumeRolePolicyDocument"))],
+                 "infrastructure")
     text = summarize("example-com-analytics", v)
     assert "`AnalyticsRollupRole`" in text and "Policies" in text and "AssumeRolePolicyDocument" in text
     assert "needs approval" in text
@@ -112,7 +113,7 @@ def test_summary_names_logical_ids_and_properties_never_physical_ids_or_values()
 
 
 def test_empty_summary() -> None:
-    assert "No changes" in summarize("x", classify([]))
+    assert "No changes" in summarize("x", classify([], "api"))
 
 
 # The knock-on CloudFormation lists after an in-place update (review of #1333).
@@ -139,7 +140,7 @@ def code_only(*extra: dict) -> list[dict]:
 
 
 def test_a_code_change_and_its_references_are_routine() -> None:
-    v = classify(code_only())
+    v = classify(code_only(), "api")
     assert v.routine and not v.destructive, v.reasons
     assert any("references AnalyticsApiFunction" in r[3] for r in v.rows)
 
@@ -149,7 +150,7 @@ def test_a_policy_change_reaches_the_function_role_and_stays_routine() -> None:
         change("AnalyticsApiRole", ROLE, detail("Policies")),
         change("AnalyticsApiFunction", FN, detail("Code"), ref("Role", "AnalyticsApiRole.Arn")),
         change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn")),
-    ])
+    ], "api")
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -187,13 +188,13 @@ DEPENDENT_NOT_ROUTINE = {
 
 @pytest.mark.parametrize("key", sorted(DEPENDENT_NOT_ROUTINE))
 def test_dependent_not_routine(key: str) -> None:
-    assert not classify(DEPENDENT_NOT_ROUTINE[key]).routine
+    assert not classify(DEPENDENT_NOT_ROUTINE[key], "api").routine
 
 
 def test_a_reference_chain_through_an_api_updated_in_place_stays_routine() -> None:
     v = classify(code_only(change("AnalyticsHttpApiApiGatewayDefaultStage", "AWS::ApiGatewayV2::Stage",
                                   ref("ApiId", "AnalyticsHttpApi", source="ResourceReference", recreation="Always"),
-                                  replacement="Conditional")))
+                                  replacement="Conditional")), "api")
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -227,12 +228,13 @@ def full_sam_expansion() -> list[dict]:
 
 
 def test_the_full_sam_expansion_of_a_code_only_deploy_is_routine() -> None:
-    v = classify(full_sam_expansion())
+    v = classify(full_sam_expansion(), "api")
     assert v.routine and not v.destructive, v.reasons
 
 
 def test_the_first_ci_deploy_after_a_sam_build_drops_its_metadata_routinely() -> None:
-    v = classify([change("AnalyticsApiFunction", FN, detail("Code"), meta(), scope=["Properties", "Metadata"])])
+    v = classify([change("AnalyticsApiFunction", FN, detail("Code"), meta(), scope=["Properties", "Metadata"])],
+                 "api")
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -241,7 +243,7 @@ def test_the_first_ci_deploy_after_a_sam_build_drops_its_metadata_routinely() ->
     [change("AnalyticsApiFunction", FN, detail("Code"), scope=["Properties", "Tags"])],
 ])
 def test_a_label_change_must_be_static_and_nothing_outside_properties_or_metadata(changes: list[dict]) -> None:
-    assert not classify(changes).routine
+    assert not classify(changes, "api").routine
 
 
 # The first real run (jodidaniel.com, 2026-12-16), sanitized: both change sets
@@ -253,9 +255,10 @@ def fixture(name: str) -> list[dict]:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))["Changes"]
 
 
-@pytest.mark.parametrize("name", ["first-run-infrastructure.json", "first-run-api.json"])
-def test_the_first_real_change_sets_are_routine(name: str) -> None:
-    v = classify(fixture(name))
+@pytest.mark.parametrize(("name", "stack"), [("first-run-infrastructure.json", "infrastructure"),
+                                             ("first-run-api.json", "api")])
+def test_the_first_real_change_sets_are_routine(name: str, stack: str) -> None:
+    v = classify(fixture(name), stack)
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -284,22 +287,23 @@ def shadowed(name: str, path: str, before: str | None, after: str, **over) -> li
 
 
 def test_a_parameter_shadow_is_routine() -> None:
-    v = classify([change("AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x"))])
+    v = classify([change("AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x"))],
+                 "infrastructure")
     assert v.routine, v.reasons
 
 
 SHADOW_NOT_ROUTINE = {
     "no matching parameter reference": [change(
-        "AnalyticsRollupRole", ROLE, shadowed("Description", "/Properties/Description", "", "x")[1])],
+        "AnalyticsApiRole", ROLE, shadowed("Description", "/Properties/Description", "", "x")[1])],
     "a different after value": [change(
-        "AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x", AfterValue="y"))],
+        "AnalyticsApiRole", ROLE, *shadowed("Description", "/Properties/Description", "", "x", AfterValue="y"))],
     "a different before value": [change(
-        "AnalyticsRollupRole", ROLE, *shadowed("Description", "/Properties/Description", "a", "x", BeforeValue="b"))],
+        "AnalyticsApiRole", ROLE, *shadowed("Description", "/Properties/Description", "a", "x", BeforeValue="b"))],
     "a different path": [change(
-        "AnalyticsRollupRole", ROLE,
+        "AnalyticsApiRole", ROLE,
         *shadowed("Description", "/Properties/Description", "", "x", Path="/Properties/AssumeRolePolicyDocument"))],
     "a shadow of a property off the routine list": [change(
-        "AnalyticsRollupRole", ROLE,
+        "AnalyticsApiRole", ROLE,
         *shadowed("AssumeRolePolicyDocument", "/Properties/AssumeRolePolicyDocument", "a", "b"))],
     "a twin that may require recreation": [change(
         "AnalyticsApiFunction", FN,
@@ -311,7 +315,7 @@ SHADOW_NOT_ROUTINE = {
 
 @pytest.mark.parametrize("key", sorted(SHADOW_NOT_ROUTINE))
 def test_parameter_shadow_not_routine(key: str) -> None:
-    assert not classify(SHADOW_NOT_ROUTINE[key]).routine
+    assert not classify(SHADOW_NOT_ROUTINE[key], "api").routine
 
 
 CERT = "AWS::CertificateManager::Certificate"
@@ -320,7 +324,7 @@ CERT = "AWS::CertificateManager::Certificate"
 def test_the_sam_label_alone_is_routine_on_any_type() -> None:
     v = classify([change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"]),
                   change("AnalyticsApiRole", ROLE, meta(), scope=["Metadata"]),
-                  change("AnalyticsHttpApi", API, meta(), scope=["Metadata"])])
+                  change("AnalyticsHttpApi", API, meta(), scope=["Metadata"])], "api")
     assert v.routine and not v.destructive, v.reasons
 
 
@@ -353,16 +357,53 @@ LABEL_NOT_ROUTINE = {
 
 @pytest.mark.parametrize("key", sorted(LABEL_NOT_ROUTINE))
 def test_sam_label_not_routine(key: str) -> None:
-    assert not classify(LABEL_NOT_ROUTINE[key]).routine
+    assert not classify(LABEL_NOT_ROUTINE[key], "api").routine
 
 
 @pytest.mark.parametrize("replacement", ["True", "Conditional"])
 def test_a_label_on_a_resource_that_may_be_replaced_is_destructive(replacement: str) -> None:
-    v = classify([change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"], replacement=replacement)])
+    v = classify([change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"], replacement=replacement)],
+                 "api")
     assert not v.routine and v.destructive
 
 
 def test_the_summary_names_the_label() -> None:
-    v = classify(fixture("first-run-api.json"))
+    v = classify(fixture("first-run-api.json"), "api")
     out = summarize("example-com-analytics-api", v)
     assert "Metadata/SamResourceId" in out and "| ? |" not in out and "?, " not in out
+
+
+# The routine list is per (stack, logical id), not per type (#1343, R1).
+PUBLIC_ROLES = [("rum", "RumGuestRole"), ("bootstrap", "GitHubActionsPreviewRole")]
+
+
+@pytest.mark.parametrize(("stack", "logical"), PUBLIC_ROLES)
+def test_a_role_anyone_can_assume_is_never_routine(stack: str, logical: str) -> None:
+    assert (stack, logical) not in ROUTINE
+    v = classify([change(logical, ROLE, detail("Policies"))], stack)
+    assert not v.routine and v.reasons
+
+
+@pytest.mark.parametrize(("stack", "changes"), [
+    ("api", [change("SomeOtherRole", ROLE, detail("Policies"))]),
+    ("api", [change("SomeOtherFunction", FN, detail("Code"))]),
+    # Each id is routine only in its own stack.
+    ("api", [change("AnalyticsRollupRole", ROLE, detail("Policies"))]),
+    ("infrastructure", [change("AnalyticsApiRole", ROLE, detail("Policies"))]),
+    ("rum", [change("AnalyticsApiFunction", FN, detail("Code"))]),
+    # A listed id holding another type of resource.
+    ("api", [change("AnalyticsApiRole", FN, detail("Code"))]),
+])
+def test_a_resource_off_its_stack_list_waits(stack: str, changes: list[dict]) -> None:
+    assert not classify(changes, stack).routine
+
+
+def test_knock_ons_and_labels_are_routine_only_in_their_own_stack() -> None:
+    assert classify(code_only(), "api").routine
+    rum = [change("AnalyticsApiFunction", FN, detail("Code")),
+           change("AnalyticsHttpApi", API, ref("Body", "AnalyticsApiFunction.Arn"))]
+    assert not classify(rum, "rum").routine
+    label = [change("AnalyticsApiCertificate", CERT, meta(), scope=["Metadata"])]
+    assert classify(label, "api").routine
+    assert not classify(label, "infrastructure").routine
+    assert not classify(label, "rum").routine

@@ -55,8 +55,9 @@ info "Deploying stack: ${STACK_NAME} to ${AWS_REGION}"
 # ── Deploy ─────────────────────────────────────────────────────────────────
 # CFN_SERVICE_ROLE_ARN: run the deploy as that CloudFormation service role
 # (AWS access strategy) instead of the caller. PERMISSIONS_BOUNDARY_ARN: the
-# boundary the guest role carries; unset keeps the deployed value, empty
-# removes it. The deploy that first adds it must run with admin credentials.
+# boundary the guest role carries, `boundary-rum-guest-<prefix>` where the
+# account has one (it allows only rum:PutRumEvents); unset keeps the deployed
+# value, empty removes it.
 DEPLOY_ARGS=(
   --template-file template.yaml
   --stack-name "$STACK_NAME"

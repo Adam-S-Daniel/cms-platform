@@ -219,7 +219,7 @@ class Deployer:
                         continue
                     raise DeployError(f"the change set for {name} failed: {sanitize(reason)[:300]}")
                 changes, _ = self.describe_changes(name, cs)
-                verdict = classify(changes)
+                verdict = classify(changes, stack.key)
                 routine = routine and verdict.routine
                 destructive = destructive or verdict.destructive
                 summary.append(summarize(name, verdict))
@@ -272,7 +272,7 @@ class Deployer:
                     self.out(f"::notice::the change set on {name} was replaced by another run; the stacks are current")
                     return "superseded-current"
                 raise DeployError(f"the change set on {name} is {exec_status.lower() or 'gone'}; dispatch Analytics stacks again")
-            verdict = classify(changes)
+            verdict = classify(changes, p["stack"])
             if verdict.destructive and not allow_destructive:
                 raise DeployError(f"the change set on {name} removes or replaces a resource; dispatch with allow_destructive")
             try:
@@ -375,9 +375,14 @@ def main(argv: list[str], aws: Aws | None = None, sleep: Callable[[float], None]
                 return 1
             return 0
         prepared = json.loads(args.change_sets)
+        by_key = {s.key: s for s in STACKS}
         if not isinstance(prepared, list) or not all(
             isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("change_set"), str)
-            and p["name"].startswith(f"{site.prefix}-analytics") and p["change_set"].startswith(f"{site.prefix}-analytics-")
+            and p["change_set"].startswith(f"{site.prefix}-analytics-")
+            # The stack key picks the routine list (changeset.ROUTINE), so it
+            # must be a known stack and name the stack it claims to.
+            and isinstance(p.get("stack"), str) and p["stack"] in by_key
+            and by_key[p["stack"]].name(site.prefix) == p["name"]
             for p in prepared
         ):
             raise DeployError("--change-sets is not prepare's output for this site")
