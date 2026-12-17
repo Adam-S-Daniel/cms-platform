@@ -174,6 +174,33 @@ Before dispatching:
 - If `main` carries a release PR whose dispatch failed and whose session went quiet, say
   so on that PR before taking it over, so two sessions don't dispatch one version.
 
+## The release-tag App: only `release.yml` creates a `v*` tag
+
+The analytics roles in aws-estate trust `analytics-*.yml@refs/tags/v*`, so whoever can
+create a `v*` tag can choose the code those roles run. The `platform-release-tags`
+ruleset therefore blocks creating a `v*` tag as well as updating or deleting one, with
+one bypass actor: a GitHub App that only `release.yml`'s `release` job can use. Its key
+sits in the `release` environment, which only `main` can read (`repo-settings.yml`).
+
+Set it up once (the owner, in the GitHub UI):
+
+1. Create a GitHub App under your account (Settings → Developer settings → GitHub
+   Apps → New): name it for its purpose (e.g. `cms-platform-release-tags`), webhook off,
+   Repository permissions **Contents: Read and write** and nothing else, "Only on this
+   account".
+2. Install it on `cms-platform` only.
+3. In `cms-platform` → Settings → Environments → `release` (the repo-settings apply
+   creates it, main-only), add secret `RELEASE_TAG_APP_PRIVATE_KEY` (a private key
+   generated on the App's page). Add repository variable `RELEASE_TAG_APP_CLIENT_ID`
+   (the App's Client ID).
+4. Give the App's numeric App ID to a session, which adds a separate ruleset in
+   `repo-settings.yml`: a `creation` rule on `refs/tags/v*` with the App as its only
+   bypass actor. Separate, because a bypass actor skips every rule in its ruleset.
+
+Until step 3, `release.yml` cuts the tag with `github.token` and says so in a notice.
+Once the `creation` rule is live that fallback fails with a 403, so finish step 3 before
+the ruleset change merges.
+
 ## Pages and feeds revalidate; only assets cache for a day
 
 `deploy-production.yml` uploads in two passes (one `aws s3 sync` sets one

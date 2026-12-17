@@ -554,11 +554,13 @@ ruleset_library:
   # reusable workflows and composite actions at a release tag
   # (`uses: ...@v0.1.x`, `platform_ref: v0.1.x`), so moving or deleting a
   # published tag would change the code every site runs on its next workflow
-  # run with no pull request and no review. Creation stays open: release.yml
-  # cuts each tag with `gh release create` as github-actions, and blocking
-  # creation would need a bypass actor for it. Updating and deleting a `v*`
-  # tag is refused for everyone, admins included; a mistaken tag is fixed by
+  # run with no pull request and no review. Updating and deleting a `v*` tag
+  # is refused for everyone, admins included; a mistaken tag is fixed by
   # cutting the next version, never by moving one a site may already pin.
+  # Creation is still open until the release-tag App exists. It then gets its
+  # OWN ruleset (a `creation` rule with that App as the only bypass actor),
+  # because a bypass actor bypasses every rule in its ruleset and must not be
+  # able to move a tag (docs/OPERATIONS.md, "The release-tag App").
   platform-release-tags:
     target: tag
     enforcement: active
@@ -607,6 +609,15 @@ repos:
           - { type: User, id: 4205216 }
         wait_timer: 0
         prevent_self_review: false
+      release:
+        # why: holds the release-tag App's key for release.yml's `release`
+        # job, the only actor that may create a `v*` tag (see
+        # ruleset_library.platform-release-tags). main-only, so a dispatch on
+        # another branch can't read the key; no reviewer, because the dispatch
+        # is the decision and the job already refuses any ref but main.
+        wait_timer: 0
+        prevent_self_review: false
+        deployment_branches: [main]
   Adam-S-Daniel/adamdaniel.ai:
     rulesets:
       main: consumer-main
