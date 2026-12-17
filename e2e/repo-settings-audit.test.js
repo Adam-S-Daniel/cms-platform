@@ -1709,9 +1709,20 @@ test.describe("audit-repo-settings.js — pure helpers vs live-captured fixtures
     // release.yml's tag App key: main-only, no reviewer.
     expect(desired.release).toEqual({
       wait_timer: 0,
-      prevent_self_review: false,
       deployment_branches: ["main"],
     });
+  });
+
+  test("no manifest environment sets prevent_self_review without reviewers (GitHub answers 422)", () => {
+    // The first apply of the `release` environment failed this way: GitHub
+    // refuses prevent_self_review on an environment with no required reviewers.
+    const manifest = loadManifest();
+    for (const repo of Object.keys(manifest.repos)) {
+      for (const [name, env] of Object.entries(script.desiredEnvironments(manifest, repo))) {
+        if (!("prevent_self_review" in env)) continue;
+        expect((env.reviewers || []).length, `${repo} environment ${name}`).toBeGreaterThan(0);
+      }
+    }
   });
 
   // ── Security-analysis surface (a FIFTH managed surface: Dependabot alerts +

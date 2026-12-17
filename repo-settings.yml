@@ -614,9 +614,10 @@ repos:
         # job, the only actor that may create a `v*` tag (see
         # ruleset_library.platform-release-tags). main-only, so a dispatch on
         # another branch can't read the key; no reviewer, because the dispatch
-        # is the decision and the job already refuses any ref but main.
+        # is the decision and the job already refuses any ref but main. No
+        # prevent_self_review: GitHub refuses it (HTTP 422) on an environment
+        # with no reviewers.
         wait_timer: 0
-        prevent_self_review: false
         deployment_branches: [main]
   Adam-S-Daniel/adamdaniel.ai:
     rulesets:
