@@ -15,3 +15,5 @@
 
 sections:
   - javascript
+  - python
+  - docker
