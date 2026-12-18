@@ -4,6 +4,12 @@
  * preflight-oauth.js — org-owner go-live preflight for the OAuth-App-restriction
  * failure mode (issue #26).
  *
+ * APPLIES ONLY to a site that still signs in through an OAuth App. Both current
+ * consumers sign in through a GitHub App (since 2026-11-30), where the gate is
+ * the App's installation: an org owner installs it on the org
+ * (docs/ADMIN-AUTH-SECURITY.md, "Org-owned consumers"). The text below describes
+ * the OAuth App case.
+ *
  *   node scripts/preflight-oauth.js --repo OWNER/REPO
  *
  * THE PROBLEM (jodidaniel/jodidaniel.com#27, resolved): on an ORG-owned

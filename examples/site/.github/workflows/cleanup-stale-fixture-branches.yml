@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
 # `.github/workflows/cleanup-stale-fixture-branches.yml`. Owns the
-# `schedule` + `workflow_dispatch` triggers + run-name; delegates the
+# `workflow_dispatch` trigger + run-name (its cron lives in `.github/scheduler.yml`); delegates the
 # fixture-branch sweep to the platform's reusable workflow. The sweep needs
 # no site identity — it runs against this repo via the github-script context.
 name: Cleanup stale e2e fixture branches

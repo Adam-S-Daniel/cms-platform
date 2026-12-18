@@ -27,9 +27,10 @@ cleanup-stale-fixture-branches.yml:
     - cron: "0 11 * * *"
 
 cms-automerge-nudge.yml:
-  # Declared every 5 minutes, but GitHub throttles scheduled workflows
-  # far harder than that: runs land hours apart in practice (4 to 26 h,
-  # see the reusable's header). A slow backstop only; anything that must
+  # Declared every 5 minutes. GitHub's own cron ran hours apart
+  # (4 to 26 h, measured before 2026-12-16; see the reusable's header);
+  # the fleet scheduler's cadence since then is not measured here. A
+  # backstop only; anything that must
   # merge soon needs an event-triggered path. Cron load is bounded regardless: each run is
   # <1 min, one GraphQL query + 0-N tiny mutations.
   schedules:

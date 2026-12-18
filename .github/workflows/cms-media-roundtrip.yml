@@ -22,7 +22,7 @@
 # PLATFORM PORT NOTES (vs adamdaniel.ai@origin/main): same shape as
 # cms-publish-loop-prod.yml — site identity via repo VARS, GHCR ci-runner
 # image + build-image job + container: block DROPPED in favour of inline
-# deps, stuck-PR diagnostic DROPPED. The shared prod-mutating-loop lane,
+# deps; the stuck-PR diagnostic runs in-spec (e2e/with-stuck-pr-diagnostic.js). The shared prod-mutating-loop lane,
 # await-prod-deploy gate, recursion-gate job, and the PROD_PLAYGROUND_MODE
 # sunset gate are preserved.
 #

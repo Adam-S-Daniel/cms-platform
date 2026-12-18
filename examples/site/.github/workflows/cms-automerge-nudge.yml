@@ -1,6 +1,7 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/cms-automerge-nudge.yml`. Owns the schedule /
-# workflow_dispatch triggers + run-name + concurrency lane; delegates the
+# `.github/workflows/cms-automerge-nudge.yml`. Owns the
+# workflow_dispatch trigger + run-name + concurrency lane (its cron lives in
+# `.github/scheduler.yml`); delegates the
 # stuck-PR recovery to the platform's reusable workflow.
 #
 # Re-enables auto-merge on any open CMS canary PR whose

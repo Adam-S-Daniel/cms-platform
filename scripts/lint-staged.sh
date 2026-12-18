@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# Pre-commit lint of STAGED files only — a fast "shift-left" mirror of the
-# code-quality.yml CI gate. Each language's linter runs solely on the files
-# of that language staged in this commit, and ONLY if its tool is on PATH;
-# a missing tool prints a one-line notice and is skipped (CI is the hard
-# gate, so a contributor without the full toolchain is never blocked).
+# Pre-commit lint of STAGED files only: a fast pre-commit helper. No
+# code-quality.yml CI gate exists in this repo (see the code-quality skill).
+# Each language's linter runs solely on the files of that language staged in
+# this commit, and ONLY if its tool is on PATH; a missing tool prints a
+# one-line notice and is skipped, so a contributor without the full toolchain
+# is never blocked.
 #
-# Bypass for one commit (emergency only — CI still lints the PR):
+# Bypass for one commit (emergency only):
 #   SKIP_LINT_STAGED=1 git commit ...
 set -euo pipefail
 

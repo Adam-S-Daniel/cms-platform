@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/cms-scheduled-publish-loop.yml`. Owns the schedule /
-# workflow_dispatch triggers + run-name; delegates the scheduled-publish
+# `.github/workflows/cms-scheduled-publish-loop.yml`. Owns the
+# workflow_dispatch trigger + run-name (its cron lives in `.github/scheduler.yml`); delegates the scheduled-publish
 # validation loop to the platform's reusable workflow. The e2e harness +
 # the post-failure-comment composite live in the platform repo. Keep
 # `platform_ref` equal to the `@vX.Y.Z` pin on the `uses:` line.
@@ -8,7 +8,7 @@
 # Site identity (CMS_PROD_URL / CMS_APEX) + the PROD_PLAYGROUND_MODE
 # sunset gate are read from THIS repo's VARS by the reusable workflow.
 #
-# Schedule + dispatch ONLY — deliberately NO push trigger: the reusable
+# Scheduler + dispatch ONLY — deliberately NO push trigger: the reusable
 # drops the recursion-gate job the push-triggered prod loops carry, so a
 # push trigger must not be added here without porting that gate back
 # (see the reusable's SHAPE NOTES). The loop joins the shared

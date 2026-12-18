@@ -19,14 +19,12 @@
 # loop is the live guard that the PR + auto-merge rework keeps working.
 #
 # SHAPE NOTES (vs the cms-publish-loop-prod.yml sibling this mirrors):
-#   - NO recursion-gate job. That gate exists to stop a PUSH-triggered
-#     loop from re-firing on its own canary auto-merge landing on main
-#     (it diffs the push's changed files against the loop's self-churn
-#     set; on schedule/workflow_dispatch it unconditionally emits
-#     run=true — see .github/actions/cms-recursion-gate). This loop's
-#     caller triggers ONLY on schedule + workflow_dispatch, so there is
-#     no push event to gate and the job would be constant-true dead
-#     weight. If a push trigger is ever added to the caller, port the
+#   - NO recursion-gate job, so it never calls the gate. That gate stops a
+#     PUSH-triggered loop from re-firing on its own canary auto-merge
+#     landing on main (see .github/actions/cms-recursion-gate). This
+#     loop's caller triggers ONLY on the scheduler + workflow_dispatch,
+#     so there is no push event to gate. It also means the gate's 24-hour
+#     "recent green run" skip does not apply here. If a push trigger is ever added to the caller, port the
 #     recursion-gate job (and a self-churn set) back in first.
 #   - NO await-prod-deploy step, for the same reason: the gate only runs
 #     on push events ("do not drive prod until THIS commit is live"),

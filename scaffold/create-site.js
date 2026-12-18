@@ -713,8 +713,9 @@ Next:
      only for a throwaway sandbox you want the loop to actually mutate.)
   7. Set _config.yml cms.oauth_base_url to the oauth-proxy ApiUrl output.
   8. Point ${domain} + *.${domain} DNS at the CloudFront distributions.
-  9. If ${owner} is a GitHub ORG with OAuth App access restrictions enabled, an
-     org owner must approve the CMS OAuth App before editors can save (login
+  9. Sign-in uses a GitHub App: if ${owner} is a GitHub ORG, an org owner must
+     install it on the org first. Only if you instead sign in through an OAuth
+     App with access restrictions enabled must an owner approve that app (login
      works, but saves fail until then — see jodidaniel#27). Check with:
        node <cms-platform>/scripts/preflight-oauth.js --repo ${owner}/${repo}
  10. Add ${owner}/${repo} to cms-platform's repo-settings.yml under \`repos:\`

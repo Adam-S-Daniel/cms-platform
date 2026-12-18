@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/warm-e2e-apt-cache.yml`. Owns the `schedule` +
-# `workflow_dispatch` triggers + run-name; delegates to the platform's
+# `.github/workflows/warm-e2e-apt-cache.yml`. Owns the
+# `workflow_dispatch` trigger + run-name (its cron lives in `.github/scheduler.yml`); delegates to the platform's
 # reusable, which re-seeds the apt `.deb` cache the e2e lanes restore from.
 #
 # Why it exists: the e2e composite saves that cache only on the default branch

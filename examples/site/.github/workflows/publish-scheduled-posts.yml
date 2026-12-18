@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/publish-scheduled-posts.yml`. Owns the daily cron +
-# dispatch trigger + run-name; delegates the scheduled-post publish to
+# `.github/workflows/publish-scheduled-posts.yml`. Owns the dispatch trigger
+# + run-name (its daily cron lives in `.github/scheduler.yml`); delegates the scheduled-post publish to
 # the platform's reusable workflow. Keep `platform_ref` equal to the
 # `@vX.Y.Z` pin on the `uses:` line.
 #
