@@ -465,6 +465,9 @@ const PLATFORM_META_SPECS = [
   "bump-when-quiet.test.js",
   // Names platform paths as test data (the bump loop's publish-path filter).
   "publish-path.test.js",
+  // Loads loop-recent-green.js -> content-route.js -> ../scripts/content-pr-guard,
+  // which a consumer's copied e2e/ lacks (the v0.1.241 candidates failed on it).
+  "loop-recent-green.test.js",
   "release-candidate-gate.test.js",
   // Reads and executes release-candidates.yml and platform-bump.yml's candidate
   // mode (the PLATFORM workflow definitions) — platform self-CI only.
