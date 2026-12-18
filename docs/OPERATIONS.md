@@ -325,7 +325,9 @@ on, read only by the preview distribution through origin access control, same
 `LaunchPreviewSlug` host and does the index-document work the website endpoint does
 elsewhere. No behavior change for a site that sets neither.
 
-Move a site over in this order, so the URL never points at an empty bucket:
+Move a site over in this order, so the URL never points at an empty bucket. The site's
+`platform.lock` must already name a release that has these settings; an older one ignores
+them without a word.
 
 1. Deploy the bootstrap stack with `LAUNCH_PREVIEW_BUCKET=<prefix>-launch-preview`. This
    adds the bucket and the production role's grants on it; the URL is still served from
@@ -335,13 +337,19 @@ Move a site over in this order, so the URL never points at an empty bucket:
    files and no upload-policy record.
 3. Deploy the stack again with `LAUNCH_PREVIEW_SLUG=<launch_preview_slug>`, and check that
    `https://preview-cms-<slug>.<apex>/launch-preview.json` shows the new `sha` and that a
-   missing path still shows the preview 404 page. Do this the same day: between steps 2
+   missing path still shows the preview 404 page (if it shows S3's XML instead, go back as
+   below: CloudFront looked for the page in the new bucket). Do this the same day: between steps 2
    and 3 the URL shows the last build from before the move, which the daily freshness
    check reports as stale.
 
-Later stack deploys keep both values when the variables are unset. To go back, put the
-previews bucket in the caller, let it deploy, then deploy the stack with
-`LAUNCH_PREVIEW_SLUG=` (empty); the sweep below leaves the old `cms-<slug>/` copy in the
+`deploy.sh` refuses the slug until the deployed stack has the bucket. Later stack deploys
+keep both values when the variables are unset. To go back, deploy the stack with
+`LAUNCH_PREVIEW_SLUG=` (empty), which at once serves the old copy from the previews
+bucket, then put that bucket back in the caller and let it deploy. If
+`infrastructure/site-params.env` records the slug, change it there: the site's wrapper
+reads that file after the command line. A path with no `/` whose last segment has a dot
+(`/v1.2`) or that names a file with no extension gives a 404 here, where the website
+endpoint would redirect to or serve it. The sweep below leaves the old `cms-<slug>/` copy in the
 previews bucket alone, so delete it by hand once nobody needs the way back. Locked by
 `e2e/launch-preview-bucket.test.js`.
 

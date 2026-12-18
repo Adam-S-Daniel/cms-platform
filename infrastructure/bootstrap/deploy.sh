@@ -389,6 +389,13 @@ fi
 if [[ -n "$LAUNCH_PREVIEW_SLUG" && -z "$LAUNCH_PREVIEW_BUCKET" ]]; then
   error "LAUNCH_PREVIEW_SLUG needs LAUNCH_PREVIEW_BUCKET: there is no bucket to serve the launch preview from; nothing was deployed."
 fi
+# Turning both on in one deploy would point the URL at an empty bucket.
+if [[ -n "$LAUNCH_PREVIEW_SLUG" ]]; then
+  DEPLOYED_LAUNCH_BUCKET="$(deployed_parameter LaunchPreviewBucketName)" \
+    || error "Could not read the deployed LaunchPreviewBucketName of stack ${BOOTSTRAP_STACK_NAME}; nothing was deployed. Check the AWS session and re-run."
+  [[ "$DEPLOYED_LAUNCH_BUCKET" == "$LAUNCH_PREVIEW_BUCKET" ]] \
+    || error "LAUNCH_PREVIEW_SLUG is set but the deployed stack does not have the bucket ${LAUNCH_PREVIEW_BUCKET} yet; nothing was deployed. Deploy with LAUNCH_PREVIEW_SLUG= (empty) first, publish the launch preview there, then set the slug (docs/OPERATIONS.md, \"A bucket of its own\")."
+fi
 if [[ -n "$LAUNCH_PREVIEW_BUCKET" ]]; then
   for other_bucket in "$PREVIEW_BUCKET" "$PRODUCTION_BUCKET" "$ARTIFACT_BUCKET" "$MEDIA_ARCHIVE_BUCKET"; do
     [[ "$LAUNCH_PREVIEW_BUCKET" != "$other_bucket" ]] \

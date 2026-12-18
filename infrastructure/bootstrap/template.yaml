@@ -336,7 +336,9 @@ Resources:
   LaunchPreviewBucket:
     Type: AWS::S3::Bucket
     Condition: HasLaunchPreviewBucket
-    DeletionPolicy: Retain
+    # ExceptOnCreate: a first deploy that rolls back must not leave a bucket
+    # behind whose name then blocks the retry.
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Ref LaunchPreviewBucketName
@@ -353,7 +355,7 @@ Resources:
   LaunchPreviewBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Condition: HasLaunchPreviewBucket
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       Bucket: !Ref LaunchPreviewBucket
@@ -991,6 +993,9 @@ Resources:
           # No cache behavior targets this one: PreviewRouterFunction selects
           # it for the launch preview's host. S3 answers 403 for a missing key
           # (no s3:ListBucket here), which CustomErrorResponses turns into 404.
+          # AWS documents that the error page comes from the cache behavior its
+          # path matches (the previews bucket), but not whether an origin the
+          # function selected carries over, so check a missing path live.
           - !If
             - HasLaunchPreviewBucket
             - Id: launch-preview

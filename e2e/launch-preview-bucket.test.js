@@ -13,7 +13,7 @@
 //       index documents (the REST endpoint resolves none), and redirects an
 //       extensionless path on the same host;
 //   (d) every cache behavior still targets the previews bucket, which is where
-//       CloudFront fetches the shared /preview-404.html from.
+//       CloudFront is documented to fetch the shared /preview-404.html from.
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = require("yaml");
@@ -39,6 +39,8 @@ const res = template.Resources;
 // recorder, and !Sub's parameters are filled in.
 function route(host, uri, slug = "launch") {
   const code = res.PreviewRouterFunction.Properties.FunctionCode["Fn::Sub"];
+  // `import cf` exists only in the 2.0 runtime.
+  expect(res.PreviewRouterFunction.Properties.FunctionConfig.Runtime).toBe("cloudfront-js-2.0");
   expect(code.startsWith("import cf from 'cloudfront';\n"), "the import must be the first line").toBe(true);
   const src = code
     .replace("import cf from 'cloudfront';\n", "")
@@ -59,12 +61,15 @@ test("the bucket is private, encrypted, retained, and exists only when named", (
   });
   for (const name of ["LaunchPreviewBucketName", "LaunchPreviewSlug"]) expect(template.Parameters[name].Default).toBe("");
   const bucket = res.LaunchPreviewBucket;
-  expect(bucket.DeletionPolicy).toBe("Retain");
+  expect(bucket.DeletionPolicy).toBe("RetainExceptOnCreate");
   expect(bucket.UpdateReplacePolicy).toBe("Retain");
   expect(bucket.Properties.PublicAccessBlockConfiguration).toEqual({
     BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true,
   });
-  expect(bucket.Properties.BucketEncryption.ServerSideEncryptionConfiguration).toHaveLength(1);
+  // Not aws:kms: neither the deploy role nor CloudFront is granted a key.
+  expect(bucket.Properties.BucketEncryption.ServerSideEncryptionConfiguration).toEqual([
+    { ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+  ]);
   expect(bucket.Properties.WebsiteConfiguration).toBeUndefined();
 });
 

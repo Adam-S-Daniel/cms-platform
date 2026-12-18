@@ -1057,6 +1057,7 @@ test("LAUNCH_PREVIEW_SLUG set empty puts the launch preview back in the previews
 
 for (const [what, extra, message] of [
   ["a slug with no bucket", { LAUNCH_PREVIEW_SLUG: "launch" }, "LAUNCH_PREVIEW_SLUG needs LAUNCH_PREVIEW_BUCKET"],
+  ["a slug for a bucket the stack does not have yet", { LAUNCH_PREVIEW_SLUG: "launch", LAUNCH_PREVIEW_BUCKET: LAUNCH_BUCKET }, "does not have the bucket"],
   ["the previews bucket as the launch bucket", { LAUNCH_PREVIEW_BUCKET: "example-test-previews" }, "already another of this stack's buckets"],
   ["the production bucket as the launch bucket", { LAUNCH_PREVIEW_BUCKET: "example-test-production" }, "already another of this stack's buckets"],
   ["an unreadable deployed bucket", { STUB_DEPLOYED_LAUNCH_BUCKET: "denied" }, `Could not read the deployed LaunchPreviewBucketName of stack ${STACK}`],
