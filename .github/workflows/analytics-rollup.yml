@@ -28,7 +28,8 @@
 # this reusable at a release tag (`job_workflow_ref`), called from the site's
 # main branch. It can list logs/ and rollups/, read both, and write rollups/;
 # for the modules below it can also read and add (never replace) archive/ and
-# archive-salts/, and write and delete reports/.
+# archive-salts/, write and delete reports/ and trends/, and run queries in the
+# site's own Athena workgroup, over the scrambled archive's table only.
 #
 # CURRENCY (#1331). The `currency` job runs scripts/analytics_stacks/check.py
 # with the describe-only check role (secret check_role_arn): are the site's
@@ -49,7 +50,8 @@
 # each day's logs with every address scrambled (kept after the raw logs
 # expire); `report: goaccess` builds GoAccess reports for /admin. GoAccess
 # runs from an image pinned by digest, in a sandbox with no network and no
-# credentials. The job is separate from `rollup`, so a module failing never
+# credentials. `trends: athena` (needs the archive) writes counts per month over
+# the whole archive. The job is separate from `rollup`, so a module failing never
 # stops the daily counts.
 #
 # PUBLIC LOGS. Site repositories are public. The job prints a status and row
@@ -449,6 +451,7 @@ jobs:
           sparse-checkout: |
             scripts/analytics_rollup
             scripts/analytics_modules
+            scripts/analytics_stacks
           sparse-checkout-cone-mode: false
 
       # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
@@ -476,6 +479,7 @@ jobs:
           mapfile -t settings <<<"$out"
           enabled="${settings[0]:-false}"
           site_host="${settings[1]:-}"
+          admin_host="${settings[2]:-}"
           if [[ "$enabled" != "true" ]]; then
             echo "::notice::analytics is not turned on for this site; no modules to run"
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -495,8 +499,12 @@ jobs:
             exit 1
           fi
           echo "::add-mask::$bucket"
-          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
-          echo "run=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "bucket=$bucket"
+            echo "site_host=$site_host"
+            echo "admin_host=$admin_host"
+            echo "run=true"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Assume the analytics rollup role
         if: steps.settings.outputs.run == 'true'
@@ -783,3 +791,66 @@ jobs:
           aws s3 rm "s3://$BUCKET/reports/" --recursive --only-show-errors 2>/dev/null \
             || { echo "::error::report: removing the old reports failed"; exit 1; }
           echo "Removed the old reports"
+
+      # ── trends: athena ──────────────────────────────────────────────────
+      # Athena reads the scrambled archive through the analytics stack's table
+      # and workgroup, and the module turns the answer into counts per month
+      # (scripts/analytics_modules/trends_athena.py). It runs after the
+      # archive steps so a new day is in it, and also when they or the report
+      # failed: the days already archived are still worth showing.
+      - name: "Trends: query the archive"
+        id: trends
+        if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.trends == 'athena' }}
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          SITE_HOST: ${{ steps.settings.outputs.site_host }}
+          ADMIN_HOST: ${{ steps.settings.outputs.admin_host }}
+          PYTHONPATH: .cms-platform/scripts
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/trends"
+          mkdir -p "$work/out"
+          args=(build --bucket "$BUCKET" --site-host "$SITE_HOST" --work "$work" --out "$work/out")
+          [[ -n "$ADMIN_HOST" ]] && args+=(--self-domain "$ADMIN_HOST")
+          python3 -P -m analytics_modules.trends_athena "${args[@]}" 2>&1 | sed -E 's#(/[^ ]+)+#<path>#g'
+          [[ "${PIPESTATUS[0]}" == 0 ]] || exit 1
+          # The query result holds pseudonyms and user agents: not kept here.
+          rm -f "$work/result.csv"
+          if [[ -s "$work/out/index.json" ]]; then echo "made=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: "Trends: upload"
+        if: ${{ !cancelled() && steps.trends.outputs.made == 'true' }}
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          # --delete: a file the module no longer writes is not left behind.
+          aws s3 sync "$RUNNER_TEMP/trends/out/" "s3://$BUCKET/trends/" --delete --only-show-errors 2>/dev/null \
+            || { echo "::error::trends: the upload failed"; exit 1; }
+          echo "Uploaded $(find "$RUNNER_TEMP/trends/out" -type f | wc -l) trend files"
+
+      # The same as for reports above: turning the module off removes its
+      # files, and only a stack of unknown age may refuse the listing.
+      - name: "Trends: remove trends left from a module now off"
+        if: ${{ !cancelled() && steps.settings.outputs.run == 'true' && steps.settings.outputs.trends == '' }}
+        env:
+          BUCKET: ${{ steps.settings.outputs.bucket }}
+          CURRENCY: ${{ needs.currency.outputs.state }}
+        run: |
+          set -euo pipefail
+          if ! found="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix trends/ --max-keys 1 \
+                 --no-paginate --query 'Contents[0].Key' --output text 2>/dev/null)"; then
+            if [[ "$CURRENCY" == "unknown" ]]; then
+              echo "::notice::trends: listing the old trends failed and stack currency is unknown (no check role); set ANALYTICS_STACKS_CHECK_ROLE_ARN"
+              exit 0
+            fi
+            echo "::error::trends: listing the old trends failed"
+            exit 1
+          fi
+          if [[ "$found" == "None" || -z "$found" ]]; then
+            echo "No trends to remove"
+            exit 0
+          fi
+          aws s3 rm "s3://$BUCKET/trends/" --recursive --only-show-errors 2>/dev/null \
+            || { echo "::error::trends: removing the old trends failed"; exit 1; }
+          echo "Removed the old trends"

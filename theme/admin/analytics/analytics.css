@@ -102,9 +102,21 @@
 .an-grid > .an-wide { grid-column: 1 / -1; }
 .an-reports-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cms-ui-space-3); margin: var(--cms-ui-space-3) 0 0; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-muted); }
 
+/* Trends (trends.js): the same card, chart and table parts as above. The
+ * line is drawn over the bars' hit areas, so it must let the pointer through. */
+.an-through { pointer-events: none; }
+.an-pick { display: inline-flex; align-items: center; gap: var(--cms-ui-space-2); min-width: 0; max-width: 100%; font-size: var(--cms-ui-text-sm); color: var(--cms-ui-muted); }
+.an-pick select {
+  min-width: 0; max-width: 24rem; min-height: var(--cms-ui-tap); padding: 0 var(--cms-ui-space-2);
+  font: inherit; color: var(--cms-ui-text); background: var(--cms-ui-surface);
+  border: 1px solid var(--cms-ui-line); border-radius: var(--cms-ui-radius);
+}
+.an-table td { overflow-wrap: anywhere; }
+
 @media (max-width: 600px) {
   .an-card { padding: var(--cms-ui-space-3) var(--cms-ui-space-4); }
   .an-range { width: 100%; }
   .an-range .btn { flex: 1; }
   .an-reports-controls { width: 100%; }
+  .an-reports-controls .an-range { flex-wrap: wrap; } /* five segments do not fit one row */
 }

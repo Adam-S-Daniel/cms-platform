@@ -146,6 +146,14 @@ def test_valid_paths_are_served(path):
         "/reports/30d-../x.json",
         "/reports/30d-people.json/",
         "/reports/30d-people.goaccess.json",
+        "/trends/",
+        "/trends/index.html",
+        "/trends/other.json",
+        "/trends/Index.json",
+        "/trends/index.json/",
+        "/trends/../logs/index.json",
+        "/trends/..%2findex.json",
+        "/athena-results/index.json",
         "/archive/scrambled-ips/v1/2026/12/2026-12-13.jsonl.gz",
         "/archive-salts/scrambled-ips/2026-12",
         "",
@@ -217,6 +225,30 @@ def test_reports_need_the_same_sign_in():
     assert resp["statusCode"] == 401 and github.calls == [] and s3.keys == []
     resp, _, s3 = run(event("/reports/index.json"), github=FakeGitHub(push=False))
     assert resp["statusCode"] == 403 and s3.keys == []
+
+
+@pytest.mark.parametrize("name", ["index", "monthly", "pages", "referrers"])
+def test_trends_are_served(name):
+    s3 = FakeS3({f"trends/{name}.json": '{"version":1}'})
+    resp, _, s3 = run(event(f"/trends/{name}.json"), s3=s3)
+    assert resp["statusCode"] == 200 and resp["body"] == '{"version":1}'
+    assert resp["headers"]["Cache-Control"] == "private, no-store"
+    assert s3.keys == [f"trends/{name}.json"]
+
+
+def test_trends_need_the_same_sign_in():
+    resp, github, s3 = run(event("/trends/index.json", token=None))
+    assert resp["statusCode"] == 401 and github.calls == [] and s3.keys == []
+    resp, _, s3 = run(event("/trends/index.json"), github=FakeGitHub(push=False))
+    assert resp["statusCode"] == 403 and s3.keys == []
+
+
+def test_missing_or_oversized_trends(monkeypatch):
+    resp, _, _ = run(event("/trends/index.json"))
+    assert resp["statusCode"] == 404
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", 10)
+    resp, _, _ = run(event("/trends/pages.json"), s3=FakeS3({"trends/pages.json": "x" * 11}))
+    assert resp["statusCode"] == 413
 
 
 def test_missing_report_is_404():

@@ -119,11 +119,11 @@
     constructor(status) { super('analytics API ' + status); this.status = status; }
   }
   function apiGet(name) { return apiFetch(`rollups/${name}.json`, 'json'); }
-  // Other scripts on this page (reports.js) read the API through this, with
+  // Other scripts on this page (trends.js, reports.js) read the API through this, with
   // the same sign-in. `path` is a file under the API root, such as
   // 'reports/index.json'; null means 404. `as` is 'json' or 'text'.
   async function apiFetch(path, as) {
-    if (!/^(rollups|reports)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
+    if (!/^(rollups|reports|trends)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
     const token = getToken();
     if (!token) throw new ApiError(401);
     const res = await fetch(`${API}/${path}`, {
@@ -429,7 +429,7 @@
     }
     show('dashboard');
     render();
-    // Optional sections (reports.js) start here; without them this page is
+    // Optional sections (trends.js, reports.js) start here; without them this page is
     // whole. They get the API reader and the shared error screens.
     window.CMS_ANALYTICS = Object.freeze({ apiFetch, handleApiError, toast });
     document.dispatchEvent(new CustomEvent('cms-analytics:ready'));

@@ -85,7 +85,8 @@ Resources:
   # expire. Retained on stack delete: the rollups are the only history.
   # The optional modules (scripts/analytics_modules/, docs/SITE-ANALYTICS.md)
   # add archive/ (logs with IPs scrambled, kept for good), archive-salts/
-  # (expire at 40 days) and reports/ (rewritten nightly).
+  # (expire at 40 days), reports/ and trends/ (rewritten nightly) and
+  # athena-results/ (expire at 7 days).
   #
   # SSE-S3, not SSE-KMS: vended-log delivery to a KMS bucket needs a customer
   # managed key with a delivery.logs.amazonaws.com key-policy statement (an
@@ -126,6 +127,14 @@ Resources:
             Status: Enabled
             Prefix: archive-salts/
             ExpirationInDays: 40
+          # Athena query results (the optional trends module, and SQL run by
+          # hand in the console). They can hold archive rows, so they go soon.
+          - Id: ExpireAthenaResults
+            Status: Enabled
+            Prefix: athena-results/
+            ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
 
   # Who may write: CloudWatch Logs' vended-log delivery service, to logs/
   # only, and only for this account's one delivery source (the statement the
@@ -216,6 +225,110 @@ Resources:
         - sc-content-type
         - c-country
 
+  # ── SQL over the scrambled archive (Athena) ───────────────────────────────
+  # For the optional trends module (scripts/analytics_modules/trends_athena.py)
+  # and for SQL by hand in the Athena console (docs/SITE-ANALYTICS.md). The
+  # table covers archive/scrambled-ips/v1/ only: the raw logs, which hold real
+  # addresses, are never put in Athena. Nothing here costs anything until a
+  # query runs. Glue names take underscores, so the prefix's hyphens become
+  # underscores: example-com -> example_com_analytics.
+  AnalyticsDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Sub
+          - "${P}_analytics"
+          - P: !Join ["_", !Split ["-", !Ref ResourcePrefix]]
+        Description: !Sub "Site analytics for ${ResourcePrefix}: the scrambled request archive"
+
+  # One row per request. Columns have plain names; the SerDe maps each to the
+  # field CloudFront wrote (scripts/analytics_modules/scramble.py, FIELDS).
+  # case.insensitive must be false: with the default, a mapping to a key with
+  # capitals, such as cs(Referer), never matches.
+  # https://docs.aws.amazon.com/athena/latest/ug/openx-json-serde.html
+  # `month` is worked out from the folder names (partition projection), so no
+  # crawler and no partition upkeep: YYYY/MM, up to the current month.
+  # https://docs.aws.amazon.com/athena/latest/ug/partition-projection-supported-types.html
+  AnalyticsRequestsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref AnalyticsDatabase
+      TableInput:
+        Name: requests
+        Description: "CloudFront requests with addresses scrambled, one row each"
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - Name: month
+            Type: string
+            Comment: "YYYY/MM"
+        Parameters:
+          EXTERNAL: "TRUE"
+          classification: json
+          projection.enabled: "true"
+          projection.month.type: date
+          projection.month.format: yyyy/MM
+          projection.month.range: "2026/01,NOW"
+          projection.month.interval: "1"
+          projection.month.interval.unit: MONTHS
+          storage.location.template: !Sub "s3://${AnalyticsLogBucket}/archive/scrambled-ips/v1/${!month}/"
+        StorageDescriptor:
+          Location: !Sub "s3://${AnalyticsLogBucket}/archive/scrambled-ips/v1/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              case.insensitive: "false"
+              ignore.malformed.json: "true"
+              mapping.day: date
+              mapping.client: c-ip
+              mapping.method: cs-method
+              mapping.path: cs-uri-stem
+              mapping.status: sc-status
+              mapping.referrer: cs(Referer)
+              mapping.user_agent: cs(User-Agent)
+              mapping.host: x-host-header
+              mapping.content_type: sc-content-type
+              mapping.country: c-country
+          Columns:
+            - {Name: day, Type: string, Comment: "UTC day, YYYY-MM-DD"}
+            - {Name: time, Type: string, Comment: "UTC time, HH:MM:SS"}
+            - {Name: client, Type: string, Comment: "Stands in for the address; changes every month"}
+            - {Name: method, Type: string}
+            - {Name: path, Type: string}
+            - {Name: status, Type: string}
+            - {Name: referrer, Type: string, Comment: "URL-encoded, query string removed"}
+            - {Name: user_agent, Type: string, Comment: "URL-encoded"}
+            - {Name: host, Type: string}
+            - {Name: content_type, Type: string}
+            - {Name: country, Type: string, Comment: "ISO code"}
+
+  # Its settings win over whatever a query or the console asks for: results go
+  # to athena-results/ in the site's own bucket, encrypted, and a query that
+  # would scan more than 1 GB is stopped. The archive is a few MB a year, so
+  # only a mistake reaches that (about half a cent).
+  AnalyticsWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${ResourcePrefix}-analytics"
+      Description: "Site analytics queries over the scrambled request archive"
+      State: ENABLED
+      # Lets a stack delete remove a workgroup that has a query history.
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: false
+        BytesScannedCutoffPerQuery: 1073741824
+        EngineVersion:
+          SelectedEngineVersion: Athena engine version 3
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${AnalyticsLogBucket}/athena-results/"
+          ExpectedBucketOwner: !Ref AWS::AccountId
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+
   # ── Rollup role (GitHub OIDC) ─────────────────────────────────────────────
   # Assumed only by the cms-platform reusable rollup workflow, called from
   # this site's main branch: `sub` pins repository and branch, and
@@ -223,7 +336,8 @@ Resources:
   # workflow in the site repo can assume it. IAM documents job_workflow_ref
   # as a GitHub OIDC condition key.
   # https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html#condition-keys-wif
-  # It reads raw logs, reads and writes rollups, and nothing else.
+  # It reads raw logs, reads and writes rollups, and runs the optional
+  # modules, each limited to its own folders, workgroup and table.
   AnalyticsRollupRole:
     Type: AWS::IAM::Role
     Properties:
@@ -263,6 +377,8 @@ Resources:
                       - archive/*
                       - archive-salts/*
                       - reports/*
+                      - trends/*
+                      - athena-results/*
               - Effect: Allow
                 Action: s3:GetObject
                 Resource:
@@ -294,6 +410,42 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub "${AnalyticsLogBucket.Arn}/reports/*"
+              # Trends are rebuilt nightly and removed when the module is
+              # turned off.
+              - Sid: ModulesTrends
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${AnalyticsLogBucket.Arn}/trends/*"
+              # Athena acts with the caller's own permissions: it reads the
+              # archive and writes the result as this role. Listing is above.
+              - Sid: ModulesAthenaQuery
+                Effect: Allow
+                Action:
+                  - athena:StartQueryExecution
+                  - athena:GetQueryExecution
+                  - athena:StopQueryExecution
+                Resource: !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${AnalyticsWorkGroup}"
+              - Sid: ModulesAthenaTable
+                Effect: Allow
+                Action:
+                  - glue:GetDatabase
+                  - glue:GetTable
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${AnalyticsDatabase}"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${AnalyticsDatabase}/requests"
+              - Sid: ModulesAthenaResults
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub "${AnalyticsLogBucket.Arn}/athena-results/*"
+              - Sid: ModulesAthenaBucketLocation
+                Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !GetAtt AnalyticsLogBucket.Arn
 
 Outputs:
 

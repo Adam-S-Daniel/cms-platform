@@ -34,7 +34,7 @@ https://analytics-api.<apex>  <--  /admin/analytics/ (the editor's GitHub token)
 | Logging + bucket + rollup role | `infrastructure/analytics/template.yaml`, `deploy.sh` | Stack `<prefix>-analytics` |
 | API | `analytics-api/` (SAM: `template.yaml`, `lambda.py`, `deploy.sh`) | Stack `<prefix>-analytics-api` |
 | Rollup | `.github/workflows/analytics-rollup.yml` + `scripts/analytics_rollup/` | Reusable workflow; thin caller `examples/site/.github/workflows/analytics-rollup.yml` |
-| Page | `theme/admin/analytics/` (`index.html`, `analytics.js`, `analytics.css`) and `theme/admin/analytics-nav-link.js` | Ships in the gem |
+| Page | `theme/admin/analytics/` (`index.html`, `analytics.js`, `reports.js`, `trends.js`, `analytics.css`) and `theme/admin/analytics-nav-link.js` | Ships in the gem |
 | Setting | `cms.analytics.api_url` in `_config.yml` | Injected as `window.CMS_ANALYTICS_API_URL` by both render paths |
 
 ### Why a stack of its own, not the bootstrap template
@@ -117,9 +117,11 @@ documentation IP ranges.
 
 ### API
 
-`analytics-api/lambda.py` answers two paths only:
-`GET /rollups/index.json` and `GET /rollups/<YYYY-MM-DD>.json`. A path is
-matched by an anchored regex and a real date parse. Anything else, including
+`analytics-api/lambda.py` answers `GET /rollups/index.json`,
+`GET /rollups/<YYYY-MM-DD>.json`, the report module's files under `/reports/`
+and the trends module's under `/trends/` (`index`, `monthly`, `pages` and
+`referrers`, a fixed list). A path is matched by an anchored regex, and a day
+by a real date parse. Anything else, including
 `..`, an encoded slash, a trailing slash or another prefix, is a 404 before
 GitHub or S3 is asked.
 
@@ -169,10 +171,12 @@ cms:
     modules:
       log_archive: scrambled-ips
       report: goaccess
+      trends: athena
 ```
 
 A kind left out is off. `analytics_modules/__init__.py` (`KINDS`) lists every
-kind and implementation, and `config.py` refuses a name it doesn't know. The
+kind and implementation, and `config.py` refuses a name it doesn't know, or a module without the one it needs
+(`REQUIRES`: `trends: athena` needs `log_archive: scrambled-ips`). The
 modules run in their own job of `analytics-rollup.yml` (`modules`), so a
 module that fails never stops the daily counts, and each module's steps stand
 alone: removing one means deleting its steps, its file and its `KINDS` entry.
@@ -181,8 +185,9 @@ that writes the same output, and the site switches by name. One coupling is
 deliberate: `report: goaccess` reads the archive's own layout
 (`archive/scrambled-ips/v1/`) when that archive is on, so a new archive
 implementation needs a matching reader in the report module. Turning
-`cms.analytics` off altogether stops both jobs and leaves `archive/` and
-`reports/` in the bucket; turning only `report` off removes `reports/`.
+`cms.analytics` off altogether stops both jobs and leaves `archive/`,
+`reports/` and `trends/` in the bucket; turning only `report` or `trends` off
+removes its folder.
 
 ### log_archive: scrambled-ips
 
@@ -265,6 +270,75 @@ container no environment. Its two output files are read only if they are
 plain files under a size limit, and its JSON is treated as untrusted when
 converted.
 
+### trends: athena
+
+Counts per month over the whole archive, for questions about months or years.
+[Athena](https://docs.aws.amazon.com/athena/) runs SQL over files in S3, so
+nothing is always on. It needs `log_archive: scrambled-ips`: the table covers
+that archive only, and the raw logs, which hold real addresses, are never put
+in Athena.
+
+- **The stack** (`infrastructure/analytics/template.yaml`) adds the Glue
+  database `<prefix_with_underscores>_analytics`, its table `requests` over
+  `archive/scrambled-ips/v1/`, and the Athena workgroup `<prefix>-analytics`.
+  The table gives each CloudFront field a plain column name (`cs(User-Agent)`
+  is `user_agent`) and works its `month` partitions out from the folder names
+  (partition projection), so it needs no crawler. The workgroup's settings win
+  over a query's own: results go to `athena-results/` in the site's bucket,
+  encrypted, and a query that would scan more than 1 GB is stopped.
+- **The job.** `trends_athena.py` runs one query that groups identical
+  requests, then classifies the groups in Python with `segments.py`, the code
+  the GoAccess reports use, and counts a page view by the rollup's own rule
+  (`page_view_path`). No rule is repeated in SQL. Every night rebuilds every
+  file, so a changed rule applies to all of history.
+- **Files** under `trends/`: `index.json`; `monthly.json` (page views and
+  visitors per month and segment); `pages.json` (the top 100 pages by people's
+  views, each with its first month and views per month) and `referrers.json`
+  (the same for the top 50 referring domains). Every list runs along the same
+  `months`, and the shape is the same for every site, so two sites' files can
+  be laid side by side.
+- **Not the same as the daily numbers above it on the page.** Those count test
+  runs and scanners with an ordinary browser's user agent as people; trends,
+  like the reports, take them out. All segments together equal the rollup's
+  people and crawler views. A visitor is one pseudonym and browser in a month,
+  and pseudonyms change monthly, so months can't be added up into one number
+  of visitors.
+- The page draws a chart once there are two months; before that it shows the
+  numbers.
+- Turning it off removes `trends/` on the next run. The table and workgroup
+  stay in the stack and cost nothing.
+
+#### Ad-hoc SQL in the Athena console
+
+1. Sign in to AWS, open
+   [Athena's query editor](https://us-east-1.console.aws.amazon.com/athena/home?region=us-east-1#/query-editor)
+   (us-east-1) and choose the workgroup `<prefix>-analytics` at the top right.
+   Not `primary`, which has neither the result folder nor the scan limit.
+2. Choose the database `<prefix_with_underscores>_analytics` on the left.
+3. Run a query. `month` is `YYYY/MM`; naming it makes Athena read only those
+   folders. Nothing is sorted into segments here: these count every client.
+
+```sql
+-- Requests and clients per month
+SELECT month, count(*) AS requests, count(DISTINCT client) AS clients
+FROM requests GROUP BY month ORDER BY month;
+
+-- One post's successful page requests per day since it went up
+SELECT day, count(*) AS views
+FROM requests
+WHERE path = '/blog/2026/12/01/example/' AND method = 'GET' AND status IN ('200', '304')
+GROUP BY day ORDER BY day;
+
+-- Referring sites in one month
+SELECT url_extract_host(url_decode(referrer)) AS site, count(*) AS requests
+FROM requests
+WHERE month = '2026/12' AND referrer <> '-'
+GROUP BY 1 ORDER BY requests DESC LIMIT 50;
+```
+
+Results stay in `athena-results/` for 7 days. They can hold archive rows (a
+pseudonym with a user agent), so don't paste them anywhere public.
+
 ## Privacy
 
 - Raw logs hold visitor IPs and user agents. They stay in the private bucket:
@@ -278,6 +352,11 @@ converted.
   grouped as `other`. GoAccess reports (optional, above) also list pages,
   referring sites by domain, and browser and system names, each with counts,
   but never an address, a full referring URL or a per-visitor row.
+- Trends (optional, above) hold counts per month. A page or referring domain
+  seen fewer than 3 times in a month is left out of that month and counted in
+  `other`. The query result behind them does hold pseudonyms and user agents,
+  as the archive does: it stays in the same private bucket for 7 days, where
+  the API can't read it, and the job deletes its copy.
 - Nothing about visitors reaches a GitHub repository, a CI log or a workflow
   summary. The job prints a status and counts, never an S3 key, a path, an
   IP or a referrer. A traceback's file paths are cut from the log, the
@@ -294,8 +373,8 @@ locks each grant below.
 
 | Role | Trust | May |
 |---|---|---|
-| `<prefix>-analytics-rollup` | GitHub OIDC: `aud` `sts.amazonaws.com`; `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `job_workflow_ref` like `Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@refs/tags/v*` | `s3:ListBucket` on the bucket for `logs/*`, `rollups/*`, `archive/*`, `archive-salts/*` and `reports/*`; `s3:GetObject` on `logs/*`, `rollups/*`, `archive/*` and `archive-salts/*`; `s3:PutObject` on `rollups/*`; `s3:PutObject` on `archive/*` and `archive-salts/*` only with `If-None-Match` (add, never replace); `s3:PutObject` and `s3:DeleteObject` on `reports/*` |
-| `<prefix>-analytics-api` | `lambda.amazonaws.com`, this account | `s3:GetObject` on `rollups/*` and `reports/*`; `logs:CreateLogStream` and `logs:PutLogEvents` on `/aws/lambda/<prefix>-analytics-api` (30-day retention) |
+| `<prefix>-analytics-rollup` | GitHub OIDC: `aud` `sts.amazonaws.com`; `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `job_workflow_ref` like `Adam-S-Daniel/cms-platform/.github/workflows/analytics-rollup.yml@refs/tags/v*` | `s3:ListBucket` on the bucket for `logs/*`, `rollups/*`, `archive/*`, `archive-salts/*`, `reports/*`, `trends/*` and `athena-results/*`; `s3:GetObject` on `logs/*`, `rollups/*`, `archive/*` and `archive-salts/*`; `s3:PutObject` on `rollups/*`; `s3:PutObject` on `archive/*` and `archive-salts/*` only with `If-None-Match` (add, never replace); `s3:PutObject` and `s3:DeleteObject` on `reports/*` and on `trends/*`; `athena:StartQueryExecution`, `athena:GetQueryExecution` and `athena:StopQueryExecution` on the workgroup `<prefix>-analytics`; `glue:GetDatabase` and `glue:GetTable` on the account's catalog, the site's database and its `requests` table; `s3:GetObject` and `s3:PutObject` on `athena-results/*`; `s3:GetBucketLocation` on the bucket |
+| `<prefix>-analytics-api` | `lambda.amazonaws.com`, this account | `s3:GetObject` on `rollups/*`, `reports/*` and `trends/*`; `logs:CreateLogStream` and `logs:PutLogEvents` on `/aws/lambda/<prefix>-analytics-api` (30-day retention) |
 
 `job_workflow_ref` is a documented IAM condition key for GitHub's provider
 ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html#condition-keys-wif)).
@@ -312,7 +391,11 @@ Both current sites predate that format.
   well under 1 GB.
 - S3 storage, Lambda, API Gateway and Actions minutes cost cents, or fall
   within the free tier.
-- No Athena, no Parquet, no KMS key and nothing always-on.
+- No Parquet, no KMS key and nothing always-on.
+- Athena (`trends: athena`) bills per query: $5 per TB scanned, 10 MB at
+  least, so a nightly query over a few MB a year costs under a cent a month,
+  plus S3 list and read requests. Glue's catalog is free at this size. One
+  query can cost half a cent at most, because the workgroup stops it at 1 GB.
 - The modules add a few Actions minutes a night (GoAccess over a year of
   these sites' logs takes seconds) and the archive's storage, a few MB a
   year.
@@ -378,6 +461,19 @@ unattended, the rest at the `aws` environment.
    The next nightly run, or a dispatch, archives the days the raw logs still
    hold and writes the first reports. The nightly `currency` job skips the
    modules while either stack is out of date.
+
+8. Trends. In this order:
+   1. aws-estate's `site-deploy-bootstrap` stack must hold the Athena and Glue
+      grants (the service role makes the database, table and workgroup; the
+      boundary lets the rollup role use them). The owner redeploys it under
+      the `admin` profile.
+   2. Bump the site to the release that adds `trends`. Its stacks then need
+      new resources, so the `Analytics stacks` run waits at the site's `aws`
+      environment: approve it. Approved before step 1, the update is refused
+      and rolled back; dispatch the workflow again after step 1.
+   3. Add `trends: athena` under `modules:`. It can go in with the bump: until
+      the stacks are current, the nightly `currency` job is red and the
+      modules wait.
 
 ## Keeping the stacks current
 
@@ -489,5 +585,6 @@ environment" says.
 |---|---|
 | `python3 -m pytest analytics-api -q` | The handler: paths, authorization, cache, CORS, the token kept out of the log. Plus every IAM grant in both templates. Runs in its own step of `python-unit-tests`, because `oauth-proxy/` also has a `lambda` module and a `test_lambda.py`, and two such modules cannot share one pytest session. |
 | `python3 -m pytest scripts/analytics_rollup -q` | Rollup aggregates on fixture logs, the `other` folding, gzip and array files, the index, settings parsing, a log that holds counts only, and scanner 404s kept out of the broken-links list |
-| `python3 -m pytest scripts/analytics_modules -q` | Module settings, scrambling, segments, the archive's plan and files, the report conversion, the sandbox command, and an end-to-end report from GoAccess itself: a local binary when one is installed, and the pinned image when it is pulled (`self-ci` pulls it and sets `ANALYTICS_REQUIRE_GOACCESS_IMAGE=1`, so there a missing image fails the test) |
+| `python3 -m pytest scripts/analytics_modules -q` | Module settings, scrambling, segments, the archive's plan and files, the report conversion, the sandbox command, trends (the same numbers as the rollup and the reports, folding, a faked Athena, the table's columns against the archive's fields), and an end-to-end report from GoAccess itself: a local binary when one is installed, and the pinned image when it is pulled (`self-ci` pulls it and sets `ANALYTICS_REQUIRE_GOACCESS_IMAGE=1`, so there a missing image fails the test) |
+| `npx playwright test --project=chromium-light ./analytics-trends-page.test.js` (in `e2e/`) | The Trends section: charts, segments, a path shown as text, a phone width, hidden without trends |
 | `cfn-lint infrastructure/analytics/template.yaml analytics-api/template.yaml` | Both templates, in the `cfn-lint` lane |

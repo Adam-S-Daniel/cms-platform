@@ -85,9 +85,10 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-analytics-api"
       RetentionInDays: 30
 
-  # Reads rollups/ (aggregates) and reports/ (the optional report module's
+  # Reads rollups/ (aggregates), reports/ and trends/ (the optional modules'
   # output, built from scrambled records) and writes its own log streams.
-  # Nothing else: no raw logs, no archive, no list, no write to the bucket.
+  # Nothing else: no raw logs, no archive, no Athena or its results, no list,
+  # no write to the bucket.
   AnalyticsApiRole:
     Type: AWS::IAM::Role
     Properties:
@@ -116,6 +117,7 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"
                   - !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/reports/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/trends/*"
               # Log streams are named by Lambda at run time, so the grant
               # names the group and allows its streams (`:*` is the
               # stream suffix, not a wildcard resource).
@@ -129,7 +131,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${ResourcePrefix}-analytics-api"
-      Description: "Serves analytics rollups and reports to editors with push access"
+      Description: "Serves analytics rollups, reports and trends to editors with push access"
       Runtime: python3.12
       Handler: lambda.handler
       Timeout: 15
@@ -169,6 +171,19 @@ Resources:
           Properties:
             ApiId: !Ref AnalyticsHttpApi
             Path: /reports/{file}
+            Method: OPTIONS
+        # The optional trends module's files (scripts/analytics_modules/).
+        GetTrend:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /trends/{file}
+            Method: GET
+        PreflightTrend:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AnalyticsHttpApi
+            Path: /trends/{file}
             Method: OPTIONS
 
   AnalyticsApiCertificate:

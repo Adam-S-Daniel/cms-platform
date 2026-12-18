@@ -8,6 +8,8 @@ Site analytics API: serves the daily rollups to signed-in editors only.
   GET /reports/<N>d-<segment>.html the report engine's own page, as an attachment
   GET /reports/<N>d-<segment>.link a short-lived address that opens that page
                                    in a browser tab, on the bucket's own host
+  GET /trends/index.json           the optional trends module's list of files
+  GET /trends/<name>.json          one of them (TREND_NAMES)
 
 Who may read (docs/SITE-ANALYTICS.md): the same people who can publish the
 site in /admin. The browser sends the editor's existing GitHub token as
@@ -24,7 +26,7 @@ The rollup files hold aggregate counts only (scripts/analytics_rollup/).
 Reports (scripts/analytics_modules/) are built from records whose addresses
 were scrambled first, and the address panel is left out. The raw logs under
 logs/ and the archive are out of this function's reach (its role reads
-rollups/* and reports/* and nothing else).
+rollups/*, reports/* and trends/* and nothing else).
 """
 
 from __future__ import annotations
@@ -56,6 +58,9 @@ PLATFORM_RELEASE = os.environ.get("PLATFORM_RELEASE", "unknown")
 # name, no percent-encoding: anything else is a 404 before S3 is asked.
 _PATH_RE = re.compile(r"^/rollups/(index|\d{4}-\d{2}-\d{2})\.json$")
 _REPORT_RE = re.compile(r"^/reports/(index\.json|[1-9][0-9]{0,2}d-[a-z]{1,20}\.(?:json|html|link))$")
+# The files scripts/analytics_modules/trends_athena.py writes, by name.
+TREND_NAMES = ("index", "monthly", "pages", "referrers")
+_TREND_RE = re.compile(rf"^/trends/({'|'.join(TREND_NAMES)})\.json$")
 # How long a report's view address works. It only has to last until the new
 # tab starts loading; a reload after that shows S3's "expired" error.
 VIEW_LINK_SECONDS = 600
@@ -253,6 +258,11 @@ def _valid_report(path: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _valid_trend(path: str) -> str | None:
+    m = _TREND_RE.match(path)
+    return m.group(1) if m else None
+
+
 def _report_response(name: str, body: str, origin: str) -> dict:
     if len(body.encode("utf-8")) > MAX_BODY_BYTES:
         return _response(413, {"error": "that report is too large to serve"}, origin)
@@ -304,7 +314,8 @@ def handler(event: dict, context) -> dict:
 
     name = _valid_name(path)
     report = _valid_report(path) if name is None else None
-    if name is None and report is None:
+    trend = _valid_trend(path) if name is None and report is None else None
+    if name is None and report is None and trend is None:
         return _response(404, {"error": "not found"}, origin)
 
     token = _bearer_token(event)
@@ -333,6 +344,15 @@ def handler(event: dict, context) -> dict:
             return _response(404, {"error": "no such report"}, origin)
         logger.info("served report %s", "index" if report == "index.json" else report.rsplit(".", 1)[1])
         return _report_response(report, body, origin)
+
+    if trend is not None:
+        body = read_object(f"trends/{trend}.json")
+        if body is None:
+            return _response(404, {"error": "no trends"}, origin)
+        if len(body.encode("utf-8")) > MAX_BODY_BYTES:
+            return _response(413, {"error": "that file is too large to serve"}, origin)
+        logger.info("served trends %s", trend)
+        return _response(200, body, origin)
 
     body = read_rollup(name)
     if body is None:

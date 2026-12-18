@@ -40,6 +40,7 @@ def load(rel):
 INFRA = load("infrastructure/analytics/template.yaml")
 API = load("analytics-api/template.yaml")
 BUCKET = "${AnalyticsLogBucket.Arn}"
+ACCOUNT_ARN = "arn:${{AWS::Partition}}:{}:${{AWS::Region}}:${{AWS::AccountId}}"
 
 
 def as_list(v):
@@ -73,13 +74,16 @@ def test_log_bucket_is_private_encrypted_and_expires_raw_logs_at_90_days():
     sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"][0]
     assert sse["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
     rules = {r["Id"]: r for r in props["LifecycleConfiguration"]["Rules"]}
-    assert set(rules) == {"ExpireRawLogs", "ExpireArchiveSalts"}
+    assert set(rules) == {"ExpireRawLogs", "ExpireArchiveSalts", "ExpireAthenaResults"}
     raw = rules["ExpireRawLogs"]
     assert (raw["Prefix"], raw["ExpirationInDays"], raw["Status"]) == ("logs/", 90, "Enabled")
     # The scrambled archive's month salts: once gone, pseudonyms cannot be
     # linked back to addresses. archive/ itself never expires.
     salts = rules["ExpireArchiveSalts"]
     assert (salts["Prefix"], salts["ExpirationInDays"], salts["Status"]) == ("archive-salts/", 40, "Enabled")
+    # Query results can hold archive rows.
+    results = rules["ExpireAthenaResults"]
+    assert (results["Prefix"], results["ExpirationInDays"], results["Status"]) == ("athena-results/", 7, "Enabled")
 
 
 def test_bucket_policy_is_tls_only_and_lets_log_delivery_write_logs_only():
@@ -138,7 +142,7 @@ def test_rollup_role_grants_exactly_the_rollup_and_module_prefixes():
             "Effect": "Allow",
             "Action": "s3:ListBucket",
             "Resource": {"!GetAtt": "AnalyticsLogBucket.Arn"},
-            "Condition": {"StringLike": {"s3:prefix": ["logs/*", "rollups/*", "archive/*", "archive-salts/*", "reports/*"]}},
+            "Condition": {"StringLike": {"s3:prefix": ["logs/*", "rollups/*", "archive/*", "archive-salts/*", "reports/*", "trends/*", "athena-results/*"]}},
         },
         {
             "Effect": "Allow",
@@ -166,7 +170,68 @@ def test_rollup_role_grants_exactly_the_rollup_and_module_prefixes():
             "Action": ["s3:PutObject", "s3:DeleteObject"],
             "Resource": {"!Sub": BUCKET + "/reports/*"},
         },
+        {
+            "Sid": "ModulesTrends",
+            "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:DeleteObject"],
+            "Resource": {"!Sub": BUCKET + "/trends/*"},
+        },
+        {
+            "Sid": "ModulesAthenaQuery",
+            "Effect": "Allow",
+            "Action": ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:StopQueryExecution"],
+            "Resource": {"!Sub": ACCOUNT_ARN.format("athena") + ":workgroup/${AnalyticsWorkGroup}"},
+        },
+        # Read-only, on this site's own database and table.
+        {
+            "Sid": "ModulesAthenaTable",
+            "Effect": "Allow",
+            "Action": ["glue:GetDatabase", "glue:GetTable"],
+            "Resource": [
+                {"!Sub": ACCOUNT_ARN.format("glue") + ":catalog"},
+                {"!Sub": ACCOUNT_ARN.format("glue") + ":database/${AnalyticsDatabase}"},
+                {"!Sub": ACCOUNT_ARN.format("glue") + ":table/${AnalyticsDatabase}/requests"},
+            ],
+        },
+        {
+            "Sid": "ModulesAthenaResults",
+            "Effect": "Allow",
+            "Action": ["s3:GetObject", "s3:PutObject"],
+            "Resource": {"!Sub": BUCKET + "/athena-results/*"},
+        },
+        {
+            "Sid": "ModulesAthenaBucketLocation",
+            "Effect": "Allow",
+            "Action": "s3:GetBucketLocation",
+            "Resource": {"!GetAtt": "AnalyticsLogBucket.Arn"},
+        },
     ]
+
+
+def test_athena_reads_the_scrambled_archive_only():
+    res = INFRA["Resources"]
+    database = res["AnalyticsDatabase"]["Properties"]["DatabaseInput"]["Name"]
+    assert database == {"!Sub": ["${P}_analytics", {"P": {"!Join": ["_", {"!Split": ["-", {"!Ref": "ResourcePrefix"}]}]}}]}
+    [table] = [r for r in res.values() if r["Type"] == "AWS::Glue::Table"]
+    assert table["Properties"]["DatabaseName"] == {"!Ref": "AnalyticsDatabase"}
+    table = table["Properties"]["TableInput"]
+    archive = "s3://${AnalyticsLogBucket}/archive/scrambled-ips/v1/"
+    assert table["StorageDescriptor"]["Location"] == {"!Sub": archive}
+    assert table["Parameters"]["storage.location.template"] == {"!Sub": archive + "${!month}/"}
+    assert [k["Name"] for k in table["PartitionKeys"]] == ["month"]
+
+
+def test_workgroup_settings_cannot_be_overridden_and_cap_a_query():
+    props = INFRA["Resources"]["AnalyticsWorkGroup"]["Properties"]
+    assert props["Name"] == {"!Sub": "${ResourcePrefix}-analytics"}
+    conf = props["WorkGroupConfiguration"]
+    assert conf["EnforceWorkGroupConfiguration"] is True
+    assert conf["BytesScannedCutoffPerQuery"] == 1024**3
+    assert conf["ResultConfiguration"] == {
+        "OutputLocation": {"!Sub": "s3://${AnalyticsLogBucket}/athena-results/"},
+        "ExpectedBucketOwner": {"!Ref": "AWS::AccountId"},
+        "EncryptionConfiguration": {"EncryptionOption": "SSE_S3"},
+    }
 
 
 def test_every_new_role_takes_the_permissions_boundary():
@@ -179,7 +244,7 @@ def test_every_new_role_takes_the_permissions_boundary():
             assert r["Properties"]["PermissionsBoundary"] == boundary
 
 
-def test_api_role_reads_rollups_and_reports_and_writes_its_own_log_group_only():
+def test_api_role_reads_rollups_reports_and_trends_and_writes_its_own_log_group_only():
     res = API["Resources"]
     role = res["AnalyticsApiRole"]["Properties"]
     assert role["RoleName"] == {"!Sub": "${ResourcePrefix}-analytics-api"}
@@ -191,6 +256,7 @@ def test_api_role_reads_rollups_and_reports_and_writes_its_own_log_group_only():
             "Resource": [
                 {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/rollups/*"},
                 {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/reports/*"},
+                {"!Sub": "arn:${AWS::Partition}:s3:::${ResourcePrefix}-analytics-logs/trends/*"},
             ],
         },
         {
@@ -217,4 +283,5 @@ def test_api_is_reachable_only_on_its_own_host_under_the_apex():
     assert sorted((e["Properties"]["Path"], e["Properties"]["Method"]) for e in events.values()) == [
         ("/reports/{file}", "GET"), ("/reports/{file}", "OPTIONS"),
         ("/rollups/{file}", "GET"), ("/rollups/{file}", "OPTIONS"),
+        ("/trends/{file}", "GET"), ("/trends/{file}", "OPTIONS"),
     ]
