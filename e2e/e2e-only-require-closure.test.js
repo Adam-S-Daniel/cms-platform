@@ -5,7 +5,7 @@ const walk = require("acorn-walk");
 const { test, expect } = require("./base");
 const { parse } = require("./spec-ast");
 
-// A lint that runs on a CONSUMER must load from `e2e/` alone.
+// A spec that runs on a CONSUMER must load from `e2e/` alone.
 //
 // A consumer's local e2e lane copies this directory to `<site>/e2e`
 // (e2e-tests.yml, `cp -a .cms-platform/e2e "$GITHUB_WORKSPACE/e2e"`). Nothing
@@ -76,11 +76,37 @@ function escapingRequires(entry, rootDir) {
   return { problems, files: seen.size };
 }
 
-const CONSUMER_LINTS = fs.readdirSync(E2E_DIR).filter((f) => /^consumer-.*\.test\.js$/.test(f)).sort();
+// Every spec a consumer's e2e lane loads: each `*.test.js` / `*.spec.js` that
+// playwright.config.js does not testIgnore there (PLATFORM_META_SPECS, read
+// from the config's AST). Playwright loads every one of them at collection, so
+// one MODULE_NOT_FOUND anywhere fails every project on the consumer. That
+// happened 2026-12-18: an unregistered loop-recent-green.test.js reached
+// `../scripts/content-pr-guard` through content-route.js, passed here, and
+// failed both v0.1.241 release candidates.
+function metaSpecs() {
+  const found = new Set();
+  walk.simple(parse(fs.readFileSync(path.join(E2E_DIR, "playwright.config.js"), "utf8")), {
+    VariableDeclarator(node) {
+      if (node.id?.name !== "PLATFORM_META_SPECS" || node.init?.type !== "ArrayExpression") return;
+      for (const el of node.init.elements) {
+        if (el?.type === "Literal" && typeof el.value === "string") found.add(el.value);
+      }
+    },
+  });
+  return found;
+}
+const META = metaSpecs();
+const ALWAYS_IGNORED = new Set(["regression-video.spec.js", "decap-caret-selection.spec.js"]);
+const CONSUMER_LINTS = fs
+  .readdirSync(E2E_DIR)
+  .filter((f) => /\.(test|spec)\.js$/.test(f) && !META.has(f) && !ALWAYS_IGNORED.has(f))
+  .sort();
 
-test.describe("a consumer-run lint loads from e2e/ alone", () => {
-  test("there are consumer lints to check", () => {
+test.describe("a consumer-run spec loads from e2e/ alone", () => {
+  test("there are consumer specs to check, and the meta registry was read", () => {
     expect(CONSUMER_LINTS).toContain("consumer-required-check-mirrors.test.js");
+    expect(META.size).toBeGreaterThan(50);
+    expect(CONSUMER_LINTS).not.toContain("bump-when-quiet.test.js");
   });
 
   for (const name of CONSUMER_LINTS) {
