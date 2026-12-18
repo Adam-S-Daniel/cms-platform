@@ -2,7 +2,7 @@
 #
 # release.yml dispatches this after each stable release instead of bumping the
 # sites right away. It waits until no release.yml run is unfinished and no open
-# pull request here is about to merge (auto-merge armed or checks running),
+# pull request here has checks running (one that may be about to merge),
 # for 15 minutes in a row, then dispatches each site's platform-bump. Several
 # releases cut close together therefore reach the sites as one bump and one
 # round of real-prod loops. After 4 hours the pull-request condition is

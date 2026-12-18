@@ -26,7 +26,7 @@ anything meant for more than one site): ship it here, then release and bump
 **Flow.** A human cuts a release (`release.yml`, `workflow_dispatch` with
 `vX.Y.Z`). The release job starts `site-bump-when-quiet.yml`, which dispatches
 each consumer's `platform-bump` once no release is unfinished and no platform pull
-request is about to merge (cap 4 hours; `bump_now` skips the pull-request wait;
+request has checks running (cap 4 hours; `bump_now` skips the pull-request wait;
 `docs/OPERATIONS.md`, "Site bumps wait for a quiet pipe"). That is fail-open: a
 missing `BUMP_DISPATCH_<CONSUMER>` secret or failed dispatch only warns, naming
 `gh workflow run platform-bump.yml -R <owner>/<repo>`. Each bump

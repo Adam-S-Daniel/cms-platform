@@ -298,7 +298,7 @@ test("stable tag creation follows validation and report upload; prereleases bypa
   expect(steps[uploadIndex].with["if-no-files-found"]).toBe("error");
   const handoff = steps.findIndex((s) => s.name === "Hand the site bumps to the quiet-pipe waiter");
   expect(handoff).toBeGreaterThan(tagIndex);
-  expect(steps[handoff].if).toBe("${{ inputs.prerelease != true }}");
+  expect(steps[handoff].if).toBe("${{ always() && inputs.prerelease != true }}");
   expect(steps[handoff].run).toContain("gh workflow run site-bump-when-quiet.yml");
 });
 // v0.1.213's first run passed both candidates and then failed at the create with

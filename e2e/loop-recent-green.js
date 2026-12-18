@@ -63,8 +63,9 @@ function candidateRuns(runs, { currentRunId, now, windowHours = WINDOW_HOURS }) 
 // What one completed run says about the loop: "passed" (its heavy job ran and
 // every copy of it concluded success), "red" (the heavy job failed, timed out
 // or was cancelled mid-run, or the run failed without a passing heavy job),
-// or "none" (the heavy job was skipped or absent: the recursion gate, this
-// skip, or a run dropped from the shared lane before it started).
+// or "none" (the heavy job was skipped or absent: the recursion gate or this
+// skip). A heavy job cancelled while still queued in the shared lane counts
+// as red: it cannot be told from one cancelled mid-run, and red only costs a run.
 // Job names under a reusable are "<caller job> / <reusable job>"; the heavy
 // job is matched on its last segment.
 const QUIET_RUN = new Set(["success", "cancelled", "skipped", "neutral"]);

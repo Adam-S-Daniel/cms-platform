@@ -145,6 +145,8 @@ function isBumpOnlyPush(changedPaths) {
 // at most one may run. The host loop is the one every consumer has (the
 // single-page bio runs cms-publish-loop-single-page.spec.js through it), and
 // it loads the production admin, publishes, deletes and checks the live URL.
+// The cms-recursion-gate composite skips even this one when the bump is off
+// the publish path (e2e/publish-path.js).
 const BUMP_LOOP = "host";
 
 // RUN (true) iff the push carries a real machinery change. SKIP (false) when

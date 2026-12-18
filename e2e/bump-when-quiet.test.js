@@ -23,8 +23,10 @@ test.describe("quiet-pipe site bump", () => {
     expect(releaseInFlight(undefined)).toBe(false);
   });
 
-  test("a pull request is about to merge when armed or when a check is running; never as a draft", () => {
-    expect(prAboutToMerge({ draft: false, auto_merge: { merge_method: "squash" } }, [])).toBe(true);
+  test("a pull request is about to merge while a check is running; never as a draft, and not for armed auto-merge alone", () => {
+    // Armed with every check finished is stuck (agents-md-sync PR 1349 sat like this for a day).
+    expect(prAboutToMerge({ draft: false, auto_merge: { merge_method: "squash" } }, [{ status: "completed" }])).toBe(false);
+    expect(prAboutToMerge({ draft: false, auto_merge: { merge_method: "squash" } }, [{ status: "queued" }])).toBe(true);
     expect(prAboutToMerge({ draft: false, auto_merge: null }, [{ status: "in_progress" }])).toBe(true);
     expect(prAboutToMerge({ draft: false, auto_merge: null }, [{ status: "completed" }])).toBe(false);
     expect(prAboutToMerge({ draft: true, auto_merge: {} }, [{ status: "queued" }])).toBe(false);
@@ -70,7 +72,8 @@ test.describe("quiet-pipe site bump", () => {
     expect(release.jobs.release.permissions.actions).toBe("write");
     const steps = release.jobs.release.steps;
     const handoff = steps.find((s) => typeof s.run === "string" && s.run.includes("gh workflow run site-bump-when-quiet.yml"));
-    expect(handoff.if).toBe("${{ inputs.prerelease != true }}");
+    // always(): a failed release still restarts the waiter, so an earlier release's bump is not lost.
+    expect(handoff.if).toBe("${{ always() && inputs.prerelease != true }}");
     // The old immediate fan-out is gone: nothing in release.yml dispatches platform-bump.
     for (const s of steps) expect(String(s.run || "")).not.toContain("gh workflow run platform-bump.yml");
 

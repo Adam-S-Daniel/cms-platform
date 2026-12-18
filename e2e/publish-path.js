@@ -26,7 +26,7 @@ const OFF_PATH_DIRS = [
   ".claude-plugin/", //             plugin manifest
   ".githooks/", //                  local git hooks
   ".agent-checks/", //              commit-time checks
-  "examples/", //                   the scaffold's example site, not a consumer
+  "examples/", //                   the scaffold's example site; what a bump copies from it is checked on the site side (siteBumpIsPinOnly)
   "scaffold/", //                   the new-site generator
   "theme/spec/", //                 Ruby theme specs, excluded from the gem
   "scripts/skill_gates/", //        skill-change gates (self CI)
@@ -48,7 +48,7 @@ const OFF_PATH_FILES = new Set([
   ".gitignore",
   "plugin.json", //                    plugin manifest (changes every release)
   "skills.lock",
-  "repo-settings.yml", //              settings for THIS repo
+  "repo-settings.yml", //              fleet settings; the nudge contexts a bump derives from it are checked on the site side
   ".github/dependabot.yml",
   ".github/scheduler.yml", //          THIS repo's crons
   ".github/fleet-contributor-rules.md",
@@ -97,4 +97,29 @@ function touchesPublishPath(files) {
   return files.some((p) => !isOffPublishPath(p));
 }
 
-module.exports = { OFF_PATH_DIRS, OFF_PATH_FILES, isOffPublishPath, touchesPublishPath };
+// The platform diff alone can miss a change the bump writes into the SITE:
+// platform-bump seeds and reconciles callers from examples/site (secrets, with:
+// keys, dispatch inputs) and rebuilds the automerge nudge's required_contexts
+// from repo-settings.yml, all inside .github/workflows/. So the skip also needs
+// the site's own bump commit to be pins only: each changed file, with every
+// release tag and 40-hex SHA masked, reads the same before and after. Docs
+// and .github/scheduler.yml (crons the scheduler reads, never the site build
+// or the loop) are exempt. `show(rev, path)` returns the file text or null.
+const PIN_TAG = /\bv[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\b/g;
+const SHA40 = /\b[0-9a-f]{40}\b/g;
+function maskPins(text) {
+  return String(text).replace(PIN_TAG, "<tag>").replace(SHA40, "<sha>");
+}
+function siteBumpIsPinOnly(changedPaths, show, before, after) {
+  if (!Array.isArray(changedPaths) || changedPaths.length === 0) return false;
+  for (const p of changedPaths) {
+    if (p === ".github/scheduler.yml" || p === "AGENTS.md" || p === "CLAUDE.md" || p === "README.md" || p === "LICENSE" || p.startsWith("docs/")) continue;
+    const a = show(before, p);
+    const b = show(after, p);
+    if (typeof a !== "string" || typeof b !== "string") return false; // added or removed
+    if (maskPins(a) !== maskPins(b)) return false;
+  }
+  return true;
+}
+
+module.exports = { OFF_PATH_DIRS, OFF_PATH_FILES, isOffPublishPath, touchesPublishPath, maskPins, siteBumpIsPinOnly };

@@ -412,7 +412,7 @@ required context has one publisher"). → `docs/CONTRIBUTING.md`.
 Green unit-lints are **NOT** "done": they routinely ship a LIVE regression. Done
 also requires (1) the prod-mutate loop (`cms-publish-loop-prod.yml`, plus
 `cms-media-roundtrip.yml` where relevant) driven to a real GREEN run — a
-skipped run is not a validation (a bump push runs only the host loop); (2) every
+skipped run is not a validation (a bump push runs at most the host loop); (2) every
 workflow in ALL THREE repos run after the last real push and latest SUCCESS (here:
 **Self CI green**); (3) no OPTIONAL check left red. Apply it after the consumer bump. Delegated work is done
 when a named verifier exits 0 (consumer bump: `scripts/verify-consumer-pins.sh`).

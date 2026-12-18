@@ -9,8 +9,10 @@
 //   * no release.yml run here is unfinished (a bump merging while a release
 //     validates fails that release: docs/OPERATIONS.md, "One release at a
 //     time"), and
-//   * no open, non-draft pull request here is about to merge: auto-merge is
-//     armed on it, or a check on its head is still running.
+//   * no open, non-draft pull request here has a check still running on its
+//     head (a PR that may be about to merge). Armed auto-merge alone does not
+//     count: an agents-md-sync PR sat armed and unmerged for up to 12.5 days
+//     (PRs 1131, 1095, 1263, 1349), which would have held every bump at the cap.
 // After CAP_MS the pull-request condition is dropped (a PR armed but stuck
 // must not hold the sites back forever); an unfinished release always holds
 // the bump, because bumping under it fails that release. BUMP_NOW skips the
@@ -43,10 +45,10 @@ function releaseInFlight(runs, currentRunId = null) {
 }
 
 // Is this open pull request about to merge? `checkRuns` are its head's check
-// runs. A draft never is. Armed auto-merge is, whatever its checks say.
+// runs. A draft never is; otherwise only while a check is still running, since
+// an armed PR whose checks have all finished is stuck, not merging.
 function prAboutToMerge(pr, checkRuns) {
   if (!pr || pr.draft) return false;
-  if (pr.auto_merge) return true;
   return (Array.isArray(checkRuns) ? checkRuns : []).some((c) => c && c.status !== "completed");
 }
 
@@ -116,10 +118,27 @@ async function busyPullRequests(repo) {
   const busy = [];
   for (const pr of prs) {
     if (pr.draft) continue;
-    const checks = pr.auto_merge ? [] : (await get(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`)).check_runs;
+    const checks = (await get(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`)).check_runs;
     if (prAboutToMerge(pr, checks)) busy.push(pr.number);
   }
   return busy;
+}
+
+const MAX_FAILED_POLLS = 5;
+
+// One poll's reads: the latest release, the sites that still need it, and
+// whether the pipe is busy.
+async function poll(repo, bumpNow) {
+  const latest = await latestRelease(repo);
+  const pending = [];
+  for (const site of SITES) {
+    if (siteNeedsBump(await siteState(site.repo, latest), latest)) pending.push(site);
+  }
+  if (pending.length === 0) return { latest, pending, releaseBusy: false, busyPrs: [] };
+  const runs = (await get(`repos/${repo}/actions/workflows/release.yml/runs?per_page=30`)).workflow_runs;
+  const releaseBusy = releaseInFlight(runs);
+  const busyPrs = releaseBusy || bumpNow ? [] : await busyPullRequests(repo);
+  return { latest, pending, releaseBusy, busyPrs };
 }
 
 async function main() {
@@ -133,26 +152,34 @@ async function main() {
   const startedAt = Date.now();
   let quietSince = null;
   let lastReason = "";
+  let failedPolls = 0;
 
   for (;;) {
-    const latest = await latestRelease(repo);
-    const pending = [];
-    for (const site of SITES) {
-      if (siteNeedsBump(await siteState(site.repo, latest), latest)) pending.push(site);
+    // A read error ends one poll, not the wait: one 502 or rate limit over
+    // hours of polling must not drop the bump. MAX_FAILED_POLLS in a row does.
+    let latest;
+    let pending;
+    let releaseBusy;
+    let busyPrs;
+    try {
+      ({ latest, pending, releaseBusy, busyPrs } = await poll(repo, bumpNow));
+      failedPolls = 0;
+    } catch (err) {
+      failedPolls += 1;
+      console.log(`${new Date().toISOString()} poll failed (${(err && err.name) || "error"}), ${failedPolls} in a row`);
+      if (failedPolls >= MAX_FAILED_POLLS) throw err;
+      await sleep(pollMs);
+      continue;
     }
     if (pending.length === 0) {
       console.log(`::notice::Every site is on ${latest} or has a bump PR open for it; nothing to dispatch.`);
       return;
     }
-    const runs = (await get(`repos/${repo}/actions/workflows/release.yml/runs?per_page=30`)).workflow_runs;
-    const releaseBusy = releaseInFlight(runs);
-    const busyPrs = releaseBusy || bumpNow ? [] : await busyPullRequests(repo);
     const now = Date.now();
     const d = decide({ releaseBusy, busyPrs, now, startedAt, quietSince, bumpNow, quietMs, capMs });
     quietSince = d.quietSince;
     if (d.reason !== lastReason) console.log(`${new Date(now).toISOString()} ${d.action}: ${d.reason}`);
     lastReason = d.reason;
-
     if (d.action === "dispatch") {
       for (const site of pending) {
         const token = env[site.tokenEnv];

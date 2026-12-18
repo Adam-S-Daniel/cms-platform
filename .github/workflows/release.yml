@@ -350,7 +350,7 @@ jobs:
 
       # Down-sync: hand the site bump to site-bump-when-quiet.yml, which
       # dispatches each consumer's platform-bump once no release is unfinished
-      # and no pull request here is about to merge (cap 4 hours). Releases cut
+      # and no pull request here has checks running (cap 4 hours). Releases cut
       # close together then reach the sites as ONE bump and one round of
       # real-prod loops (Dec 18 2026 decision; docs/OPERATIONS.md). The
       # consumer callers have no cron backstop, so this is the only automatic
@@ -359,11 +359,15 @@ jobs:
       # FAIL-OPEN by design: a failed dispatch is a warning, never a job
       # failure, since the release is already published. The warning names the
       # command to run by hand.
+      # It also runs when an earlier step of this job failed: a waiter from an
+      # earlier release may have given up waiting on THIS run, so starting one
+      # here keeps that earlier release's bump from being lost (the waiter
+      # bumps to releases/latest, whatever this run tagged).
       # A prerelease is validated on ONE consumer PR, pinned by hand, and is
       # never bumped into a site (platform-bump resolves releases/latest, which
       # skips prereleases). Don't dispatch.
       - name: Hand the site bumps to the quiet-pipe waiter
-        if: ${{ inputs.prerelease != true }}
+        if: ${{ always() && inputs.prerelease != true }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

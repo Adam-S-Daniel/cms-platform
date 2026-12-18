@@ -182,6 +182,22 @@ runs:
           echo "::group::cms-recursion-gate[$RG_LOOP] platform files ${old_ref}..${new_ref}"
           printf '%s\n' "$files"
           echo "::endgroup::"
+          if ! git diff --name-only "$RG_BEFORE" "$RG_SHA" | E2E_DIR="$E2E_DIR" RG_BEFORE="$RG_BEFORE" RG_SHA="$RG_SHA" node -e '
+            const { spawnSync } = require("child_process");
+            const show = (rev, p) => { const r = spawnSync("git", ["show", `${rev}:${p}`], { encoding: "utf8", maxBuffer: 16 << 20 }); return r.status === 0 ? r.stdout : null; };
+            let s = "";
+            process.stdin.on("data", (d) => (s += d)).on("end", () => {
+              try {
+                const { siteBumpIsPinOnly } = require(require("path").join(process.env.E2E_DIR, "publish-path.js"));
+                const paths = s.split("\n").map((x) => x.trim()).filter(Boolean);
+                process.exit(siteBumpIsPinOnly(paths, show, process.env.RG_BEFORE, process.env.RG_SHA) ? 0 : 1);
+              } catch (e) {
+                process.exit(1);
+              }
+            });
+          '; then
+            emit true "platform-bump push ${old_ref} → ${new_ref} changes the site beyond version pins (a seeded or reconciled caller, nudge contexts)"; exit 0
+          fi
           touches="$(printf '%s\n' "$files" | E2E_DIR="$E2E_DIR" node -e '
             let s = "";
             process.stdin.on("data", (d) => (s += d)).on("end", () => {
