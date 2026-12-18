@@ -137,6 +137,25 @@ def is_admin_path(path: str) -> bool:
     return path == "/admin" or path.startswith("/admin/")
 
 
+def page_view_path(record: dict, hosts: set[str]) -> str:
+    """The page a record is a view of, or "" when it is not a page view.
+
+    A page view is a GET answered 2xx or 304 with an HTML page, on one of the
+    site's `hosts`, outside /admin.
+    """
+    if hosts and _value(record, "x-host-header").lower() not in hosts:
+        return ""
+    if (_value(record, "cs-method") or "GET") != "GET":
+        return ""
+    status = _value(record, "sc-status")
+    if not (status.startswith("2") or status == "304"):
+        return ""
+    path = normalize_path(_value(record, "cs-uri-stem"))
+    if is_admin_path(path) or not is_html_request(path, _value(record, "sc-content-type")):
+        return ""
+    return path
+
+
 def referrer_domain(referrer: str) -> str:
     if not referrer:
         return ""
@@ -236,9 +255,7 @@ def rollup_day(records: Iterable[dict], day: str, site_host: str, self_domains: 
             if not bot and _value(r, "c-ip") not in scanners and not is_probe_path(path):
                 not_found[path] += 1
             continue
-        if not (status.startswith("2") or status == "304") or method != "GET":
-            continue
-        if not is_html_request(path, _value(r, "sc-content-type")):
+        if not page_view_path(r, hosts):
             continue
 
         if bot:

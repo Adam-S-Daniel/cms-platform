@@ -67,22 +67,29 @@ def is_test_request(record: dict) -> bool:
     return False
 
 
-def classify(records: Iterable[dict]) -> list[tuple[str, dict]]:
-    """[(segment, record)] for one UTC day's records, in their order."""
+def classify(records: Iterable[dict], counts: Iterable[int] | None = None) -> list[tuple[str, dict]]:
+    """[(segment, record)] for one UTC day's records, in their order.
+
+    `counts` (one per record) says how many identical requests each record
+    stands for, for records a query already grouped (trends_athena.py); the
+    answer is the same as classifying the requests one by one.
+    """
     records = list(records)
+    weights = [1] * len(records) if counts is None else list(counts)
     # A record with no address is its own client, so one bad line cannot
     # pull every other address-less line into its segment.
     clients = [_value(r, "c-ip") or f"\0{i}" for i, r in enumerate(records)]
     tests: set[str] = set()
     scanners: set[str] = set()
     not_found: Counter = Counter()
-    for client, r in zip(clients, records):
+    for client, r, weight in zip(clients, records, weights, strict=True):
         if is_test_request(r):
             tests.add(client)
         if is_probe_path(_value(r, "cs-uri-stem")):
             scanners.add(client)
         if _value(r, "sc-status") == "404":
-            not_found[client] += 1
+            # Requests with no address are each their own client, grouped or not.
+            not_found[client] += 1 if client.startswith("\0") else weight
     scanners |= {c for c, n in not_found.items() if n >= SCANNER_404S}
 
     out = []

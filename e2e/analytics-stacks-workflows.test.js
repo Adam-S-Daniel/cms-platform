@@ -199,6 +199,22 @@ test.describe("analytics-rollup.yml currency gate (#1331)", () => {
     expect(cleanup.run).toContain('"$CURRENCY" == "unknown"');
   });
 
+  test("trends run on their own name, after the archive, and clean up the same way", () => {
+    const all = steps(rollup.jobs.modules);
+    const at = (re) => all.findIndex((s) => re.test(String(s.name || "")));
+    const query = all[at(/^Trends: query/)];
+    expect(query.if).toContain("!cancelled()");
+    expect(query.if).toContain("steps.settings.outputs.trends == 'athena'");
+    expect(at(/^Trends: query/)).toBeGreaterThan(at(/^Archive: upload/));
+    // Nothing is uploaded unless this run made an index.
+    expect(all[at(/^Trends: upload/)].if).toContain("steps.trends.outputs.made == 'true'");
+    const cleanup = all[at(/^Trends: remove/)];
+    expect(cleanup.if).toContain("steps.settings.outputs.trends == ''");
+    expect(cleanup.env.CURRENCY).toBe("${{ needs.currency.outputs.state }}");
+    expect(cleanup.run).toContain('"$CURRENCY" == "unknown"');
+    expect(rollup.jobs.rollup.steps.some((s) => /Trends/.test(String(s.name || "")))).toBe(false);
+  });
+
   test("the example caller passes no platform_ref and does pass the check role", () => {
     const job = example("analytics-rollup.yml").jobs.rollup;
     expect(Object.keys(job.with || {})).not.toContain("platform_ref");

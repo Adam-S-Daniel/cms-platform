@@ -10,7 +10,8 @@ the file reaches the job.
 `cms.analytics.modules` is optional; left out (or empty) means no modules.
 Anything else that is not a mapping of known kinds to known implementation
 names is refused with exit 1 and a message built from KINDS: a typo must not
-silently turn a module off.
+silently turn a module off. So is a module whose REQUIRES entry is not turned
+on beside it.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import sys
 
 import yaml
 
-from analytics_modules import KINDS
+from analytics_modules import KINDS, REQUIRES
 
 
 class ConfigError(ValueError):
@@ -65,6 +66,11 @@ def read(text: str) -> dict[str, str]:
                 f"(or left out to turn it off); got {_shown(value)}"
             )
         chosen[kind] = value
+    for (kind, value), (needed_kind, needed) in REQUIRES.items():
+        if chosen[kind] == value and chosen[needed_kind] != needed:
+            raise ConfigError(
+                f"cms.analytics.modules.{kind}: {value} needs {needed_kind}: {needed}, which is not turned on"
+            )
     return chosen
 
 

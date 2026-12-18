@@ -79,6 +79,71 @@
       </div>
       <p class="an-caveat">Values seen fewer than 3 times in a day are grouped as "Other".</p>
 
+      <!-- Optional: the trends module (cms.analytics.modules.trends,
+           docs/SITE-ANALYTICS.md). trends.js shows it only when the site has
+           trends; remove both and the rest of the page is unchanged. -->
+      <section id="trends" class="an-reports" aria-labelledby="trends-title" hidden>
+        <div class="an-reports-head">
+          <div>
+            <h2 id="trends-title">Trends</h2>
+            <p class="an-caveat" id="trends-note"></p>
+          </div>
+          <div class="an-reports-controls">
+            <div class="an-range" role="group" aria-label="Who sent the requests, by month" id="trends-segments"></div>
+          </div>
+        </div>
+        <section class="an-stats" aria-label="Newest month and all time" id="trends-stats"></section>
+        <section class="an-card" aria-labelledby="trends-monthly-title">
+          <div class="an-card-head">
+            <h3 class="an-panel-title" id="trends-monthly-title">Page views and visitors per month</h3>
+            <ul class="an-legend" aria-hidden="true">
+              <li><span class="an-key an-key-views"></span>Page views</li>
+              <li><span class="an-key an-key-visitors"></span>Visitors</li>
+            </ul>
+          </div>
+          <div class="an-chart" id="trends-monthly"></div>
+          <p class="an-caveat">Visitors are estimated: one per scrambled address and browser a month. Test runs and scanners are counted apart here, so these can be lower than the daily numbers above.</p>
+          <details class="an-table-toggle">
+            <summary>Show the numbers as a table</summary>
+            <table class="an-table" id="trends-monthly-table">
+              <thead><tr><th scope="col">Month</th><th scope="col">Page views</th><th scope="col">Visitors</th><th scope="col">Days with data</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </details>
+        </section>
+        <section class="an-card" id="trends-pages-card" aria-labelledby="trends-pages-title" hidden>
+          <div class="an-card-head">
+            <h3 class="an-panel-title" id="trends-pages-title">One page over time</h3>
+            <label class="an-pick">Page <select id="trends-pages-select"></select></label>
+          </div>
+          <p class="an-caveat" id="trends-pages-note" aria-live="polite"></p>
+          <div class="an-chart" id="trends-pages"></div>
+          <details class="an-table-toggle">
+            <summary>Show every page as a table</summary>
+            <table class="an-table" id="trends-pages-table">
+              <thead><tr><th scope="col">Page</th><th scope="col">First month</th><th scope="col">Views</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </details>
+        </section>
+        <section class="an-card" id="trends-referrers-card" aria-labelledby="trends-referrers-title" hidden>
+          <div class="an-card-head">
+            <h3 class="an-panel-title" id="trends-referrers-title">One referring site over time</h3>
+            <label class="an-pick">Site <select id="trends-referrers-select"></select></label>
+          </div>
+          <p class="an-caveat" id="trends-referrers-note" aria-live="polite"></p>
+          <div class="an-chart" id="trends-referrers"></div>
+          <details class="an-table-toggle">
+            <summary>Show every site as a table</summary>
+            <table class="an-table" id="trends-referrers-table">
+              <thead><tr><th scope="col">Site</th><th scope="col">First month</th><th scope="col">Views</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </details>
+        </section>
+        <p class="an-caveat">Pages and sites count views by people. A month with fewer than 3 views is left out.</p>
+      </section>
+
       <!-- Optional: the nightly report module (cms.analytics.modules.report,
            docs/SITE-ANALYTICS.md). reports.js shows it only when the site
            has reports; remove both and the page above is unchanged. -->
@@ -112,6 +177,7 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script src="analytics.js"></script>
+  <script src="trends.js"></script>
   <script src="reports.js"></script>
 </body>
 </html>
