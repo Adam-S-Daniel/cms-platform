@@ -239,8 +239,11 @@ module Jekyll
       return html if noindex?(html)
 
       meta = "<meta name=\"robots\" content=\"#{ROBOTS}\">"
-      opening = [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /<!doctype[^>]*>/i].find { |tag| html.match?(tag) }
-      opening ? html.sub(opening) { |tag| "#{tag}\n#{meta}" } : "#{meta}\n#{html}"
+      # The tag's end is a plain search: `[^>]*>` in the pattern would be slow on
+      # a page with many unclosed tags.
+      start = [/<head[\s>]/i, /<html[\s>]/i, /<!doctype[\s>]/i].filter_map { |tag| html.index(tag) }.first
+      stop = start && html.index('>', start)
+      stop ? "#{html[0..stop]}\n#{meta}#{html[(stop + 1)..]}" : "#{meta}\n#{html}"
     end
 
     # Names of the `_tags/` entries apply_tag stamped. Every public tag

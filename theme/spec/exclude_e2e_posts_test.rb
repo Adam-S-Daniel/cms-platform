@@ -217,6 +217,18 @@ run('stamp_tag_page: noindex, out of the sitemap, feed_exclude; an existing robo
   check(kept['robots'] == 'noindex', 'an existing robots value must be kept')
 end
 
+run('ensure_noindex: the tag goes right after <head>, else <html>, else the doctype, else first') do
+  meta = '<meta name="robots" content="noindex,nofollow">'
+  { '<!doctype html><html><head lang="x"><title>t</title></head></html>' => "<!doctype html><html><head lang=\"x\">\n#{meta}<title>",
+    '<html lang="en"><header>h</header></html>' => "<html lang=\"en\">\n#{meta}<header>",
+    '<!DOCTYPE html><p>x</p>' => "<!DOCTYPE html>\n#{meta}<p>",
+    '<p>x</p>' => "#{meta}\n<p>",
+    '<p>x</p><head ' => "#{meta}\n<p>" }.each do |html, want|
+    got = E.ensure_noindex(html)
+    check(got.include?(want), "#{html.inspect} became #{got.inspect}")
+  end
+end
+
 # ── result ─────────────────────────────────────────────────────────────────
 
 if @failures.empty?
