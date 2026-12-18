@@ -107,6 +107,18 @@ test("one month is numbers, not a one-bar chart", async ({ page }) => {
   await expect(page.locator("#trends-monthly")).toContainText("two months");
 });
 
+test("a month with no data breaks the line and says so", async ({ page }) => {
+  const files = trends();
+  files["trends/monthly.json"].days = [27, 0, 15];
+  await open(page, files);
+  await expect(page.locator("#trends-monthly .an-hit").nth(1)).toHaveAttribute("aria-label", /: No data$/);
+  await expect(page.locator("#trends-monthly .an-dot")).toHaveCount(2);
+  expect(await page.locator("#trends-monthly .an-line").getAttribute("d")).toMatch(/^M[^ML]+M[^ML]+$/);
+  // The page that first appeared that month, and the month after it.
+  await expect(page.locator("#trends-pages .an-hit").nth(0)).toHaveAttribute("aria-label", /: No data$/);
+  await expect(page.locator("#trends-pages .an-hit").nth(1)).toHaveAttribute("aria-label", /: Fewer than 3 views$/);
+});
+
 test("the section fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await open(page, trends());

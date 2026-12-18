@@ -50,7 +50,8 @@
   }
 
   // Bars for `bar`, and a line for `line` when a point has one. Both are
-  // counts, on the one y-axis. points: [{ month, bar, line, text }].
+  // counts, on the one y-axis. The line breaks where a point has none.
+  // points: [{ month, bar, line, text }].
   function chart(host, points, title) {
     host.textContent = '';
     const W = Math.max(280, Math.round(host.clientWidth || 720)), H = 220, L = 44, R = 8, T = 8, B = 24;
@@ -84,7 +85,7 @@
       if ((points.length - 1 - i) % every === 0) {
         svg('text', { class: 'an-axis-text', x: mid, y: H - 6, 'text-anchor': 'middle' }, root).textContent = monthName(p.month);
       }
-      if (p.line !== undefined) line.push([mid, y(p.line)]);
+      line.push(p.line === undefined ? null : [mid, y(p.line)]);
       const hit = svg('rect', { class: 'an-hit', x: L + i * step, y: T, width: step, height: floor - T, tabindex: 0, role: 'img', 'aria-label': `${monthName(p.month)}: ${p.text}` }, col);
       const on = () => {
         col.classList.add('is-active');
@@ -100,10 +101,12 @@
       hit.addEventListener('mouseleave', off);
       hit.addEventListener('blur', off);
     });
-    if (line.length) {
-      svg('path', { class: 'an-line an-through', d: 'M' + line.map((p) => p.map((n) => n.toFixed(1)).join(',')).join('L') }, root);
-      if (line.length <= 36) line.forEach(([cx, cy]) => svg('circle', { class: 'an-dot an-through', cx, cy, r: 4 }, root));
-    }
+    const d = line.map((p, i) => (p ? (line[i - 1] ? 'L' : 'M') + p.map((n) => n.toFixed(1)).join(',') : '')).join('');
+    if (d) svg('path', { class: 'an-line an-through', d }, root);
+    // A month between two gaps has no line through it, so it always gets its dot.
+    line.forEach((p, i) => {
+      if (p && (line.length <= 36 || (!line[i - 1] && !line[i + 1]))) svg('circle', { class: 'an-dot an-through', cx: p[0], cy: p[1], r: 4 }, root);
+    });
     host.appendChild(tip);
   }
 
@@ -173,11 +176,11 @@
       chartOrNote($('trends-monthly'), data.months.map((month, i) => ({
         month,
         bar: s.views[i],
-        line: s.visitors[i],
-        text: `${fmt.format(s.views[i])} page views · ${fmt.format(s.visitors[i])} visitors${partial(i)}`,
+        line: data.days[i] ? s.visitors[i] : undefined,
+        text: !data.days[i] ? 'No data' : `${fmt.format(s.views[i])} page views · ${fmt.format(s.visitors[i])} visitors${partial(i)}`,
       })), 'Page views and visitors per month');
       table($('trends-monthly-table').tBodies[0], data.months.map((m, i) => [
-        monthName(m), fmt.format(s.views[i]), fmt.format(s.visitors[i]), `${data.days[i]} of ${daysIn(m)}`,
+        monthName(m), data.days[i] ? fmt.format(s.views[i]) : '–', data.days[i] ? fmt.format(s.visitors[i]) : '–', `${data.days[i]} of ${daysIn(m)}`,
       ]).reverse());
     }
     const host = $('trends-segments');
@@ -196,7 +199,7 @@
   }
 
   // ── One page, or one referring site, since it first appeared ────────────
-  function renderItems(name, data) {
+  function renderItems(name, data, hasData) {
     const select = $(`trends-${name}-select`);
     data.items.forEach((it, i) => {
       const o = el('option', '', it.label);
@@ -209,7 +212,7 @@
       $(`trends-${name}-note`).textContent = `${fmt.format(it.total)} views since ${monthName(it.first)}.`;
       chartOrNote($(`trends-${name}`), data.months.slice(from).map((month, i) => {
         const v = it.views[from + i];
-        return { month, bar: v || 0, text: v === null ? 'Fewer than 3 views' : `${fmt.format(v)} views` };
+        return { month, bar: v || 0, text: !hasData(month) ? 'No data' : v === null ? 'Fewer than 3 views' : `${fmt.format(v)} views` };
       }), `Views per month: ${it.label}`);
     }
     select.addEventListener('change', draw);
@@ -235,9 +238,10 @@
       ? `${dayName(index.first_day)} to ${dayName(index.last_day)} (UTC), updated nightly.`
       : 'Updated nightly.';
     renderMonthly(monthly);
+    const hasData = (month) => monthly.days[monthly.months.indexOf(month)] > 0;
     for (const [i, name] of [[1, 'pages'], [2, 'referrers']]) {
       const data = cleanItems(files[i]);
-      if (data) renderItems(name, data);
+      if (data) renderItems(name, data, hasData);
     }
     $('trends').hidden = false; // shown first: a chart is drawn at its box's width
     redraws.forEach((draw) => draw());

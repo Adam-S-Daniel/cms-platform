@@ -17,6 +17,10 @@ a second time in SQL, so the numbers cannot drift apart, and a rule that
 changes applies to the whole history on the next run. Every run rebuilds every
 file.
 
+A table that stops matching the archive does not fail a query: it answers with
+nulls, or with nothing at all. So the archive is listed first, and the run
+fails unless every archived day that has requests is in the result.
+
 The query result holds pseudonyms and user agents, as the archive does. It
 stays in the same private bucket under athena-results/ for 7 days (the
 analytics stack's lifecycle rule) and in the job's temporary folder. The files
@@ -55,6 +59,8 @@ from pathlib import Path
 from analytics_rollup.rollup import MIN_COUNT, page_view_path, referrer_domain, site_hosts
 from analytics_stacks.aws import Aws, AwsError
 
+from analytics_modules.log_archive_scrambled_ips import PREFIX as ARCHIVE_PREFIX
+from analytics_modules.log_archive_scrambled_ips import archived_days, build_day
 from analytics_modules.segments import ALL, SEGMENTS, classify
 
 VERSION = 1
@@ -82,8 +88,7 @@ COLUMNS = {
 }
 _SELECTED = ", ".join(COLUMNS)
 QUERY = (
-    f"SELECT {_SELECTED}, count(*) AS requests FROM {TABLE} "
-    f"WHERE day IS NOT NULL GROUP BY {_SELECTED} ORDER BY day"
+    f"SELECT {_SELECTED}, count(*) AS requests FROM {TABLE} GROUP BY {_SELECTED} ORDER BY day"
 )
 
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -99,6 +104,24 @@ def names(site_host: str) -> tuple[str, str]:
     """(workgroup, database) of the site's analytics stack."""
     prefix = site_host.replace(".", "-")
     return f"{prefix}-analytics", f"{prefix.replace('-', '_')}_analytics"
+
+
+# ── The archive ─────────────────────────────────────────────────────────────
+
+
+def days_with_requests(aws: Aws, bucket: str) -> set[str]:
+    """Every archived day, less the days archived with no requests at all."""
+    listing = aws.call(
+        "s3api", "list-objects-v2", "--bucket", bucket, "--prefix", f"{ARCHIVE_PREFIX}/",
+        "--query", "Contents[].[Key, Size]", "--output", "text", parse=False,
+    )
+    empty_size = len(build_day([], "", b"")[0])
+    keys = []
+    for line in str(listing).splitlines():
+        key, _, size = line.partition("\t")
+        if size.strip().isdigit() and int(size) > empty_size:
+            keys.append(key)
+    return archived_days("\n".join(keys))
 
 
 # ── Athena ──────────────────────────────────────────────────────────────────
@@ -156,8 +179,9 @@ def read_rows(path: Path) -> Iterator[tuple[dict, int]]:
                 requests = int(row["requests"])
             except (KeyError, TypeError, ValueError):
                 raise TrendsError("the result does not have the expected columns") from None
-            if _DAY_RE.match(record["date"]):
-                yield record, requests
+            if not _DAY_RE.match(record["date"]):
+                raise TrendsError("the result has requests with no day; the table does not match the archive")
+            yield record, requests
 
 
 # ── Counting ────────────────────────────────────────────────────────────────
@@ -230,8 +254,13 @@ def by_month(counts: dict[str, Counter], months: list[str], top: int) -> dict:
     return {"version": VERSION, "months": months, "items": items, "other": other}
 
 
-def build(rows: Iterable[tuple[dict, int]], site_host: str, self_domains: Iterable[str], now: str) -> dict[str, dict]:
-    """{file name without .json: content}, or {} when the archive has no requests. `rows` come in day order."""
+def build(
+    rows: Iterable[tuple[dict, int]], site_host: str, self_domains: Iterable[str], now: str, expected: set[str] = frozenset(),
+) -> dict[str, dict]:
+    """{file name without .json: content}, or {} when there are no requests.
+
+    `rows` come in day order. `expected` are days that must be among them.
+    """
     totals = Totals(site_host, self_domains)
     first_day = last_day = ""
     for day, group in itertools.groupby(rows, key=lambda row: row[0]["date"]):
@@ -239,6 +268,11 @@ def build(rows: Iterable[tuple[dict, int]], site_host: str, self_domains: Iterab
             raise TrendsError("the result is not in day order")  # a split day would be classified in halves
         totals.add_day(day, list(group))
         first_day, last_day = first_day or day, day
+    missing = expected - {day for days in totals.days.values() for day in days}
+    if missing:
+        raise TrendsError(
+            f"{len(missing)} of {len(expected)} archived days are missing from the result; the table does not match the archive"
+        )
     if not last_day:
         return {}
     months = month_range(first_day[:7], last_day[:7])
@@ -278,12 +312,13 @@ def cmd_build(args: argparse.Namespace, aws: Aws) -> int:
     if not _HOST_RE.match(args.site_host):
         raise TrendsError("the site host is not a plain DNS name")
     workgroup, database = names(args.site_host)
+    expected = days_with_requests(aws, args.bucket)  # before the query, so each of these is there to be read
     query_id = run_query(aws, workgroup, database, args.bucket)
     args.work.mkdir(parents=True, exist_ok=True)
     result = args.work / "result.csv"
     aws.call("s3", "cp", f"s3://{args.bucket}/{RESULTS_PREFIX}/{query_id}.csv", str(result), "--only-show-errors", parse=False)
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    files = build(read_rows(result), args.site_host, args.self_domain, now)
+    files = build(read_rows(result), args.site_host, args.self_domain, now, expected)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, content in files.items():
         text = json.dumps(content, separators=(",", ":"), ensure_ascii=False) + "\n"

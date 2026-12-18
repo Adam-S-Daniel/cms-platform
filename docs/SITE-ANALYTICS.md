@@ -290,7 +290,10 @@ in Athena.
   requests, then classifies the groups in Python with `segments.py`, the code
   the GoAccess reports use, and counts a page view by the rollup's own rule
   (`page_view_path`). No rule is repeated in SQL. Every night rebuilds every
-  file, so a changed rule applies to all of history.
+  file, so a changed rule applies to all of history. A table that stops
+  matching the archive answers with nothing rather than an error, so the job
+  lists the archive first and fails if an archived day is missing from the
+  result.
 - **Files** under `trends/`: `index.json`; `monthly.json` (page views and
   visitors per month and segment); `pages.json` (the top 100 pages by people's
   views, each with its first month and views per month) and `referrers.json`
@@ -310,7 +313,8 @@ in Athena.
 
 #### Ad-hoc SQL in the Athena console
 
-1. Sign in to AWS, open
+1. Sign in to AWS with the `admin` profile's role (`readonly` and
+   `site-operator` can't start a query), open
    [Athena's query editor](https://us-east-1.console.aws.amazon.com/athena/home?region=us-east-1#/query-editor)
    (us-east-1) and choose the workgroup `<prefix>-analytics` at the top right.
    Not `primary`, which has neither the result folder nor the scan limit.
@@ -330,7 +334,7 @@ WHERE path = '/blog/2026/12/01/example/' AND method = 'GET' AND status IN ('200'
 GROUP BY day ORDER BY day;
 
 -- Referring sites in one month
-SELECT url_extract_host(url_decode(referrer)) AS site, count(*) AS requests
+SELECT url_extract_host(try(url_decode(referrer))) AS site, count(*) AS requests
 FROM requests
 WHERE month = '2026/12' AND referrer <> '-'
 GROUP BY 1 ORDER BY requests DESC LIMIT 50;
@@ -354,7 +358,8 @@ pseudonym with a user agent), so don't paste them anywhere public.
   but never an address, a full referring URL or a per-visitor row.
 - Trends (optional, above) hold counts per month. A page or referring domain
   seen fewer than 3 times in a month is left out of that month and counted in
-  `other`. The query result behind them does hold pseudonyms and user agents,
+  `other`. The months are whole, so a page's monthly count also includes days
+  when the daily file had folded it into `other`. The query result behind them does hold pseudonyms and user agents,
   as the archive does: it stays in the same private bucket for 7 days, where
   the API can't read it, and the job deletes its copy.
 - Nothing about visitors reaches a GitHub repository, a CI log or a workflow

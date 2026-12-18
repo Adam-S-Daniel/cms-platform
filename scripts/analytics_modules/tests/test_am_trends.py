@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 from analytics_modules import trends_athena as trends
+from analytics_modules.log_archive_scrambled_ips import build_day, key_for
 from analytics_modules.scramble import FIELDS
 from analytics_modules.segments import ALL, SCANNER_404S, SEGMENTS, classify
 from analytics_rollup.rollup import MIN_COUNT, rollup_day
@@ -158,13 +159,17 @@ def test_days_out_of_order_are_refused():
 
 
 class FakeAthena:
-    def __init__(self, states=("QUEUED", "RUNNING", "SUCCEEDED"), rows=(), location=None, error=None, columns=None):
+    def __init__(self, states=("QUEUED", "RUNNING", "SUCCEEDED"), rows=(), location=None, error=None, columns=None,
+                 archive=()):
         self.states, self.rows, self.calls = list(states), rows, []
         self.location = location or f"s3://{BUCKET}/athena-results/{QUERY_ID}.csv"
+        self.archive = archive  # (day, size)
         self.error, self.columns = error, columns or [*trends.COLUMNS, "requests"]
 
     def __call__(self, args):
         self.calls.append(args)
+        if args[:2] == ["s3api", "list-objects-v2"]:
+            return Result(0, "".join(f"{key_for(d)}\t{size}\n" for d, size in self.archive) or "None\n", "")
         if args[:2] == ["athena", "start-query-execution"]:
             return Result(0, json.dumps({"QueryExecutionId": QUERY_ID}), "")
         if args[:2] == ["athena", "get-query-execution"]:
@@ -196,7 +201,7 @@ def command(tmp_path, *extra):
 
 def test_build_command_end_to_end(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(trends.time, "sleep", lambda s: None)
-    fake = FakeAthena(rows=group(MIXED))
+    fake = FakeAthena(rows=group(MIXED), archive=[("2026-12-01", 900)])
     assert trends.main(command(tmp_path), Aws(fake)) == 0
     [start] = fake.named("start-query-execution")
     assert start[start.index("--work-group") + 1] == "example-com-analytics"
@@ -209,10 +214,38 @@ def test_build_command_end_to_end(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out == "trends: 1 days in 1 months, 4 files\n"
 
 
-def test_an_empty_result_writes_nothing(tmp_path, monkeypatch):
+EMPTY_DAY = len(build_day([], "2026-12-02", b"x" * 32)[0])
+
+
+@pytest.mark.parametrize("archive", [[], [("2026-12-02", EMPTY_DAY)]])
+def test_an_archive_with_no_requests_writes_nothing(tmp_path, monkeypatch, capsys, archive):
     monkeypatch.setattr(trends.time, "sleep", lambda s: None)
-    assert trends.main(command(tmp_path), Aws(FakeAthena(rows=[]))) == 0
+    assert trends.main(command(tmp_path), Aws(FakeAthena(rows=[], archive=archive))) == 0
     assert list((tmp_path / "out").iterdir()) == []
+    assert "no requests yet" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rows, missing", [([], "2 of 2"), (group(MIXED), "1 of 2")])
+def test_an_archived_day_missing_from_the_result_fails(tmp_path, monkeypatch, capsys, rows, missing):
+    """A table that no longer matches the archive answers with nothing, not with an error."""
+    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
+    archive = [("2026-12-01", 900), ("2026-12-02", 900), ("2026-12-03", EMPTY_DAY)]
+    assert trends.main(command(tmp_path), Aws(FakeAthena(rows=rows, archive=archive))) == 1
+    assert f"{missing} archived days are missing" in capsys.readouterr().out
+    assert not (tmp_path / "out").exists()
+
+
+def test_requests_with_no_day_fail(tmp_path, monkeypatch, capsys):
+    """What a lost `mapping.day` gives: every row, with a null day."""
+    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
+    assert "WHERE" not in trends.QUERY  # nothing filters such rows out unseen
+    assert trends.main(command(tmp_path), Aws(FakeAthena(rows=[(rec(day=""), 5)]))) == 1
+    assert "no day" in capsys.readouterr().out
+
+
+def test_only_a_day_archived_with_no_requests_is_excused():
+    fake = FakeAthena(archive=[("2026-12-01", EMPTY_DAY + 1), ("2026-12-02", EMPTY_DAY)])
+    assert trends.days_with_requests(Aws(fake), BUCKET) == {"2026-12-01"}
 
 
 def test_a_failed_query_prints_no_reason(tmp_path, capsys):
@@ -228,7 +261,7 @@ def test_a_refused_call_prints_the_code_only(tmp_path, capsys):
         return Result(254, "", "An error occurred (AccessDeniedException) when calling X: arn:aws:athena:us-east-1:111122223333:workgroup/x")
 
     assert trends.main(command(tmp_path), Aws(refused)) == 1
-    assert capsys.readouterr().out == "::error::trends: athena start-query-execution failed (AccessDeniedException)\n"
+    assert capsys.readouterr().out == "::error::trends: s3api list-objects-v2 failed (AccessDeniedException)\n"
 
 
 def test_an_overdue_query_is_stopped():
@@ -283,6 +316,7 @@ def test_the_table_maps_every_archived_field():
     assert tuple(read.values()) == FIELDS
     assert {c: read[c] for c in trends.COLUMNS} == trends.COLUMNS
     assert serde["case.insensitive"] == "false"
+    assert "ignore.malformed.json" not in serde  # a bad line fails the query; it is not counted as nulls
     assert table["Name"] == trends.TABLE
 
 
