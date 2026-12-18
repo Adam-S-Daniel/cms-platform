@@ -514,8 +514,10 @@ with the digest of the platform commit the reusable runs at (resolved from
 `modules` runs only on `current` or `unknown`; on anything else `currency` is
 red with the fix, and the scheduled-run health audit files it on the site's
 `ci` issue. `rollup` never waits: the daily counts need no new grants. A
-skipped night is safe, because the archive and the report rebuild the days
-they missed from the raw logs, which are kept 90 days.
+short gap is safe: the archive rebuilds the days it missed from the raw logs
+(kept 90 days), and the report from the archive. But a missed day can be
+archived only while its month's salt exists, and S3 deletes a salt 40 days
+after it was made, so a longer gap can lose days for good.
 
 **The deploy.** `analytics-stacks.yml`, from the thin caller
 `examples/site/.github/workflows/analytics-stacks.yml` (a push to `main` that

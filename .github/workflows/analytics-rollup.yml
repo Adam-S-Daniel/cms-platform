@@ -40,8 +40,8 @@
 # with the fix (approve or dispatch the site's `Analytics stacks` run, or the
 # hand-deploy command), and the scheduled-run health audit files it on the
 # site's `ci` issue. `rollup` never waits on it: the daily counts need no new
-# grants. Skipping is safe: the archive and the report rebuild skipped days
-# from the raw logs, which are kept 90 days.
+# grants. A short gap is safe: the archive rebuilds skipped days from the raw
+# logs (kept 90 days), but only while their month's salt exists (40 days).
 #
 # MODULES. The `modules` job runs the optional modules a site turns on in
 # _config.yml (`cms.analytics.modules`, scripts/analytics_modules/): each is a
