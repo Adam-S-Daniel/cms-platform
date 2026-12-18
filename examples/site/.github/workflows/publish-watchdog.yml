@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   sweep:
-    uses: Adam-S-Daniel/cms-platform/.github/workflows/publish-watchdog.yml@v0.1.238
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/publish-watchdog.yml@v0.1.239
     with:
       # A repository variable (comma-separated logins), so this caller carries no
       # site-specific value. Empty means issues are not assigned.
