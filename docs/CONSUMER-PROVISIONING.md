@@ -522,6 +522,34 @@ Pull requests and Checks read for the candidate gate. FAIL-OPEN for the fanout: 
 missing or expired token is a `::warning`, and that consumer gets no bump until someone
 runs `gh workflow run platform-bump.yml -R <owner>/<repo>`.
 
+## Private vulnerability reporting — the security.txt contact
+
+The theme writes `/.well-known/security.txt` (RFC 9116) on every build
+(`theme/lib/cms-platform-theme/security_txt.rb`). Its only contact is the site
+repository's private vulnerability reporting form,
+`https://github.com/<cms.repository>/security/advisories/new`. No email
+address is published, because a published address draws automated "beg
+bounty" mail; the form needs a GitHub account. Reports reach the repository's
+admins.
+
+- **Turn the form on** (Settings → Code security → Private vulnerability
+  reporting → Enable, or `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting`
+  from a session that may write repository settings). Without it the
+  security.txt link shows GitHub's "not enabled" page. Both consumers have it
+  on since 2026-12-18.
+- **Expires renews itself.** It is the build's UTC date plus 180 days, so each
+  production deploy publishes a new date. `deploy-production.yml` re-uploads
+  the file as `text/plain; charset=utf-8`. The daily `canary-prod.yml` run
+  checks the live file with `scripts/check-security-txt.js` and goes red,
+  filing the `production-canary` issue, once fewer than 60 days remain (that
+  is, after about four months with no production deploy). A manual
+  `deploy-production` dispatch renews it.
+- **Opting out:** `cms.security_txt: false` in `_config.yml` writes no file and
+  skips the canary check. A site that ships its own `.well-known/security.txt`
+  (with `include: [.well-known]`) keeps it, and the theme adds nothing.
+- The admin host redirects `/.well-known/security.txt` to the apex like every
+  other public path; RFC 9116 allows the redirect.
+
 ## Quick checklist for a new consumer
 
 - [ ] `CMS_E2E_PAT` — fine-grained, this repo: Contents R/W + Pull requests R/W + **Issues R/W** + **Actions R/W** + **Deployments R/W** + **Commit statuses R** (+ be a reviewer of the `regression-review` environment)
@@ -532,3 +560,4 @@ runs `gh workflow run platform-bump.yml -R <owner>/<repo>`.
 - [ ] Optional: `SELF_ALERT_REPO` + `SELF_ALERT_APP_ID` (variables) + `SELF_ALERT_APP_PRIVATE_KEY` (secret) — a stuck publish also sends an email ("Stuck-publish email" above)
 - [ ] Optional: `PRIVACY_DENYLIST` (secret) — the privacy scan on pull requests and comments
 - [ ] Settings → General → **Allow auto-merge** = ON
+- [ ] Settings → Code security → **Private vulnerability reporting** = Enable (the security.txt contact, section above)

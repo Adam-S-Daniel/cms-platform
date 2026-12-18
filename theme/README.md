@@ -61,6 +61,7 @@ file) or setting `cms.logo_url`. The scaffolder seeds a "replace me" copy.
 | `listing_excerpt` | `listing_excerpt` filter: an excerpt safe to print in a listing (#1067) |
 | `normalize_empty_slug` | treats a saved `slug: ''` as no slug, so a post never serves at `/blog//` |
 | `rel_me_filter` | `rel_me_urls` filter for `<link rel="me">` (`docs/CROSS-POSTING.md`) |
+| `security_txt` | `/.well-known/security.txt` (RFC 9116): the repo's private vulnerability reporting form, a self-renewing Expires (`docs/CONSUMER-PROVISIONING.md`) |
 | `seo_image` | maps `featured_image:` to jekyll-seo-tag's `image:` (below) |
 
 - **`feed_stylesheet`** adds an `<?xml-stylesheet?>` to every Atom feed (per-tag
