@@ -28,17 +28,17 @@
  * fingerprint means nothing is skipped: the whole build is uploaded under
  * the current rules; the marker is removed first, so a deploy that then
  * fails leaves no record and the next one uploads in full again (even a
- * rollback to the old rules). The fingerprint also covers the Content-Type
- * the runner gives each extension in TYPED_EXTENSIONS, not the runner itself:
- * a new image, kernel or AWS CLI that types files the same way skips as
- * usual (typeRules). A file with any other extension is always uploaded.
- * Every sync excludes `.cms-platform/*`, so
+ * rollback to the old rules). Every sync excludes `.cms-platform/*`, so
  * `--delete` never prunes the marker; no build writes there (Jekyll leaves
  * dot directories out of `_site`). The marker is public like the rest of
  * the bucket and holds only that hash of public files.
  *
- * The reusables' `force_full_upload` input (FORCE_FULL_UPLOAD=true here)
- * still forces a full upload by hand; nothing needs it after a rule change.
+ * The fingerprint does not cover the runner. The AWS CLI guesses each
+ * upload's Content-Type from the file's extension, and an unchanged file
+ * keeps the Content-Type it was uploaded with. A runner that types an
+ * extension differently affects only new and changed files; the reusables'
+ * `force_full_upload` input (FORCE_FULL_UPLOAD=true here) re-types every
+ * file by hand. Nothing needs that input after a rule change.
  *
  * It never makes the sync upload less than it should. Every file it does not
  * skip gets a time newer than the listing's newest object, set before any
@@ -67,32 +67,6 @@ const { execFileSync } = require("node:child_process");
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 // Under the destination prefix. Every sync excludes `.cms-platform/*`.
 const MARKER = ".cms-platform/upload-policy";
-// The files Python's `mimetypes`, inside the AWS CLI, reads over its own
-// table, in its order (mimetypes.knownfiles, which names one file twice); a
-// later one wins. Only the first exists on Ubuntu.
-const MIME_TYPES = "/etc/mime.types";
-const MIME_FILES = [
-  MIME_TYPES,
-  "/etc/httpd/mime.types",
-  "/etc/httpd/conf/mime.types",
-  "/etc/apache/mime.types",
-  "/etc/apache2/mime.types",
-  "/usr/local/etc/httpd/conf/mime.types",
-  "/usr/local/lib/netscape/mime.types",
-  "/usr/local/etc/httpd/conf/mime.types",
-  "/usr/local/etc/mime.types",
-];
-// The only extensions (lower case, "" for none) whose files can be skipped:
-// the fingerprint covers the Content-Type of each. Adding one uploads every
-// file once, like any edit here. Never add a compression suffix (gz, svgz):
-// the CLI types those by the name beneath it. Prefer extensions Ubuntu's
-// mime.types names (it has no `map`): typeRules ties any other to the exact
-// Python in the CLI, so two images with different ones would upload it all.
-const TYPED_EXTENSIONS = [
-  "", "avif", "css", "csv", "eot", "gif", "htm", "html", "ico", "ics", "jpeg", "jpg", "js", "json",
-  "md", "mjs", "mp3", "mp4", "otf", "pdf", "png", "svg", "ttf", "txt", "vcf", "wasm", "webm",
-  "webmanifest", "webp", "woff", "woff2", "xml", "xsl", "yaml", "yml",
-];
 // Relative to this script. Changing any byte of these re-uploads every file
 // once per prefix: they hold every sync command, filter and header.
 const FINGERPRINT_FILES = [
@@ -143,8 +117,7 @@ function md5Of(file) {
 // object in the listing, so the sync uploads it even when an earlier pass
 // against another prefix (deploy-preview's pr-<N>/ then cms-<slug>/) set it
 // back. Pure: `md5` is called only for a file whose size already matches a
-// single-part object. A file whose Content-Type the fingerprint does not
-// cover is "untyped", and uploaded.
+// single-part object.
 function planTouches({ local, remote, prefix, md5, now }) {
   const byKey = new Map();
   let newest = 0;
@@ -156,14 +129,13 @@ function planTouches({ local, remote, prefix, md5, now }) {
   }
   const fresh = new Date(Math.max(now, newest + 2000));
   const touches = [];
-  const counts = { matched: 0, changed: 0, new: 0, multipart: 0, untyped: 0 };
+  const counts = { matched: 0, changed: 0, new: 0, multipart: 0 };
   for (const f of local) {
     const o = byKey.get(prefix + f.rel);
     const etag = o ? String(o.ETag || "").replace(/^"|"$/g, "").toLowerCase() : "";
     const when = o ? Date.parse(o.LastModified) : NaN;
     let kind;
     if (!o) kind = "new";
-    else if (!TYPED_EXTENSIONS.includes(extensionOf(f.rel))) kind = "untyped";
     else if (!MD5_ETAG_RE.test(etag) || Number.isNaN(when)) kind = "multipart";
     else if (Number(o.Size) !== f.size || md5(f.rel) !== etag) kind = "changed";
     else kind = "matched";
@@ -173,61 +145,16 @@ function planTouches({ local, remote, prefix, md5, now }) {
   return { touches, counts };
 }
 
-// A file's extension as Python's os.path.splitext sees it, without the dot
-// and in its own case: "" for `CNAME` and `.gitkeep`.
-function extensionOf(rel) {
-  const base = rel.slice(rel.lastIndexOf("/") + 1).replace(/^\.+/, "");
-  const dot = base.lastIndexOf(".");
-  return dot < 0 ? "" : base.slice(dot + 1);
-}
-
-// What decides the Content-Type of each TYPED_EXTENSIONS file, as text.
-//
-// The AWS CLI guesses it with Python's `mimetypes`: the runner's mime.types
-// files first (the last line for an extension wins), then the table of the
-// Python built into the CLI. So an extension those files name is pinned by
-// its type there, and only one they do not name by the CLI's exact Python
-// (3.12.5, a patch release, added `md`). Nothing else in `aws --version` may
-// count: it also holds the CLI's release and the host's kernel, and GitHub
-// runs one image on two clouds with two kernels, so hashing the whole line
-// uploaded every file whenever a deploy landed on the other one (December
-// 2026: about half of all deploys). The CLI's major version stays in, for a
-// rewrite that stores objects differently.
-function typeRules(version, mimeTexts) {
-  const m = /^aws-cli\/(\d+)\.\S+ Python\/(\d+\.\S+) /.exec(`${version} `);
-  if (!m) throw new Error("unrecognized aws --version");
-  const types = new Map(TYPED_EXTENSIONS.filter(Boolean).map((ext) => [ext, `python${m[2]}`]));
-  for (const text of mimeTexts) {
-    for (const line of text.split("\n")) {
-      const words = line.split(/\s+/).filter(Boolean);
-      const comment = words.findIndex((w) => w.startsWith("#"));
-      const [type, ...exts] = comment < 0 ? words : words.slice(0, comment);
-      for (const ext of exts) if (types.has(ext)) types.set(ext, type);
-    }
-  }
-  return [`aws-cli/${m[1]}`, ...[...types].map(([ext, type]) => `${ext}=${type}`)].join("\n");
-}
-
-// SHA-256 over the upload rules: their files and typeRules, each
-// length-prefixed. Throws when one cannot be read: no fingerprint, no
+// SHA-256 over the upload rules' files, each length-prefixed. Nothing about
+// the runner goes in. Throws when a file cannot be read: no fingerprint, no
 // skipping.
-function fingerprint(scriptDir = __dirname, read = fs.readFileSync, run = execFileSync) {
+function fingerprint(scriptDir = __dirname, read = fs.readFileSync) {
   const h = crypto.createHash("sha256");
-  const part = (name, bytes) => {
-    h.update(`${name}\0${bytes.length}\0`);
+  for (const rel of FINGERPRINT_FILES) {
+    const bytes = read(path.join(scriptDir, rel));
+    h.update(`${rel}\0${bytes.length}\0`);
     h.update(bytes);
-  };
-  for (const rel of FINGERPRINT_FILES) part(rel, read(path.join(scriptDir, rel)));
-  const version = String(run("aws", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })).trim();
-  const mimeTexts = [];
-  for (const file of MIME_FILES) {
-    try {
-      mimeTexts.push(String(read(file)));
-    } catch (err) {
-      if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
-    }
   }
-  part("content types", Buffer.from(typeRules(version, mimeTexts)));
   return h.digest("hex");
 }
 
@@ -283,7 +210,7 @@ function commit(argv, { run, log, print }) {
   return 0;
 }
 
-function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync, print = () => fingerprint(__dirname, fs.readFileSync, run) } = {}) {
+function main(argv = process.argv.slice(2), { env = process.env, run = execFileSync, log = console.log, now = Date.now(), utimes = fs.utimesSync, print = fingerprint } = {}) {
   if (argv[0] === "--commit") return commit(argv.slice(1), { run, log, print });
   let dir;
   let dest;
@@ -311,7 +238,7 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
     const fresh = new Date(Math.max(now, newest + 2000));
     return {
       touches: local.map((f) => ({ rel: f.rel, mtime: fresh, skip: false })),
-      counts: { matched: 0, changed: local.length, new: 0, multipart: 0, untyped: 0 },
+      counts: { matched: 0, changed: local.length, new: 0, multipart: 0 },
     };
   };
   let plan;
@@ -355,11 +282,11 @@ function main(argv = process.argv.slice(2), { env = process.env, run = execFileS
     }
   }
   const c = plan.counts;
-  log(`skip-unchanged ${shape}: ${c.matched - failedSkips} unchanged (skipped), ${c.changed} changed, ${c.new} new, ${c.multipart + c.untyped} not comparable.`);
+  log(`skip-unchanged ${shape}: ${c.matched - failedSkips} unchanged (skipped), ${c.changed} changed, ${c.new} new, ${c.multipart} not comparable.`);
   return 0;
 }
 
-module.exports = { MARKER, MIME_TYPES, MIME_FILES, TYPED_EXTENSIONS, extensionOf, typeRules, clearMarker, FINGERPRINT_FILES, parseDest, listLocal, planTouches, listRemote, fingerprint, markerBody, markerMatches, main };
+module.exports = { MARKER, clearMarker, FINGERPRINT_FILES, parseDest, listLocal, planTouches, listRemote, fingerprint, markerBody, markerMatches, main };
 
 if (require.main === module) {
   process.exitCode = main();
