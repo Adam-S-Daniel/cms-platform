@@ -103,10 +103,8 @@ no backfill is planned; the file adds the fields git does not capture.
 ---
 
 ## 2026-12-18 — cms-platform/platform-release-and-bump — edit
-- Motivation: a hand-dispatched validation loop repeats a green run that already tested the same code (about 84 of 426 prod deploys Dec 10-17 were such repeats), and the skill still said `release.yml` dispatches the bumps
-- Change: Definition of done step 1 now says to check the loop's last green run before dispatching `cms-publish-loop-prod.yml`; the bump is described as dispatched by `site-bump-when-quiet.yml` once the pipe is quiet, with `bump_now` and a pointer to `docs/OPERATIONS.md`
-- Eval: not run: this changes a procedure step, so a skills-evals run is outstanding for platform-release-and-bump
-- Outcome: pending merge — an eval run is needed before the next consumer re-pin
+- Change: the bump is now described as dispatched by `site-bump-when-quiet.yml` once the pipe is quiet (not by `release.yml` directly), with `bump_now` and a pointer to `docs/OPERATIONS.md`
+- Eval: wording-only: one sentence corrects who dispatches the bump after #1364; no rule, command or trigger of the skill changed, and the frontmatter is untouched
 
 ## 2026-12-18 — cms-platform/admin-config-render, aws-bootstrap, browser-testing, ci-watcher-loops, cms-stuck-pr-triage, code-quality, post-failure-comment — edit
 - Change: corrected stale facts (admin legs are duration-packed bins, `analytics/` is a copied subdir and three more `window.CMS_*` globals, ACM certificates have no `DeletionPolicy: Retain`, the nudge cron lives in `scheduler.yml`, host loop runs over an hour, the log file is the only post-failure-comment input rule) and replaced a partial gating table in code-quality with a pointer to AGENTS.md "Self-CI lanes"
