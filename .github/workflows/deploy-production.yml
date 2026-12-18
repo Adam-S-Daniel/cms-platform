@@ -64,7 +64,7 @@ on:
         type: string
         default: ""
       preview_bucket:
-        description: "S3 bucket for previews; required when launch_preview_slug is set."
+        description: "S3 bucket the launch preview is published to: the previews bucket, or the launch preview's own (docs/OPERATIONS.md). Required when launch_preview_slug is set."
         required: false
         type: string
         default: ""
@@ -525,7 +525,9 @@ jobs:
   # mode turned off and publishes it to `cms-<slug>/` in the PREVIEW bucket, which
   # the preview CloudFront Function already serves at
   # https://preview-cms-<slug>.<apex>/ with `X-Robots-Tag: noindex, nofollow`.
-  # No infrastructure change: it is the same prefix shape a Decap entry's alias
+  # `preview_bucket` may name the launch preview's own bucket instead
+  # (docs/OPERATIONS.md, "A bucket of its own"), so its uploads are billed apart
+  # from pull-request previews. The prefix is the shape a Decap entry's alias
   # uses, so pick a slug no entry can produce (the input's description).
   #
   # `needs: deploy` so a failed production deploy publishes nothing here.

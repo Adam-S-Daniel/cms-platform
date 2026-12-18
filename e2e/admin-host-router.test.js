@@ -103,6 +103,7 @@ function deployedAs(template, hasAdmin) {
     ShouldCreateOIDCProvider: true,
     ShouldCreateApexDnsRecords: true,
     ShouldCreateMediaArchive: true,
+    HasLaunchPreviewBucket: false,
     // #515's header conditions, at their parameter defaults.
     HstsIncludesSubdomains: false,
     HstsPreloads: false,

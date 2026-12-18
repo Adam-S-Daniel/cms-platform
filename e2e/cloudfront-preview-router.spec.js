@@ -29,10 +29,13 @@ function loadHandler() {
   // Dedent the block (block scalars preserve leading spaces past the
   // indicator's indent). 8 spaces is the baseline indentation in this
   // template — strip it so the code runs as plain JS. Then simulate Fn::Sub by
-  // substituting the only ${...} in the body — the injected apex domain.
+  // substituting the ${...} in the body, and drop the runtime's own module
+  // (launch-preview-bucket.test.js covers the launch preview's routing).
   const src = match[1]
     .replace(/^[ \t]{8}/gm, "")
-    .replace(/\$\{ProductionDomainName\}/g, TEST_APEX);
+    .replace(/\$\{ProductionDomainName\}/g, TEST_APEX)
+    .replace(/\$\{LaunchPreviewSlug\}/g, "")
+    .replace(/^import cf from 'cloudfront';$/m, "");
   // Expose `handler` out of a fresh Function scope.
   // eslint-disable-next-line no-new-func
   return new Function(`${src}\nreturn handler;`)();

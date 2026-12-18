@@ -314,6 +314,45 @@ invalidation is needed (CachingDisabled, above).
   (`scripts/check-platform-pin-consistency.js`), so uncommenting them in the caller is not
   `workflow-content: DRIFT`. Locked by `e2e/deploy-production-launch-preview.test.js`.
 
+### A bucket of its own
+
+S3 bills by bucket, so while the launch preview lives in the previews bucket the bill
+cannot tell what a production deploy uploads from what pull-request previews upload.
+`infrastructure/bootstrap/template.yaml` can give it a private bucket
+(`LaunchPreviewBucketName`, convention `<prefix>-launch-preview`): Block Public Access
+on, read only by the preview distribution through origin access control, same
+`cms-<slug>/` prefix, same URL. `PreviewRouterFunction` selects that bucket for the
+`LaunchPreviewSlug` host and does the index-document work the website endpoint does
+elsewhere. No behavior change for a site that sets neither.
+
+Move a site over in this order, so the URL never points at an empty bucket. The site's
+`platform.lock` must already name a release that has these settings; an older one ignores
+them without a word.
+
+1. Deploy the bootstrap stack with `LAUNCH_PREVIEW_BUCKET=<prefix>-launch-preview`. This
+   adds the bucket and the production role's grants on it; the URL is still served from
+   the previews bucket.
+2. Set `preview_bucket` on the site's `deploy-production.yml` caller to that bucket and
+   let a production deploy run. The first upload is a full one: the new prefix holds no
+   files and no upload-policy record.
+3. Deploy the stack again with `LAUNCH_PREVIEW_SLUG=<launch_preview_slug>`, and check that
+   `https://preview-cms-<slug>.<apex>/launch-preview.json` shows the new `sha` and that a
+   missing path still shows the preview 404 page (if it shows S3's XML instead, go back as
+   below: CloudFront looked for the page in the new bucket). Do this the same day: between steps 2
+   and 3 the URL shows the last build from before the move, which the daily freshness
+   check reports as stale.
+
+`deploy.sh` refuses the slug until the deployed stack has the bucket. Later stack deploys
+keep both values when the variables are unset. To go back, deploy the stack with
+`LAUNCH_PREVIEW_SLUG=` (empty), which at once serves the old copy from the previews
+bucket, then put that bucket back in the caller and let it deploy. If
+`infrastructure/site-params.env` records the slug, change it there: the site's wrapper
+reads that file after the command line. A path with no `/` whose last segment has a dot
+(`/v1.2`) or that names a file with no extension gives a 404 here, where the website
+endpoint would redirect to or serve it. The sweep below leaves the old `cms-<slug>/` copy in the
+previews bucket alone, so delete it by hand once nobody needs the way back. Locked by
+`e2e/launch-preview-bucket.test.js`.
+
 ## Preview bucket sweep
 
 A pull request's teardown removes its `pr-<N>/` and `cms-<slug>/` prefixes, but only

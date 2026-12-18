@@ -14,8 +14,8 @@ Description: >
     5. GitHub OIDC identity provider in AWS IAM
     6. IAM roles for GitHub Actions, one for production deploys and one for
        pull-request previews (assumed via OIDC — no long-lived keys)
-    7. Optionally, a private media archive bucket and a create-only role
-       for the daily PDF capture job
+    7. Optionally, private buckets for archived media (plus its capture role)
+       and the launch preview
 
   Prerequisites: S3 buckets for previews and production (see parameter defaults)
   must already exist with static website hosting enabled.
@@ -73,19 +73,41 @@ Parameters:
   MediaArchiveBucketName:
     Type: String
     Default: ""
-    Description: >
-      OPTIONAL private S3 bucket holding archived PDFs of third-party articles
-      that a site's `_media` entries reference. Leave EMPTY to skip it
-      entirely; a site that does not archive PDFs needs nothing here.
+    # OPTIONAL private S3 bucket holding archived PDFs of third-party articles
+    # that a site's `_media` entries reference. Leave EMPTY to skip it
+    # entirely; a site that does not archive PDFs needs nothing here.
+    #
+    # It exists because a site repo is PUBLIC: a PDF committed there is
+    # world-readable at raw.githubusercontent.com whatever the site renders,
+    # and git history keeps it after a `git rm`. So the bytes live here, the
+    # repo names the object, and a per-item `pdf_public` checkbox decides
+    # whether a deploy copies one onto the public site. Public access is
+    # blocked on every axis and NO bucket policy grants read: the only readers
+    # are the two GitHub Actions roles, read-only. Convention:
+    # `<prefix>-media-archive`. See docs/MEDIA-ARCHIVE.md.
+    Description: "OPTIONAL private bucket for archived media PDFs; empty creates nothing. See docs/MEDIA-ARCHIVE.md."
 
-      It exists because a site repo is PUBLIC: a PDF committed there is
-      world-readable at raw.githubusercontent.com whatever the site renders,
-      and git history keeps it after a `git rm`. So the bytes live here, the
-      repo names the object, and a per-item `pdf_public` checkbox decides
-      whether a deploy copies one onto the public site. Public access is
-      blocked on every axis and NO bucket policy grants read: the only readers
-      are the two GitHub Actions roles, read-only. Convention:
-      `<prefix>-media-archive`. See docs/MEDIA-ARCHIVE.md.
+  LaunchPreviewBucketName:
+    Type: String
+    Default: ""
+    # OPTIONAL private S3 bucket for the fixed launch preview
+    # (`launch_preview_slug` on deploy-production.yml). Leave EMPTY and the
+    # launch preview, if the site has one, stays in the previews bucket. A
+    # bucket of its own keeps what each production deploy uploads apart from
+    # pull-request previews on the AWS bill. Public access is blocked; only
+    # the preview distribution reads it. Convention:
+    # `<prefix>-launch-preview`. See docs/OPERATIONS.md.
+    Description: "OPTIONAL private bucket for the fixed launch preview; empty keeps it in the previews bucket. See docs/OPERATIONS.md."
+
+  LaunchPreviewSlug:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9]([a-z0-9-]{0,49}[a-z0-9])?$"
+    # The site's `launch_preview_slug`. Set it only once the launch preview
+    # has been published to LaunchPreviewBucketName: from then on
+    # preview-cms-<slug>.<apex> is served from that bucket. EMPTY serves it
+    # from the previews bucket. Needs LaunchPreviewBucketName.
+    Description: "The site's launch_preview_slug, once it is published to LaunchPreviewBucketName; empty serves it from the previews bucket."
 
   CreateOIDCProvider:
     Type: String
@@ -99,46 +121,46 @@ Parameters:
     Type: String
     Default: "split"
     AllowedValues: ["split", "shared"]
-    Description: >
-      Which GitHub Actions runs may assume the deploy roles. `split`: the
-      production role (output RoleArn) trusts only runs on refs/heads/main,
-      and the preview role (output PreviewRoleArn) only pull_request runs.
-      `shared`: the transition for a site whose callers still pass
-      AWS_ROLE_ARN to the preview workflows; the production role also trusts
-      pull_request runs and can write the preview bucket. The default suits a
-      new stack only: update a live stack through deploy.sh, which keeps the
-      deployed value. Production trust names refs/heads/main, the default
-      branch every site uses. See docs/CONSUMER-PROVISIONING.md.
+    # Which GitHub Actions runs may assume the deploy roles. `split`: the
+    # production role (output RoleArn) trusts only runs on refs/heads/main,
+    # and the preview role (output PreviewRoleArn) only pull_request runs.
+    # `shared`: the transition for a site whose callers still pass
+    # AWS_ROLE_ARN to the preview workflows; the production role also trusts
+    # pull_request runs and can write the preview bucket. The default suits a
+    # new stack only: update a live stack through deploy.sh, which keeps the
+    # deployed value. Production trust names refs/heads/main, the default
+    # branch every site uses. See docs/CONSUMER-PROVISIONING.md.
+    Description: "split = production role trusts only main; shared = it also trusts pull_request runs (transition). See docs/CONSUMER-PROVISIONING.md."
 
   CreateApexDnsRecords:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: >
-      Whether to create the apex + www Route53 A-alias records that point the
-      live domain at the production CloudFront distribution. This is the
-      GO-LIVE cutover: leave 'false' to stand up all infra (buckets, both
-      distributions, certs, preview DNS) WITHOUT repointing the live apex —
-      so a site already served elsewhere (e.g. email-host web hosting) keeps
-      serving. Flip to 'true' when ready to cut the apex over to CloudFront.
-      (Defaults false so `aws cloudformation deploy` is safe pre-go-live; the
-      apex/www A-records would otherwise collide with existing records or
-      silently repoint a live domain.)
+    # Whether to create the apex + www Route53 A-alias records that point the
+    # live domain at the production CloudFront distribution. This is the
+    # GO-LIVE cutover: leave 'false' to stand up all infra (buckets, both
+    # distributions, certs, preview DNS) WITHOUT repointing the live apex —
+    # so a site already served elsewhere (e.g. email-host web hosting) keeps
+    # serving. Flip to 'true' when ready to cut the apex over to CloudFront.
+    # (Defaults false so `aws cloudformation deploy` is safe pre-go-live; the
+    # apex/www A-records would otherwise collide with existing records or
+    # silently repoint a live domain.)
+    Description: "Create the apex + www records that point the live domain at CloudFront (the go-live cutover)."
 
   AdminDomainName:
     Type: String
     Default: ""
     AllowedPattern: "^$|^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
-    Description: >
-      OPTIONAL host that serves the Decap editor on its own origin, e.g.
-      `admin.<apex>` (cms-platform#517). Leave EMPTY and nothing in this stack
-      changes. When set, the stack adds a certificate, a CloudFront
-      distribution and a Route53 A-alias for this host (serving only /admin/
-      out of the production bucket), and a function on the production
-      distribution that redirects /admin on the apex and www here. It must be
-      a name inside HostedZoneId's zone with no record of its own yet. The
-      site sets the same origin as `cms.admin_origin` in _config.yml.
-      See docs/ADMIN-AUTH-SECURITY.md.
+    # OPTIONAL host that serves the Decap editor on its own origin, e.g.
+    # `admin.<apex>` (cms-platform#517). Leave EMPTY and nothing in this stack
+    # changes. When set, the stack adds a certificate, a CloudFront
+    # distribution and a Route53 A-alias for this host (serving only /admin/
+    # out of the production bucket), and a function on the production
+    # distribution that redirects /admin on the apex and www here. It must be
+    # a name inside HostedZoneId's zone with no record of its own yet. The
+    # site sets the same origin as `cms.admin_origin` in _config.yml.
+    # See docs/ADMIN-AUTH-SECURITY.md.
+    Description: "OPTIONAL host serving the editor on its own origin, e.g. admin.<apex>; empty = off. See docs/ADMIN-AUTH-SECURITY.md."
   HstsMaxAgeSeconds:
     Type: Number
     Default: 31536000
@@ -152,37 +174,37 @@ Parameters:
     Type: String
     Default: "this-host-only"
     AllowedValues: ["this-host-only", "include-subdomains", "include-subdomains-preload"]
-    Description: >
-      Whether Strict-Transport-Security also covers every subdomain of the
-      host that sent it (includeSubDomains), and asks to be hard-coded into
-      browsers (preload). Both commit hosts this stack does not serve, such
-      as other services under the apex, and preload is close to permanent,
-      so the default covers only the host that answered.
+    # Whether Strict-Transport-Security also covers every subdomain of the
+    # host that sent it (includeSubDomains), and asks to be hard-coded into
+    # browsers (preload). Both commit hosts this stack does not serve, such
+    # as other services under the apex, and preload is close to permanent,
+    # so the default covers only the host that answered.
+    Description: "Whether Strict-Transport-Security also covers every subdomain, and asks for browser preload (close to permanent)."
 
   AdminCspMode:
     Type: String
     Default: "report-only"
     AllowedValues: ["report-only", "enforce"]
-    Description: >
-      How /admin/* sends its Content-Security-Policy. 'report-only' (the
-      default) sends the full policy as Content-Security-Policy-Report-Only,
-      so a violation is logged to the browser console and nothing is
-      blocked, while frame-ancestors stays enforced. 'enforce' sends the full
-      policy as Content-Security-Policy. Flip it only after an editor
-      round-trip shows no violations (docs/ADMIN-AUTH-SECURITY.md).
+    # How /admin/* sends its Content-Security-Policy. 'report-only' (the
+    # default) sends the full policy as Content-Security-Policy-Report-Only,
+    # so a violation is logged to the browser console and nothing is
+    # blocked, while frame-ancestors stays enforced. 'enforce' sends the full
+    # policy as Content-Security-Policy. Flip it only after an editor
+    # round-trip shows no violations (docs/ADMIN-AUTH-SECURITY.md).
+    Description: "How /admin/* sends its CSP: report-only logs, enforce blocks. See docs/ADMIN-AUTH-SECURITY.md."
 
   PublicCspMode:
     Type: String
     Default: "report-only"
     AllowedValues: ["report-only", "enforce"]
-    Description: >
-      How the public pages (everything but /admin/*) send their
-      Content-Security-Policy. 'report-only' (the default) sends the full
-      policy as Content-Security-Policy-Report-Only, so a violation is logged
-      to the browser console and nothing is blocked, while frame-ancestors
-      stays enforced. 'enforce' sends it as Content-Security-Policy. Flip it
-      only after a crawl of every page and an editor live-preview round trip
-      show no violations (docs/ADMIN-AUTH-SECURITY.md).
+    # How the public pages (everything but /admin/*) send their
+    # Content-Security-Policy. 'report-only' (the default) sends the full
+    # policy as Content-Security-Policy-Report-Only, so a violation is logged
+    # to the browser console and nothing is blocked, while frame-ancestors
+    # stays enforced. 'enforce' sends it as Content-Security-Policy. Flip it
+    # only after a crawl of every page and an editor live-preview round trip
+    # show no violations (docs/ADMIN-AUTH-SECURITY.md).
+    Description: "How public pages send their CSP: report-only logs, enforce blocks. See docs/ADMIN-AUTH-SECURITY.md."
 
   PublicCspConnectSrc:
     Type: String
@@ -200,14 +222,14 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^(?!.*frame-ancestors)[^,\"\\r\\n]*$"
-    Description: >
-      The whole Content-Security-Policy for /assets/tools/* (a site's embedded
-      tool apps), without frame-ancestors, which is always added and may not
-      be named here (the first frame-ancestors in a policy wins, and a comma
-      starts a second policy, so either would let a site switch it off). Empty (the
-      default) gives the apps the public policy. A site whose app loads from
-      another host on purpose writes the policy that names it; a post or page
-      is never served from this path, so nothing here widens theirs.
+    # The whole Content-Security-Policy for /assets/tools/* (a site's embedded
+    # tool apps), without frame-ancestors, which is always added and may not
+    # be named here (the first frame-ancestors in a policy wins, and a comma
+    # starts a second policy, so either would let a site switch it off). Empty (the
+    # default) gives the apps the public policy. A site whose app loads from
+    # another host on purpose writes the policy that names it; a post or page
+    # is never served from this path, so nothing here widens theirs.
+    Description: "Whole CSP for /assets/tools/*, without frame-ancestors; empty uses the public policy."
 
   PermissionsBoundaryArn:
     Type: String
@@ -224,6 +246,7 @@ Conditions:
   ShouldCreateOIDCProvider: !Equals [!Ref CreateOIDCProvider, "true"]
   ShouldCreateApexDnsRecords: !Equals [!Ref CreateApexDnsRecords, "true"]
   ShouldCreateMediaArchive: !Not [!Equals [!Ref MediaArchiveBucketName, ""]]
+  HasLaunchPreviewBucket: !Not [!Equals [!Ref LaunchPreviewBucketName, ""]]
   HasAdminDomain: !Not [!Equals [!Ref AdminDomainName, ""]]
   HstsIncludesSubdomains: !Not [!Equals [!Ref HstsScope, "this-host-only"]]
   HstsPreloads: !Equals [!Ref HstsScope, "include-subdomains-preload"]
@@ -300,6 +323,64 @@ Resources:
             Principal: "*"
             Action: s3:GetObject
             Resource: !Sub "arn:aws:s3:::${PreviewBucketName}/*"
+
+  # ── S3 bucket for the launch preview (opt-in) ───────────────────────────────
+  #
+  # deploy-production.yml's `launch-preview` job uploads here instead of to
+  # the previews bucket, so S3's per-bucket bill separates what a production
+  # deploy costs from what pull-request previews cost. Same `cms-<slug>/` key
+  # prefix as in the previews bucket. Unlike that bucket it is private: the
+  # preview distribution reads it through origin access control, and
+  # PreviewRouterFunction does the index-document work a website endpoint
+  # would. No lifecycle rule: the job's `sync --delete` keeps one build.
+  LaunchPreviewBucket:
+    Type: AWS::S3::Bucket
+    Condition: HasLaunchPreviewBucket
+    # ExceptOnCreate: a first deploy that rolls back must not leave a bucket
+    # behind whose name then blocks the retry.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref LaunchPreviewBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  LaunchPreviewBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: HasLaunchPreviewBucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref LaunchPreviewBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PreviewDistributionRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "arn:aws:s3:::${LaunchPreviewBucketName}/cms-*"
+            Condition:
+              StringEquals:
+                "AWS:SourceArn": !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${PreviewDistribution}"
+
+  LaunchPreviewOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Condition: HasLaunchPreviewBucket
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${ResourcePrefix}-launch-preview"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
 
   # ── S3 bucket for production site ──────────────────────────────────────────
   #
@@ -424,14 +505,23 @@ Resources:
       # from `cms/<collection>/<slug>` head refs by replacing `/` with
       # `-`, so `cms/posts/foo-bar` → `posts-foo-bar`.
       #
+      # The launch preview's slug (LaunchPreviewSlug, empty when the site keeps
+      # it in the previews bucket) is sent to the `launch-preview` origin, a
+      # private bucket's REST endpoint. That endpoint resolves no index
+      # document, so this function does: a trailing / maps to index.html, and
+      # an extensionless last segment gets a 302 to its / form, as the website
+      # endpoint gives. The redirect is an absolute URL on purpose: a relative
+      # one built from `//other.example` would leave the site.
+      #
       # Hosts that don't match either pattern fall through unchanged.
       # `!Sub` bakes the apex (${ProductionDomainName}) into the function at
       # deploy time — CloudFront Functions can't read stack params at runtime.
       # Host matching uses string ops (not a dynamic RegExp) to stay within the
       # cloudfront-js-2.0 runtime and keep the apex's dots literal. The only
-      # `${...}` is the injected domain; the static `/^[0-9]+$/` etc. contain no
-      # `${`, so `!Sub` leaves them untouched.
+      # `${...}` are the injected domain and launch slug; the static
+      # `/^[0-9]+$/` etc. contain no `${`, so `!Sub` leaves them untouched.
       FunctionCode: !Sub |
+        import cf from 'cloudfront';
         function handler(event) {
           var request = event.request;
           var host = request.headers.host && request.headers.host.value;
@@ -448,10 +538,28 @@ Resources:
           } else if (label.indexOf('preview-cms-') === 0) {
             var slug = label.slice(12);          // 'preview-cms-'.length
             if (slug.length > 0 && /^[a-z0-9-]+$/.test(slug)) {
+              if (slug === '${LaunchPreviewSlug}') return launchPreview(request, host, slug);
               request.uri = '/cms-' + slug + request.uri;
               return request;
             }
           }
+          return request;
+        }
+        function launchPreview(request, host, slug) {
+          var uri = request.uri;
+          var last = uri.slice(uri.lastIndexOf('/') + 1);
+          if (last !== '' && last.indexOf('.') === -1) {
+            return {
+              statusCode: 302,
+              statusDescription: 'Found',
+              headers: {
+                location: { value: 'https://' + host + uri + '/' },
+                'x-robots-tag': { value: 'noindex, nofollow' }
+              }
+            };
+          }
+          cf.selectRequestOriginById('launch-preview');
+          request.uri = '/cms-' + slug + uri + (last === '' ? 'index.html' : '');
           return request;
         }
 
@@ -882,6 +990,20 @@ Resources:
             CustomOriginConfig:
               OriginProtocolPolicy: http-only
               HTTPPort: 80
+          # No cache behavior targets this one: PreviewRouterFunction selects
+          # it for the launch preview's host. S3 answers 403 for a missing key
+          # (no s3:ListBucket here), which CustomErrorResponses turns into 404.
+          # AWS documents that the error page comes from the cache behavior its
+          # path matches (the previews bucket), but not whether an origin the
+          # function selected carries over, so check a missing path live.
+          - !If
+            - HasLaunchPreviewBucket
+            - Id: launch-preview
+              DomainName: !GetAtt LaunchPreviewBucket.RegionalDomainName
+              OriginAccessControlId: !GetAtt LaunchPreviewOriginAccessControl.Id
+              S3OriginConfig:
+                OriginAccessIdentity: ""
+            - !Ref AWS::NoValue
         DefaultRootObject: index.html
         HttpVersion: http2and3
         # issue #324 — every 404 on a preview host used to fall through to
@@ -1442,6 +1564,27 @@ Resources:
                   Condition:
                     StringLike:
                       "s3:prefix": "cms-*"
+              # The same two grants on the launch preview's own bucket. The
+              # previews-bucket pair above stays, so the site can move its
+              # caller over (or back) without a stack update in lockstep.
+              - !If
+                - HasLaunchPreviewBucket
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                    - s3:PutObject
+                    - s3:DeleteObject
+                  Resource: !Sub "arn:aws:s3:::${LaunchPreviewBucketName}/cms-*"
+                - !Ref "AWS::NoValue"
+              - !If
+                - HasLaunchPreviewBucket
+                - Effect: Allow
+                  Action: s3:ListBucket
+                  Resource: !Sub "arn:aws:s3:::${LaunchPreviewBucketName}"
+                  Condition:
+                    StringLike:
+                      "s3:prefix": "cms-*"
+                - !Ref "AWS::NoValue"
               # READ-ONLY, and a separate statement on purpose: the deploy
               # copies an opted-in PDF OUT of the archive, and must never be
               # able to write to or delete from the only copy of it. Present
