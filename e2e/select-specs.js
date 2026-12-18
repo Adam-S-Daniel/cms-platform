@@ -156,7 +156,6 @@ const ALWAYS_RUN = [
 // no-ops on a normal PR — don't spin up a 4-way matrix for them.
 const HEAVY = new Set([
   "e2e/cms-publish-loop.spec.js",
-  "e2e/cms-publish-loop-preview.spec.js",
   "e2e/cms-publish-loop-prod-mutate.spec.js",
   // Single-page loop (#1068) — gated to RUN_HOST_REPO_PUBLISH_LOOP and to a
   // site with cms.base_collections: [].
@@ -167,12 +166,6 @@ const HEAVY = new Set([
   // Gated to RUN_SCHEDULED_PUBLISH_LOOP (only cms-scheduled-publish-loop.yml sets it).
   "e2e/cms-scheduled-publish-loop.spec.js",
   "e2e/cms-delete-published.spec.js",
-  "e2e/cms-delete-published-preview.spec.js",
-  // Issue #999 preview-parity loops — self-skip on PR runs (no PR_NUMBER),
-  // exercised by the dedicated cms-preview-loops workflow.
-  "e2e/cms-publish-loop-prod-mutate-preview.spec.js",
-  "e2e/cms-unpublish-republish-preview.spec.js",
-  "e2e/cms-tags-lifecycle-preview.spec.js",
 ]);
 
 // Fanout files that change the DEPLOYED / RENDERED output — a change
@@ -239,15 +232,6 @@ const LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-ho
 const CANARY_LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|canary-content|cms-fixture-pr|cms-host)\.js$/;
 const LOOP_LAYOUTS = /^_layouts\/(post|page|project|canary|default)\.html$/;
 const POST_LAYOUTS = /^_layouts\/(post|default)\.html$/;
-// The preview-loop infra shared by the three #999 preview-parity loops.
-const PREVIEW_LOOP_INFRA = [
-  PATCH_PREVIEW,
-  EDITORIAL,
-  DEPLOY_PREVIEW,
-  /^\.github\/workflows\/cms-preview-loops\.yml$/,
-  LOOP_HELPERS,
-];
-
 // Per-spec inclusion rules. Each entry says: "if any changed file
 // matches one of these patterns, include this spec." A spec NOT named
 // here is included only via fanout (or because its own file changed).
@@ -353,30 +337,6 @@ const SPEC_RULES = {
     /^\.github\/workflows\/(cms-editorial-workflow|deploy-production|cms-publish-loop-host)\.yml$/,
     CANARY_LOOP_HELPERS,
   ],
-  "e2e/cms-publish-loop-preview.spec.js": [
-    ADMIN,
-    LOOP_LAYOUTS,
-    /^_e2e\//,
-    PATCH_PREVIEW,
-    EDITORIAL,
-    DEPLOY_PREVIEW,
-    /^e2e\/(decap-pat|github-actions-poll|canary-content|cms-host)\.js$/,
-    ...GUARDED, // #21 — its hasE2ECanaries skip-guard
-  ],
-  // Preview-side delete-published-entry flow, against a per-PR preview env
-  // (head ref, cms-feature-branches ruleset, deploy-preview); runs
-  // exclusively under the dedicated cms-delete-published-preview workflow.
-  "e2e/cms-delete-published-preview.spec.js": [
-    ADMIN,
-    /^_layouts\/canary\.html$/,
-    /^_e2e\//,
-    PATCH_PREVIEW,
-    /^\.github\/workflows\/(cms-editorial-workflow|deploy-preview|cms-delete-published-preview)\.yml$/,
-    /^e2e\/(decap-pat|github-actions-poll|cms-host|run-cms-loop)\.js$/,
-  ],
-  // Unit test for the shared run-cms-loop spine; listing the impl path keeps
-  // the mapping explicit and survives a future rename of the test.
-  "e2e/run-cms-loop.test.js": [/^e2e\/run-cms-loop\.js$/],
   // Structural + slug-derivation invariants for the per-CMS-slug preview alias.
   "e2e/deploy-preview-cms-slug.test.js": [/^scripts\/cms-preview-slug\.sh$/, DEPLOY_PREVIEW],
   // Locks that only deploy-production invalidates CloudFront. Reads every
@@ -423,33 +383,6 @@ const SPEC_RULES = {
     /^scripts\/publish_scheduled_posts\.py$/,
     /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-host|prod-mutate-fixture|scheduled-publish-timing)\.js$/,
     ...GUARDED,
-  ],
-  // Issue #999 preview-parity loops: each is the preview-env counterpart of
-  // a prod-only real-backend loop, driving the same Decap mutation through
-  // `preview-pr<N>.adamdaniel.ai` against the PR head branch. Self-skipping
-  // on PR runs (gated on PR_NUMBER); run end-to-end only by
-  // .github/workflows/cms-preview-loops.yml.
-  "e2e/cms-publish-loop-prod-mutate-preview.spec.js": [
-    ADMIN,
-    POST_LAYOUTS,
-    // #1771 step 4 retired the persistent `_posts/2099-01-01-e2e-mutation-canary.md`
-    // fixture this preview twin mirrored; with no committed fixture the spec
-    // self-`fixme`s (dispatch-only, non-required). It stays selected by its
-    // admin/helper/workflow rules so the gating/skip path keeps coverage.
-    ...PREVIEW_LOOP_INFRA,
-  ],
-  "e2e/cms-unpublish-republish-preview.spec.js": [
-    ADMIN,
-    POST_LAYOUTS,
-    /^_posts\/2024-01-02-e2e-unpublish-canary\.md$/,
-    ...PREVIEW_LOOP_INFRA,
-  ],
-  "e2e/cms-tags-lifecycle-preview.spec.js": [
-    ADMIN,
-    /^_tags\//,
-    /^_layouts\/tag\.html$/,
-    /^_plugins\/auto_tag_pages\.rb$/,
-    ...PREVIEW_LOOP_INFRA,
   ],
   // Lightweight read-only preview-surface media gate: anything that could
   // regress the flat media_folder path on the deployed build. @lane:real,

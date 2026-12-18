@@ -106,9 +106,6 @@ The caller-side gating in the patterns above is the only approach that has been 
    - `prod-mutate-failure-summary` — `cms-publish-loop-prod.yml`
    - `media-roundtrip-failure-summary` — `cms-media-roundtrip.yml`
    - `scheduled-publish-loop-failure-summary` — `cms-scheduled-publish-loop.yml`
-   - `preview-loop-failure-summary` — `cms-publish-loop-preview.yml`
-   - `preview-loops-failure-summary` — `cms-preview-loops.yml` (distinct from the singular `preview-loop-…` above)
-   - `preview-delete-failure-summary` — `cms-delete-published-preview.yml`
 
    Regenerate this list with `grep -rhoP 'marker:\s*\K\S+' .github/workflows/*.yml | sort -u`.
 3. **Check out the platform so the action is on disk.** The action shells out to its co-located `$ACTION_PATH/extract-playwright-failures.sh` and `$ACTION_PATH/scrub-secrets.js` (`$ACTION_PATH` = `${{ github.action_path }}`). The scripts ship inside the action's own directory, so you do NOT need a `scripts/` dir at the consuming repo's root — but the action's directory must be present, which means the workflow must check out the repo/path that contains `.github/actions/post-failure-comment/` (e.g. the reusable `e2e-tests.yml` checks the platform out into `.cms-platform/` and references the action as `./.cms-platform/.github/actions/post-failure-comment`). You still want `actions/checkout` for the *site* so the captured log path exists, but the extractor + scrubber do not depend on a site-root `scripts/` dir.

@@ -109,14 +109,10 @@ const ADMIN_WRITE_GUARDS = {
   "cms-delete-published.spec.js": optOutAll(["posts", "e2e"], "the prod delete-published host-loop waits for the Posts sidebar link and drives the e2e canary (#/collections/e2e/new), neither of which a base_collections:[] bio renders (#33) (#21)"),
   "cms-unpublish-republish.spec.js": optOut("posts", "the prod unpublish/republish host-loop waits for the Posts sidebar link and round-trips a #/collections/posts/entries/ post (#33) (#21)"),
   "cms-tags-lifecycle.spec.js": optOutAll(["posts", "tags"], "the prod tags-lifecycle host-loop waits for the Posts sidebar link and drives the Tags editor (#/collections/tags/new), absent on a base_collections:[] bio (#33) (#21)"),
-  // The PREVIEW + prod-mutate variants of the same live-admin loops — surfaced by
+  // The prod-mutate variant of the same live-admin loops — surfaced by
   // the CLASS E (live-admin) detector. Same base-collection dependence; guarded so
   // they skip green on a single-page bio and run in full on a content consumer.
-  "cms-delete-published-preview.spec.js": optOut("e2e", "the preview delete-published loop drives the e2e canary (#/collections/e2e), absent on a base_collections:[] bio (#33) (#21)"),
-  "cms-unpublish-republish-preview.spec.js": optOut("posts", "the preview unpublish/republish loop waits for the Posts sidebar link and round-trips a posts entry (#33) (#21)"),
-  "cms-tags-lifecycle-preview.spec.js": optOutAll(["posts", "tags"], "the preview tags-lifecycle loop waits for the Posts sidebar link and drives the Tags editor, absent on a base_collections:[] bio (#33) (#21)"),
   "cms-publish-loop-prod-mutate.spec.js": optOut("posts", "the prod-mutation playground loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)"),
-  "cms-publish-loop-prod-mutate-preview.spec.js": optOut("posts", "the preview prod-mutation parity loop waits for the Posts sidebar link and publishes a post, absent on a base_collections:[] bio (#33) (#21)"),
   // ── production-shell test in an otherwise index-test.html spec (CLASS F) ──
   // PER-TEST guard: only the preview-hostname test calls guard(); the file's
   // other tests drive index-test.html (fixed config-test.yml, NOT subject to the
@@ -162,7 +158,6 @@ const CAPABILITY_GUARDS = {
   "admin-reviews-health.spec.js": needs("isSinglePage", "single-page consumer (cms.base_collections:[]) runs no CMS publish-loop / canary / deploy review workflows for the /admin/reviews/health.html QA dashboard to surface — a static bio has no review subject matter (#21)"),
   "admin-reviews-stats.spec.js": needs("isSinglePage", "single-page consumer (cms.base_collections:[]) has no posts/projects content + no visual-regression review for the /admin/reviews/ stats dashboard to summarise (#21)"),
   "cms-publish-loop.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md`, so the rendered `/e2e/canary-*/` URLs the @canary-readonly probe GETs return 404, not the expected 200 + baseline (#21)"),
-  "cms-publish-loop-preview.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md` canary to drive the preview-env publish loop against (the spec edits + reflects a `/e2e/canary-*/` URL that never renders) (#21)"),
   "cms-preview-pr-self-contained.spec.js": needs("hasE2ECanaries", "single-page consumer ships no `_e2e/canary-*.md` canary for the preview-PR-mimicry harness to round-trip through its cms/<slug> branch lifecycle (#21)"),
 };
 

@@ -284,7 +284,7 @@ test(
     // [TODO step 5a — preview-pr-mimicry rollout] If the per-slug
     // preview redeploys on the cms/<slug> head's `synchronize` event,
     // assert the redeployed preview surfaces the marker too. Mirrors
-    // how cms-publish-loop-preview.spec.js asserts deploy-preview.yml
+    // how the (retired) preview publish loop asserted deploy-preview.yml
     // ran on PR_HEAD_REF.
 
     // ── 6. PR merges ────────────────────────────────────────────────

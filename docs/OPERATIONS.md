@@ -162,8 +162,12 @@ changed in between (0 and 0 means `main` did not move: read `gh`'s own message).
 
 Before dispatching:
 
-- No other `release.yml` run is in progress, and the previous release's bump has merged
-  on BOTH sites (`gh pr list --repo <site> --search "head:platform/bump-"`).
+- No other `release.yml` run is in progress, no `site-bump-when-quiet.yml` run is about to
+  dispatch (it checks for an unfinished release only every 2 minutes; `gh run list
+  --workflow site-bump-when-quiet.yml`), and no site bump PR is open on either site
+  (`gh pr list --repo <site> --search "head:platform/bump-"`). A release whose bump has
+  not been dispatched yet does not block the next one: since Dec 18 2026 the site bump
+  waits for a quiet pipe (below), so several releases reach the sites as one bump.
 - Nothing is in flight on either site
   (`gh run list --repo <site> --json status --jq '[.[]|select(.status!="completed")]|length'`);
   a bump's push starts the real-prod loops, which merge fixture PRs for minutes after.
@@ -173,6 +177,29 @@ Before dispatching:
   (`gh api "repos/<owner>/cms-platform/pulls?state=open" --jq '.[]|"\(.number) \(.auto_merge != null) \(.title)"'`).
 - If `main` carries a release PR whose dispatch failed and whose session went quiet, say
   so on that PR before taking it over, so two sessions don't dispatch one version.
+
+### Site bumps wait for a quiet pipe
+
+`release.yml` no longer dispatches each site's `platform-bump` itself. Its last step
+starts `site-bump-when-quiet.yml`, which dispatches both bumps once, for 15 minutes in a
+row, no `release.yml` run is unfinished and no open, non-draft pull request here has
+checks running (armed auto-merge alone does not count: a stuck armed PR would hold
+every bump to the cap). After 4 hours it stops waiting for pull requests;
+it never bumps under an unfinished release, because a bump merging during validation
+fails that release. A bump PR whose platform diff touches nothing on the publish path
+(`e2e/publish-path.js`) skips the host loop too.
+
+- **Bump now** when a fix can't wait: `gh workflow run site-bump-when-quiet.yml -f
+  bump_now=true`, or dispatch `release.yml` with `bump_now` checked.
+- **Before starting a real-prod loop by hand**, look at the loop's last run on that site
+  (`gh run list --repo <site> --workflow <loop>.yml --branch main --limit 5`). If a green
+  run already tested the code you care about, cite it instead of starting another. If
+  your fix is released but not yet bumped, use bump-now rather than a manual loop: the
+  bump's own loop tests it.
+- Why (measurements and rejected options): `docs/evidence/2026-12-18-loop-volume-and-deploy-cost.md`.
+- A scheduled loop run skips itself when the same loop passed on main in the last 24
+  hours against the same code (`e2e/loop-recent-green.js`); a dispatch by a person or an
+  agent always runs.
 
 ## The release-tag App: only `release.yml` creates a `v*` tag
 

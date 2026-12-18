@@ -74,8 +74,8 @@ const STEPS = harnessRunSteps();
 test.describe("every .cms-platform/e2e harness run exports SITE_ROOT (github.workspace)", () => {
   // Detector self-check: if this drops toward zero a refactor has broken the
   // scan (renamed `working-directory`, moved the run) and the lint would pass
-  // vacuously. The platform ships ~11 such steps today (5 loop reusables +
-  // canary-prod + cms-delete-published-preview + preview-media +
+  // vacuously. The platform ships several such steps today (loop reusables +
+  // canary-prod + preview-media +
   // visual-regression + e2e-tests + parity-preview); 8 is a safe floor.
   test("the scan finds the platform's harness-run steps (detector intact)", () => {
     expect(

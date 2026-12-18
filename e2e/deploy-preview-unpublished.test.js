@@ -12,9 +12,7 @@
  *      Decap editorial PR (a `cms/*` head ref, so the `cms_slug` step's
  *      output is non-empty).
  *   2. Any other PR's preview keeps production's publish semantics: no flag.
- *      The preview-env loops (cms-unpublish-republish-preview,
- *      cms-publish-loop-prod-mutate-preview) assert a `published: false`
- *      fixture 4xxs on their non-cms parent PR's preview.
+ *      A `published: false` fixture 4xxs on a non-cms parent PR's preview.
  *   3. The production builds (deploy-production.yml, site-verify.yml) never
  *      pass it, whatever the environment says.
  *

@@ -42,7 +42,7 @@ function prodTarget() {
 }
 
 // Fixed preview target — specs that only ever drive a PR preview
-// (cms-publish-loop-preview, cms-delete-published-preview). The PR
+// (preview-media-resolves). The PR
 // number resolves from an explicit arg, else PR_NUMBER /
 // GITHUB_PR_NUMBER. `host` is "" when no number is available so the
 // caller self-skips, preserving the old hand-rolled guard's behaviour.

@@ -4,7 +4,12 @@ description: >-
   On a `push` to main, RUN iff the push changed at least one file
   OUTSIDE this loop's own canary-churn set; SKIP iff every changed file
   is part of it (the loop feeding itself via Decap's auto-merged
-  cms/<col>/<slug> commit). schedule / workflow_dispatch always run.
+  cms/<col>/<slug> commit). A platform-bump-only push runs only the host
+  loop, and skips it too when no platform file between the old and new
+  platform_ref is on the publish path (e2e/publish-path.js). A SCHEDULED
+  run (schedule, or the fleet scheduler's workflow_dispatch) skips when the
+  same loop passed on main in the last 24 hours against the same code
+  (e2e/loop-recent-green.js); any other dispatch always runs.
   Fails OPEN (run) on any ambiguity — branch-create, an unreachable
   before-sha, a git-diff error, or an empty delta — so a possibly-real
   machinery change is never silently skipped.
@@ -32,6 +37,22 @@ inputs:
     description: "github.sha — the post-push tip to diff against."
     required: false
     default: ${{ github.sha }}
+  heavy-job:
+    description: "Name of the calling workflow's publishing job (e.g. host-loop). Empty turns the scheduled-run skip off."
+    required: false
+    default: ""
+  triggering-actor:
+    description: "github.triggering_actor — tells the fleet scheduler's dispatch from a person's."
+    required: false
+    default: ${{ github.triggering_actor }}
+  workflow-ref:
+    description: "github.workflow_ref — the CALLER workflow, whose earlier runs are the evidence."
+    required: false
+    default: ${{ github.workflow_ref }}
+  github-token:
+    description: "Token for reading this repo's workflow runs (actions: read) and the public platform compare API."
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   run:
@@ -49,6 +70,10 @@ runs:
         RG_EVENT: ${{ inputs.event-name }}
         RG_BEFORE: ${{ inputs.before }}
         RG_SHA: ${{ inputs.sha }}
+        RG_HEAVY_JOB: ${{ inputs.heavy-job }}
+        RG_ACTOR: ${{ inputs.triggering-actor }}
+        RG_WORKFLOW_REF: ${{ inputs.workflow-ref }}
+        GH_TOKEN: ${{ inputs.github-token }}
       run: |
         set -uo pipefail
         emit() {
@@ -56,8 +81,25 @@ runs:
           echo "::notice::cms-recursion-gate[$RG_LOOP] event=$RG_EVENT → run=$1 ($2)"
         }
 
-        # schedule / workflow_dispatch: no merge to inspect — always run.
+        # The platform e2e modules live at the workspace root (the platform
+        # dogfooding itself) or under .cms-platform/ (a consuming site).
+        E2E_DIR=""
+        for d in "$GITHUB_WORKSPACE/e2e" "$GITHUB_WORKSPACE/.cms-platform/e2e"; do
+          if [ -f "$d/cms-recursion-churn.js" ]; then E2E_DIR="$d"; break; fi
+        done
+
+        # schedule / workflow_dispatch: no merge to inspect. A scheduled run
+        # skips when the same loop already passed on the same code in the
+        # last 24h; everything else runs. Any error runs (fail open).
         if [ "$RG_EVENT" != "push" ]; then
+          if [ -n "$RG_HEAVY_JOB" ] && [ -n "$E2E_DIR" ]; then
+            verdict="$(node "$E2E_DIR/loop-recent-green.js" 2>"$RUNNER_TEMP/rg-recent.txt")" || verdict=run
+            why="$(head -c 400 "$RUNNER_TEMP/rg-recent.txt" | tr '\n' ' ')"
+            if [ "$verdict" = "skip" ]; then
+              emit false "scheduled run, already green on this code — ${why}"; exit 0
+            fi
+            emit true "non-push event runs — ${why}"; exit 0
+          fi
           emit true "non-push event always runs"; exit 0
         fi
 
@@ -109,14 +151,71 @@ runs:
             const paths = s.split("\n").map((x) => x.trim()).filter(Boolean);
             try {
               if (!mod) throw new Error("cms-recursion-churn.js not found in " + candidates.join(", "));
-              const { shouldRunLoop } = require(mod);
-              process.stdout.write(shouldRunLoop(process.env.RG_LOOP, paths) ? "true" : "false");
+              const { shouldRunLoop, isBumpOnlyPush } = require(mod);
+              const run = shouldRunLoop(process.env.RG_LOOP, paths);
+              process.stdout.write(run && isBumpOnlyPush(paths) ? "bump" : run ? "true" : "false");
             } catch (e) {
               process.stderr.write("cms-recursion-gate node error: " + String((e && e.message) || e));
               process.stdout.write("true"); // fail open
             }
           });
         ')" || decision=true
+
+        # A bump-only push runs the host loop. Skip it too when the platform
+        # diff between the old and new platform_ref (every release in the
+        # batch) touches nothing on the publish path. Any doubt runs: an
+        # unreadable ref, a compare that is not a plain fast-forward, a
+        # truncated file list (the compare API stops at 300 files).
+        if [ "$decision" = "bump" ]; then
+          ref_at() { git show "$1:platform.lock" 2>/dev/null | sed -n 's/^platform_ref:[[:space:]]*\([^[:space:]#]*\).*/\1/p' | head -n 1; }
+          repo_at() { git show "$1:platform.lock" 2>/dev/null | sed -n 's/^platform_repo:[[:space:]]*\([^[:space:]#]*\).*/\1/p' | head -n 1; }
+          old_ref="$(ref_at "$RG_BEFORE")"; new_ref="$(ref_at "$RG_SHA")"; prepo="$(repo_at "$RG_SHA")"
+          ref_re='^[A-Za-z0-9._/-]+$'
+          if [[ ! "$old_ref" =~ $ref_re || ! "$new_ref" =~ $ref_re || ! "$prepo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            emit true "platform-bump push; old/new platform_ref unreadable — fail-open"; exit 0
+          fi
+          files="$(gh api "repos/${prepo}/compare/${old_ref}...${new_ref}" \
+            --jq 'if .status == "ahead" and (.files | length) < 300 then .files[].filename else "<unusable compare>" end' 2>/dev/null)" || files=""
+          if [ -z "$files" ] || grep -qxF '<unusable compare>' <<<"$files"; then
+            emit true "platform-bump push ${old_ref} → ${new_ref}; platform diff unreadable — fail-open"; exit 0
+          fi
+          echo "::group::cms-recursion-gate[$RG_LOOP] platform files ${old_ref}..${new_ref}"
+          printf '%s\n' "$files"
+          echo "::endgroup::"
+          if ! git diff --name-only "$RG_BEFORE" "$RG_SHA" | E2E_DIR="$E2E_DIR" RG_BEFORE="$RG_BEFORE" RG_SHA="$RG_SHA" node -e '
+            const { spawnSync } = require("child_process");
+            const show = (rev, p) => { const r = spawnSync("git", ["show", `${rev}:${p}`], { encoding: "utf8", maxBuffer: 16 << 20 }); return r.status === 0 ? r.stdout : null; };
+            let s = "";
+            process.stdin.on("data", (d) => (s += d)).on("end", () => {
+              try {
+                const { siteBumpIsPinOnly } = require(require("path").join(process.env.E2E_DIR, "publish-path.js"));
+                const paths = s.split("\n").map((x) => x.trim()).filter(Boolean);
+                process.exit(siteBumpIsPinOnly(paths, show, process.env.RG_BEFORE, process.env.RG_SHA) ? 0 : 1);
+              } catch (e) {
+                process.exit(1);
+              }
+            });
+          '; then
+            emit true "platform-bump push ${old_ref} → ${new_ref} changes the site beyond version pins (a seeded or reconciled caller, nudge contexts)"; exit 0
+          fi
+          touches="$(printf '%s\n' "$files" | E2E_DIR="$E2E_DIR" node -e '
+            let s = "";
+            process.stdin.on("data", (d) => (s += d)).on("end", () => {
+              try {
+                const { touchesPublishPath } = require(require("path").join(process.env.E2E_DIR, "publish-path.js"));
+                process.stdout.write(touchesPublishPath(s.split("\n").map((x) => x.trim()).filter(Boolean)) ? "true" : "false");
+              } catch (e) {
+                process.stdout.write("true");
+              }
+            });
+          ')" || touches=true
+          if [ "$touches" = "false" ]; then
+            emit false "platform-bump push ${old_ref} → ${new_ref}; no platform file on the publish path changed"
+          else
+            emit true "platform-bump push ${old_ref} → ${new_ref} touches the publish path"
+          fi
+          exit 0
+        fi
 
         case "$decision" in
           true)  emit true  "changed set includes non-self-churn paths" ;;

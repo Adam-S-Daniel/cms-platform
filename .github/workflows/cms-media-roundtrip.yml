@@ -93,6 +93,7 @@ jobs:
         uses: ./.cms-platform/.github/actions/cms-recursion-gate
         with:
           loop: media
+          heavy-job: media-roundtrip
 
   media-roundtrip:
     needs: [recursion-gate]

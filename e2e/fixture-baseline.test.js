@@ -3,7 +3,6 @@ const { test, expect } = require("./base");
 const {
   readPublishedFlag,
   forcePublishedFalse,
-  sanitizeToBaseline,
   isScheduledMustRun,
   loudBail,
 } = require("./fixture-baseline");
@@ -19,9 +18,9 @@ const {
 // retired with them — and so did the on-disk `published: false` baseline
 // assertions and the future-date-trap guard that iterated PROD_FIXTURES.
 // What remains is the small surface the still-persistent specs use:
-// `forcePublishedFalse` / `sanitizeToBaseline` (the toggle-only
-// `cms-unpublish-republish*` + `cms-publish-loop-prod-mutate-preview`
-// specs, which write the fixture back to a PR head branch — never main),
+// `forcePublishedFalse` (the toggle-only
+// `cms-unpublish-republish` spec, which writes the fixture back — never
+// to main without a PR),
 // `readPublishedFlag`, and the `loudBail` / `isScheduledMustRun`
 // loud-skip doctrine.
 
@@ -39,19 +38,6 @@ function legacyForcePublishedFalse(fileText, FIXTURE_PATH) {
     ? frontMatter.replace(/^published:\s*.*$/m, "published: false")
     : `${frontMatter}\npublished: false`;
   return `${fixedFm}${body}`;
-}
-function legacySanitizeToBaseline(fileText, FIXTURE_PATH, BASELINE_BODY) {
-  const fmEnd = fileText.indexOf("\n---\n", 4);
-  if (fmEnd < 0) {
-    throw new Error(`Fixture ${FIXTURE_PATH} is missing its closing front-matter delimiter.`);
-  }
-  let frontMatter = fileText.slice(0, fmEnd);
-  if (/^published:\s*.*$/m.test(frontMatter)) {
-    frontMatter = frontMatter.replace(/^published:\s*.*$/m, "published: false");
-  } else {
-    frontMatter += "\npublished: false";
-  }
-  return `${frontMatter}\n---\n${BASELINE_BODY}`;
 }
 
 test.describe("fixture-baseline shared helpers (#1053)", () => {
@@ -89,17 +75,6 @@ test.describe("fixture-baseline shared helpers (#1053)", () => {
     expect(() => forcePublishedFalse("---\nno close\n", "bad.md")).toThrow(
       /bad\.md is missing its closing front-matter delimiter/,
     );
-    expect(() => sanitizeToBaseline("---\nno close\n", "bad.md", "b")).toThrow(
-      /bad\.md is missing its closing front-matter delimiter/,
-    );
-  });
-
-  test("sanitizeToBaseline forces false AND swaps body for baseline", () => {
-    const src = "---\ntitle: T\npublished: true\n---\nstale marker e2e:run:123\n";
-    const out = sanitizeToBaseline(src, "x.md", "CLEAN BASELINE BODY");
-    expect(readPublishedFlag(out)).toBe(false);
-    expect(out).toBe("---\ntitle: T\npublished: false\n---\nCLEAN BASELINE BODY");
-    expect(out).not.toContain("stale marker");
   });
 
   test("DRY refactor is byte-identical to the old per-spec copies", () => {
@@ -111,9 +86,6 @@ test.describe("fixture-baseline shared helpers (#1053)", () => {
     ];
     for (const s of samples) {
       expect(forcePublishedFalse(s, "f.md")).toBe(legacyForcePublishedFalse(s, "f.md"));
-      expect(sanitizeToBaseline(s, "f.md", "BASE")).toBe(
-        legacySanitizeToBaseline(s, "f.md", "BASE"),
-      );
     }
   });
 

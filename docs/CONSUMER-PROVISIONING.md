@@ -51,9 +51,8 @@ Consumed by **16** dictated callers (an under-count is how a permission goes mis
 - **CMS automation:** `cms-automerge-nudge`, `cms-editorial-workflow`,
   `auto-resolve-newline-conflict`, `sweep-stale-cms-prs`, `regression-review-reaper`,
   `publish-scheduled-posts`
-- **Canary / real-prod loops:** `cms-publish-loop-prod` / `-host` / `-preview`,
-  `cms-scheduled-publish-loop`, `cms-media-roundtrip`, `cms-preview-loops`,
-  `cms-delete-published-preview`
+- **Canary / real-prod loops:** `cms-publish-loop-prod` / `-host`,
+  `cms-scheduled-publish-loop`, `cms-media-roundtrip`
 - **PR-triggered lanes:** `e2e-tests`, `parity-preview`, `visual-regression`
 
 Regenerate rather than trust: `grep -l CMS_E2E_PAT examples/site/.github/workflows/*.yml`.
@@ -513,9 +512,10 @@ rulesets. A fine-grained PAT can't span owners, so one per owner:
 
 ### `BUMP_DISPATCH_ADAMDANIEL_AI` / `BUMP_DISPATCH_JODIDANIEL_COM` — release fan-out (back-documented)
 
-Consumed by `release.yml`'s "Fan out bump dispatches to consumers" step, which
-dispatches each consumer's `platform-bump.yml` right after `gh release create`
-(`platform-bump.yml` has no schedule, so this is its only automatic trigger), and by the
+Consumed by `site-bump-when-quiet.yml`, which `release.yml` starts after each stable
+release and which dispatches each consumer's `platform-bump.yml` once the platform pipe
+is quiet (`platform-bump.yml` has no schedule, so this is its only automatic trigger),
+and by the
 stable-release candidate gate (`docs/CONTRIBUTING.md`). One fine-grained PAT per
 consumer owner, on that ONE consumer repo: **Actions: Read and write**, plus Contents,
 Pull requests and Checks read for the candidate gate. FAIL-OPEN for the fanout: a

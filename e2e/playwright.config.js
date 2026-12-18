@@ -23,7 +23,7 @@ const SITE_ROOT = process.env.SITE_ROOT || path.resolve(__dirname, "..");
 // PLATFORM_META_SPECS are the "meta" specs: they assert the PLATFORM'S OWN
 // source — its GitHub workflows, scripts, infra, harness internals, lint
 // rules, and fixture machinery (workflow-graph, *-lint, select-lane,
-// spec-load-smoke, run-cms-loop, the platform's *.test.js harness unit
+// spec-load-smoke, the platform's *.test.js harness unit
 // tests, etc.). They read files that exist only in the platform tree
 // (`.github/workflows/*`, `scripts/*`, the harness's own `e2e/*.js`
 // helpers) and make sense ONLY when run against the platform checkout. A
@@ -462,6 +462,9 @@ const PLATFORM_META_SPECS = [
   // both fail-open). Reads the PLATFORM workflow files — platform self-CI
   // only.
   "release-fanout.test.js",
+  "bump-when-quiet.test.js",
+  // Names platform paths as test data (the bump loop's publish-path filter).
+  "publish-path.test.js",
   "release-candidate-gate.test.js",
   // Reads and executes release-candidates.yml and platform-bump.yml's candidate
   // mode (the PLATFORM workflow definitions) — platform self-CI only.
@@ -713,7 +716,6 @@ const PLATFORM_META_SPECS = [
   // Reads examples/site + repo-settings.yml (the prerelease merge guard's
   // template + ruleset wiring); neither exists in a consumed checkout.
   "prerelease-guard.test.js",
-  "run-cms-loop.test.js",
   // #16 — scaffolder-output invariants: they run scaffold/create-site.js (and
   // read the platform fixture) to assert the seeded /preview/ + 404 + neutral
   // logo. A consumer ships no scaffold/ tree.

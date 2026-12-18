@@ -66,9 +66,8 @@
  * the publish-loop specs:
  *
  *   e2e/cms-publish-loop.spec.js          → cms-prod-status-pill
- *   e2e/cms-publish-loop-preview.spec.js  → cms-preview-build-pill
  *
- * Both specs drive a real publish (Save → Status:Ready → merge →
+ * That spec drives a real publish (Save → Status:Ready → merge →
  * deploy) and use the `waitForChangeReflected` helper in
  * `e2e/deploy-pill.js`: poll the public URL until it serves the
  * marker, watch the pill for failure-state transitions during the
@@ -78,7 +77,7 @@
  * complete in <30 s, less than the pill's 30 s polling interval,
  * and the in_progress phase passes entirely between two polls.)
  * If the polling chain breaks or success → hidden transition stops
- * working, those specs surface it. The robustness invariants
+ * working, that spec surfaces it. The robustness invariants
  * (retry, rate-limit, stale-state amber) live in
  * e2e/deploy-status-pill-robustness.test.js as text-grep checks
  * against this file's source; the stale state's behavior (when it

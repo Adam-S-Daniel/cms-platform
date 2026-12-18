@@ -637,7 +637,7 @@ async function deployLaneActivity({
 // ['validate-content'] feature-branch subset; one consumer's nudge caller
 // lists 6 contexts in `<caller job> / <reusable job>` form, another lists
 // 1, and the platform's own example caller still ships a stale 9-context
-// list matching no real check-run name), and headChecksTrulyGreen THROWS
+// list matching no real check-run name), and a strict helper would THROW
 // on an empty list. Check-run STATE alone distinguishes "awaiting" from
 // "red" with no list at all.
 //
@@ -685,8 +685,8 @@ function makeDeployQueueExtender({
     if (mergedAt != null && mergedAt !== "") return mergedAt;
     return typeof getMergedAt === "function" ? quietly(getMergedAt) : undefined;
   };
-  // Same paginated check-runs read headChecksTrulyGreen uses (NOT that
-  // helper itself — it throws on an empty requiredContexts, and #215 is
+  // A paginated check-runs read (a requiredContexts-driven helper would
+  // throw on an empty list, and #215 is
   // deliberately list-free).
   const fetchCheckRuns = async (sha) => {
     if (!sha) return [];
@@ -858,169 +858,6 @@ function makeDeployQueueExtender({
   return extender;
 }
 
-// Port of cms-automerge-nudge.yml's headIsTrulyGreen (:205-260) as a pure
-// JS helper, using the raw gh() fetch wrapper. Returns { ok, why? }.
-// `requiredContexts` is the FEATURE-BRANCH ruleset's required check set
-// (the cms-feature-branches ruleset stores it as the BARE name
-// 'validate-content') — deliberately a strict subset/different list from
-// main.json; callers must NOT pass the larger cron-nudge/main list
-// (e2e-admin, preview-media, finalize…), which the feature-branch ruleset
-// never enforces and which would never appear on a cms/* sub-PR head sha →
-// permanent "missing on head sha".
-//
-// CORRECTION #1 — suffix-tolerant context matching. The ruleset stores the
-// bare context `validate-content`, but the check-RUN posted on a cms/* PR
-// head sha is named `editorial / validate-content` (workflow / job), so an
-// EXACT match would find nothing and recovery would never fire. A required
-// context `ctx` matches a check-run (or legacy status) whose name === ctx
-// OR whose last ` / `-separated segment === ctx.
-async function headChecksTrulyGreen({ repo = HOST_REPO, sha, requiredContexts, _gh = gh } = {}) {
-  const required = (requiredContexts || []).filter(Boolean);
-  if (!sha) return { ok: false, why: "no head sha" };
-  if (required.length === 0) throw new Error("headChecksTrulyGreen needs a non-empty requiredContexts.");
-  const matchesCtx = (name, ctx) => name === ctx || String(name).split(" / ").pop().trim() === ctx;
-
-  const byName = new Map();
-  for (let page = 1; ; page++) {
-    const data = await _gh(
-      `/repos/${repo}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100&page=${page}`,
-    );
-    const runs = data.check_runs || [];
-    for (const r of runs) {
-      if (!byName.has(r.name)) byName.set(r.name, []);
-      byName.get(r.name).push(r);
-    }
-    if (runs.length < 100) break;
-  }
-  const legacy = new Map();
-  try {
-    const data = await _gh(`/repos/${repo}/commits/${encodeURIComponent(sha)}/status`);
-    for (const s of data.statuses || []) legacy.set(s.context, (s.state || "").toUpperCase());
-  } catch (_) { /* no legacy statuses */ }
-
-  for (const ctx of required) {
-    const runs = [];
-    for (const [name, list] of byName) {
-      if (matchesCtx(name, ctx)) runs.push(...list);
-    }
-    if (runs.length) {
-      // (A) STUB HAZARD: never merge while a required run is queued/in-progress.
-      const pending = runs.find((r) => r.status !== "completed");
-      if (pending) return { ok: false, why: `${ctx} still ${pending.status}` };
-      // Ignore CANCELLED (same-sha label-burst residue); decide on latest non-cancelled.
-      const decisive = runs
-        .filter((r) => (r.conclusion || "").toLowerCase() !== "cancelled")
-        .sort((a, b) => new Date(a.started_at || 0) - new Date(b.started_at || 0))
-        .pop();
-      if (!decisive) return { ok: false, why: `${ctx}: all runs cancelled` };
-      if (!isGreen((decisive.conclusion || "").toUpperCase())) return { ok: false, why: `${ctx}=${decisive.conclusion}` };
-      continue;
-    }
-    // No check-run matched — fall back to the legacy commit-status API.
-    const st = [...legacy].find(([context]) => matchesCtx(context, ctx))?.[1];
-    if (st === undefined) return { ok: false, why: `${ctx} missing on head sha` };
-    if (!isGreen(st)) return { ok: false, why: `${ctx}=${st}` };
-  }
-  return { ok: true };
-}
-
-// onBudgetExhausted recoverer for the PREVIEW loops (#82). When the URL
-// hasn't reflected and the budget elapsed, fresh-requery the loop's OWN
-// canary sub-PR and, if it's green-but-stuck-BLOCKED, force a synchronous
-// SQUASH merge into the preview branch (its own base) — the proven nudge
-// recovery for the #1812/#1815 stale snapshot. Mirrors makeDeployQueueExtender's
-// (ctx)=>Promise<number> contract + .verdict self-report.
-function makePreviewCanaryRecoverer({
-  repo = HOST_REPO,
-  base, // PR_HEAD_REF — the preview branch (for the D guard)
-  requiredContexts = ["validate-content"],
-  getPrNumber, // number | () => number | Promise<number>
-  perDeployMs = 5 * 60 * 1000,
-  minExtendMs = 3 * 60 * 1000,
-  maxTotalExtendMs = 30 * 60 * 1000,
-  _gh = gh,
-  _headChecksTrulyGreen = headChecksTrulyGreen,
-} = {}) {
-  if (!base) throw new Error("makePreviewCanaryRecoverer requires base (the preview head branch).");
-  if (getPrNumber == null) throw new Error("makePreviewCanaryRecoverer requires getPrNumber.");
-  let extendedTotal = 0;
-  const recoverer = async () => {
-    const remaining = maxTotalExtendMs - extendedTotal;
-    if (remaining <= 0) {
-      recoverer.verdict = { kind: "no-deploy-fired", realMiss: true };
-      return 0;
-    }
-    // Record the verdict and grant at least minExtendMs of what remains.
-    const extend = (verdict, ms) => {
-      recoverer.verdict = verdict;
-      const g = Math.min(Math.max(ms, minExtendMs), remaining);
-      extendedTotal += g;
-      return g;
-    };
-
-    let prNumber;
-    try {
-      prNumber = typeof getPrNumber === "function" ? await getPrNumber() : getPrNumber;
-    } catch (_) {
-      prNumber = null;
-    }
-    if (!prNumber) return extend({ kind: "no-pr-yet", realMiss: false }, minExtendMs);
-
-    let pr;
-    try {
-      pr = await _gh(`/repos/${repo}/pulls/${prNumber}`);
-    } catch (_) {
-      return extend({ kind: "probe-error", realMiss: false }, minExtendMs);
-    }
-
-    // (B) idempotency — already landed: ride out deploy-preview + CDN, never re-merge.
-    if (pr.merged || pr.merged_at) return extend({ kind: "merged-awaiting-deploy", realMiss: false }, perDeployMs);
-    if (pr.state === "closed") {
-      recoverer.verdict = { kind: "canary-closed", realMiss: true };
-      return 0;
-    }
-
-    // (D) OUR canary only: cms/* head, base === preview branch, automated-test label.
-    const head = (pr.head && pr.head.ref) || "";
-    const baseRef = (pr.base && pr.base.ref) || "";
-    if (!head.startsWith("cms/") || baseRef !== base || !labelNames(pr.labels).includes("automated-test")) {
-      return extend({ kind: "not-our-canary", realMiss: false }, minExtendMs);
-    }
-
-    // (A) fresh authority gate — every required preview context COMPLETED+green, none pending.
-    let fresh;
-    try {
-      fresh = await _headChecksTrulyGreen({ repo, sha: pr.head && pr.head.sha, requiredContexts });
-    } catch (_) {
-      return extend({ kind: "probe-error", realMiss: false }, minExtendMs);
-    }
-    if (!fresh.ok) return extend({ kind: "checks-not-green", why: fresh.why, realMiss: false }, perDeployMs);
-
-    // Green-but-open ⇒ the #82 stuck-BLOCKED canary. Explicit SQUASH merge
-    // into its own base (the preview branch) re-evaluates mergeability fresh.
-    let verdict;
-    try {
-      await _gh(`/repos/${repo}/pulls/${prNumber}/merge`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ merge_method: "squash" }),
-        retries: 3,
-      });
-      verdict = { kind: "recovery-merged", realMiss: false };
-    } catch (err) {
-      // gh() keeps the response body ("Pull Request is already merged")
-      // out of the message, in err.responseBody.
-      const text = `${(err && err.message) || ""} ${(err && err.responseBody) || ""}`;
-      verdict = /already merged/i.test(text)
-        ? { kind: "merged-awaiting-deploy", realMiss: false }
-        : { kind: "merge-retry", why: describeError(err), realMiss: false }; // transient 405/409 → next round retries
-    }
-    return extend(verdict, perDeployMs); // await deploy-preview + URL reflect
-  };
-  recoverer.verdict = null;
-  return recoverer;
-}
-
 module.exports = {
   addLabel,
   deployLaneActivity,
@@ -1033,9 +870,7 @@ module.exports = {
   getLatestPrForBranch,
   getPullRequest,
   gh,
-  headChecksTrulyGreen,
   makeDeployQueueExtender,
-  makePreviewCanaryRecoverer,
   waitForAutoMergeEnabled,
   waitForCmsPullRequest,
   waitForMerge,

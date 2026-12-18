@@ -40,7 +40,7 @@ const { listWorkflows, parseYaml, events } = require("./workflow-yaml-utils");
 // A workflow triggered PURELY by `workflow_call` never displays its own
 // run-name — the title shown in the Actions tab is the CALLER's. The
 // platform's reusable workflows (e2e-tests, cms-publish-loop-*,
-// cms-preview-loops, visual-regression, parity-preview, …) are all
+// visual-regression, parity-preview, …) are all
 // `workflow_call`-only and deliberately carry NO `run-name:`; the thin
 // caller a site copies in owns the trigger + the dynamic run-name. So the
 // run-name requirement (presence + per-event branch) does not apply to a

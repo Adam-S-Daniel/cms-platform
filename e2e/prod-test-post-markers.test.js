@@ -48,8 +48,6 @@ const GOTO_ALLOW = {
     PROD_ADMIN: ADMIN_ROOT,
     entryUrl: "opens an existing file-collection entry (the site gate's settings file), not a new-entry form",
   },
-  "cms-publish-loop-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
-  "cms-publish-loop-prod-mutate-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
   "cms-publish-loop-prod-mutate.spec.js": { PROD_ADMIN: ADMIN_ROOT },
   // #1068 — the single-page loop creates a `media` item, never a post.
   "cms-publish-loop-single-page.spec.js": { PROD_ADMIN: ADMIN_ROOT },
@@ -57,9 +55,7 @@ const GOTO_ALLOW = {
     PROD_ADMIN: ADMIN_ROOT,
     PUBLIC_URL: "loads the public page of the persistent canary post",
   },
-  "cms-tags-lifecycle-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
   "cms-tags-lifecycle.spec.js": { PROD_ADMIN: ADMIN_ROOT },
-  "cms-unpublish-republish-preview.spec.js": { PREVIEW_ADMIN: ADMIN_ROOT },
   "cms-unpublish-republish.spec.js": { PROD_ADMIN: ADMIN_ROOT },
 };
 
