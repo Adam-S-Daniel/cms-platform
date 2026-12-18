@@ -57,11 +57,27 @@
 # its direct URL (then 404 after delete); this plugin must not change
 # that, and does not.
 #
-# The same stamps (plus noindex) apply to `_tags/` entries; see apply_tag.
+# Every stamped item also gets `robots: noindex,nofollow`, whatever its layout
+# prints: see ensure_noindex (#1367).
+#
+# Not only posts (#1367). The rule covers every collection: `_tags/` entries
+# (apply_tag), and any other collection's items (apply_item), such as
+# jodidaniel.com's `_media/` press items. A `_data/` file that is a test
+# fixture (a name starting `e2e_` or `e2e-`, or a top-level
+# `test_fixture: true`) gets a page of its own at /e2e/data/<name>/ with the
+# same stamps, so a publish loop can edit it and see the edit reach
+# production without any public page printing it (FixtureDataPages).
+#
+# A listing a SITE owns filters on the same marker:
+#   {% assign items = site.media | where_exp: "i", "i.feed_exclude != true" %}
+#
 # A tag NAME with no `_tags/` entry is judged by its slugified name; see
 # e2e_tag_name?.
 #
-# Tests: spec/exclude_e2e_posts_test.rb and spec/exclude_e2e_posts_build_test.rb
+# Tests: spec/exclude_e2e_posts_test.rb, spec/exclude_e2e_posts_build_test.rb
+# and spec/exclude_e2e_items_build_test.rb
+
+require 'cgi'
 
 module Jekyll
   module ExcludeE2EPosts
@@ -70,7 +86,14 @@ module Jekyll
     # path without depending on Jekyll having computed `data['slug']` yet.
     DATE_PREFIX = /\A\d{4}-\d{2}-\d{2}-/
     E2E_SLUG_PREFIX = /\Ae2e-/
-    TAG_ROBOTS = 'noindex,nofollow'
+    # A collection whose file names start with an order number
+    # (`_media/0-e2e-publish-loop-1.md`) keeps that number in the slug.
+    E2E_ITEM_SLUG_PREFIX = /\A(?:\d+-)?e2e-/
+    E2E_DATA_NAME_PREFIX = /\Ae2e[-_]/
+    ROBOTS = 'noindex,nofollow'
+    # Set on everything stamped here, and read by ensure_noindex's hook. Not
+    # `feed_exclude`, which a site may set on a real page it wants indexed.
+    TEST_ITEM_KEY = 'e2e_test_item'
 
     # The effective slug for a post, matching what `permalink: /blog/:slug/`
     # resolves to:
@@ -108,10 +131,28 @@ module Jekyll
       slug = effective_slug(doc.data, doc.respond_to?(:relative_path) ? doc.relative_path : nil)
       return unless e2e_fixture?(slug: slug, test_fixture: doc.data['test_fixture'])
 
-      # Drop from sitemap.xml (jekyll-sitemap honors `sitemap: false`)
-      # and mark for every Liquid-driven public surface to filter on.
-      doc.data['sitemap'] = false
-      doc.data['feed_exclude'] = true
+      stamp(doc.data)
+    end
+
+    # Drop from sitemap.xml (jekyll-sitemap honors `sitemap: false`), mark for
+    # every Liquid-driven public surface to filter on, and ask search engines
+    # to neither index the page nor follow its links.
+    def self.stamp(data)
+      data['sitemap'] = false
+      data['feed_exclude'] = true
+      data['robots'] ||= ROBOTS
+      data[TEST_ITEM_KEY] = true
+    end
+
+    # An item of any other collection (#1367). `_e2e/` holds nothing but test
+    # canaries, so all of it is stamped.
+    def self.apply_item(doc, label)
+      return unless doc.respond_to?(:data) && doc.data.is_a?(Hash)
+
+      slug = effective_slug(doc.data, doc.respond_to?(:relative_path) ? doc.relative_path : nil)
+      return unless label == 'e2e' || doc.data['test_fixture'] == true || E2E_ITEM_SLUG_PREFIX.match?(slug.to_s)
+
+      stamp(doc.data)
     end
 
     # Tags (#689). The tags lifecycle specs create `_tags/e2e-tags-canary-
@@ -120,15 +161,14 @@ module Jekyll
     # is the posts one, applied to the `_tags/` entry: an `e2e-` slug (its
     # filename, or an explicit `slug:`) or `test_fixture: true`.
     #
-    # Stamp a `_tags/` collection doc like a fixture post, plus `robots:
-    # noindex,nofollow` (rendered by the default layout). The tag page still
+    # Stamp a `_tags/` collection doc like a fixture post. The tag page still
     # BUILDS: the tags lifecycle specs wait for its URL to answer 200, then
-    # 404 after the delete. An editor-set `robots` is kept.
+    # 404 after the delete.
     def self.apply_tag(doc)
       apply(doc)
       return unless doc.respond_to?(:data) && doc.data['feed_exclude'] == true
 
-      doc.data['robots'] ||= TAG_ROBOTS
+      stamp(doc.data)
     end
 
     # A tag that exists only as a NAME in a post's `tags:` list (no `_tags/`
@@ -149,9 +189,58 @@ module Jekyll
     # link in the tag and default layouts), and noindex. The page still
     # builds, so a real post's pill for the tag does not 404.
     def self.stamp_tag_page(data)
-      data['sitemap'] = false
-      data['feed_exclude'] = true
-      data['robots'] ||= TAG_ROBOTS
+      stamp(data)
+    end
+
+    # Is this `_data/` file a test fixture? `name` is its key in site.data.
+    def self.fixture_data?(name, value)
+      E2E_DATA_NAME_PREFIX.match?(name.to_s) || (value.is_a?(Hash) && value['test_fixture'] == true)
+    end
+
+    # The page a fixture data file gets: its top-level plain values, escaped.
+    def self.fixture_data_html(name, value)
+      rows = value.is_a?(Hash) ? value.reject { |_, v| v.is_a?(Hash) || v.is_a?(Array) } : {}
+      list = rows.map { |k, v| "<dt>#{CGI.escapeHTML(k.to_s)}</dt><dd>#{CGI.escapeHTML(v.to_s)}</dd>" }.join("\n")
+      <<~HTML
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="robots" content="#{ROBOTS}">
+        <title>Automated test data</title>
+        </head>
+        <body>
+        <main>
+        <h1>Automated test data: #{CGI.escapeHTML(name.to_s)}</h1>
+        <p>This page is for automated tests. Nothing on the site links to it.</p>
+        <dl>
+        #{list}
+        </dl>
+        </main>
+        </body>
+        </html>
+      HTML
+    end
+
+    # True when the page's <head> tells robots both noindex and nofollow.
+    def self.noindex?(html)
+      require 'nokogiri'
+      directives = Nokogiri::HTML5.parse(html).css('head meta').select { |m| m['name'].to_s.casecmp?('robots') }
+                                  .flat_map { |m| m['content'].to_s.downcase.split(',').map(&:strip) }
+      (%w[noindex nofollow] - directives).empty?
+    end
+
+    # The rendered page with the robots meta tag, added when its layout printed
+    # none, or one that says less (#1367). A site's own layout (jodidaniel.com's
+    # _layouts/media.html) need not know about test items. Robots combine every
+    # such tag and obey the strictest, so a second one is safe.
+    def self.ensure_noindex(html)
+      return html if noindex?(html)
+
+      meta = "<meta name=\"robots\" content=\"#{ROBOTS}\">"
+      opening = [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /<!doctype[^>]*>/i].find { |tag| html.match?(tag) }
+      opening ? html.sub(opening) { |tag| "#{tag}\n#{meta}" } : "#{meta}\n#{html}"
     end
 
     # Names of the `_tags/` entries apply_tag stamped. Every public tag
@@ -183,5 +272,37 @@ if defined?(Jekyll::Hooks)
   Jekyll::Hooks.register :site, :post_read do |site|
     site.posts.docs.each { |post| Jekyll::ExcludeE2EPosts.apply(post) }
     (site.collections['tags']&.docs || []).each { |tag| Jekyll::ExcludeE2EPosts.apply_tag(tag) }
+    site.collections.each do |label, collection|
+      next if %w[posts tags].include?(label)
+
+      collection.docs.each { |doc| Jekyll::ExcludeE2EPosts.apply_item(doc, label) }
+    end
+  end
+
+  Jekyll::Hooks.register %i[pages documents], :post_render do |doc|
+    next unless doc.data[Jekyll::ExcludeE2EPosts::TEST_ITEM_KEY] == true && doc.output_ext == '.html'
+
+    doc.output = Jekyll::ExcludeE2EPosts.ensure_noindex(doc.output.to_s)
+  end
+
+  module Jekyll
+    # One page per fixture `_data/` file, at /e2e/data/<name>/.
+    class FixtureDataPages < Generator
+      safe true
+
+      def generate(site)
+        site.data.each do |name, value|
+          next unless ExcludeE2EPosts.fixture_data?(name, value)
+
+          page = PageWithoutAFile.new(site, site.source, File.join('e2e', 'data', Utils.slugify(name)), 'index.html')
+          page.content = ExcludeE2EPosts.fixture_data_html(name, value)
+          page.data['layout'] = nil
+          # The values are data, never a template.
+          page.data['render_with_liquid'] = false
+          ExcludeE2EPosts.stamp(page.data)
+          site.pages << page
+        end
+      end
+    end
   end
 end

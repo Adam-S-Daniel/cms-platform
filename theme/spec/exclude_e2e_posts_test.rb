@@ -210,7 +210,7 @@ end
 run('stamp_tag_page: noindex, out of the sitemap, feed_exclude; an existing robots is kept') do
   data = {}
   E.stamp_tag_page(data)
-  check(data == { 'sitemap' => false, 'feed_exclude' => true, 'robots' => 'noindex,nofollow' },
+  check(data == { 'sitemap' => false, 'feed_exclude' => true, 'robots' => 'noindex,nofollow', E::TEST_ITEM_KEY => true },
         "unexpected stamps #{data.inspect}",)
   kept = { 'robots' => 'noindex' }
   E.stamp_tag_page(kept)

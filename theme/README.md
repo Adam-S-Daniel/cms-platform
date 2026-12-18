@@ -55,7 +55,7 @@ file) or setting `cms.logo_url`. The scaffolder seeds a "replace me" copy.
 | `decap_config_hook` | `post_write` hook that runs the Decap render (`admin/README.md`); `field_library` resolves `$ref`s for it |
 | `auto_tag_pages`, `tag_feeds` | a page and an Atom feed (`/tags/<slug>/feed.xml`) per tag |
 | `cachebust_filter` | `cachebust` filter: a content-hash query string on an asset path |
-| `exclude_e2e_posts` | keeps e2e / fixture posts and tags out of public aggregation (below) |
+| `exclude_e2e_posts` | keeps every e2e / fixture item (posts, tags, media, data) out of public view (below) |
 | `featured_image_dimensions` | `width`/`height` on the post hero `<img>` (below) |
 | `feed_stylesheet` | a readable feed page instead of raw XML (below) |
 | `listing_excerpt` | `listing_excerpt` filter: an excerpt safe to print in a listing (#1067) |
@@ -89,7 +89,12 @@ file) or setting `cms.logo_url`. The scaffolder seeds a "replace me" copy.
   sitemap and per-tag feeds, and its page builds with
   `robots: noindex,nofollow`. A tag with no `_tags/` entry is judged by its
   slugified name, even on a real post
-  ([build regression](spec/exclude_e2e_tags_build_test.rb)).
+  ([build regression](spec/exclude_e2e_tags_build_test.rb)). Every other
+  collection follows the post rule (#1367; a file name may start with a number,
+  `_media/0-e2e-x.md`). Each item's page says `noindex,nofollow` even when its
+  layout prints no robots tag. A `_data/e2e_*.yml` file is printed on
+  `/e2e/data/<name>/`, hidden the same way, so a test can see its edit arrive
+  ([build regression](spec/exclude_e2e_items_build_test.rb)).
 
 **Tags that differ only in case are one tag** (#754). `quotes` and `Quotes`
 share `/tags/quotes/`: `auto_tag_pages` groups spellings by slug into one
