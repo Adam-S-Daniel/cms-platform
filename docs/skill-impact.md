@@ -102,6 +102,16 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-18 — cms-platform/platform-release-and-bump — edit
+- Motivation: a hand-dispatched validation loop repeats a green run that already tested the same code (about 84 of 426 prod deploys Dec 10-17 were such repeats), and the skill still said `release.yml` dispatches the bumps
+- Change: Definition of done step 1 now says to check the loop's last green run before dispatching `cms-publish-loop-prod.yml`; the bump is described as dispatched by `site-bump-when-quiet.yml` once the pipe is quiet, with `bump_now` and a pointer to `docs/OPERATIONS.md`
+- Eval: not run: this changes a procedure step, so a skills-evals run is outstanding for platform-release-and-bump
+- Outcome: pending merge — an eval run is needed before the next consumer re-pin
+
+## 2026-12-18 — cms-platform/admin-config-render, aws-bootstrap, browser-testing, ci-watcher-loops, cms-stuck-pr-triage, code-quality, post-failure-comment — edit
+- Change: corrected stale facts (admin legs are duration-packed bins, `analytics/` is a copied subdir and three more `window.CMS_*` globals, ACM certificates have no `DeletionPolicy: Retain`, the nudge cron lives in `scheduler.yml`, host loop runs over an hour, the log file is the only post-failure-comment input rule) and replaced a partial gating table in code-quality with a pointer to AGENTS.md "Self-CI lanes"
+- Eval: wording-only: each edit corrects a fact or pointer; no rule, command or trigger changed, frontmatter untouched, and each SKILL.md changes by under 20 lines
+
 ## 2026-12-18 — cms-platform/browser-testing, cms-stuck-pr-triage, post-failure-comment — edit
 - Change: removed pointers to the deleted dispatch-only preview loops (`cms-publish-loop-preview`, `cms-preview-loops`, `cms-delete-published-preview` and their failure markers); the delete-spec note now names `cms-delete-published.spec.js` (PR from branch `delete-preview-loops`)
 - Eval: wording-only: only references to deleted workflows and specs were dropped or repointed; no rule, command or trigger changed, and the frontmatter is untouched

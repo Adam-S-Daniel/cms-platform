@@ -5,7 +5,7 @@ description: Patterns for setting up reliable agent self-feedback when waiting o
 
 # CI watcher loops — making agent self-feedback reliable
 
-Agents working on this repo routinely need to watch long-running workflows: `cms-publish-loop-host.yml` (~25 min happy path), `deploy-production.yml` (~5 min), the e2e matrix (~10 min). The natural shape is a chained watcher: *wait for some PR to merge → trigger a workflow_dispatch → watch the run → report result*.
+Agents working on this repo routinely need to watch long-running workflows: `cms-publish-loop-host.yml` (over an hour per run; `timeout-minutes: 180`), `deploy-production.yml` (~5 min), the e2e matrix (~10 min). The natural shape is a chained watcher: *wait for some PR to merge → trigger a workflow_dispatch → watch the run → report result*.
 
 The default approach has a subtle pitfall that breaks self-feedback silently. This skill captures the working patterns and the trap to avoid.
 

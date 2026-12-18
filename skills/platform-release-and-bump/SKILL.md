@@ -115,6 +115,11 @@ merging through the conflict, and re-run the verifier below before
 force-pushing. See `docs/PIN-CONSISTENCY.md`, "A bump PR cut in the same minute
 as another `main` merge carries a stale tree".
 
+The automated path does this wait for you: `site-bump-when-quiet.yml` dispatches the
+bumps only after no `release.yml` run is unfinished and no open platform PR has checks
+running (`docs/OPERATIONS.md`, "Site bumps wait for a quiet pipe"). For a bump you
+dispatch by hand, check the pipe yourself.
+
 ## 3. Verify, then commit + PR + merge
 
 **The bump is done when this exits 0 — nothing else counts as verification.**
@@ -162,7 +167,7 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
 - **Keep BOTH consumers on the same version.** A platform-infra-only release
   (e.g. a test-harness fix) is still worth bumping both, so they never skew —
   the pin-consistency guard is per-repo, but lockstep across repos is the design.
-- **`platform-bump.yml`** automates step 2 and is dispatched by `release.yml` the moment a release is cut (no cron; re-dispatch by hand if that failed) and is an
+- **`platform-bump.yml`** automates step 2 and is dispatched by `site-bump-when-quiet.yml` (started by `release.yml`) once the platform pipe is quiet (no cron; `bump_now` skips the wait; re-dispatch by hand if that failed; see `docs/OPERATIONS.md`, "Site bumps wait for a quiet pipe") and is an
   **atomic single-version bump**: it rewrites
   EVERY version ref in one PR — `platform_ref:` + `platform.lock`, the `uses:@`
   pins, the gem `tag:`, `Gemfile.lock` `tag:` + `revision:` (it resolves the
@@ -251,9 +256,11 @@ explicit bar — green unit lints routinely ship a live regression):
 0. **Got `scripts/verify-consumer-pins.sh` to exit 0 on EVERY bumped consumer**
    (step 3 above) — the pin half of the bump is not done on prose, only on that
    exit code.
-1. **Driven the prod-mutate validation loop to GREEN** — dispatch
-   `cms-publish-loop-prod.yml` (and `cms-media-roundtrip.yml` if relevant) on
-   the affected site and iterate until a run succeeds end-to-end
+1. **Driven the prod-mutate validation loop to GREEN** — first look at the
+   loop's last green run on the site (`docs/OPERATIONS.md`, "Site bumps wait for
+   a quiet pipe"): if it already tested the code you care about, cite it. Else
+   dispatch `cms-publish-loop-prod.yml` (and `cms-media-roundtrip.yml` if
+   relevant) on the affected site and iterate until a run succeeds end-to-end
    (create → reflect → delete → 404). The live loop catches what unit lints and
    even an adversarial multi-agent review miss.
 2. **Audited + driven every workflow green** — each workflow re-ran after the
