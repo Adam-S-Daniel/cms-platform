@@ -777,11 +777,12 @@ the gate a `heavy-job`:
   `platform_ref`, touches nothing on the publish path skips the host loop too
   (`e2e/publish-path.js`; lock `e2e/publish-path.test.js`).
 - **A scheduled run after a recent green one.** A scheduled run skips when the same loop's
-  heavy job passed on `main` in the last 24 hours against the same code
+  heavy job passed on `main` in the last 20 hours against the same code
   (`e2e/loop-recent-green.js`; lock `e2e/loop-recent-green.test.js`). The fleet
   scheduler's dispatch (`asd-fleet-workflow-scheduler[bot]`) counts as scheduled; a
   person's or agent's dispatch always runs. A skipped run is not evidence, so skips
-  never chain.
+  never chain. The window is 20 hours, not 24: at 24 each daily run found the previous
+  day's scheduled pass and skipped, so the loop ran every other day.
 
 Until 2026-12-11 the rule skipped all three, on the theory that the bump PR's
 e2e and deploy validated it. Those run on the preview build, never production's
