@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/canary-prod.yml`. Owns the schedule + dispatch
-# trigger + run-name; delegates the read-only prod canary probe to the
+# `.github/workflows/canary-prod.yml`. Owns the dispatch trigger
+# + run-name (its cron lives in `.github/scheduler.yml`); delegates the read-only prod canary probe to the
 # platform's reusable workflow. Keep `platform_ref` equal to the
 # `@vX.Y.Z` pin on the `uses:` line.
 name: Production Canary

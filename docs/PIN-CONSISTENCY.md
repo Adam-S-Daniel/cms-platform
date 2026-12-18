@@ -152,7 +152,9 @@ another PR is mid-merge omits that PR's change. It then either conflicts
 the new release's checks against unfixed content (v0.1.81: the bump branches
 missed the #242 `dependabot.yml` change the new lint asserted).
 
-**Let every other `main` merge settle before dispatching `platform-bump`.** If a
+**Let every other `main` merge settle before dispatching `platform-bump`.**
+`site-bump-when-quiet.yml` waits for open platform PRs itself; for a hand-dispatched
+bump, check the site yourself. If a
 bump PR is already stale, regenerate it rather than `update-branch` through the
 conflict, on top of current `main`:
 
@@ -284,7 +286,8 @@ back after the fleet-wide strip of every trailing `# vX.Y.Z (YYYY-MM-DD)` label
 (and of `dependabot-comment-sync.yml` and `scripts/sync-action-pin-comments.sh`,
 both deleted). Every `uses:` line ends at its ref: `@<sha>` for a third-party
 action, `@<tag>` for a platform ref. Resolve a SHA's version with
-`git ls-remote <url> | grep <sha>`.
+`git ls-remote <url> | grep <sha>`. Why: Dependabot rewrites a pin comment only when it
+matches the FROM version, so a drifted comment never self-repairs and then lies (#194, #179).
 
 - `e2e/action-pin-comment-lint.test.js`, the PLATFORM half: this repo's
   workflows, `.github/actions/*/action.yml` and the `examples/site` templates.

@@ -34,7 +34,7 @@ below exists because one of those was once taken on faith.
 | `/auth` → GitHub → `/callback` | The proxy mints `state` itself, pins it to the browser in a `__Host-cms-oauth-state` cookie (`Secure; HttpOnly; SameSite=Lax`, 10 minutes, single use) and refuses a callback whose `state` does not match — before it contacts GitHub. A client-supplied `state` is ignored. | `handle_auth` / `handle_callback` |
 | callback page → opener | The token is posted only to `window.opener`, only in reply to a message whose `source` is that opener, and only when the opener's origin matches `ALLOWED_ORIGINS`. | the script in `_success_page` |
 | popup → Decap | Decap accepts the message only from `backend.base_url`'s origin. | Decap itself (`decap-cms-lib-auth`) |
-| popup → dashboard | The handler accepts a message only when `e.origin` is the OAuth proxy's origin **and** `e.source` is the popup it opened, and replies to that origin, never to `e.origin`. | `theme/admin/reviews/index.html`, `health.html` |
+| popup → dashboard | The handler accepts a message only when `e.origin` is the OAuth proxy's origin **and** `e.source` is the popup it opened, and replies to that origin, never to `e.origin`. | `theme/admin/reviews/dashboard.js`, `health.js` |
 | callback page itself | `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and a CSP that allows only the page's own nonce'd script and forbids framing. Values are embedded with `_js_literal`, which cannot close the `<script>` element. | `_html_response` |
 
 `SameSite=Lax` is load-bearing: the return from github.com is a cross-site
@@ -116,9 +116,11 @@ export ALLOWED_ORIGINS="https://<apex>,https://preview-*.<apex>"
 
 **Listing `https://preview-*.<apex>` trusts every preview's JavaScript with the
 editor's token.** An editor who signs in on a preview hands the token to the
-page, and the page is built from the PR's code. The token's scopes are
-`repo,read:user,workflow`, so that JavaScript can do anything the editor can:
-push to any branch, edit any workflow file, and merge where the editor may.
+page, and the page is built from the PR's code. Since 2026-11-30 the token is a GitHub
+App user token: it carries the App's permissions on the one installed repository and
+no Workflows permission, so that JavaScript can push to any branch of that repository
+and merge where the editor may, but cannot edit a workflow file or reach another
+repository.
 `PREVIEW_SIGN_IN=disabled` (above) is the way to withhold that trust.
 
 **The rule: a preview for an outside contributor's PR never runs the PR's code
@@ -282,9 +284,10 @@ cd ~/repos/cms-platform && git fetch --tags && git checkout vX.Y.Z
 ```
 
 It is an in-place stack update: the API Gateway URL, `cms.oauth_base_url` and
-the GitHub OAuth App's callback URL do not change. If the deploy **widens** the
-scope the live proxy was requesting, each editor is asked to re-authorize the
-app once. Then dispatch the site's `oauth-proxy-build` workflow and confirm it
+the GitHub App's callback URL do not change. If the deploy **widens** the
+scope the live proxy was requesting (a GitHub App's permissions, not `GITHUB_SCOPE`,
+set the token's reach), each editor is asked to re-authorize the app once. (Under a GitHub App the token's reach comes from the App's permissions,
+not from `GITHUB_SCOPE`.) Then dispatch the site's `oauth-proxy-build` workflow and confirm it
 says `current`.
 
 ### Deploying without touching the credentials
@@ -484,44 +487,14 @@ is the marker, because both checks shipped in the same build. Finish with one
 real sign-in on `/admin`, one on `/admin/reviews/`, and one on a preview admin
 if the site lists the preview entry.
 
-### Preview sign-in rollout status (2026-10-07)
+### Preview sign-in rollout status (2026-10-07, historical)
 
-[#524](https://github.com/Adam-S-Daniel/cms-platform/issues/524) remains open.
-[PR #560](https://github.com/Adam-S-Daniel/cms-platform/pull/560) merged the
-preview-origin warning, validation, deliberate `PREVIEW_SIGN_IN=disabled`
-opt-out, and offline regression coverage. The remaining work is per-site
-configuration and completed sign-in evidence; no owner choice has been made.
-
-Both consumers' platform pins name `v0.1.160`
-([adamdaniel.ai](https://github.com/Adam-S-Daniel/adamdaniel.ai/blob/main/platform.lock),
-[jodidaniel.com](https://github.com/jodidaniel/jodidaniel.com/blob/main/platform.lock)).
-On 2026-10-07, both public health endpoints answered HTTP 200 with `status: ok`,
-`service: cms-oauth-proxy`, `release: v0.1.126`, and
-`handler_sha256: 8ce2c00d6fe4b3dd35753b811e914e17878a3c5a8730d987e36709c9b0b96dc3`
-([adamdaniel.ai health](https://sq8d4876v8.execute-api.us-east-1.amazonaws.com/prod/health),
-[jodidaniel.com health](https://zkrofo300b.execute-api.us-east-1.amazonaws.com/prod/health)).
-That digest matches the
-[v0.1.160 handler](https://github.com/Adam-S-Daniel/cms-platform/blob/v0.1.160/oauth-proxy/lambda.py).
-The latest build probes also succeeded
-([adamdaniel.ai probe](https://github.com/Adam-S-Daniel/adamdaniel.ai/actions/runs/37637837180),
-[jodidaniel.com probe](https://github.com/jodidaniel/jodidaniel.com/actions/runs/37637980483)).
-These checks establish handler parity only: they do not establish deployed
-`AllowedOrigins` or `SiteApex`, use of the updated deploy wrapper, or successful
-consent and token return. Private local parameters were not read, AWS
-configuration was not inspected or changed, and no real sign-in was performed.
-
-**Operator remainder:** recommend enabling previews as requested in
-[#524](https://github.com/Adam-S-Daniel/cms-platform/issues/524). Preserve each
-site's intended production origins and add its respective
-`https://preview-*.adamdaniel.ai` or `https://preview-*.jodidaniel.com` entry with
-the correct `APEX_DOMAIN`; alternatively, deliberately opt out with
-`PREVIEW_SIGN_IN=disabled` and no preview entries. Verify both local and live
-stack allowlists, then update and redeploy only if needed using the
-[credential-preserving runbook](#deploying-without-touching-the-credentials).
-For both sites, complete consent and token return on production `/admin/`,
-production `/admin/reviews/`, and an intended `preview-prN` admin when enabled.
-Keep [#524](https://github.com/Adam-S-Daniel/cms-platform/issues/524) open until
-the chosen configuration and live sign-in evidence are recorded.
+A snapshot from 2026-10-07 of [#524](https://github.com/Adam-S-Daniel/cms-platform/issues/524)
+(proxy at `v0.1.126`, consumers pinned to `v0.1.160`) lived here and is out of date. For
+a site's current proxy and its allowed origins, see [Which proxy is a site
+running?](#which-proxy-is-a-site-running) and the live `/prod/health` answer. To change
+the preview entries, follow the [credential-preserving
+runbook](#deploying-without-touching-the-credentials).
 
 ### Should CI deploy the proxy? Not yet (decided 2026-10-02)
 
@@ -556,24 +529,22 @@ build probe makes a missed one visible within a day.
   stale proxy was invisible. With the probe red until someone redeploys, a
   release that changes `oauth-proxy/` is a known, tracked step.
 
-Revisit when #516 settles whether the proxy stays an OAuth App proxy, or if
-the probe shows deploys trailing releases by more than a release cycle.
+Revisit if the probe shows deploys trailing releases by more than a release cycle.
 
 ## The token at rest
 
 Once issued, the token sits in `localStorage`, readable by every script on the
-origin, and it is an OAuth App token: scope `repo,user,workflow` (or
-`repo,read:user,workflow` from a proxy deployed after #516; which one the
-live proxies send is not verified, see the permissions row), every repository
-the editor can reach, no expiry. A script that should not be there
-is therefore expensive. What was weighed:
+origin. Since 2026-11-30 it is a GitHub App user token (`ghu_`): it reaches only the
+one repository the App is installed on, with the App's permissions (no Workflows
+permission), and it expires after 8 hours. The browser never gets a refresh token. A
+script that should not be there is still expensive for those 8 hours. What was weighed:
 
 | Measure | Status | Why |
 |---|---|---|
 | Subresource Integrity on the Decap bundle | **Shipped.** All three shells load `decap-cms` with `integrity` + `crossorigin`; `e2e/admin-pin-invariant.test.js` locks it. Since #1197 the bundle is vendored in the gem (`theme/admin/vendor/decap-cms-<v>/`) and served from the admin origin, not unpkg. | It is the only third-party script in the admin, and it runs with the token in reach. The browser refuses a bundle whose bytes differ from the release that was reviewed, and the admin policy names no CDN. |
 | Security headers | **Deployed and enforced on both consumer sites** — [#515](https://github.com/Adam-S-Daniel/cms-platform/issues/515). Measured 2026-10-06 over HTTPS with TLS verification on: `/`, `/admin/` and `/admin/reviews/` on adamdaniel.ai and jodidaniel.com answer HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options` and `frame-ancestors 'self'`; the `/admin/` pages carry the full policy in the enforcing `Content-Security-Policy` header and no `Content-Security-Policy-Report-Only` header. The template default for a NEW site is still `AdminCspMode=report-only` | Both distributions send HSTS, `nosniff`, `Referrer-Policy` and same-origin framing once a site redeploys its bootstrap stack; `/admin/*` adds a CSP, Report-Only until `AdminCspMode=enforce`. Since #1197 `script-src` is `'self' 'unsafe-eval'` (Decap's `new Function`): no inline script, no CDN. See [Security headers](#security-headers) below. |
-| Narrower permissions | Evaluated, spike pending — [#516](https://github.com/Adam-S-Daniel/cms-platform/issues/516); `read:user` replaces `user` in the proxy's default scope (platform default since #548). **Unverified: the live proxies' `GITHUB_SCOPE`** — the proxies were redeployed 2026-10-04 at v0.1.126, after #548, so `read:user` is probable, but nobody has observed it; the check is [below](#the-interim-step-readuser-instead-of-user) | An OAuth App cannot be limited to one repository. The real narrowing is a GitHub App user token (site repo only, fine-grained, optionally expiring), which changes how every editor signs in. The source evaluation, the minimal permission set and the spike kit are in [GitHub App sign-in](#github-app-sign-in-516) below. |
-| A separate origin for the editor | **Opt-in, per site** — [#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517); own-origin distribution/router shipped in [#549](https://github.com/Adam-S-Daniel/cms-platform/pull/549) and exact same-origin vendored RUM shipped in [#551](https://github.com/Adam-S-Daniel/cms-platform/pull/551). Neither consumer has opted in as of 2026-10-07: both public admin routes answer 200 with no redirect (see [rollout status](#rollout-status-and-owner-decision)); off until a site follows the [per-site runbook](#runbook-per-site). | Public pages share the origin, and so do their scripts. The CloudWatch RUM client is no longer fetched from AWS: the gem ships the exact release and pages load it from the site's own origin (rule below), which takes the RUM CDN out of the page but not the client out of the token's reach. Opted in, the editor is served by a distribution of its own that never returns a page with public-page script, and the apex only redirects to it. That closes public-page scripts' reach to the tokens once the old ones are revoked; content rendered inside the editor and the per-PR preview admins are not covered (see "What it closes, and what it does not"). |
+| Narrower permissions | **Shipped 2026-11-30** — [#516](https://github.com/Adam-S-Daniel/cms-platform/issues/516). Both sites sign in through a GitHub App (see [GitHub App sign-in](#github-app-sign-in-516)). | An OAuth App token reached every repository the editor could, with no expiry. A GitHub App user token reaches the site repository only, with fine-grained permissions, and expires after 8 hours. |
+| A separate origin for the editor | **Shipped on both consumers 2026-11-18** — [#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517); see [rollout status](#rollout-status-and-owner-decision). | Public pages share the origin, and so do their scripts. The editor is served by a distribution of its own that never returns a page with public-page script, and the apex only redirects to it. That closes public-page scripts' reach to the tokens; content rendered inside the editor and the per-PR preview admins are not covered (see "What it closes, and what it does not"). The CloudWatch RUM client is vendored in the gem and loads from the site's own origin. |
 | Dashboards keeping their own copy (`gh_reviews_token`) | **Shipped** — [#1196](https://github.com/Adam-S-Daniel/cms-platform/issues/1196). The dashboards read their own `sessionStorage` token first, then `decap-cms-user`; their own sign-in always writes `sessionStorage`, so a failing Decap token can be replaced; a legacy `localStorage` copy is moved to `sessionStorage` and deleted on load; a 401 clears the copy that held the rejected token. **A 401 on a Decap-session token removes `decap-cms-user`, which signs the editor out of Decap in that browser** (the token is dead anyway), but only if it still holds that exact token: a newer sign-in is kept. | The old `localStorage` copy survived Decap's sign-out, so a signed-out browser still held a live token. It was never extra exposure while signed in (`decap-cms-user` sits beside it), but it outlived the session. Locked by `e2e/admin-reviews-auth.spec.js`. |
 
 ## Serving the editor from its own origin (opt-in, #517)
@@ -686,7 +657,7 @@ admin origin.
   pane in a same-origin frame, so the HTML it renders runs in the admin
   origin. The platform does not set `sanitize_preview` on any field (no file
   in this repo mentions it), so Decap's default applies, and in the pinned
-  `decap-cms@3.15.1` that default is **`true`**: `MarkdownPreview.js` (in
+  `decap-cms@3.15.1` (audited there; the shells now pin 3.17.3) that default is **`true`**: `MarkdownPreview.js` (in
   `decap-cms-widget-markdown`) and `RichtextPreview.js` read
   `field?.get('sanitize_preview') ?? true` and, when true, pass the HTML
   through `DOMPurify.sanitize(html)` with no custom configuration. Read from
@@ -705,8 +676,8 @@ admin origin.
 - **Per-PR preview admins are unchanged.** `preview-prN.<apex>` and
   `preview-cms-<slug>.<apex>` each serve their admin next to that build's
   public pages. Preview builds run with `JEKYLL_ENV=preview`, so they load no
-  RUM client; but `/preview/` loads `marked` from unpkg with no integrity
-  hash, and a draft's HTML embed is a real `<script>` on its rendered page. A
+  RUM client; but `/preview/` loads the theme's own `marked` copy
+  (`assets/js/marked.min.js`), and a draft's HTML embed is a real `<script>` on its rendered page. A
   token from a sign-in on a preview admin sits beside both. Drop the preview
   entry from `ALLOWED_ORIGINS` to refuse those sign-ins.
 - **The admin objects are still in the production bucket under `admin/`.**
@@ -719,8 +690,8 @@ admin origin.
   on `amazonaws.com` origins, which hold no tokens.
 - **Live Preview is hidden on the admin origin.** `/preview/` fills from a
   same-origin `BroadcastChannel`, and it stays on the public site: it is a
-  public page that loads `marked` from unpkg without an integrity hash and,
-  in production, the RUM client. Decap's own preview pane still works.
+  public page that loads the theme's `marked` copy and, in production, the RUM
+  client. Decap's own preview pane still works.
   Bringing the button back needs a cross-origin transport (`postMessage` to a
   window the editor opened), which is not built.
 - **Framing and CSP need the bootstrap redeploy.** `frame-ancestors 'self'`
@@ -756,7 +727,7 @@ owner approved the migration on 2026-11-17
 ([#517](https://github.com/Adam-S-Daniel/cms-platform/issues/517), which has
 the per-step record).
 
-| Consumer | Site PR (step 1, wrapper default) | Editor | OAuth App |
+| Consumer | Site PR (step 1, wrapper default) | Editor | Sign-in App at cut-over (OAuth App, deleted 2026-12-04) |
 |---|---|---|---|
 | adamdaniel.ai | [adamdaniel.ai#4977](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/4977) | `https://admin.adamdaniel.ai/admin/` | "adamdaniel.ai CMS", owned by the `Adam-S-Daniel` user account |
 | jodidaniel.com | [jodidaniel.com#534](https://github.com/jodidaniel/jodidaniel.com/pull/534) | `https://admin.jodidaniel.com/admin/` | "jodidaniel.com CMS", owned by the `Adam-S-Daniel` user account, not the `jodidaniel` organization that owns the repository |
@@ -770,7 +741,7 @@ What was verified, and by whom:
   admin host and `preview-*` only, with its stored credentials unchanged by
   hash.
 - **Steps 5 and 7** (real sign-ins, a fresh sign-in after step 6, and "Revoke
-  all user tokens" on both OAuth Apps) are the owner's report. No agent
+  all user tokens" on both OAuth Apps, which were the sign-in Apps then) are the owner's report. No agent
   session observed them.
 
 The remaining exposure is described in [What it closes, and what it does
@@ -840,16 +811,16 @@ echo | openssl s_client -connect admin.<apex>:443 -servername admin.<apex> 2>/de
 #      AllowedOrigins=https://admin.<apex>,https://preview-*.<apex>
 ```
 
-7. **Revoke every token issued before the cut-over.** On the site's GitHub
-   OAuth App (Settings → Developer settings → OAuth Apps → the app, or the
-   owning organization's settings for an org-owned app) use **Revoke all user
-   tokens**. Every editor then signs in once on `admin.<apex>`; there is
-   nothing to carry over, since `localStorage` belongs to an origin. This
+7. **Revoke every token issued before the cut-over.** On the site's sign-in GitHub
+   App (Settings → Developer settings → GitHub Apps → the app, or the owning
+   organization's settings for an org-owned app) revoke
+   every user authorization (the App's *Advanced* tab). Every editor then signs in once
+   on `admin.<apex>`; there is nothing to carry over, since `localStorage` belongs to an origin. This
    signs out every session of that app, preview admins included, and anything
    else using a token the app issued. If an app owner is not available, each
    editor revokes the app at `https://github.com/settings/applications`
    instead, which covers only that editor. Until one of these is done, the
-   old tokens are valid (OAuth App tokens do not expire) and readable by apex
+   old tokens are valid (until their 8-hour expiry) and readable by apex
    scripts.
 
 If step 3 fails with "One or more aliases specified for the distribution
@@ -930,8 +901,8 @@ The full `/admin` policy, and why each part is there:
   https://www.githubstatus.com` — no bare `https:`. The subdomains cover the
   dashboards' `preview-pr<N>` `regression.json`; githubstatus.com is Decap's
   status probe. The OAuth proxy is absent on purpose: sign-in is a popup and
-  `postMessage`, which `connect-src` does not govern. If #516 adds a token
-  refresh `fetch` to the proxy, its origin has to be added.
+  `postMessage`, which `connect-src` does not govern. The browser never gets a
+  refresh token, so no refresh `fetch` to the proxy exists.
 - `img-src 'self' data: blob: https://<apex> https://*.<apex>
   https://avatars.githubusercontent.com`, `media-src 'self' blob:
   https://<apex> https://*.<apex>` (the dashboards' `regression.mp4`),
@@ -1222,7 +1193,7 @@ Decap (`backend: github`, REST — `use_graphql` is unset,
 
 | Call | Where | App permission |
 |---|---|---|
-| `GET /user` | `implementation.tsx:217-232`; also both dashboards (`reviews/index.html:384`, `reviews/health.html:423`) | none — any user token |
+| `GET /user` | `implementation.tsx:217-232`; also both dashboards (`init()` in `reviews/dashboard.js` and `reviews/health.js`) | none — any user token |
 | `GET /users/{login}` (PR author name) | `API.ts:633-644` | none — public |
 | `GET /repos/{o}/{r}`, reading `permissions.push` — **the sign-in write check** | `API.ts:292-304`, called from `implementation.tsx:363-378` on every sign-in and reload | Metadata: read |
 | `GET /pulls`, `GET /pulls/{n}/commits` | `API.ts:550-568`, `619-631` | Pull requests: read |
@@ -1245,11 +1216,11 @@ The platform (`theme/admin/`):
 
 | Call | Where | App permission |
 |---|---|---|
-| `GET /pulls?state=…`, `GET /pulls/{n}` | `live-url-banner.js:141`, `publish-progress.js:287,409,469`, `posts-list-enhance.js:405`, `reviews/index.html:443` | Pull requests: read |
+| `GET /pulls?state=…`, `GET /pulls/{n}` | `live-url-banner.js:141`, `publish-progress.js:287,409,469`, `posts-list-enhance.js:405`, `reviews/dashboard.js` (`loadReviews`) | Pull requests: read |
 | `GET /git/ref/…`, `/git/matching-refs/heads/cms/posts/`, `/contents/{path}` | `publish-progress.js:369`, `posts-list-enhance.js:382`, `site-gate-banner.js:156` | Contents: read |
 | `GET /commits/{sha}/check-runs` | `publish-progress.js:371`, `posts-list-enhance.js:471` | Checks: read |
-| `GET /actions/runs?…`, `/actions/workflows/{f}/runs`, `GET …/pending_deployments` | `publish-progress.js:421`, `reviews/index.html:402,431`, `reviews/health.html:440` | Actions: read |
-| `POST /actions/runs/{id}/pending_deployments` — **approve / reject** | `reviews/index.html:558,587` | **Deployments: write** |
+| `GET /actions/runs?…`, `/actions/workflows/{f}/runs`, `GET …/pending_deployments` | `publish-progress.js:421`, `reviews/dashboard.js` (`loadReviews`), `reviews/health.js` (`fetchWorkflowStatus`) | Actions: read |
+| `POST /actions/runs/{id}/pending_deployments` — **approve / reject** | `reviews/dashboard.js` (`decideRun`) | **Deployments: write** |
 | `GET /deployments`, `/deployments/{id}/statuses` | `deploy-status-pill.js:224-260`, `publish-progress.js:483-485`, `posts-list-enhance.js:344-353` | Deployments: read |
 | `POST`/`DELETE /issues/{n}/labels` (`cms/ready`) | `publish-button.js:222-233`, `publish-via-auto-merge.js:93,250` | Pull requests: write or Issues: write |
 | `POST /git/refs`, `POST /pulls` (delete recovery) | `publish-via-auto-merge.js:208-226` | Contents: write, Pull requests: write |
@@ -1298,7 +1269,7 @@ reload `currentUser` parses the 401 body without checking `res.ok`
 (`implementation.tsx:220-226`), the write check throws, and Decap shows its
 *Repo not found … ensure the organization has granted access* text
 (`implementation.tsx:363-374`) above the login button. Misleading, not broken.
-The dashboards already handle 401 (`reviews/index.html:301-305`).
+The dashboards already handle 401 (`ghFetch` in `reviews/dashboard.js` and `reviews/health.js`).
 
 | | Expiring (8 h) | Expiry off |
 |---|---|---|
@@ -1389,8 +1360,8 @@ reaches nothing in the org, and the write check fails with the same misleading
 text as an expired token.
 
 `oauth-app-restriction-detector.js` matches GitHub's *OAuth App access
-restrictions* message, which an App never produces, so it stays inert. Keep it
-while any site signs in through an OAuth App. A login-screen hint for the
+restrictions* message, which an App never produces, so it is inert while no site
+uses an OAuth App (both moved to GitHub Apps on 2026-11-30). A login-screen hint for the
 missing-installation case is the right replacement once the spike shows the
 exact error; it is not built yet. A user-owned App can be installed on another
 account only if it is public, so the org consumer's App belongs to the org.
@@ -1420,6 +1391,10 @@ returns every sign-in to the App's *first* callback URL; one App per site
 mirrors today's one OAuth App per site and needs no proxy change.
 
 ### Go/no-go, and the risks the spike must retire
+
+**Historical record.** This section and everything below it are the plan that led to the
+2026-11-30 rollout (see [Rollout record](#rollout-record-2026-11-30)); they are kept as
+written and not maintained.
 
 **Go for the spike. No rollout until it passes.** Ranked:
 

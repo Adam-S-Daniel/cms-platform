@@ -98,7 +98,7 @@ test.describe("CloudFront preview-router function", () => {
   // preview-cms-<slug>.example.test → /cms-<slug>/<uri>. The slug is
   // Decap's `cms/<col>/<entry-slug>` head ref with `/` replaced by `-`.
   // Editors get a stable URL that survives across draft cycles for
-  // the same entry. See docs/preview-pr-ruleset-spike.md.
+  // the same entry. The preview-pr ruleset spike's write-up was not kept.
 
   test("preview-cms-posts-foo-bar.example.test rewrites /blog/foo-bar/ to /cms-posts-foo-bar/blog/foo-bar/", () => {
     const evt = request("preview-cms-posts-foo-bar.example.test", "/blog/foo-bar/");

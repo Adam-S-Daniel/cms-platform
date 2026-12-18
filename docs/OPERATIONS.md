@@ -197,15 +197,16 @@ fails that release. A bump PR whose platform diff touches nothing on the publish
   your fix is released but not yet bumped, use bump-now rather than a manual loop: the
   bump's own loop tests it.
 - Why (measurements and rejected options): `docs/evidence/2026-12-18-loop-volume-and-deploy-cost.md`.
-- A scheduled loop run skips itself when the same loop passed on main in the last 24
-  hours against the same code (`e2e/loop-recent-green.js`); a dispatch by a person or an
-  agent always runs.
+- A scheduled host-loop or media-round-trip run skips itself after a recent green run; a
+  dispatch by a person or an agent always runs. Mechanics: `docs/CI-INVARIANTS.md`, "A
+  bump push fires ALL THREE loops".
 
 ## The release-tag App: only `release.yml` creates a `v*` tag
 
 The analytics roles in aws-estate trust `analytics-*.yml@refs/tags/v*`, so whoever can
 create a `v*` tag can choose the code those roles run. The `platform-release-tags`
-ruleset therefore blocks creating a `v*` tag as well as updating or deleting one, with
+rulesets therefore block every change to a `v*` tag: `platform-release-tags` blocks
+updating and deleting, and `platform-release-tag-creation` blocks creating one, with
 one bypass actor: a GitHub App that only `release.yml`'s `release` job can use. Its key
 sits in the `release` environment, which only `main` can read (`repo-settings.yml`).
 

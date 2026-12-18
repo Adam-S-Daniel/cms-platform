@@ -152,7 +152,7 @@ aws cloudformation list-change-sets --stack-name "${BOOTSTRAP_STACK_NAME}" \
 ```
 
 ### Certificate error on CloudFront: "SSL certificate doesn't exist"
-CloudFormation rolled back and deleted the ACM cert. The cert has `DeletionPolicy: Retain` to prevent this. If it happens:
+CloudFormation rolled back and deleted the ACM cert. The certificates carry no `DeletionPolicy: Retain`, so a rollback of the stack that created one deletes it. If it happens:
 1. Check `aws acm list-certificates --region us-east-1` for the cert status
 2. Re-run the deploy — the cert will be re-created and DNS-validated via Route53
 3. CloudFront creation waits on the certificate its `!Ref` names (an implicit dependency; the template carries no explicit one)

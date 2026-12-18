@@ -50,8 +50,9 @@ hook) does, after every build:
 - **Resolve inputs from the gem** (`site.theme.root/admin`), falling back to a
   vendored `site.source/admin` (the platform's own e2e fixture). No-op if
   neither has a `config.base.yml`.
-- **Copy the machinery into `_site/admin`**: depth-1 files plus the `reviews/`
-  and `vendor/` (the Decap bundle, #1197) subdirs only, skipping `*.base.yml`, the seam, its `.example` and
+- **Copy the machinery into `_site/admin`**: depth-1 files plus the `reviews/`,
+  `analytics/` (the analytics page, `docs/SITE-ANALYTICS.md`) and `vendor/` (the Decap
+  bundle, #1197) subdirs only, skipping `*.base.yml`, the seam, its `.example` and
   `README.md`. **A new subdirectory under `theme/admin/` must be added to this
   copy AND to `scripts/render-decap-config.rb`.**
 - **Render `config.yml` and `config-local.yml` from their `.base.yml`
@@ -87,6 +88,14 @@ hook) does, after every build:
     paths); `""` when unset, unreadable or not a plain key. When set,
     `media-search.js` adds a find with that date, no `weight`, a slug with
     no number prefix, and touches no other file.
+  - **`CMS_PDF_ARCHIVE`**: `true` only when `cms.pdf_archive` in `_config.yml` is a
+    mapping (automatic private PDF capture, `docs/MEDIA-ARCHIVE.md`, "Automatic
+    capture"); `pdf-archive-status.js` shows its status line under the Archived PDF
+    field only then.
+  - **`CMS_ANALYTICS_API_URL`**: the origin in `cms.analytics.api_url`, or `""` when
+    unset or not a bare https origin. `analytics-nav-link.js` shows the Analytics link
+    only when it is set, and `analytics/analytics.js` calls it
+    (`docs/SITE-ANALYTICS.md`).
   - **`CMS_PRODUCTION_BRANCH`** (v0.1.107): `backend.branch` read back, with a
     real YAML parse, from the `config.yml` just written, i.e. the branch
     production binds to. `deploy-preview.yml` patches the served copy to the
@@ -129,7 +138,7 @@ and the disclaimer, in the required `node-unit-lints` lane of
 
 ### Code block language initialization (#732)
 
-Stock Decap 3.15.1 loses a new Code Block's first language choice
+Stock Decap 3.15.1 (audited on 3.15.1; shells now pin 3.17.3) loses a new Code Block's first language choice
 ([#732](https://github.com/Adam-S-Daniel/cms-platform/issues/732)): a
 Rich Text → Markdown → Rich Text round trip writes a bare fence and resets
 Mode to `none`. Upstream
@@ -273,7 +282,7 @@ and `ControlHint` nodes, never in authored content.
 
 ## Form-control ownership (Decap 3.15.1 source audit)
 
-From Decap 3.15.1's
+From Decap 3.15.1's (audited there; shells now pin 3.17.3)
 [published source map](https://unpkg.com/decap-cms@3.15.1/dist/decap-cms.js.map):
 
 - `decap-cms-core/.../EditorControlPane/EditorControl.js` generates the field
@@ -359,7 +368,7 @@ loads, and adds its files, as Decap's own `loadEntry` does. Tests:
 
 ## Media library tidy (#736): upload names, `.gitkeep`, and the image a deleted entry leaves
 
-Three Decap 3.15.1 core issues with no config lever.
+Three Decap 3.15.1 core issues with no config lever (audited on 3.15.1; shells now pin 3.17.3).
 `theme/admin/media-library-tidy.js` (non-deferred, before `decap-cms.js`, in
 `index.html` and `index-local.html`; not in `index-test.html`, the stock-Decap
 rehearsal shell) fixes two; the third is a decision.
@@ -407,7 +416,7 @@ link as `<body>`'s first child and restores focus:
   pointer press cancels a pending move; a scripted click
   (`autosave-on-hide.js`) is ignored; `#/search` is left alone; nothing moves
   on page load.
-- **Targets** (Decap 3.15.1): a list or other page, `main h1` (else `main`);
+- **Targets** (Decap 3.15.1, audited there; shells now pin 3.17.3): a list or other page, `main h1` (else `main`);
   a new entry, the first field in a `ControlContainer`; an existing entry, the
   toolbar's `ToolbarSectionBackLink`. The skip link goes to an existing
   entry's first field. Emotion class-name substrings, as in

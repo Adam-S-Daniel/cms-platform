@@ -97,7 +97,7 @@ The caller-side gating in the patterns above is the only approach that has been 
 
 ## Required upstream conditions
 
-1. **Capture the log.** The Playwright invocation must `2>&1 | tee /tmp/<your-log>.log`. The action reads from this path verbatim. If the log is missing or empty, the action emits a "(no log captured)" comment instead of failing.
+1. **Capture the log.** The action reads the log file at the path you pass it, verbatim; the only requirement is that the file exists. Either `2>&1 | tee /tmp/<your-log>.log` or the loops' `> /tmp/<your-log>.log 2>&1 || status=$?` works. If the log is missing or empty, the action emits a "(no log captured)" comment instead of failing.
 2. **Pin a unique marker.** The action wraps `<your-marker>` as `<!-- your-marker -->`. Two workflows MUST NOT share a marker — they will clobber each other's comments. Existing markers in use:
    - `e2e-failure-summary-<slot>` — `e2e-tests.yml` → the `project` matrix job, scoped per matrix slot (`matrix.slot`), so each shard of a sharded project has its own marker (e.g. `e2e-failure-summary-webkit-iphone16-shard-2-of-3`; an unsharded project's slot is its name). The 14 matrix jobs post from inside themselves; one shared marker would have them clobber each other, and the slot in the marker says which lane went red before you open a log.
    - `parity-preview-failure-summary` — `parity-preview.yml`

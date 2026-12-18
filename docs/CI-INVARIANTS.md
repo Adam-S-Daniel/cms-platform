@@ -97,13 +97,9 @@ fires no push workflows; an App- or PAT-attributed one would, and a bump
 touching the three prod-loop workflows would fire all three onto the
 `prod-mutating-loop` group, which drops a co-arriving sibling.
 
-**Pins carry no version comment (2026-08-20).** Dependabot rewrites a pin
-comment only when it matches the FROM version, so a drifted comment never
-self-repairs and then lies (#194, #179). `dependabot-comment-sync.yml` and
-its script were deleted. Every `uses:` carries its ref and nothing after it:
-`@<sha>` for third-party, `@<tag>` for a cms-platform reusable or composite.
-Resolve a version on demand (`git ls-remote <url> | grep <sha>`). Do not
-reintroduce a comment-writing job. Lint: `e2e/action-pin-comment-lint.test.js`.
+**Pins carry no version comment (2026-08-20).** Rule, incident and lint:
+`docs/PIN-CONSISTENCY.md`, "A pin carries no version comment". Do not reintroduce a
+comment-writing job (`dependabot-comment-sync.yml` was deleted).
 
 **Cooldown is the standing gate on third-party SHAs.** `.github/dependabot.yml`
 holds the rationale inline:
@@ -113,7 +109,8 @@ holds the rationale inline:
 - npm ecosystems (`/e2e` and the others): `default-days: 7`,
   `semver-major-days: 30`. Leave `semver-minor`/`-patch` undefined (they fall
   back to `default-days`).
-- 7 is a deliberate raise over GitHub's 3. Security advisories bypass cooldown.
+- 7 is a deliberate raise over GitHub's 3. Security advisories and our own actions
+  (`exclude` of `Adam-S-Daniel/*` and `jodidaniel/*`) bypass cooldown.
 - **Not applied to a consumer's `github-actions` ecosystem:** neither consumer
   pins a third-party action (every `uses:` targets cms-platform), and
   Dependabot `ignore`s every `Adam-S-Daniel/cms-platform/*` ref (#244,
@@ -129,8 +126,8 @@ revertible alone (setup-node 6->7, #179); never add `major` to that group.
   the single source for both `dependabot-auto-merge.yml` and the sweep:
   npm and bundler manifests and lockfiles, pip `requirements*.txt`
   (jodidaniel.com#430), in any directory, plus `.github/workflows/` YAML.
-- **`self-dependabot-rearm.yml`** runs the sweep here (daily cron +
-  `workflow_dispatch`); a site adopts it with the thin caller
+- **`self-dependabot-rearm.yml`** runs the sweep here (daily, dispatched by the fleet
+  scheduler from `.github/scheduler.yml`; it has no `on: schedule`); a site adopts it with the thin caller
   `examples/site/.github/workflows/dependabot-rearm-sweep.yml`.
 
 ## Silent-failure alerting: the scheduled-run health audit (v0.1.57, push lane #279)
@@ -228,7 +225,8 @@ the channel); red only when the audit itself is broken. Same contract as
 `audit-editorial-labels.js --fix`. A probe that could not answer is the audit
 failing, so it reds the run; the next day's run reports it.
 
-**Callers.** `self-scheduled-run-health.yml` (cron `47 8 * * *` + dispatch);
+**Callers.** `self-scheduled-run-health.yml` (cron `47 8 * * *` in
+`.github/scheduler.yml`, plus dispatch; no workflow here has `on: schedule`);
 consumers get `examples/site/.github/workflows/scheduled-run-health.yml`
 (seeded by `platform-bump`). Grant `actions: read` + `issues: write`; declare
 the dispatch `dry_run` as `type: string`, `fromJSON`-coerced (a typed boolean
@@ -655,9 +653,9 @@ into `.cms-platform/` and calls composites as `./.cms-platform/.github/actions/â
 |---|---|---|
 | `e2e-tests` | pull_request | â†’ `docs/E2E-PARALLELISM.md` |
 | `parity-preview`, `preview-media` | pull_request | always-run + early-skip: the reusable's salient detector IS the skip, so the caller has NO `paths:` (missing-check trap) |
-| `canary-prod` | schedule + dispatch | |
-| `warm-e2e-apt-cache` | schedule + dispatch | seeds the apt `.deb` cache (default-branch-only saves) |
-| `cms-publish-loop-prod`, `cms-media-roundtrip`, `cms-publish-loop-host` | push + dispatch (media, host: + schedule) | the three real-prod loops, below |
+| `canary-prod` | scheduler dispatch + dispatch | |
+| `warm-e2e-apt-cache` | scheduler dispatch + dispatch | seeds the apt `.deb` cache (default-branch-only saves) |
+| `cms-publish-loop-prod`, `cms-media-roundtrip`, `cms-publish-loop-host` | push + dispatch (media, host: + scheduler dispatch) | the three real-prod loops, below |
 | `visual-regression` | pull_request | lints `e2e/visual-regression-content-skip.test.js`, `e2e/visual-regression-skip-review.test.js` (content-skip list, `visually-different` output, conditional `regression-review` environment) |
 
 **The three prod loops** (lint `e2e/workflow-prod-loop-serialized.test.js`):
@@ -679,8 +677,7 @@ Composites: `.github/actions/await-prod-deploy` (deploy-wait URL from a
 
 **Deliberately not ported** (adamdaniel-only; see each workflow's
 "PLATFORM PORT NOTES" header): the GHCR prebaked runner image, `build-image`
-jobs and `container:` blocks (deps install inline), and the preview-loop
-`if: ${{ false }}` disable. Ported helpers: `scripts/diagnose-stuck-pr.js`
+jobs and `container:` blocks (deps install inline). Ported helpers: `scripts/diagnose-stuck-pr.js`
 (via `e2e/with-stuck-pr-diagnostic.js`), `scripts/auto-resolve-newline-conflict.js`;
 see the `cms-stuck-pr-triage` skill. `visual-regression` needs a buildable
 Jekyll site, AWS OIDC/S3/CloudFront and a `regression-review` environment;
@@ -709,7 +706,7 @@ count):
 - **`no-deploy-fired` must stay reachable** (a unit test locks it).
 - Extension is double-bounded: `maxTotalExtendMs` in the extender,
   `maxExtensions` in `waitForChangeReflected`.
-- Six forward/create legs pass `getPr`; nine stay bare on purpose (no PR in
+- The forward/create legs pass `getPr`; the rest stay bare on purpose (no PR in
   scope: delete legs, `cms-unpublish-republish`). The extender asks "has the PR
   merged?" rather than taking a `requiredContexts` list, because there is no
   single source of those lists (#215).
@@ -774,6 +771,19 @@ change the built site (`AGENTS.md`, `CLAUDE.md`, `README.md`, `LICENSE`,
 `docs/**`), so a doc fix riding the bump PR still counts as a bump. Real
 content, a script, config or CSS runs every loop. Lock:
 `e2e/cms-recursion-churn.test.js`.
+
+Two more skips narrow the host loop and the media round trip, the only loops that pass
+the gate a `heavy-job`:
+
+- **No publish-path change.** A bump whose platform diff, between the old and new
+  `platform_ref`, touches nothing on the publish path skips the host loop too
+  (`e2e/publish-path.js`; lock `e2e/publish-path.test.js`).
+- **A scheduled run after a recent green one.** A scheduled run skips when the same loop's
+  heavy job passed on `main` in the last 24 hours against the same code
+  (`e2e/loop-recent-green.js`; lock `e2e/loop-recent-green.test.js`). The fleet
+  scheduler's dispatch (`asd-fleet-workflow-scheduler[bot]`) counts as scheduled; a
+  person's or agent's dispatch always runs. A skipped run is not evidence, so skips
+  never chain.
 
 Until 2026-12-11 the rule skipped all three, on the theory that the bump PR's
 e2e and deploy validated it. Those run on the preview build, never production's
@@ -1240,7 +1250,7 @@ real post sat unpublished for a day (adamdaniel.ai PR 5001).
   doubt knocks**: a failed read (a `::notice::` with the HTTP status), a
   missing script, an answer that is not exactly `false <n>`.
 - **Sweep:** `publish-watchdog.yml` (caller of the same name) runs on that
-  dispatch and every 6 hours, reads every open `cms/` PR through
+  dispatch and every 6 hours (dispatched from the site's `.github/scheduler.yml`), reads every open `cms/` PR through
   `scripts/publish-watchdog.js`, and opens or closes issues. While an armed
   publish is in flight it re-checks at 5 and 16 minutes (`follow_up_minutes`:
   at most four values, none above 25; never on `--dry-run`), which catches

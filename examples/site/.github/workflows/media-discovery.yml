@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/media-discovery.yml`. Owns the weekly schedule +
-# workflow_dispatch + run-name; delegates to the platform's reusable, which
+# `.github/workflows/media-discovery.yml`. Owns the workflow_dispatch
+# trigger + run-name (its weekly cron lives in `.github/scheduler.yml`); delegates to the platform's reusable, which
 # asks Claude to find new talks, podcasts, press, articles and briefs about the
 # site's person, checks each against two independent sources, and opens one
 # /admin "In review" entry per confirmed find. See docs/MEDIA-DISCOVERY.md.
