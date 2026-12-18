@@ -247,6 +247,14 @@ def test_requests_with_no_day_fail(tmp_path, capsys):
     assert "no day" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("column", [c for c in trends.COLUMNS if c != "day"])
+def test_a_column_the_table_failed_to_map_fails(tmp_path, capsys, column):
+    """Its nulls would otherwise read as ordinary missing values and skew every count."""
+    records = [{**r, trends.COLUMNS[column]: ""} for r in MIXED]
+    assert trends.main(command(tmp_path), Aws(FakeAthena(rows=group(records)))) == 1
+    assert f"no request has a value for {column};" in capsys.readouterr().out
+
+
 def test_only_a_day_archived_with_no_requests_is_excused():
     fake = FakeAthena(archive=[("2026-12-01", EMPTY_DAY + 1), ("2026-12-02", EMPTY_DAY)])
     assert trends.days_with_requests(Aws(fake), BUCKET) == {"2026-12-01"}

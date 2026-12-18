@@ -292,8 +292,8 @@ in Athena.
   (`page_view_path`). No rule is repeated in SQL. Every night rebuilds every
   file, so a changed rule applies to all of history. A table that stops
   matching the archive answers with nothing rather than an error, so the job
-  lists the archive first and fails if an archived day is missing from the
-  result.
+  lists the archive first and fails if an archived day, or any value for a
+  column, is missing from the result.
 - **Files** under `trends/`: `index.json`; `monthly.json` (page views and
   visitors per month and segment); `pages.json` (the top 100 pages by people's
   views, each with its first month and views per month) and `referrers.json`
@@ -334,7 +334,7 @@ WHERE path = '/blog/2026/12/01/example/' AND method = 'GET' AND status IN ('200'
 GROUP BY day ORDER BY day;
 
 -- Referring sites in one month
-SELECT url_extract_host(try(url_decode(referrer))) AS site, count(*) AS requests
+SELECT url_extract_host(referrer) AS site, count(*) AS requests
 FROM requests
 WHERE month = '2026/12' AND referrer <> '-'
 GROUP BY 1 ORDER BY requests DESC LIMIT 50;

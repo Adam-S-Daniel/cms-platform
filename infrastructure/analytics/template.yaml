@@ -245,8 +245,8 @@ Resources:
   # One row per request. Columns have plain names; the SerDe maps each to the
   # field CloudFront wrote (scripts/analytics_modules/scramble.py, FIELDS).
   # case.insensitive must be false: with the default, a mapping to a key with
-  # capitals, such as cs(Referer), never matches. A line that is not JSON fails
-  # the query (the SerDe's default) rather than turning into a row of nulls.
+  # capitals, such as cs(Referer), never matches. A line that is not JSON is
+  # never skipped: the query fails, or the job does on a row with no day.
   # https://docs.aws.amazon.com/athena/latest/ug/openx-json-serde.html
   # `month` is worked out from the folder names (partition projection), so no
   # crawler and no partition upkeep: YYYY/MM, up to the current month.

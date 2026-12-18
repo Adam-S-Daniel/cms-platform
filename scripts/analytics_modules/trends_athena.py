@@ -164,9 +164,16 @@ def run_query(aws: Aws, workgroup: str, database: str, bucket: str) -> str:
 
 
 def read_rows(path: Path) -> Iterator[tuple[dict, int]]:
-    """(record with CloudFront's field names, how many requests it stands for)."""
+    """(record with CloudFront's field names, how many requests it stands for).
+
+    Raises at the end when a column was empty in every row: the archive writes
+    "-" for a missing value, so that is a column the table failed to map.
+    """
+    unfilled: set[str] = set()
     with path.open(encoding="utf-8", newline="") as fh:
-        for row in csv.DictReader(fh):
+        for number, row in enumerate(csv.DictReader(fh)):
+            if number == 0:
+                unfilled = set(COLUMNS)
             try:
                 record = {field: row[column] or "" for column, field in COLUMNS.items()}
                 requests = int(row["requests"])
@@ -174,7 +181,10 @@ def read_rows(path: Path) -> Iterator[tuple[dict, int]]:
                 raise TrendsError("the result does not have the expected columns") from None
             if not _DAY_RE.match(record["date"]):
                 raise TrendsError("the result has requests with no day; the table does not match the archive")
+            unfilled -= {column for column in unfilled if row[column]}
             yield record, requests
+    if unfilled:
+        raise TrendsError(f"no request has a value for {', '.join(sorted(unfilled))}; the table does not match the archive")
 
 
 # ── Counting ────────────────────────────────────────────────────────────────
