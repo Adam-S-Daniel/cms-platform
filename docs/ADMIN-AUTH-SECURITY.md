@@ -1163,7 +1163,7 @@ Each App has the permission set in `oauth-proxy/github-app-manifest.json`,
 token expiry on, no private key, no webhook, and its callback set to that
 site's proxy `/prod/callback`. The owner created both, then redeployed each
 production proxy (`adamdaniel-ai-oauth-proxy`, `jodidaniel-com-oauth-proxy`)
-from BOXY with the App's client ID and secret, typed at a silent prompt.
+from the owner's workstation with the App's client ID and secret, typed at a silent prompt.
 
 Checked in the owner's Chrome the same evening:
 
