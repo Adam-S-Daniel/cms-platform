@@ -132,13 +132,9 @@ Self-explanatory by name: `.github/workflows/`, `scripts/`, `infrastructure/`,
 - **Never hardcode `adamdaniel` identity.** Values come from `_config.yml`
   (`cms.*`, `url`), workflow inputs, CFN params (`ResourcePrefix`,
   `ProductionDomainName`), `github.repository`, or injected `window.CMS_*`.
-- **The /admin logo is SITE-OWNED; the gem ships only a NEUTRAL placeholder**
-  (#25), locked by `theme/spec/neutral_logo_test.rb` +
-  `e2e/scaffold-seeds-neutral-logo.test.js`; **the scaffolder seeds `preview.md`
-  + `404.html` (#23)**, because a site MUST expose `/preview/` (the admin "Live
-  Preview" target) and a graceful 404 or the admin button dead-ends on a raw S3
-  404 (lint `e2e/scaffold-preview-and-404.test.js`). Both →
-  `docs/ADMIN-DELIVERY.md`.
+- **The /admin logo is SITE-OWNED (the gem ships a neutral placeholder), and the
+  scaffolder seeds `preview.md` + `404.html`**, because a site MUST expose `/preview/`
+  and a graceful 404. → `docs/ADMIN-DELIVERY.md`.
 - **Repo settings/rulesets change ONLY via a `repo-settings.yml` PR plus a human
   `node scripts/audit-repo-settings.js --fix --yes`** — an emergency flip is
   ratified (PR it in with a `# why:`) or reverted the same day; the daily
@@ -180,7 +176,7 @@ lets Decap authenticate and read but silently fails every persist (#26). →
 ## Publishing is presented as nine overlapping statuses (#329 follow-on)
 
 An editor meets nine notions of "published" across four systems, two invisible:
-six required checks and a MANUAL `regression-review` gate that parks a publish
+the nine required checks and a MANUAL `regression-review` gate that parks a publish
 with no error in `/admin`. All five phases shipped in **v0.1.96**
 (`one-door-publish.js`, `publish-button.js`, `publish-progress.js`, and the one
 derivation `entry-status-model.js`). Rules that outlive them: no shim paints a
@@ -310,12 +306,9 @@ touching `PLATFORM_META_SPECS`.
 
 ### A consumer's nudge `required_contexts` is bound to its OWN ruleset (#284)
 
-That list is the nudge's entire notion of "green", so one SHORTER than the
-repo's real required set asks for a merge it has not established —
-jodidaniel.com passed ONE of six for months (jodidaniel.com#156), safe only
-because `pulls.merge()` answered 405 for it.
-`e2e/consumer-automerge-nudge-contexts.test.js` closes it on the site whose
-branch protection does the waiting; **a site absent from `repos:` FAILS**.
+That list is the nudge's entire notion of "green", so one shorter than the
+repo's real required set asks for a merge it has not established. A site absent
+from the lint's `repos:` FAILS. → `docs/CONSUMER-COMPATIBILITY.md`.
 
 ## Editorial-workflow label audit (v0.1.6; self-heal + label-at-creation v0.1.48)
 
@@ -393,6 +386,8 @@ that fires on `edited`, because the stamp is a body edit).
 | `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery,skill_gates}/`, `.githooks/`, `skills.lock`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; a push to main uses the same list on `before..after`, and runs in full on an empty, all-zero or failed diff |
 | `self-release-review-gate.yml` | all (required; in-job: enforces only on a release-bearing PR, success otherwise) |
 | `self-dependabot-auto-merge.yml` | all (an actuator, skipped unless Dependabot) |
+| `agent-checks.yml` | all (required; fleet-synced; no filter, `pull_request` incl. `edited`, `push` to main) |
+| `repo-settings-audit.yml` | `repo-settings.yml`, `scripts/audit-repo-settings.js` (push to main; the daily run is dispatched by the fleet scheduler; not required) |
 | `repo-settings-pat-verify.yml` | its own file (`on.paths`; not required) |
 | `repo-settings-apply.yml` | `repo-settings.yml` (push to main) |
 
@@ -456,13 +451,9 @@ before blaming the deploy chain. → `docs/CI-INVARIANTS.md` (and the
 
 ## Pre-run the required lint lane locally
 
-From `e2e/`, the WHOLE set (these lints cross-reference each other); it passes
-on a fresh checkout, so a red is real:
-
-```bash
-TARGET=prod PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-  npx playwright test --project=chromium-light --reporter=line ./*.test.js
-```
+From `e2e/`, run the WHOLE set (these lints cross-reference each other); it passes
+on a fresh checkout, so a red is real. Command: `docs/OPERATIONS.md`, "Pre-run the
+required lint lane locally".
 
 ## Publish watchdog
 
