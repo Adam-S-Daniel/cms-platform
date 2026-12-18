@@ -81,7 +81,7 @@ jobs:
   # Changed-files recursion gate. A push whose only changed files are
   # this loop's own canary churn skips the heavy job, as does a bump-only
   # push with no publish-path change (e2e/publish-path.js) and a scheduled
-  # run after a green run of the same code in the last 24 hours
+  # run after a green run of the same code in the last 20 hours
   # (e2e/loop-recent-green.js); a person's dispatch always runs; any
   # ambiguity fails OPEN. The `prod-mutating-loop` lane
   # lives on the heavy loop job, not the workflow, so this gate runs

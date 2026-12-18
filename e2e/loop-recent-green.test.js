@@ -1,7 +1,7 @@
 // @lane: local — pure unit test for the scheduled-run "already green" skip
 /*
  * Locks e2e/loop-recent-green.js: a scheduled loop run skips only when the
- * newest run whose publishing job actually ran passed, inside 24 hours, on
+ * newest run whose publishing job actually ran passed, inside 20 hours, on
  * code that differs only by loop churn or CMS content. A red run never counts
  * as green, a skipped heavy job is never evidence (so skips cannot chain), and
  * a person's or agent's dispatch always runs.
@@ -9,6 +9,7 @@
 const { test, expect } = require("./base");
 const {
   SCHEDULER_ACTOR,
+  WINDOW_HOURS,
   isScheduledRun,
   candidateRuns,
   runVerdict,
@@ -41,7 +42,7 @@ test.describe("scheduled loop skip when already green", () => {
     expect(isScheduledRun("push", SCHEDULER_ACTOR)).toBe(false);
   });
 
-  test("candidates: finished, on main, inside 24h, not this run, newest first", () => {
+  test("candidates: finished, on main, inside 20h, not this run, newest first", () => {
     const runs = [
       run(1, 30),
       run(2, 2),
@@ -52,6 +53,17 @@ test.describe("scheduled loop skip when already green", () => {
     ];
     const ids = candidateRuns(runs, { currentRunId: 5, now: NOW }).map((r) => r.id);
     expect(ids).toEqual([2, 6]);
+  });
+
+  test("yesterday's scheduled pass never stands in for today's run", () => {
+    // A daily scheduler fires about 24h apart, a little early or late. With a
+    // 24h window every other day skipped on the previous day's pass.
+    expect(WINDOW_HOURS).toBe(20);
+    for (const hoursAgo of [20.5, 22, 23.5, 24, 25]) {
+      expect(candidateRuns([run(1, hoursAgo)], { currentRunId: 9, now: NOW }), String(hoursAgo)).toEqual([]);
+    }
+    // An extra run earlier the same day still counts.
+    expect(candidateRuns([run(1, 6)], { currentRunId: 9, now: NOW }).map((r) => r.id)).toEqual([1]);
   });
 
   test("a passed heavy job is green; skipped or absent is no evidence", () => {

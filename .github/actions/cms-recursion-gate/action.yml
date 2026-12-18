@@ -8,7 +8,7 @@ description: >-
   loop, and skips it too when no platform file between the old and new
   platform_ref is on the publish path (e2e/publish-path.js). A SCHEDULED
   run (schedule, or the fleet scheduler's workflow_dispatch) skips when the
-  same loop passed on main in the last 24 hours against the same code
+  same loop passed on main in the last 20 hours against the same code
   (e2e/loop-recent-green.js); any other dispatch always runs.
   Fails OPEN (run) on any ambiguity — branch-create, an unreachable
   before-sha, a git-diff error, or an empty delta — so a possibly-real
@@ -90,7 +90,7 @@ runs:
 
         # schedule / workflow_dispatch: no merge to inspect. A scheduled run
         # skips when the same loop already passed on the same code in the
-        # last 24h; everything else runs. Any error runs (fail open).
+        # last 20h; everything else runs. Any error runs (fail open).
         if [ "$RG_EVENT" != "push" ]; then
           if [ -n "$RG_HEAVY_JOB" ] && [ -n "$E2E_DIR" ]; then
             verdict="$(node "$E2E_DIR/loop-recent-green.js" 2>"$RUNNER_TEMP/rg-recent.txt")" || verdict=run

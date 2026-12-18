@@ -1,13 +1,20 @@
 // @lane: local — decision logic is pure; the CLI at the bottom reads the API and git
 /*
  * Skip a SCHEDULED real-prod loop run when the same loop already passed on
- * this site in the last 24 hours, against the same code.
+ * this site in the last 20 hours, against the same code.
  *
  * Why: a scheduled run that follows a green run of the same code publishes to
  * production again to learn nothing new (Dec 18 2026 decision; about 84 of
  * 426 prod deploys over Dec 10-17 were such repeats). The scheduled run still
  * catches outside drift (GitHub, Decap's CDN, AWS) because a skip needs a
  * green run inside the window, so the loop runs at least once a day.
+ *
+ * The window is 20 hours, not 24, so a scheduled run never skips on the
+ * strength of the previous day's scheduled run. At 24 hours each daily run
+ * found yesterday's pass inside the window and skipped, and the next day had
+ * no recent pass (a skip is no evidence) and ran: the loop ran every other
+ * day. Only an extra run (a bump, a merge, a manual dispatch) in the 20 hours
+ * before a scheduled one can stand in for it.
  *
  * Only a scheduled run can skip. Since Dec 16 the aws-estate scheduler starts
  * scheduled runs as `workflow_dispatch` by asd-fleet-workflow-scheduler[bot]
@@ -32,7 +39,7 @@ const { SELF_CHURN, isSelfChurn } = require("./cms-recursion-churn");
 const { routeChange } = require("./content-route");
 
 const SCHEDULER_ACTOR = "asd-fleet-workflow-scheduler[bot]";
-const WINDOW_HOURS = 24;
+const WINDOW_HOURS = 20;
 
 // Is this run a scheduled one (eligible to skip)?
 function isScheduledRun(eventName, triggeringActor) {
