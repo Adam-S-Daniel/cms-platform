@@ -416,6 +416,23 @@ jobs:
             echo "No _site/404.html; nothing to upload."
           fi
 
+      - name: Upload security.txt as UTF-8 text
+        # RFC 9116 section 3: the file MUST be served as text/plain with
+        # charset=utf-8. The sync above guesses plain `text/plain` from the
+        # extension, so this re-uploads it with the charset, under the same
+        # Cache-Control the sync gave every other .txt. The theme writes the
+        # file (theme/lib/cms-platform-theme/security_txt.rb); a site that
+        # opted out has none, and the sync's --delete already removed it.
+        run: |
+          if [ -f ./_site/.well-known/security.txt ]; then
+            aws s3 cp ./_site/.well-known/security.txt \
+              "s3://${PRODUCTION_BUCKET}/.well-known/security.txt" \
+              --cache-control "public, max-age=0, s-maxage=86400, must-revalidate" \
+              --content-type "text/plain; charset=utf-8"
+          else
+            echo "No _site/.well-known/security.txt; nothing to upload."
+          fi
+
       - name: Upload admin (not cacheable)
         # See the exclude above: the admin shell, its config and its
         # unversioned scripts must revalidate on every navigation, so a

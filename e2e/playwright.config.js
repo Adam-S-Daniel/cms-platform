@@ -618,6 +618,10 @@ const PLATFORM_META_SPECS = [
   // against canned answers, reads oauth-proxy/lambda.py's digest, and lints the
   // oauth-proxy-build.yml reusable + its examples/site caller. Platform tree only.
   "probe-oauth-proxy-build.test.js",
+  // /.well-known/security.txt: runs scripts/check-security-txt.js against
+  // canned answers and lints its canary-prod.yml step and deploy-production.yml
+  // upload. Platform tree only.
+  "security-txt.test.js",
   // #1331 — the analytics stacks lint: asserts the shape of the
   // analytics-stacks.yml reusable, analytics-rollup.yml's currency gate and
   // their examples/site callers. Platform tree only.

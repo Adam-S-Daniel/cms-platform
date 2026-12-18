@@ -133,6 +133,26 @@ jobs:
           node summarize-playwright.js "${PLAYWRIGHT_JSON_OUTPUT_FILE}"
           exit "$status"
 
+      - name: Check security.txt freshness
+        # The theme publishes /.well-known/security.txt with Expires = build
+        # date + 180 days, so each production deploy renews it. This fails
+        # (and the step below files the issue) once fewer than 60 days remain,
+        # which only happens if the site stopped deploying.
+        # scripts/check-security-txt.js has the rules; a site that set
+        # `cms.security_txt: false` is skipped.
+        id: security_txt
+        if: ${{ !cancelled() }}
+        env:
+          PROD_URL: ${{ inputs.prod_url }}
+        run: |
+          set -o pipefail
+          if [ -z "$PROD_URL" ]; then
+            echo "security.txt: skipped (no prod_url input)" | tee /tmp/security-txt.log
+            exit 0
+          fi
+          node .cms-platform/scripts/check-security-txt.js \
+            --url "$PROD_URL" --site-config _config.yml 2>&1 | tee /tmp/security-txt.log
+
       - name: Upload canary log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -146,7 +166,7 @@ jobs:
           retention-days: 14
 
       - name: Open issue on canary failure
-        if: failure() && steps.probe.outcome == 'failure'
+        if: failure() && (steps.probe.outcome == 'failure' || steps.security_txt.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -157,6 +177,7 @@ jobs:
           # Truncate the log so the issue body fits comfortably under
           # GitHub's ~65k-char limit even after gh CLI's framing.
           tail -c 50000 /tmp/canary-output.log > /tmp/canary-tail.log || true
+          SECURITY_TXT=$(cat /tmp/security-txt.log 2>/dev/null || echo "(not run)")
           DATE=$(date -u '+%Y-%m-%d %H:%M UTC')
           SITE="${PROD_URL:-the production site}"
 
@@ -186,6 +207,14 @@ jobs:
           - The CDN is serving a 5xx (origin or distribution outage).
           - The \`_e2e/\` collection or its layout has been broken by a
             recent change.
+
+          The same run checks \`/.well-known/security.txt\`; it fails
+          when the file is missing or invalid, or when its Expires date is
+          under 60 days away (a production deploy renews it):
+
+          \`\`\`
+          ${SECURITY_TXT}
+          \`\`\`
 
           Last 50 KB of the test log (secrets are not used by this probe):
 
