@@ -6,6 +6,7 @@
 // steps classify, so every scenario here compares the helper's answer with the
 // one a FULL clone gives, on real shallow repositories.
 const { test, expect } = require("./base");
+const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createSandbox } = require("./git-fixture");
@@ -366,5 +367,28 @@ test.describe("detect-changed-pages on a shallow merge-ref checkout (cms-platfor
     expect(runDetect({ root: full, runDiscover: pages })).toEqual(expected);
     expect(runDetect({ root: work, runDiscover: pages })).toEqual(expected);
     expect(isShallow(sb, work)).toBe(true);
+  });
+});
+
+// cleanup() raced a detached `git maintenance run --auto` that a fetch had
+// started and that was still writing commit-graph files, so rmSync failed
+// ENOTEMPTY on some runs. The sandbox must start no background git at all.
+test.describe("git-fixture sandbox starts no background maintenance", () => {
+  let sb;
+  test.afterEach(() => sb && sb.cleanup());
+
+  test("fetch and commit in the sandbox never spawn `git maintenance run`", () => {
+    sb = createSandbox("emb-no-maint-");
+    const src = sb.initRepo("src");
+    history(sb, src, 30, (i) => ({ "f.txt": `c${i}\n` }));
+    const url = sb.publish(src);
+    const trace = path.join(sb.root, "trace.log");
+    const work = sb.shallowCheckout(url, sb.rev(src, "main"), 1);
+    const traced = { env: { ...sb.env, GIT_TRACE: trace } };
+    sb.git(work, ["fetch", "-q", "--no-tags", "--deepen=5", "origin"], traced);
+    sb.git(work, ["commit", "-q", "--allow-empty", "-m", "x"], traced);
+    const log = fs.readFileSync(trace, "utf8");
+    expect(log).toMatch(/built-in: git fetch/);
+    expect(log).not.toMatch(/maintenance run|built-in: git gc/);
   });
 });

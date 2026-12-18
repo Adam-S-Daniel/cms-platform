@@ -4,6 +4,14 @@
 // Deterministic and offline: every repo lives under os.tmpdir(), remotes are
 // `file://` URLs, the user's and system git config are ignored, and commit
 // dates come from a counter instead of the wall clock.
+//
+// No background git: a `fetch`, `commit` or `merge` can end by
+// spawning `git maintenance run --auto --detach`, which can outlive the git
+// call and keep writing `.git/objects/info/commit-graphs` (or repack) while
+// cleanup() deletes the tree. rmSync then fails ENOTEMPTY and the test goes
+// red for no reason of its own (seen on a laptop with git 2.56). The sandbox
+// turns auto maintenance off through GIT_CONFIG_COUNT, which every nested git
+// inherits, and cleanup() retries the delete as a second line of defense.
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -21,6 +29,12 @@ function createSandbox(prefix = "git-fixture-") {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
+    // Off: auto maintenance (the detached child above) and auto gc.
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "maintenance.auto",
+    GIT_CONFIG_VALUE_0: "false",
+    GIT_CONFIG_KEY_1: "gc.auto",
+    GIT_CONFIG_VALUE_1: "0",
     GIT_AUTHOR_NAME: "Fixture",
     GIT_AUTHOR_EMAIL: "fixture@example.com",
     GIT_COMMITTER_NAME: "Fixture",
@@ -101,7 +115,8 @@ function createSandbox(prefix = "git-fixture-") {
   }
 
   function cleanup() {
-    fs.rmSync(root, { recursive: true, force: true });
+    // Retries cover ENOTEMPTY/EBUSY/EPERM from a process still closing files.
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
   return { root, env, git, rev, initRepo, commit, emptyCommits, publish, shallowCheckout, fullClone, cleanup };
