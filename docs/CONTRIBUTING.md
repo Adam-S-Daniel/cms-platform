@@ -34,12 +34,9 @@ requires:
    - **A skipped loop run is green but NOT a validation.** On a bump-only push the
      recursion gate runs only the host loop (after the bump's deploy) and skips the
      others; watch that host run finish, and drive any other loop the change touches
-     by `workflow_dispatch`, confirming the heavy job ran. The host loop skips too when
-     no platform file between the old and new `platform_ref` is on the publish path
-     (`e2e/publish-path.js`), and a scheduled run skips when the same loop passed on
-     the same code in the last 24 hours (`e2e/loop-recent-green.js`). Before
-     dispatching a loop by hand, check its last green run (`docs/OPERATIONS.md`, "Site
-     bumps wait for a quiet pipe").
+     by `workflow_dispatch`, confirming the heavy job ran. Other skips (no publish-path
+     change, a recent green scheduled run) are in `docs/CI-INVARIANTS.md`, "A bump push
+     fires ALL THREE loops".
    - **PR-triggered workflows** (`parity`, `preview-media`, `e2e`, `visual-regression`)
      last ran on a PR head; a green run on the last real PR
      counts.
@@ -89,9 +86,9 @@ the consumer root; `--platform-dir <path>` when the platform tree is elsewhere).
    would fail on, and that file must stay.
 5. **cfn-lint** over the CloudFormation templates; version pinned so a new upstream rule
    arrives only by a deliberate bump; every listed template must exist (#525).
-6. **python-unit-tests**:
-   `python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates scripts/past_events scripts/media_archive_capture oauth-proxy -q`
-   (#525). On a PR touching `skills/`, `docs/skill-impact.md` or `scripts/skill_gates/`
+6. **python-unit-tests**: the exact commands are the lane's steps in
+   `.github/workflows/self-ci.yml` (it also runs the `scripts/analytics_*` suites and
+   the `analytics-api` tests) (#525). On a PR touching `skills/`, `docs/skill-impact.md` or `scripts/skill_gates/`
    (an in-job salience step; the job always reports) it then runs
    `scripts/skill_gates/check_skill_gates.py --base HEAD^1 --head HEAD` on the merge
    commit; rules in `docs/skill-impact.md`'s header. A finding fails the job, as does a
@@ -117,7 +114,8 @@ Three sibling workflows also report required checks on a plain PR:
   each fixture's COMMITTED `Gemfile.lock`, and runs every `@lane: local` spec on eight
   legs, each behind a `timeout-minutes` wall:
   - the admin projects `chromium-desktop-3k` and `webkit-iphone16` on
-    `e2e/fixture-site`, three `--shard` legs each (`docs/E2E-PARALLELISM.md`);
+    `e2e/fixture-site`, three duration-binned legs each (`ci-matrix.js --shard-specs`;
+    `docs/E2E-PARALLELISM.md`);
   - `chromium-desktop-1080` on `e2e/fixture-site` (`/` on the theme layout) and on
     `e2e/fixture-site-singlepage` (`/` on its own `_layouts/home.html`, jodidaniel.com's
     shape), since #702 (public theme specs once first ran on a consumer bump and broke
@@ -189,7 +187,7 @@ A stable tag also requires both consumers' results against the exact candidate
 commit, via [`scripts/release-candidate-gate.js`](../scripts/release-candidate-gate.js)
 in [`release.yml`](../.github/workflows/release.yml). Production pins stay on the
 current stable release while candidates run. Prereleases bypass it and stay out of
-`releases/latest` and the automatic fanout.
+`releases/latest` and the automatic site-bump hand-off.
 
 **The usual path is one dispatch** from the merged, reviewed release PR (#898):
 
@@ -217,7 +215,7 @@ With both candidate PR inputs empty and `prerelease` off, `release.yml`:
    share one, so the wait ends at 90 minutes naming the context. Report: the `release-candidate-wait-results` artifact;
 4. only then runs the `release` job with the two draft numbers: the gate, the
    `release-candidate-results` artifact, the tag, the GitHub Release and the
-   `platform-bump` fanout. Every job before `release` has `contents: read`.
+   hand-off to `site-bump-when-quiet.yml`. Every job before `release` has `contents: read`.
 
 To re-run after a failure, fix the consumer and dispatch again; the drafts are re-pinned
 in place. The review stamp is still a human or independent-agent step before dispatch.
@@ -271,7 +269,7 @@ candidate e2e matrix work job and site-verifier work job.
   production pin already at the candidate fails. Unreadable or malformed API data fails
   closed.
 - A sanitized `release-candidate-results` artifact records the revisions and passing
-  contexts before tagging; a failed gate blocks the tag and the fanout.
+  contexts before tagging; a failed gate blocks the tag and the site-bump hand-off.
 - It validates both consumers at once, with at most eight reads in flight: ~240 GETs
   (every workflow file at both revisions, every work job) took 46-95 s one at a time
   and run twice per one-dispatch release. The final re-read of both heads and both

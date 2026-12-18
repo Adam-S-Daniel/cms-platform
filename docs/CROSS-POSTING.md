@@ -50,7 +50,10 @@ On a push to `main` touching `_posts/**`, or a manual dispatch naming one post:
 `substack` — so re-running the failed leg cannot double-post another. Detect,
 the deploy wait and the live check run whatever the value.
 
-**On a `schedule`** (the caller's weekly Monday cron) detect is skipped, so the
+**On a scheduled run** (the weekly Monday cron in the site's `.github/scheduler.yml`; the
+fleet scheduler starts it as a `workflow_dispatch` by `asd-fleet-workflow-scheduler[bot]`
+with `post_path: "none (scheduled run)"`, and the reusable treats that actor as a
+schedule run) detect is skipped, so the
 only steps that run are `Check LinkedIn token age` (when `linkedin: true`); see
 [Rotating the LinkedIn token](#rotating-the-linkedin-token), and, on a site
 with any leg configured, `Warn about stale cross-post ledgers`. That one is a
@@ -87,7 +90,9 @@ and fires nothing.
 
 ## The thin caller's trigger shape
 
-`examples/site/.github/workflows/cross-post.yml` owns the triggers:
+`examples/site/.github/workflows/cross-post.yml` owns the triggers. It has no
+`on: schedule`: the weekly cron (`23 6 * * 1`, the LinkedIn token-age check only) lives
+in `examples/site/.github/scheduler.yml`.
 
 ```yaml
 on:
@@ -97,8 +102,6 @@ on:
       - '_posts/**'
       - '!_posts/2099-*'   # prod-loop canaries (test_fixture)
       - '!_posts/*-e2e-*'  # e2e specs
-  schedule:
-    - cron: '23 6 * * 1'   # weekly LinkedIn token-age check only
   workflow_dispatch:
     inputs:
       post_path: { type: string, required: true }
@@ -107,7 +110,10 @@ on:
       targets:   { type: choice, options: [all, mastodon, linkedin, substack], default: all }
 ```
 
-Its run-name has three forms: `push — …`, `manual — …` and `scheduled — 23 6 * * 1`.
+Its run-name has two forms in practice: `push — …` and `manual — @<actor>`, which the
+scheduler's weekly dispatch also gets (`@asd-fleet-workflow-scheduler[bot]`). The
+expression keeps a `scheduled — …` branch for a real `schedule` event, which no longer
+fires.
 
 The fixture exclusion only saves the run: `cross_post.py detect` itself skips a
 post with `test_fixture: true` or a slug starting `e2e-`.
@@ -332,7 +338,8 @@ consumer enforcing `sha_pinning_required` rejects a cross-repository composite
 referenced by tag at job setup, and platform composites are never SHA-pinned
 fleet-wide (`docs/PIN-CONSISTENCY.md`). The prod-loop reusables
 (`cms-publish-loop-prod.yml`, `cms-publish-loop-host.yml`,
-`cms-media-roundtrip.yml`, `cms-scheduled-publish-loop.yml`) do the same.
+`cms-media-roundtrip.yml`) do the same (`cms-scheduled-publish-loop.yml` has no
+`await-prod-deploy` step).
 Lint-locked by `scripts/cross_post/tests/test_workflow_shape.py`: no
 `Adam-S-Daniel/cms-platform/.github/actions/` text, and the local path is used.
 
@@ -358,14 +365,10 @@ masks the Mastodon-failure step):
   would loop.
 
 **Substack.** The owner still pastes by hand; the watcher verifies the paste
-from the owner's public feed,
-`https://substack.com/api/v1/reader/feed/profile/311451833`. A Note whose first
-line equals the post title (after quote and whitespace normalization), or an
-item containing the post URL, dated on or after the post's commit, ticks the
-ledger issue's Substack box with that item's link. The ledger closes once every
-configured leg is ticked; every open ledger is swept on each fire, so a late
-paste closes on the next one. The routine's Claude environment allows
-`substack.com` (its network allowlist lives in the `_agent-guidance` repo).
+from the owner's public Substack feed and ticks the ledger issue's box. How a feed
+item matches a post, and when the ledger closes: `CROSS-POST-WATCHER.md`. The
+routine's Claude environment allows `substack.com` (its network allowlist lives in the
+`_agent-guidance` repo).
 
 **Wiring (per site):** secret `CLAUDE_ROUTINE_CROSSPOSTWATCHER` (bearer token)
 and repository variable `CROSS_POST_WATCHER_ROUTINE_ID` (routine id). The

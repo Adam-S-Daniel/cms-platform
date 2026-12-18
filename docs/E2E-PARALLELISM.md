@@ -56,7 +56,7 @@ in this repo's `skills/`).
 | apt `.deb` cache | key `playwright-apt-debs-v1-<ImageOS>-<engine>-pw<version>-<ImageVersion>`; saves only on the default branch | same (`apt-deb-cache: 'true'`) | removes the mirror-fetch tail |
 | Offline apt | exact `.deb` hit → install by path with `--no-download` | same | removes the `apt-get update` tail |
 | Online `apt-get update` | bounded `apt-update-timeout-seconds` 60, mirror demoted per retry | same | the mirror-switch freeze |
-| Seeder | `warm-e2e-apt-cache.yml`, daily cron + dispatch | consumer thin caller | nothing on main installs firefox or webkit |
+| Seeder | `warm-e2e-apt-cache.yml`, daily (cron in the site's `.github/scheduler.yml`) + dispatch | consumer thin caller | nothing on main installs firefox or webkit |
 | Job walls | `e2e-tests.yml` 45 min; `self-fixture-e2e.yml` 45; `canary-prod` 10 (passes `timeout-seconds: '150'`, `final-timeout-seconds: '240'`); `parity-preview` / `preview-media` 30 (pass `final-timeout-seconds: '660'`) | each workflow | the bounded worst case must fit the job; `e2e/playwright-install-bounded.test.js` |
 
 ## The baseline it replaced
@@ -286,10 +286,11 @@ the required `fixture-e2e` gate's whole critical path (median 438 s per job).
   Each drives the in-browser test-repo backend, seeds its own state and shares
   none, so `serial` only pinned it to one worker. Other `serial` groups were
   not reviewed; most touch decap-server's tree, a Jekyll build or a live PR.
-- **The admin legs are `--shard=i/3` jobs**, the consumer shape.
+- **The admin legs are three duration-binned jobs** (`ci-matrix.js --shard-specs`, not
+  `--shard`), the consumer shape.
   `e2e/self-fixture-e2e.test.js` derives the expected legs from `ADMIN_SHARDS`.
-  The proof test is asserted by the one shard whose `--list --shard` holds it;
-  a proof test in no shard fails every shard.
+  The proof test is asserted by the one leg whose spec list holds it;
+  a proof test in no leg fails every leg.
 - **#755's caret diagnostic runs on the unsharded `chromium-desktop-1080` leg**
   of the full fixture, once per run.
 - **A green leg uploads no `test-results`** (it halved the artifacts; the HTML

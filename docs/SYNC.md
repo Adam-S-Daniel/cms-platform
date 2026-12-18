@@ -136,8 +136,8 @@ on both consumers with no trace of why it was off).
   bodies live in `ruleset_library` and mirror the REST PUT payload. Every value
   leaf carries a `# why:` comment. `e2e/repo-settings-manifest.test.js` enforces
   that, locks the settings keys to the script's `MANAGED_REPO_KEYS` (what
-  `--fix` may PATCH), and cross-locks `release.yml`'s fan-out consumers to the
-  managed set.
+  `--fix` may PATCH), and cross-locks the `SITES` list in
+  `scripts/bump-when-quiet.js` (the sites a release bumps) to the managed set.
 - **Actions permissions**, a third surface: `actions_permissions_defaults` (+
   optional per-repo `actions_permissions`), keyed to
   `MANAGED_ACTIONS_PERMISSION_KEYS`. Each has its own endpoint:

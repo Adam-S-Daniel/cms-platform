@@ -46,7 +46,7 @@ their required checks (and `auto-merge-when-ready`) to fire, so it runs under a
 
 ## `CMS_E2E_PAT` — CMS automation + canary loops
 
-Consumed by **16** dictated callers (an under-count is how a permission goes missing):
+Consumed by the dictated callers listed here (an under-count is how a permission goes missing):
 
 - **CMS automation:** `cms-automerge-nudge`, `cms-editorial-workflow`,
   `auto-resolve-newline-conflict`, `sweep-stale-cms-prs`, `regression-review-reaper`,
@@ -303,7 +303,7 @@ The bootstrap stack makes two OIDC roles (security pass, 2026-11-30):
 | Secret | Stack output | Assumed by | Trusted `sub` | Can |
 |---|---|---|---|---|
 | `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket and the `cms-*` prefix of the preview bucket and of the launch preview's own bucket when it has one, invalidate the production distribution, read the media archive |
-| `AWS_PREVIEW_ROLE_ARN` | `PreviewRoleArn` | `deploy-preview`, `visual-regression` (`pull_request`) | `repo:<owner>/<repo>:pull_request` | write the preview bucket, read the media archive |
+| `AWS_PREVIEW_ROLE_ARN` | `PreviewRoleArn` | `deploy-preview`, `visual-regression` (`pull_request`) | `repo:<owner>/<repo>:pull_request` | write the preview bucket; no media-archive access (any branch pusher's PR runs under it, #1197) |
 
 Neither role can touch IAM, Lambda, CloudFormation, certificates or DNS; the
 stacks are deployed with an operator's own credentials. The preview callers
@@ -417,26 +417,24 @@ stacks when a bump merges) and `analytics-rollup.yml`'s `currency` gate. Their
 values are outputs of aws-estate's `site-deploy-bootstrap` stack
 (`infrastructure/site-deploy-bootstrap.yml`), deployed under `admin`:
 
-| Secret | Output (`Site1` = adamdaniel.ai, `Site2` = jodidaniel.com) | Role |
-|---|---|---|
-| `ANALYTICS_STACKS_CHECK_ROLE_ARN` | `Site<N>AnalyticsCheckRoleArn` | `gha-analytics-check-<prefix>`: describes the two analytics stacks, nothing else |
-| `ANALYTICS_STACKS_DEPLOY_ROLE_ARN` | `Site<N>AnalyticsDeployRoleArn` | `gha-analytics-deploy-<prefix>`: change sets on the two analytics stacks through `cfn-site-stacks` |
+| Secret | Output (`Site1` = adamdaniel.ai, `Site2` = jodidaniel.com) |
+|---|---|
+| `ANALYTICS_STACKS_CHECK_ROLE_ARN` | `Site<N>AnalyticsCheckRoleArn` |
+| `ANALYTICS_STACKS_DEPLOY_ROLE_ARN` | `Site<N>AnalyticsDeployRoleArn` |
+
+What each role can do, and how the deploy gates on the `aws` environment:
+`docs/SITE-ANALYTICS.md`.
 
 Secrets, not variables: the site repositories are public (aws-estate keeps
 its own role ARNs in variables only because it is private). Without them,
 `Analytics stacks` ends green with a notice and the rollup's modules run
 ungated.
 
-**The `aws` environment** (`repo-settings.yml`, applied with a human
-`node scripts/audit-repo-settings.js --fix --yes`): Adam as required reviewer,
-`prevent_self_review: false` (a run he dispatches must stay approvable by
-him), deployments from `main` only (`deployment_branches: [main]`). Set
+**The `aws` environment** is declared in `repo-settings.yml` (applied with a human
+`node scripts/audit-repo-settings.js --fix --yes`). Set
 `ANALYTICS_STACKS_DEPLOY_ROLE_ARN` only after
 `gh api repos/<owner>/<repo>/environments/aws` shows the reviewer: a job naming
-a missing environment creates it unprotected. The workflow also refuses to
-route to approval while the environment is missing or unprotected, and the
-deploy role's trust requires the `main` ref even on the `environment:aws`
-subject.
+a missing environment creates it unprotected.
 
 ## Repository **variables** (not secrets) — site identity the workflows read via `vars.*`
 
@@ -521,6 +519,12 @@ consumer owner, on that ONE consumer repo: **Actions: Read and write**, plus Con
 Pull requests and Checks read for the candidate gate. FAIL-OPEN for the fanout: a
 missing or expired token is a `::warning`, and that consumer gets no bump until someone
 runs `gh workflow run platform-bump.yml -R <owner>/<repo>`.
+
+### `RELEASE_TAG_APP_PRIVATE_KEY` / `RELEASE_TAG_APP_CLIENT_ID` — the release-tag App
+
+The App that lets `release.yml`'s `release` job create a `v*` tag: the key is a secret
+in the `release` environment and the client ID a repository variable. Setup:
+`docs/OPERATIONS.md`, "The release-tag App".
 
 ## Private vulnerability reporting — the security.txt contact
 
