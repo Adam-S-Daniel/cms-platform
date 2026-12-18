@@ -8,8 +8,9 @@ cms:
   base_collections: []   # v0.1.7 opt-out (#5) — hide ALL platform base collections
 ```
 
-so /admin shows ONLY the site's own custom `notes` collection (spliced from
-`admin/collections.site.yml`). It ships **no** `_posts`/blog, **no**
+so /admin shows ONLY the site's own collections, `notes` and `media` (spliced
+from `admin/collections.site.yml`), plus `e2e_fixture`, which is hidden from the
+sidebar: the entry the prod loops edit (`_data/e2e_publish_loop.yml`, #1367). It ships **no** `_posts`/blog, **no**
 `_tags`/`_projects`, **no** `_e2e` canaries, **no** `e2e` collection.
 
 Like jodidaniel.com, its home page renders through a SITE-OWNED

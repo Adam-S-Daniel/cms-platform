@@ -23,21 +23,25 @@
  *     2. Save → Status:Ready → Publish now → cms PR → auto-merge → deploy.
  *     3. Assert /media/<slug>/ serves 200 and, while the site's coming-soon mode
  *        (`site_live` in _data/settings.yml) is false, shows NONE of the
- *        item's own copy: the page is the coming-soon shell.
+ *        item's own copy: the page is the coming-soon shell. Live or not, no
+ *        public page, sitemap or feed shows the item, and its own page says
+ *        noindex,nofollow (public-surface-check.js, #1367).
  *     4. Wait for the create PR to merge for real, re-open the entry as a
  *        published entry, Delete → cms PR → auto-merge → deploy.
  *     5. Assert /media/<slug>/ 404s.
  *
- *   Leg B — one field of one `_data/*.yml` FILE collection entry
- *   (the Contact section's heading; a file entry cannot be created or deleted):
- *     1. Edit the heading through the editor, Save → Ready → Publish now.
+ *   Leg B — one field of one `_data/*.yml` FILE collection entry (a file entry
+ *   cannot be created or deleted). The entry is the loops' own hidden fixture,
+ *   `_data/e2e_publish_loop.yml`, never the site's content (#1367): no layout
+ *   reads it, and the theme prints it only at /e2e/data/e2e-publish-loop/:
+ *     1. Edit the marker through the editor, Save → Ready → Publish now.
  *     2. Wait for the PR to merge, assert the merged file carries the edit,
- *        and wait for the deploy of the merge commit to succeed.
- *     3. Re-open the entry as a published entry, type the ORIGINAL heading
- *        back, publish again, wait for the merge, assert the heading is back
- *        and wait for that deploy.
+ *        and wait for the fixture's own page to show it.
+ *     3. Assert no public page, sitemap or feed shows it.
+ *     4. Re-open the entry as a published entry, type the ORIGINAL marker
+ *        back, publish again, wait for the merge and for that deploy.
  *
- * Resting state is nothing left behind: no `_media/` item, the contact heading
+ * Resting state is nothing left behind: no `_media/` item, the fixture marker
  * as it was, no open PR, no `cms/` branch. Decap re-serializes a data file it
  * saves, so the restore is judged on the parsed data (single-page-loop-
  * fixture.js sameData / readDataField), never on bytes.
@@ -88,6 +92,7 @@ const {
   deleteBranch,
 } = require("./single-page-cms-prs");
 const { waitForChangeReflected } = require("./deploy-pill");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const {
   chooseSelectOption,
   saveEntry,
@@ -119,9 +124,12 @@ const {
   pillId: PILL_PROD,
 } = prodTarget();
 
+// Also Leg B's proof of login: the fixture's own collection is not in the sidebar.
 const MEDIA_NAV = /^Writing, talks & press$/i;
 const DATA_BRANCH = `cms/${DATA_TARGET.collection}/${DATA_TARGET.entry}`;
 const DATA_ENTRY_URL = `${PROD_ADMIN}#/collections/${DATA_TARGET.collection}/entries/${DATA_TARGET.entry}`;
+const DATA_URL = `${PROD_HOST}${DATA_TARGET.publicPath}`;
+const DATA_FIELD = new RegExp(`^${DATA_TARGET.fieldLabel}$`);
 const SETTINGS_PATH = "_data/settings.yml";
 
 // The site's media collection as its editor shows it (labels, slug template),
@@ -329,6 +337,16 @@ test(
       ).toEqual([]);
     });
 
+    await test.step("The public cannot find the item: no page, sitemap or feed shows it", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [media.fileSlug, media.title],
+          fixturePath: media.publicPath,
+        }),
+      ).toEqual([]);
+    });
+
     await test.step("Wait for the create PR to merge for real", async () => {
       expect(createPrNumber, "create PR number").toBeTruthy();
       await waitForMerge({
@@ -381,7 +399,7 @@ test(
 );
 
 test(
-  "single-page publish loop B — data file section: edit, publish, restore",
+  "single-page publish loop B — hidden data file entry: edit, publish, restore",
   { tag: ["@admin-write"] },
   async ({ page }) => {
     const proceed = preconditions();
@@ -392,7 +410,10 @@ test(
     const { filePath, field } = DATA_TARGET;
 
     const originalText = await mainText(filePath);
-    expect(originalText, `${filePath} must exist on main`).not.toBeNull();
+    expect(
+      originalText,
+      `${filePath} must exist on main: a single-page site carries the loops' hidden fixture (docs/CI-INVARIANTS.md, "The single-page loop")`,
+    ).not.toBeNull();
     const original = readDataField(originalText, field);
     expect(
       typeof original === "string" && original.length > 0,
@@ -405,8 +426,8 @@ test(
       .annotations.push({ type: "fixture-path", description: filePath });
 
     await test.step("No editor already has this entry open as a draft", async () => {
-      // The entry is the site owner's real content: refuse to run over, or
-      // close, a draft that is hers.
+      // The entry is a fixture, but someone may still have saved it by hand:
+      // refuse to run over, or close, a draft this run did not open.
       const prs = await gh(
         `/repos/${HOST_REPO}/pulls?state=open&base=main&per_page=100`,
       );
@@ -420,19 +441,19 @@ test(
     });
 
     await test.step("Load the production admin and open the entry", async () => {
-      await openAdmin(page, new RegExp(`^${DATA_TARGET.navLabel}$`, "i"));
+      await openAdmin(page, MEDIA_NAV);
       await page.goto(DATA_ENTRY_URL, { waitUntil: "domcontentloaded" });
-      await expect(page.getByLabel(/^Heading$/)).toBeVisible({
+      await expect(page.getByLabel(DATA_FIELD)).toBeVisible({
         timeout: 30_000,
       });
       await expect(
-        page.getByLabel(/^Heading$/),
+        page.getByLabel(DATA_FIELD),
         "the editor must show the value that is on main",
       ).toHaveValue(original);
     });
 
-    await test.step("Edit the heading, Save, Status:Ready → Publish now", async () => {
-      await page.getByLabel(/^Heading$/).fill(edited);
+    await test.step("Edit the marker, Save, Status:Ready → Publish now", async () => {
+      await page.getByLabel(DATA_FIELD).fill(edited);
       await saveEntry(page);
       await publishViaUi(page);
     });
@@ -472,10 +493,35 @@ test(
       });
     });
 
+    await test.step("The fixture's own page shows the edit", async () => {
+      await waitForChangeReflected({
+        page,
+        pillId: PILL_PROD,
+        urlCheck: async () => {
+          const res = await page.request.get(DATA_URL, { failOnStatusCode: false });
+          return res.status() === 200 && (await res.text()).includes(edited);
+        },
+        urlTimeoutMs: 15 * 60 * 1000,
+        onBudgetExhausted: makeDeployQueueExtender({
+          getPr: () => getPullRequest({ prNumber: editPr.number }),
+        }),
+      });
+    });
+
+    await test.step("The public cannot find the edit: no page, sitemap or feed shows it", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [`${runId}`],
+          fixturePath: DATA_TARGET.publicPath,
+        }),
+      ).toEqual([]);
+    });
+
     await test.step("Re-open the entry as a published entry", async () => {
       await reopenForPublishedDelete(page, DATA_ENTRY_URL, {
-        titleName: /^Heading$/i,
-        navLinkName: new RegExp(`^${DATA_TARGET.navLabel}$`, "i"),
+        titleName: DATA_FIELD,
+        navLinkName: MEDIA_NAV,
         requireDeleteButton: false,
         crossCheck: async () =>
           readDataField(await mainText(filePath), field) === edited,
@@ -484,8 +530,8 @@ test(
     });
 
     let restorePr = null;
-    await test.step("Type the original heading back, Save, Status:Ready → Publish now", async () => {
-      await page.getByLabel(/^Heading$/).fill(original);
+    await test.step("Type the original marker back, Save, Status:Ready → Publish now", async () => {
+      await page.getByLabel(DATA_FIELD).fill(original);
       await saveEntry(page);
       await publishViaUi(page);
     });
@@ -515,7 +561,7 @@ test(
 
     await test.step("Nothing is left behind: the data is as it was", async () => {
       const finalText = await mainText(filePath);
-      expect(readDataField(finalText, field), "the heading is back").toBe(
+      expect(readDataField(finalText, field), "the marker is back").toBe(
         original,
       );
       // Decap re-serializes the file, so compare the data, not the bytes.
@@ -528,7 +574,7 @@ test(
 );
 
 // ── Harness hygiene — the only API writer ─────────────────────────────────
-// A run that died mid-flow can leave the throw-away item or the edited heading
+// A run that died mid-flow can leave the throw-away item or the edited marker
 // on main. Each is repaired through a labelled PR that auto-merges in the
 // background (skipWaitForMerge: the hook's timeout is far shorter than a merge),
 // and the daily sweep reaps one that cannot merge. A run that finished leaves
@@ -619,7 +665,7 @@ test.afterAll(async () => {
           console.warn(
             `[cleanup-harness] closed in-flight PR #${pr.number} editing ${filePath}`,
           );
-          // A closed PR leaves its branch, which can make the owner's next Contact save fail.
+          // A closed PR leaves its branch, which can make the next save of the entry fail.
           try {
             await deleteBranch(DATA_BRANCH);
           } catch (e) {

@@ -133,6 +133,7 @@ const {
   reopenForPublishedDelete,
 } = require("./cms-editor-ui");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { loudBail } = require("./fixture-baseline");
 const { EPHEMERAL_DATE, missingTestPostMarkers, buildProdMutatePost } = require("./prod-mutate-fixture");
 
@@ -374,6 +375,16 @@ test(
           getPr: () => getPullRequest({ prNumber: createPrNumber }),
         }),
       });
+    });
+
+    await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [slug, title],
+          fixturePath: `/blog/${slug}/`,
+        }),
+      ).toEqual([]);
     });
 
     // ── 6. Delete the post via the Decap UI ──────────────────────────

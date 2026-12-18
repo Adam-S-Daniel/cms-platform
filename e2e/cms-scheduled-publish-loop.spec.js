@@ -88,6 +88,7 @@ const {
   describeError,
 } = require("./github-actions-poll");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { loudBail } = require("./fixture-baseline");
 const { EPHEMERAL_DATE } = require("./prod-mutate-fixture");
 const {
@@ -439,6 +440,16 @@ test("scheduled-publish loop — draft seeds, scheduler flips it live via PR + a
       timeoutMs: REFLECT_TIMEOUT_MS,
       expectContent: marker,
     });
+  });
+
+  await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+    expect(
+      await hiddenFixtureProblems({
+        host: PROD_HOST,
+        markers: [slug],
+        fixturePath: built.publicPath,
+      }),
+    ).toEqual([]);
   });
 
   // ── 7. Delete leg — resting state is absence ────────────────────────

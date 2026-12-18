@@ -67,6 +67,7 @@ const {
 const { seedFixtureViaPr, closeStaleDecapPrOnBranch } = require("./cms-fixture-pr");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { guard } = require("./base-collections-guards");
 const { saveEntry, publishViaUi } = require("./cms-editor-ui");
 
@@ -423,6 +424,16 @@ test("CMS publish loop — host repo, target main", { tag: ["@admin-write"] }, a
       title: "Marker live on the production canary URL",
       body: "After the PR auto-merges and `deploy-production.yml` finishes, the canary URL on `adamdaniel.ai` reflects the edit. The deploy-status pill in `/admin/` settles to hidden once the deploy succeeds — that's the editor-facing 'change is live' signal.",
     });
+  });
+
+  await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+    expect(
+      await hiddenFixtureProblems({
+        host: PROD_HOST,
+        markers: [marker],
+        fixturePath: CANARY.publicPath,
+      }),
+    ).toEqual([]);
   });
 
   // ── 9a. Cleanup via Decap UI (the user-facing path) ────────────

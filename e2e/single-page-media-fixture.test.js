@@ -3,93 +3,65 @@ const { test, expect } = require("./base");
 const { isSelfChurn } = require("./cms-recursion-churn");
 const {
   UPLOADS_DIR,
-  siteGate,
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,
   restorePlan,
 } = require("./single-page-media-fixture");
 
-// A settings entry in the shape jodidaniel.com's seam has: the coming-soon
-// switch, nested objects, an image inside an object, lists of strings.
+// A seam in the shape jodidaniel.com has: the site's own entries first, with
+// image fields of their own, then the hidden entry the loops edit.
 const SEAM = `
-- name: site_about
-  label: "About"
-  files:
-    - name: about
-      label: "About Section"
-      file: "_data/about.yml"
-      fields:
-        - { name: photo, label: "Profile Photo", widget: image, required: false }
+- name: e2e_hidden_first
+  label: "Hidden"
+  hide: true
+  files: []
 - name: site_settings
   label: "Site Settings"
-  delete: false
   files:
     - name: settings
       label: "Settings & Launch"
       file: "_data/settings.yml"
       fields:
-        - { name: site_live, label: "Show the full site", widget: boolean }
-        - name: coming_soon
-          label: "Coming-soon page"
-          widget: object
-          fields:
-            - { name: tagline, label: "Coming Soon Tagline", widget: string }
-        - name: share
-          label: "Link Previews"
-          widget: object
-          fields:
-            - { name: image, label: "Link Preview Image", widget: image, required: false }
-            - { name: alternate_names, label: "Other Names", widget: list, field: { name: name, label: "Name", widget: string } }
-`;
-const CONFIG = `
-title: x
-cms:
-  base_collections: []
-  site_gate:
-    path: _data/settings.yml
-    field: site_live
+        - { name: tagline, label: "Coming Soon Tagline", widget: string }
+        - { name: image, label: "Link Preview Image", widget: image, required: false }
+- name: e2e_fixture
+  label: "Test fixtures"
+  hide: true
+  files:
+    - name: publish_loop
+      label: "Publish loop"
+      file: "_data/e2e_publish_loop.yml"
+      fields:
+        - { name: test_fixture, label: "Test fixture", widget: hidden, default: true }
+        - { name: marker, label: "Marker", widget: string }
+        - { name: image, label: "Test Image", widget: image, required: false }
+        - { name: names, label: "Names", widget: list, field: { name: name, label: "Name", widget: string } }
 `;
 
 test.describe("single-page media round trip fixture (#1068)", () => {
-  test("targets the first image field of the coming-soon switch's entry, not another entry's", () => {
-    const t = imageRoundtripTarget({ seamText: SEAM, configText: CONFIG });
+  test("targets the hidden fixture entry's image, never a picture the site uses (#1367)", () => {
+    const t = imageRoundtripTarget({ seamText: SEAM });
     expect(t).toMatchObject({
-      collection: "site_settings",
-      collectionLabel: "Site Settings",
-      entry: "settings",
-      filePath: "_data/settings.yml",
-      entryRoute: "/collections/site_settings/entries/settings",
-      branch: "cms/site_settings/settings",
-      gateField: "site_live",
-      fieldLabel: "Link Preview Image",
+      collection: "e2e_fixture",
+      navLabel: "Site Settings",
+      entry: "publish_loop",
+      filePath: "_data/e2e_publish_loop.yml",
+      entryRoute: "/collections/e2e_fixture/entries/publish_loop",
+      branch: "cms/e2e_fixture/publish_loop",
+      fieldLabel: "Test Image",
       imageIndex: 0,
-      anchorLabel: "Coming Soon Tagline",
+      anchorLabel: "Marker",
     });
-    expect([...t.fieldPath]).toEqual(["share", "image"]);
+    expect([...t.fieldPath]).toEqual(["image"]);
   });
 
-  test("refuses a site with no gate, no matching entry, no image, or an image inside a list", () => {
-    expect(() => imageRoundtripTarget({ seamText: SEAM, configText: "cms: {}\n" })).toThrow(/site_gate/);
-    expect(() =>
-      imageRoundtripTarget({
-        seamText: SEAM,
-        configText: "cms:\n  site_gate: { path: _data/other.yml, field: site_live }\n",
-      }),
-    ).toThrow(/no file collection/);
-    const noImage = SEAM.replace("widget: image, required: false }\n            - { name: alternate", "widget: string }\n            - { name: alternate");
-    expect(() => imageRoundtripTarget({ seamText: noImage, configText: CONFIG })).toThrow(/no image field/);
-    const inList = SEAM.replace(
-      'field: { name: name, label: "Name", widget: string }',
-      'field: { name: pic, label: "Pic", widget: image }',
-    );
-    expect(() => imageRoundtripTarget({ seamText: inList, configText: CONFIG })).toThrow(/inside a list/);
-  });
-
-  test("siteGate reads path and field, and null without both", () => {
-    expect(siteGate(CONFIG)).toEqual({ path: "_data/settings.yml", field: "site_live" });
-    expect(siteGate("cms:\n  site_gate: { path: _data/s.yml }\n")).toBeNull();
-    expect(siteGate("title: x\n")).toBeNull();
+  test("refuses a site with no fixture entry, no visible collection, no image, or an image inside a list", () => {
+    const target = (seamText) => () => imageRoundtripTarget({ seamText });
+    expect(target(SEAM.replace("_data/e2e_publish_loop.yml", "_data/other.yml"))).toThrow(/no file collection/);
+    expect(target(SEAM.replace('label: "Site Settings"', "hide: true"))).toThrow(/shows no collection/);
+    expect(target(SEAM.replace('label: "Test Image", widget: image', 'label: "T", widget: string'))).toThrow(/no image field/);
+    expect(target(SEAM.replace('label: "Name", widget: string', 'label: "Pic", widget: image'))).toThrow(/inside a list/);
   });
 
   test("readFieldPath walks nested mappings and is undefined off the map", () => {

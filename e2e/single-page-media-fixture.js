@@ -9,18 +9,18 @@
  * image field of a FILE collection entry instead: upload, publish, check the
  * live URL, put the original picture back, publish, delete the upload.
  *
- * Which field. The image field of the entry that holds the site's coming-soon
- * switch (`cms.site_gate.path` in `_config.yml`). On jodidaniel.com that is
- * Site Settings' "Link Preview Image", which only ever reaches a page's
- * og:image meta, so after go-live a daily test picture still never shows on
- * the visible page (the About section's Profile Photo would, for the half hour
- * each run holds it). Read from the site's own seam and config at run time:
- * no site's identity is written here.
+ * Which field. The image field of the loops' own hidden entry
+ * (`_data/e2e_publish_loop.yml`, DATA_TARGET in ./single-page-loop-fixture.js),
+ * so a test picture is never the site's link-preview picture, not even for the
+ * half hour each run holds it (#1367). Labels are read from the site's own seam
+ * at run time: no site's identity is written here.
  *
  * Pure Node, no `require("./base")`: a plain library, like
  * ./single-page-loop-fixture.js.
  */
 const YAML = require("yaml");
+const { assertTestOnlyPath } = require("./prod-fixture-paths");
+const { DATA_TARGET } = require("./single-page-loop-fixture");
 
 // The media folder the platform's Decap config uploads to, as
 // cms-media-roundtrip.spec.js and content-route.js name it.
@@ -47,15 +47,6 @@ function parseOrThrow(text, what) {
   }
 }
 
-// `cms.site_gate` from the site's `_config.yml`: { path, field } or null.
-function siteGate(configText) {
-  const doc = parseOrThrow(configText, "_config.yml");
-  const gate = doc && doc.cms && doc.cms.site_gate;
-  if (!gate || typeof gate !== "object") return null;
-  if (typeof gate.path !== "string" || typeof gate.field !== "string") return null;
-  return { path: gate.path, field: gate.field };
-}
-
 // Walk an entry's fields in the order Decap renders them. Objects render
 // their fields inline (expanded); a list's items are dynamic, so an image
 // inside a list makes the DOM order of image widgets unknowable.
@@ -77,21 +68,18 @@ function labelOf(f) {
 }
 
 // The image field this loop round-trips, from the site's seam text
-// (`admin/collections.site.yml`) and `_config.yml` text. Throws, naming what is
-// missing, rather than picking a field a site did not mean.
-function imageRoundtripTarget({ seamText, configText } = {}) {
-  const gate = siteGate(configText);
-  if (!gate) {
-    throw new Error(
-      "imageRoundtripTarget: _config.yml declares no cms.site_gate (path + field); the single-page media loop round-trips the image field of that entry.",
-    );
-  }
+// (`admin/collections.site.yml`). Throws, naming what is missing, rather than
+// picking a field a site did not mean.
+function imageRoundtripTarget({ seamText } = {}) {
+  const filePath = assertTestOnlyPath(DATA_TARGET.filePath);
   const seam = parseOrThrow(seamText, "the seam");
   if (!Array.isArray(seam)) throw new Error("imageRoundtripTarget: the seam is not a list of collections.");
+  const visible = seam.find((c) => c && typeof c.name === "string" && c.hide !== true);
+  if (!visible) throw new Error("imageRoundtripTarget: the seam shows no collection, so a signed-in editor cannot be recognized.");
   for (const collection of seam) {
     if (!collection || !Array.isArray(collection.files)) continue;
     for (const entry of collection.files) {
-      if (!entry || entry.file !== gate.path) continue;
+      if (!entry || entry.file !== filePath) continue;
       const images = [];
       let anchorLabel = null;
       let imageInList = false;
@@ -104,28 +92,24 @@ function imageRoundtripTarget({ seamText, configText } = {}) {
       });
       if (imageInList) {
         throw new Error(
-          `imageRoundtripTarget: ${gate.path} has an image field inside a list, so the editor's image controls cannot be told apart.`,
+          `imageRoundtripTarget: ${filePath} has an image field inside a list, so the editor's image controls cannot be told apart.`,
         );
       }
       if (images.length === 0) {
-        throw new Error(`imageRoundtripTarget: the ${gate.path} entry has no image field to round-trip.`);
+        throw new Error(`imageRoundtripTarget: the ${filePath} entry has no image field to round-trip.`);
       }
       if (anchorLabel === null) {
-        throw new Error(`imageRoundtripTarget: the ${gate.path} entry has no text field to recognise its editor by.`);
-      }
-      const gateField = entry.fields.find((f) => f && f.name === gate.field);
-      if (!gateField) {
-        throw new Error(`imageRoundtripTarget: the ${gate.path} entry has no \`${gate.field}\` field.`);
+        throw new Error(`imageRoundtripTarget: the ${filePath} entry has no text field to recognize its editor by.`);
       }
       return Object.freeze({
         collection: String(collection.name),
-        collectionLabel: labelOf(collection),
+        // The entry's own collection is hidden from the sidebar; this one is in it.
+        navLabel: labelOf(visible),
         entry: String(entry.name),
-        filePath: gate.path,
+        filePath,
         entryRoute: `/collections/${collection.name}/entries/${entry.name}`,
         // Decap's editorial branch for a file entry is cms/<collection>/<entry>.
         branch: `cms/${collection.name}/${entry.name}`,
-        gateField: gate.field,
         // The first image field in render order; its index among the entry's
         // image controls is 0, so `.first()` of the widget buttons is it.
         fieldPath: Object.freeze(images[0].fieldPath),
@@ -135,7 +119,7 @@ function imageRoundtripTarget({ seamText, configText } = {}) {
       });
     }
   }
-  throw new Error(`imageRoundtripTarget: no file collection in the seam edits ${gate.path}.`);
+  throw new Error(`imageRoundtripTarget: no file collection in the seam edits ${filePath}.`);
 }
 
 // The value at a field path in a data file's text; undefined when the file
@@ -192,13 +176,12 @@ function restorePlan(original) {
       `restorePlan: the original image ${JSON.stringify(original)} is a leftover from an earlier run; restore the real picture first.`,
     );
   }
-  return { kind: "library", fileName: name, filePath: `${UPLOADS_DIR}/${name}` };
+  return { kind: "library", fileName: name, filePath: original.slice(1) };
 }
 
 module.exports = {
   UPLOADS_DIR,
   UPLOAD_PREFIX,
-  siteGate,
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,

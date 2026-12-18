@@ -46,6 +46,7 @@ const SELF_CHURN = {
     "_tags/e2e-tags-canary-*.md", //                 cms-tags-lifecycle.spec.js (throw-away)
     "_media/e2e-publish-loop-*.md", //              cms-publish-loop-single-page.spec.js (throw-away, #1068; `{{slug}}` names)
     "_media/0-e2e-publish-loop-*.md", //            the same, under a `{{weight}}-{{slug}}` media slug
+    "_data/e2e_publish_loop.yml", //                cms-publish-loop-single-page.spec.js Leg B (#1367)
   ],
   // cms-media-roundtrip.yml runs cms-media-roundtrip.spec.js. Ephemeral
   // per-run post + throw-away upload, both segment-anchored prefix globs
@@ -54,6 +55,7 @@ const SELF_CHURN = {
   media: [
     "_posts/2099-12-31-e2e-media-roundtrip-*.md", //         ephemeral per-run post
     "assets/images/uploads/e2e-media-roundtrip-*.png", //    throw-away upload
+    "_data/e2e_publish_loop.yml", //                         cms-media-roundtrip-single-page.spec.js (#1367)
   ],
   // cms-publish-loop-prod.yml runs cms-publish-loop-prod-mutate.spec.js.
   // Ephemeral per-run born-published post (#1771 step 4) — the create AND

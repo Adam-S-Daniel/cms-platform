@@ -68,6 +68,7 @@ const {
 } = require("./github-actions-poll");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { guard } = require("./base-collections-guards");
 
 // #33/#21 — resolved like the other registered specs so the drift lint matches it.
@@ -339,6 +340,16 @@ test(
         urlTimeoutMs: 15 * 60 * 1000,
         onBudgetExhausted: legPrExtender(republishStartedAt),
       });
+    });
+
+    await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [`/blog/${FIXTURE_SLUG}/`],
+          fixturePath: `/blog/${FIXTURE_SLUG}/`,
+        }),
+      ).toEqual([]);
     });
 
     // ── 3. Unpublish leg: toggle OFF, Save, drive workflow → URL 404 ──

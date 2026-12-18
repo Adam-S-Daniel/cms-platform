@@ -232,11 +232,16 @@ function withBuildLock(cwd, fn, lockOpts = {}) {
  *
  * `future: true` is needed by specs whose fixture post is future-dated (Jekyll
  * skips those unless asked) — see cms-featured-image-lifecycle.
+ *
+ * `source` and `destination` build a copy elsewhere with the site's own gems,
+ * leaving the site's `_site` alone — see single-page-live-invisible.
  */
-function jekyllBuild({ cwd, future = false } = {}) {
+function jekyllBuild({ cwd, future = false, source = "", destination = "" } = {}) {
   if (!cwd) throw new Error("[jekyll-build] cwd is required (the site root to build)");
   const args = ["exec", "jekyll", "build", "--quiet"];
   if (future) args.push("--future");
+  if (source) args.push("--source", source);
+  if (destination) args.push("--destination", destination);
   withBuildLock(cwd, () => execFileSync("bundle", args, { cwd, stdio: "inherit" }));
 }
 

@@ -69,6 +69,7 @@ const {
 } = require("./cms-editor-ui");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { guard } = require("./base-collections-guards");
 
 // #33/#21 — resolved the same way the registered specs do so the guard reads
@@ -360,6 +361,16 @@ test(
           getPr: () => getPullRequest({ prNumber: createPrNumber }),
         }),
       });
+    });
+
+    await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [slug, title],
+          fixturePath: `/e2e/${slug}/`,
+        }),
+      ).toEqual([]);
     });
 
     // -- 2b. Wait for the create PR to actually merge (not just the

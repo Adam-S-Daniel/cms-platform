@@ -228,8 +228,8 @@ const PATCH_PREVIEW = /^scripts\/patch-preview-config\.sh$/;
 const EDITORIAL = /^\.github\/workflows\/cms-editorial-workflow\.yml$/;
 const DEPLOY_PROD = /^\.github\/workflows\/deploy-production\.yml$/;
 const DEPLOY_PREVIEW = /^\.github\/workflows\/deploy-preview\.yml$/;
-const LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-host)\.js$/;
-const CANARY_LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|canary-content|cms-fixture-pr|cms-host)\.js$/;
+const LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|cms-fixture-pr|cms-host|public-surface-check)\.js$/;
+const CANARY_LOOP_HELPERS = /^e2e\/(decap-pat|github-actions-poll|canary-content|cms-fixture-pr|cms-host|public-surface-check)\.js$/;
 const LOOP_LAYOUTS = /^_layouts\/(post|page|project|canary|default)\.html$/;
 const POST_LAYOUTS = /^_layouts\/(post|default)\.html$/;
 // Per-spec inclusion rules. Each entry says: "if any changed file
@@ -372,6 +372,15 @@ const SPEC_RULES = {
     DEPLOY_PROD,
     /^\.github\/workflows\/cms-publish-loop-host\.yml$/,
     LOOP_HELPERS,
+  ],
+  // #1367: would a single-page site's pages show the loops' test items once the
+  // site is live? Anything that decides what its pages list.
+  "e2e/single-page-live-invisible.spec.js": [
+    /^(_layouts|_includes|_plugins|_data|theme\/(lib|_layouts|_includes))\//,
+    /^(index\.html|feed\.(xml|json)|sitemap\.xml|_config\.yml)$/,
+    /^admin\/collections\.site\.yml$/,
+    /^e2e\/(single-page-loop-fixture|single-page-media-fixture|prod-fixture-paths|public-surface-check|jekyll-build|site-capabilities)\.js$/,
+    /^e2e\/fixture-site-singlepage\//,
   ],
   // Scheduled-publish PR-flow loop. Self-skips on PR runs (gated on
   // RUN_SCHEDULED_PUBLISH_LOOP, set only by cms-scheduled-publish-loop.yml).
