@@ -18,7 +18,7 @@
 /*
  * Spike harness — exercises today's `cms/<slug>` flow end-to-end so we
  * have a real validation harness for the preview-pr-mimicry change
- * described in docs/preview-pr-ruleset-spike.md. Skeleton + TODOs in
+ * described in the preview-pr ruleset spike (its write-up was not kept). Skeleton + TODOs in
  * places where the future-state assertions go; the existing flow IS
  * exercised so the harness has a green bar to defend before the
  * preview-pr model lands.

@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/analytics-rollup.yml`. Owns the daily schedule +
-# workflow_dispatch + run-name; delegates to the platform's reusable, which
+# `.github/workflows/analytics-rollup.yml`. Owns the workflow_dispatch
+# trigger + run-name (its daily cron lives in `.github/scheduler.yml`); delegates to the platform's reusable, which
 # turns yesterday's CloudFront logs into aggregate counts for the
 # /admin/analytics/ page. See docs/SITE-ANALYTICS.md.
 #

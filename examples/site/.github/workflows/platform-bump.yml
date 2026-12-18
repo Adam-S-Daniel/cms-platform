@@ -1,7 +1,8 @@
 name: Platform bump
 on:
-  # No schedule: cms-platform's release.yml dispatches this the moment a release
-  # is cut (its chained down-sync). If that dispatch fails, re-run it by hand:
+  # No schedule: cms-platform's `site-bump-when-quiet.yml` (started by its
+  # release.yml) dispatches this once the platform pipe is quiet. If that
+  # dispatch fails, re-run it by hand:
   # `gh workflow run platform-bump.yml -R <owner>/<repo>`.
   workflow_dispatch:
     inputs:

@@ -4,8 +4,8 @@ const { test, expect } = require("./base");
 const { loadWorkflow, allStrings } = require("./workflow-yaml-utils");
 
 // Locks in the per-CMS-slug preview alias structure of
-// .github/workflows/deploy-preview.yml — added per the spike at
-// docs/preview-pr-ruleset-spike.md. The structural invariant is:
+// .github/workflows/deploy-preview.yml — added per the preview-pr
+// ruleset spike (its write-up was not kept). The structural invariant is:
 //
 //   1. Both `deploy-preview` and `teardown-preview` derive `cms_slug`
 //      from `head_ref` via the SAME shared cms-preview-slug.sh

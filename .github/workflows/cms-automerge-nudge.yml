@@ -96,10 +96,12 @@
 #   fresh check state, not the cached merge snapshot.
 #
 # The intersection above is exactly the #1812/#1815 stuck pattern. The
-# caller declares a `*/5` cron, but GitHub throttles scheduled workflows
-# far harder than that: on both sites, 2026-11-25 to 2026-12-09, runs came
-# 4 to 26 HOURS apart. Treat this as a slow backstop, hours away, never
-# minutes; anything that must merge soon needs an event-triggered path
+# site's `.github/scheduler.yml` declares a `*/5` cron. GitHub's own cron
+# throttled it far harder than that: on both sites, 2026-11-25 to
+# 2026-12-09, runs came 4 to 26 HOURS apart. Since 2026-12-16 the fleet
+# scheduler dispatches it instead, so that measurement is of the old
+# mechanism; the new cadence is not measured here. Treat this as a
+# backstop, never an immediate path; anything that must merge soon needs an event-triggered path
 # (cms-editorial-workflow.yml's in-job poll is that path).
 #
 # Out of scope:

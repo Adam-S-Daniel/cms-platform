@@ -9,18 +9,7 @@ description: Reference for the per-language lint + static-analysis + style toolc
 >
 > **Most of this file describes a toolchain that is not wired up in cms-platform.** Verified **in cms-platform**: there is no `.github/workflows/code-quality.yml`, the root `package.json` has **no `scripts` key at all** (so `npm run lint` / `npm run format` cannot run *there*), and there is no `pyproject.toml`, `.yamllint.yml`, or top-level `tests/`. **Those are facts about cms-platform, not about wherever you are reading this** — a repo that adopted the npm tools would differ, but neither consumer has today: adamdaniel.ai and jodidaniel.com have no root `package.json`, so `npm run lint` cannot run there either. Check the tree you are actually in before quoting any of it. The skill is published in the `cms-platform` marketplace bundle, which a consumer installs deliberately, so it can load in a repo that has none of this machinery. AGENTS.md has no "Code quality" section and no toolchain table; this skill is the toolchain reference.
 >
-> What genuinely gates code in **cms-platform**:
->
-> | lane | what it runs | hard-fail? |
-> | --- | --- | --- |
-> | `self-ci.yml` → `actionlint` | `actionlint` over `.github/workflows/*.yml` | yes |
-> | `self-ci.yml` → `ruby-theme-specs` | `ruby theme/spec/*_test.rb` | yes |
-> | `self-ci.yml` → `node-unit-lints` | the pure-fs `e2e/*.test.js` lints (every file except `self-ci.yml`'s DENY list) | yes |
-> | `self-ci.yml` → `cfn-lint` | the CloudFormation templates (pinned cfn-lint) | yes |
-> | `self-ci.yml` → `plugin-validate` | `claude plugin validate .` over the plugin root | yes |
-> | `self-ci.yml` → `python-unit-tests` | `python3 -m pytest scripts/media_discovery scripts/cross_post scripts/skill_gates oauth-proxy -q` | yes |
-> | `self-secrets-scan.yml` | gitleaks on the diff / history | yes |
-> | local pre-commit | `scripts/lint-staged.sh` + `scripts/secrets-scan.sh` (each skips any tool not on `PATH`) | local only |
+> What genuinely gates code in **cms-platform**: the self-CI lanes and sibling required checks listed in AGENTS.md, "Self-CI lanes". Locally, `scripts/lint-staged.sh` and `scripts/secrets-scan.sh` run as pre-commit helpers (each skips any tool not on `PATH`); they gate nothing in CI.
 >
 > The sections below remain useful as the **reference for the tools themselves** — the deliberate rule relaxations, the 100-column house width — and describe a real setup on a consumer that has adopted it. Treat every command as "if that tool is configured here", and verify before quoting a config path.
 

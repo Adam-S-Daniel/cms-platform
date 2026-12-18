@@ -182,7 +182,7 @@ async function classifyPr(repo, pr, deadline) {
     // story was auto-merge-when-ready's 10-minute "unstable status" poll
     // (unprotected preview-only base, see that job's own comments) running
     // out before the PR's checks settled, deferring to cms-automerge-
-    // nudge.yml's cron backstop (hours apart in practice) — outside the
+    // nudge.yml's cron backstop (hours apart under GitHub's own cron, measured before 2026-12-16) — outside the
     // spec's 25-min waitForMerge budget. Check labels for real instead of
     // assuming, so this report says what's actually true.
     const readyLabel = READY_LABELS.find(

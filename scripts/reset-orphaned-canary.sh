@@ -13,8 +13,9 @@
 # e2e/canary-content.test.js then (correctly) fails, and because the
 # required e2e check is path-filtered it may not re-report, wedging the
 # whole lane (see adamdaniel.ai#1861, which had to be unwedged by hand).
-# The CANARY_RESET_BRANCH mode below heals a feature branch instead (the
-# retired preview loop's working ref); no workflow sets it today.
+# The CANARY_RESET_BRANCH mode below is an unused escape hatch: it heals a
+# feature branch instead, kept for a feature-branch canary loop (the retired
+# preview loop used it). No workflow sets it today.
 #
 # This script runs VERY EARLY in each loop job, BEFORE a fresh marker is
 # injected, and resets any canary whose body still carries a leftover

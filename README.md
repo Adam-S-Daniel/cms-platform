@@ -131,7 +131,9 @@ practicable, non-probing subset:
   **dismissible** banner telling the org owner to approve the app at *Settings →
   Third-party access → OAuth App policy*. It never blocks editing and never
   wraps `window.fetch`; it re-shows on the next failed save.
-- **Org-owner preflight** — `node scripts/preflight-oauth.js --repo OWNER/REPO`
+- **Org-owner preflight** (only for a site still signing in through an OAuth App;
+  GitHub App sign-in needs the App installed on the org instead) —
+  `node scripts/preflight-oauth.js --repo OWNER/REPO`
   detects the owner type via `gh`; for an org it prints the exact approval step
   + the settings deep-link, and for a user it confirms no approval is needed.
   Run it as a go-live step for any org-owned consumer.

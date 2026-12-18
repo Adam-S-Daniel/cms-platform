@@ -1,6 +1,6 @@
 # Thin caller — copied into a site repo as
-# `.github/workflows/cms-publish-loop-host.yml`. Owns the schedule / push
-# triggers + run-name; delegates the host-repo canary publish loop to the
+# `.github/workflows/cms-publish-loop-host.yml`. Owns the push and
+# dispatch triggers + run-name (its cron lives in `.github/scheduler.yml`); delegates the host-repo canary publish loop to the
 # platform's reusable workflow. The e2e harness + the cms-recursion-gate /
 # await-prod-deploy / post-failure-comment composites all live in the
 # platform repo. Keep `platform_ref` equal to the `@vX.Y.Z` pin on the

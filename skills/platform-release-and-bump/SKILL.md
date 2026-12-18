@@ -162,7 +162,7 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
 - **Keep BOTH consumers on the same version.** A platform-infra-only release
   (e.g. a test-harness fix) is still worth bumping both, so they never skew —
   the pin-consistency guard is per-repo, but lockstep across repos is the design.
-- **`platform-bump.yml`** automates step 2 and is dispatched by `release.yml` the moment a release is cut (no cron; re-dispatch by hand if that failed) and is an
+- **`platform-bump.yml`** automates step 2 and is dispatched by `site-bump-when-quiet.yml` (started by `release.yml`) once the platform pipe is quiet (no cron; `bump_now` skips the wait; re-dispatch by hand if that failed; see `docs/OPERATIONS.md`, "Site bumps wait for a quiet pipe") and is an
   **atomic single-version bump**: it rewrites
   EVERY version ref in one PR — `platform_ref:` + `platform.lock`, the `uses:@`
   pins, the gem `tag:`, `Gemfile.lock` `tag:` + `revision:` (it resolves the

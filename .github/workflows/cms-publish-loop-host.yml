@@ -25,12 +25,12 @@
 #     same shape e2e-tests.yml uses. The shared prod-mutating-loop
 #     concurrency lane, the await-prod-deploy gate, and the
 #     recursion-gate job — the load-bearing invariants — are preserved.
-#   - The stuck-PR diagnostic steps were DROPPED: they shell out to
-#     scripts/diagnose-stuck-pr.js (+ auto-resolve-newline-conflict.js),
-#     CMS-PR-sweep tooling that is not part of the e2e harness scope.
+#   - The stuck-PR diagnostic does not run as separate steps: it runs inside
+#     the specs, through e2e/with-stuck-pr-diagnostic.js (which calls
+#     scripts/diagnose-stuck-pr.js).
 #
-# SINGLE-PAGE SITES (cms.base_collections: []): the four specs above self-skip
-# there (no posts, no e2e canaries). e2e/cms-publish-loop-single-page.spec.js
+# SINGLE-PAGE SITES (cms.base_collections: []): the specs that need posts or
+# `_e2e/` canaries self-skip there (no posts, no e2e canaries). e2e/cms-publish-loop-single-page.spec.js
 # is the loop that runs instead: it publishes through the site's own `media`
 # folder collection and one `_data/*.yml` section, and self-skips on a site
 # that keeps `posts` (#1068). The prod / scheduled loops skip their heavy
@@ -79,8 +79,11 @@ defaults:
 
 jobs:
   # Changed-files recursion gate. A push whose only changed files are
-  # this loop's own canary churn skips the heavy job; schedule/dispatch
-  # always run; any ambiguity fails OPEN. The `prod-mutating-loop` lane
+  # this loop's own canary churn skips the heavy job, as does a bump-only
+  # push with no publish-path change (e2e/publish-path.js) and a scheduled
+  # run after a green run of the same code in the last 24 hours
+  # (e2e/loop-recent-green.js); a person's dispatch always runs; any
+  # ambiguity fails OPEN. The `prod-mutating-loop` lane
   # lives on the heavy loop job, not the workflow, so this gate runs
   # OUTSIDE the lane: its skip decision is computed immediately even
   # while a real loop holds the lane.

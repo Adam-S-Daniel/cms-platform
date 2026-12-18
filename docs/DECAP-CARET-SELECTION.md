@@ -34,7 +34,7 @@ request is fulfilled locally or answered with an empty 404.
   [Decap 3.17.3](https://unpkg.com/decap-cms@3.17.3/dist/decap-cms.js), as
   pinned in [the local admin shell](../theme/admin/index-local.html), SRI
   `sha384-RWRzuHfiZSWCt3nEvG7B0v3cMgM1C2UuJmgBSL92GQh4uXmNSkbcthql/mNBqvjr`.
-- **Platform** adds all 29 external script files from that shell, in order with
+- **Platform** adds every external script tag in the shell from that shell, in order with
   their deferred flags, but not its inline branding/status scripts or CSS, and
   with the same minimal config. So it isolates the platform script files; it
   does not reproduce every consumer's configuration. It checks that

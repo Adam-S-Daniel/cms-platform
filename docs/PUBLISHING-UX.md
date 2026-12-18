@@ -40,7 +40,7 @@ meets at least five of them in a normal afternoon.
 | 4 | `published:` front matter | The entry's own fields (adamdaniel.ai posts/pages) | Whether Jekyll renders the page at all | Yes — as a toggle labelled "Published", next to a button labelled "Publish" (renamed "Show on site" in #636, then "Hidden", inverted, on 2026-12-09; §2.6, §3.7) |
 | 5 | `publish_date` | The entry's own fields | A future date `publish-scheduled-posts.yml` flips `published` on (choosing one turns Hidden on since 2026-12-09) | Yes |
 | 6 | Site-level gate — `site_live` (jodidaniel.com) | `_data/settings.yml`, one collection | Hides **every** bio section on the live site | Only if she opens that one collection |
-| 7 | Six **required status checks** | The consumer's branch ruleset | Whether the merge is allowed to happen at all | **No** |
+| 7 | The **required status checks** (nine in `consumer-main`) | The consumer's branch ruleset | Whether the merge is allowed to happen at all | **No** |
 | 8 | The manual **`regression-review`** environment gate | GitHub Environments | Parks the publish indefinitely, awaiting a human with repo access | **No** |
 | 9 | **deploy-production** | GitHub Actions | The last 1–2 minutes, after the merge | Partly — the deploy-status pill, which only starts *after* the merge |
 
@@ -54,7 +54,7 @@ Save          → commit on cms/<collection>/<slug>, PR opened, label decap-cms/
 Publish now   → PUT /pulls/N/merge  → 422 (branch ruleset)
                 → publish-via-auto-merge.js adds label cms/ready
                 → cms-editorial-workflow.yml: auto-merge-when-ready arms auto-merge
-                → 6 required checks run                    ~5–15 min, NO signal in /admin
+                → the required checks run                  ~5–15 min, NO signal in /admin
                    └ visual-regression may park on a human gate   ← can stop here forever
                 → merge to main
                 → deploy-production                        ~1–2 min, deploy pill shows this part
@@ -919,7 +919,7 @@ Neither is visible to a pure-fs lint.
 
 ### A spec that publishes in two entries through one page fails (#342)
 
-In Decap (measured on 3.15.1), a direct hash navigation from one ENTRY route
+In Decap (measured on 3.15.1; shells now pin 3.17.3), a direct hash navigation from one ENTRY route
 to another (`#/collections/a/entries/x` → `#/collections/b/entries/y`) breaks
 the next publish: it throws `Cannot read properties of undefined (reading
 'reduce')`, nothing reaches disk, no toast appears, and the editor stays
@@ -954,7 +954,7 @@ carries the same rule.
 
 #### Pinned-source diagnosis (2026-10-07)
 
-Through the 3.15.1 source map, the stack frame `vu (decap-cms.js:17:7105)` is
+Through the 3.15.1 source map (audited on 3.15.1; shells now pin 3.17.3), the stack frame `vu (decap-cms.js:17:7105)` is
 `runSerializer` in `decap-cms-core/dist/esm/lib/serializeEntryValues.js`
 (not a reducer), throwing on `fields.reduce`. The plausible path, inferred
 from source rather than reproduced: `Editor.componentDidUpdate` does not load
@@ -1074,8 +1074,8 @@ in-browser `test-repo` backend. Substitute the version the shells pin today
 to re-measure.
 
 ```bash
-# 1. The real pinned bundle, from npm (unpkg is 403 behind the egress proxy;
-#    registry.npmjs.org is in the container's no_proxy list).
+# 1. The bundle the audit used (3.15.1; the shells now pin 3.17.3), from npm (unpkg is
+#    403 behind the egress proxy; registry.npmjs.org is in the container's no_proxy list).
 npm pack decap-cms@3.15.1 && tar xzf decap-cms-3.15.1.tgz
 
 # 2. Decap's own source, from the bundle's source map — this is where the

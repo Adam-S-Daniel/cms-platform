@@ -96,7 +96,7 @@ per-collection assertion, not the whole file.
 
 **Group 2, the registry (`e2e/base-collections-guards.js`):** consumer-running
 specs that drive an admin shell whose config honors the keep-list
-(`/admin/index-local.html`, the live prod/preview admin, or the production shell
+(`/admin/index-local.html`, the live prod admin, or the production shell
 `/admin/index.html`) and navigate or wait on a base collection. On an opted-out
 consumer they would time out. Each is applied inline as
 `test.skip(...guard(SITE_ROOT, "<basename>"))`. The registry is the list; do not
@@ -156,7 +156,7 @@ Three tests lock both paths:
    | **B** | `getByRole("link",{name:/^<base>$/i})` in a file that loads `index-local` but NOT `index-test` |
    | **C** | reads the rendered `_site/admin/config.yml` AND asserts per base collection (`preview_path`, `hintFor`/`PROD_HINTS`, `findCollection(cfg,'<base>')`, `hasAdminCollection(…, '<base>')`) |
    | **D** (#21) | single-page surface: review data under `/admin/reviews`, `/preview/?collection=pages\|projects`, `@canary-readonly`/canary probes, a `_posts/*.md` draft asserted on `/blog/` |
-   | **E** | the LIVE prod/preview admin plus a base sidebar wait or `#/collections/<base>` route (host loops) |
+   | **E** | the LIVE prod admin plus a base sidebar wait or `#/collections/<base>` route (host loops) |
    | **F** | the production shell `/admin/index.html` plus a base sidebar wait or route, scope-local; checked PER TEST |
 
    Anchor tests keep the detector comprehensive (C: `cms-preview-url`,

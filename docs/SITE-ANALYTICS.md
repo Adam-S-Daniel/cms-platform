@@ -83,7 +83,8 @@ host is the apex or `www.<apex>`.
 
 ### Rollup
 
-`analytics-rollup.yml` runs daily (06:17 UTC in the caller) and on dispatch.
+`analytics-rollup.yml` runs daily (06:17 UTC, dispatched by the fleet scheduler from the
+site's `.github/scheduler.yml`) and on dispatch.
 With no `date` input it rolls up the two days before today. CloudFront can
 deliver a file up to 24 hours late, so each day is written twice, and the
 second pass picks up late files. Each day is read from its own folder and the
@@ -407,18 +408,17 @@ Both current sites predate that format.
 
 ## Rollout
 
-Every first deploy waits for Adam's go. None happens in the platform pull
-request or the release. Once a site has the analytics stack secrets, later
+Every first deploy waits for Adam's go. None happens in a platform pull
+request or a release. Once a site has the analytics stack secrets, later
 redeploys follow each bump (Keeping the stacks current): routine ones
 unattended, the rest at the `aws` environment.
 
-1. Platform pull request (this change), then a release and the consumer bumps.
-   The bump seeds `analytics-rollup.yml` into each site, and it stays a no-op
-   there.
-2. Wait for the AWS access strategy's CloudFormation service role
-   (`cfn-site-stacks`) and boundary policy (`boundary-site-stacks`)
-   (aws-estate PR #8; not deployed as of 2026-12-14). Both deploy scripts take
-   them:
+1. The platform release and the consumer bumps. The bump seeds
+   `analytics-rollup.yml` into each site, and it stays a no-op there until a site
+   sets `cms.analytics`.
+2. The AWS access strategy's CloudFormation service role (`cfn-site-stacks`)
+   and boundary policy (`boundary-site-stacks`) exist (aws-estate). Both deploy
+   scripts take them:
    - `CFN_SERVICE_ROLE_ARN` (or `--role-arn`) is passed to CloudFormation's
      `--role-arn` only when it is set.
    - `PERMISSIONS_BOUNDARY_ARN` goes to every role in the stack.

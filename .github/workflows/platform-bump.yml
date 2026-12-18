@@ -53,7 +53,7 @@ on:
       # Dispatched by cms-platform's release-candidates.yml.
       candidate_sha: { type: string, default: '' }
     secrets:
-      # The push-back credential, resolved App → PAT → GITHUB_TOKEN (#238):
+      # The push-back credential is the CMS automation App's installation token (#238):
       #   app_private_key — the CMS automation GitHub App's private key. With
       #     `vars.CMS_AUTOMATION_APP_ID` (a reusable reads `vars.*` from the
       #     CALLER's repo) the mint step below turns it into a ~1 h installation
@@ -107,9 +107,8 @@ jobs:
       # GITHUB_TOKEN's GitHub App lacks it — git rejects the push with "refusing
       # to allow a GitHub App to create or update workflow ... without 'workflows'
       # permission". So the checkout below persists a credential that HAS it:
-      # the CMS automation App's installation token when the App is
-      # provisioned, else the caller's PAT (CMS_PLATFORM_PAT — fine-grained
-      # Contents + PR + Workflows: write). (the live half of #13, then #238)
+      # the CMS automation App's installation token (the live half of #13,
+      # then #238). There is no PAT fallback.
       #
       # The mint runs BEFORE checkout because checkout is what persists the
       # token — and before checkout there is no tree, so the script comes over
@@ -117,8 +116,8 @@ jobs:
       # bump step uses for reconcile-nudge-contexts.py), never from `main`.
       # `${{ github.job_workflow_sha }}` would pin it to THIS file's commit but
       # reads empty inside a reusable job (actions/runner#2417; see
-      # dependabot-auto-merge.yml). FAILS SOFT at every branch: no App → one
-      # notice naming both knobs, then the PAT path exactly as before; a
+      # dependabot-auto-merge.yml). FAILS LOUDLY at every branch: no App → an
+      # error naming both knobs and exit 1 (see the step below); a
       # present-but-broken key is the script's own loud failure.
       - name: Mint a GitHub App installation token (when the App is provisioned)
         id: app
@@ -810,9 +809,8 @@ jobs:
           || gh pr edit "$BRANCH" --body "Bump cms-platform to $LATEST.${SEED_NOTE}"
           # Unattended landing: the bump is mechanical and CI-gated, so enable
           # auto-merge and let the site's required checks decide. Runs on the
-          # resolved push credential (App token, else the caller's PAT) — a
-          # GITHUB_TOKEN-created PR wouldn't even trigger CI; an App- or
-          # PAT-created one does. FAIL-OPEN: if the repo hasn't enabled auto-merge (or a
+          # resolved push credential (the App token) — a
+          # GITHUB_TOKEN-created PR wouldn't even trigger CI; an App-created one does. FAIL-OPEN: if the repo hasn't enabled auto-merge (or a
           # ruleset forbids it), the PR simply stays open for a human — the
           # pre-chaining behavior for every bump PR.
           gh pr merge --auto --squash "$BRANCH" \
