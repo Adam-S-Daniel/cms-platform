@@ -227,6 +227,8 @@ invalidates `/*` afterwards. Check: `curl -sSI https://<apex>/feed.xml | grep -i
   re-types them all.
   S3 PUTs were most of a site's deploy cost when every deploy uploaded the whole site
   (Dec 2026: jodidaniel.com, ~3x the files, cost ~3x adamdaniel.ai).
+  Why no off-the-shelf sync tool replaces the helper, and what it saves:
+  `docs/evidence/2026-12-18-loop-volume-and-deploy-cost.md`, section 4.
 - Filters are case-sensitive: only lower-case `.html`, `.xml`, `.txt`, `.json` count as
   documents. `.htm`, `.atom`, `.rss` or a web manifest would get the day-long header
   (neither consumer publishes one).
