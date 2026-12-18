@@ -242,11 +242,12 @@ invalidates `/*` afterwards. Check: `curl -sSI https://<apex>/feed.xml | grep -i
   uploads only changed files: `scripts/s3-sync-skip-unchanged.js` gives a file whose
   MD5 matches the object's ETag the object's time, so `aws s3 sync` skips it
   (`--delete` still prunes removed and renamed files). A change to the upload rules
-  (that script, both deploy reusables, or the Content-Type the runner gives an extension
-  in its `TYPED_EXTENSIONS`; not a new runner image, kernel or AWS CLI by itself) changes
+  (that script or either deploy reusable; nothing about the runner) changes
   the fingerprint in `<prefix>.cms-platform/upload-policy`, and the next deploy to that
-  prefix uploads every file once by itself; `force_full_upload` forces it by hand. A file
-  with an extension outside that list is uploaded every time.
+  prefix uploads every file once by itself; `force_full_upload` forces it by hand. An
+  unchanged file keeps the Content-Type it was uploaded with: a runner that types an
+  extension differently affects only new and changed files, until `force_full_upload`
+  re-types them all.
   S3 PUTs were most of a site's deploy cost when every deploy uploaded the whole site
   (Dec 2026: jodidaniel.com, ~3x the files, cost ~3x adamdaniel.ai).
 - Filters are case-sensitive: only lower-case `.html`, `.xml`, `.txt`, `.json` count as
