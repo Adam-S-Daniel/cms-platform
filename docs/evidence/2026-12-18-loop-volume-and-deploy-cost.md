@@ -26,10 +26,9 @@ to the loop runs open at that moment (GitHub API).
   to jodidaniel.com (no `posts` collection; the spec self-skips).
 - **Publishes per host-loop run**: adamdaniel.ai about 7.4, jodidaniel.com
   about 3.4.
-- **Counting trap**: since Dec 16 aws-estate's cron dispatcher starts scheduled
-  runs as `workflow_dispatch` by `asd-fleet-workflow-scheduler[bot]`. Count
-  those as scheduled, not manual. `e2e/loop-recent-green.js` treats that actor
-  as scheduled for the same reason.
+- Scheduled runs started by aws-estate's dispatcher arrive as
+  `workflow_dispatch` (since Dec 16) and are counted as scheduled here, as in
+  `e2e/loop-recent-green.js`.
 
 Savings each option would have given over the window (publishes avoided, of
 335): daily bump batching 136; skip a scheduled run already green in the prior
