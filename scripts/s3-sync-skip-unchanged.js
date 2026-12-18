@@ -68,7 +68,8 @@ const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 // Under the destination prefix. Every sync excludes `.cms-platform/*`.
 const MARKER = ".cms-platform/upload-policy";
 // The files Python's `mimetypes`, inside the AWS CLI, reads over its own
-// table, in its order (mimetypes.knownfiles). Only the first exists on Ubuntu.
+// table, in its order (mimetypes.knownfiles, which names one file twice); a
+// later one wins. Only the first exists on Ubuntu.
 const MIME_TYPES = "/etc/mime.types";
 const MIME_FILES = [
   MIME_TYPES,
@@ -78,15 +79,18 @@ const MIME_FILES = [
   "/etc/apache2/mime.types",
   "/usr/local/etc/httpd/conf/mime.types",
   "/usr/local/lib/netscape/mime.types",
+  "/usr/local/etc/httpd/conf/mime.types",
   "/usr/local/etc/mime.types",
 ];
 // The only extensions (lower case, "" for none) whose files can be skipped:
 // the fingerprint covers the Content-Type of each. Adding one uploads every
 // file once, like any edit here. Never add a compression suffix (gz, svgz):
-// the CLI types those by the name beneath it.
+// the CLI types those by the name beneath it. Prefer extensions Ubuntu's
+// mime.types names (it has no `map`): typeRules ties any other to the exact
+// Python in the CLI, so two images with different ones would upload it all.
 const TYPED_EXTENSIONS = [
   "", "avif", "css", "csv", "eot", "gif", "htm", "html", "ico", "ics", "jpeg", "jpg", "js", "json",
-  "map", "md", "mjs", "mp3", "mp4", "otf", "pdf", "png", "svg", "ttf", "txt", "vcf", "wasm", "webm",
+  "md", "mjs", "mp3", "mp4", "otf", "pdf", "png", "svg", "ttf", "txt", "vcf", "wasm", "webm",
   "webmanifest", "webp", "woff", "woff2", "xml", "xsl", "yaml", "yml",
 ];
 // Relative to this script. Changing any byte of these re-uploads every file
@@ -180,29 +184,28 @@ function extensionOf(rel) {
 // What decides the Content-Type of each TYPED_EXTENSIONS file, as text.
 //
 // The AWS CLI guesses it with Python's `mimetypes`: the runner's mime.types
-// files first, then the table of the Python built into the CLI. So an
-// extension those files name is pinned by its types there (every one, in
-// order), and only an extension they do not name by the CLI's Python, whose
-// table changes with a minor release. Nothing else in `aws --version` may
+// files first (the last line for an extension wins), then the table of the
+// Python built into the CLI. So an extension those files name is pinned by
+// its type there, and only one they do not name by the CLI's exact Python
+// (3.12.5, a patch release, added `md`). Nothing else in `aws --version` may
 // count: it also holds the CLI's release and the host's kernel, and GitHub
 // runs one image on two clouds with two kernels, so hashing the whole line
 // uploaded every file whenever a deploy landed on the other one (December
 // 2026: about half of all deploys). The CLI's major version stays in, for a
 // rewrite that stores objects differently.
 function typeRules(version, mimeTexts) {
-  const m = /^aws-cli\/(\d+)\.\S+ Python\/(\d+\.\d+)[. ]/.exec(`${version} `);
+  const m = /^aws-cli\/(\d+)\.\S+ Python\/(\d+\.\S+) /.exec(`${version} `);
   if (!m) throw new Error("unrecognized aws --version");
-  const types = new Map(TYPED_EXTENSIONS.map((ext) => [ext, []]));
+  const types = new Map(TYPED_EXTENSIONS.filter(Boolean).map((ext) => [ext, `python${m[2]}`]));
   for (const text of mimeTexts) {
     for (const line of text.split("\n")) {
       const words = line.split(/\s+/).filter(Boolean);
       const comment = words.findIndex((w) => w.startsWith("#"));
       const [type, ...exts] = comment < 0 ? words : words.slice(0, comment);
-      for (const ext of exts) if (types.has(ext)) types.get(ext).push(type);
+      for (const ext of exts) if (types.has(ext)) types.set(ext, type);
     }
   }
-  const rules = TYPED_EXTENSIONS.filter(Boolean).map((ext) => `${ext}=${types.get(ext).join(",") || `python${m[2]}`}`);
-  return [`aws-cli/${m[1]}`, ...rules].join("\n");
+  return [`aws-cli/${m[1]}`, ...[...types].map(([ext, type]) => `${ext}=${type}`)].join("\n");
 }
 
 // SHA-256 over the upload rules: their files and typeRules, each
