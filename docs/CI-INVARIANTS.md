@@ -1474,6 +1474,11 @@ named `e2e-`. Never a real section, setting or picture, even one put back.
 - `sitemap: false` and `feed_exclude: true`. A listing a site builds itself must
   skip `feed_exclude` items, as the theme's do;
 - no cross-post (`scripts/cross_post`).
+- `X-Robots-Tag: noindex, nofollow` on its URL, its uploads included, from the
+  bootstrap stack's `TestItemRobotsFunction`. It goes by the URL (an `e2e` or
+  `e2e-` path segment), so an item known only by `test_fixture: true` has just
+  the page's own tag. A release does not deploy it: run the site's
+  `infrastructure/bootstrap/deploy.sh`.
 
 An item counts by its name or by `test_fixture: true`, in every collection.
 

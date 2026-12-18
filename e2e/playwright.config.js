@@ -47,6 +47,8 @@ const PLATFORM_META_SPECS = [
   // #1367: reads the platform's prod-mutating workflows to find which specs may
   // change only test content.
   "prod-mutation-targets-lint.test.js",
+  // #1367: runs a CloudFront Function out of the platform's bootstrap template.
+  "test-item-robots-header.test.js",
   // Publish watchdog: unit tests of scripts/publish-watchdog.js and a parse of its
   // two workflow files; platform-internal, runs in self-ci node-unit-lints.
   "publish-watchdog.test.js",
