@@ -40,11 +40,11 @@ requires:
      the same code in the last 24 hours (`e2e/loop-recent-green.js`). Before
      dispatching a loop by hand, check its last green run (`docs/OPERATIONS.md`, "Site
      bumps wait for a quiet pipe").
-   - **PR-triggered workflows** (`parity`, `preview-media`, `e2e`, `visual-regression`,
-     the preview-env loops) last ran on a PR head; a green run on the last real PR
+   - **PR-triggered workflows** (`parity`, `preview-media`, `e2e`, `visual-regression`)
+     last ran on a PR head; a green run on the last real PR
      counts.
    - **`startup_failure` or an old failed manual dispatch is a RED latest run**:
-     re-dispatch on HEAD (preview-env loops need a live `preview-pr<N>` target).
+     re-dispatch on HEAD.
 3. **No OPTIONAL check may fail either**: drive `UNSTABLE` to clean. A genuine
    user-credential or go-live blocker (jodidaniel `CMS_E2E_PAT`, jodidaniel #26) is
    surfaced explicitly, never left silently red.
