@@ -114,6 +114,7 @@ jobs:
         uses: ./.cms-platform/.github/actions/cms-recursion-gate
         with:
           loop: host
+          heavy-job: host-loop
 
   host-loop:
     needs: [recursion-gate]

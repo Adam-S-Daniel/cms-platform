@@ -462,6 +462,9 @@ const PLATFORM_META_SPECS = [
   // both fail-open). Reads the PLATFORM workflow files — platform self-CI
   // only.
   "release-fanout.test.js",
+  "bump-when-quiet.test.js",
+  // Names platform paths as test data (the bump loop's publish-path filter).
+  "publish-path.test.js",
   "release-candidate-gate.test.js",
   // Reads and executes release-candidates.yml and platform-bump.yml's candidate
   // mode (the PLATFORM workflow definitions) — platform self-CI only.

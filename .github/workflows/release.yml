@@ -39,6 +39,10 @@ on:
         description: 'Stable only: open draft candidate PR in jodidaniel/jodidaniel.com, pinned to this dispatched platform commit.'
         type: string
         required: false
+      bump_now:
+        description: 'Stable only: bump the sites as soon as no release is unfinished, without waiting for open platform pull requests (a fix that cannot wait).'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -164,6 +168,10 @@ jobs:
     # environment's deployment-branch policy, declared in repo-settings.yml).
     # No reviewer: the dispatch is the decision.
     environment: release
+    # actions: write starts site-bump-when-quiet.yml at the end.
+    permissions:
+      contents: write
+      actions: write
     steps:
       # Needed only by the manifest-version guard inside the next step — the
       # release itself is cut server-side by `gh`, which needs no worktree.
@@ -337,47 +345,34 @@ jobs:
             # cannot drift onto this tag on its own — pin it deliberately, on ONE PR.
             echo "::notice::Cut PRERELEASE ${VERSION} at ${TARGET}. It is excluded from releases/latest, so no consumer will be bumped to it. Pin one consumer PR at ${VERSION} to validate, then cut the real release."
           else
-            echo "::notice::Cut ${VERSION} at ${TARGET}. platform-bump + Dependabot will fan it out to consuming sites."
+            echo "::notice::Cut ${VERSION} at ${TARGET}. site-bump-when-quiet.yml bumps the consuming sites once the pipe is quiet."
           fi
 
-      # Chained down-sync: dispatch each consumer's platform-bump the moment
-      # the release exists. This is the ONLY automatic trigger: the consumer
-      # caller has no weekly cron (the backstop never bumped anything — audit
-      # 2026-10-01). Uses `workflow_dispatch` on the consumer's
-      # platform-bump.yml caller.
+      # Down-sync: hand the site bump to site-bump-when-quiet.yml, which
+      # dispatches each consumer's platform-bump once no release is unfinished
+      # and no pull request here is about to merge (cap 4 hours). Releases cut
+      # close together then reach the sites as ONE bump and one round of
+      # real-prod loops (Dec 18 2026 decision; docs/OPERATIONS.md). The
+      # consumer callers have no cron backstop, so this is the only automatic
+      # trigger. `bump_now` skips the pull-request wait.
       #
-      # FAIL-OPEN by design: a missing/expired token or a failed dispatch is a
-      # warning, never a job failure: a dispatch outage does not invalidate the
-      # already published release. With no cron behind it, that consumer stays on the old
-      # version until someone re-dispatches by hand — the `::warning::` names
-      # the exact command. Fine-grained PATs are
-      # minted per RESOURCE OWNER, so each consumer owner supplies its own
-      # secret: Actions read+write on that one repo; candidate validation above
-      # additionally requires Contents, Pull requests and Checks read.
-      # A prerelease is validated on ONE consumer PR, pinned by hand. Dispatching
-      # the consumers' platform-bump would be a no-op today (it resolves
-      # releases/latest, which skips prereleases, and would exit "already on
-      # <current>") — but relying on that is relying on a downstream detail to
-      # undo something this job should not have done. Don't dispatch.
-      - name: Fan out bump dispatches to consumers
+      # FAIL-OPEN by design: a failed dispatch is a warning, never a job
+      # failure, since the release is already published. The warning names the
+      # command to run by hand.
+      # A prerelease is validated on ONE consumer PR, pinned by hand, and is
+      # never bumped into a site (platform-bump resolves releases/latest, which
+      # skips prereleases). Don't dispatch.
+      - name: Hand the site bumps to the quiet-pipe waiter
         if: ${{ inputs.prerelease != true }}
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
-          TOKEN_ADAMDANIEL_AI: ${{ secrets.BUMP_DISPATCH_ADAMDANIEL_AI }}
-          TOKEN_JODIDANIEL_COM: ${{ secrets.BUMP_DISPATCH_JODIDANIEL_COM }}
+          BUMP_NOW: ${{ inputs.bump_now }}
         run: |
           set -euo pipefail
-          dispatch() {
-            repo="$1" token="$2"
-            if [ -z "$token" ]; then
-              echo "::warning::no bump-dispatch token for ${repo} — it is NOT bumped to ${VERSION} (no cron backstop); dispatch by hand: gh workflow run platform-bump.yml -R ${repo}"
-              return 0
-            fi
-            if GH_TOKEN="$token" gh workflow run platform-bump.yml -R "$repo"; then
-              echo "::notice::dispatched platform-bump in ${repo} for ${VERSION}."
-            else
-              echo "::warning::platform-bump dispatch failed for ${repo} — it is NOT bumped to ${VERSION} (no cron backstop); re-dispatch by hand: gh workflow run platform-bump.yml -R ${repo}"
-            fi
-          }
-          dispatch "Adam-S-Daniel/adamdaniel.ai"   "$TOKEN_ADAMDANIEL_AI"
-          dispatch "jodidaniel/jodidaniel.com"     "$TOKEN_JODIDANIEL_COM"
+          if gh workflow run site-bump-when-quiet.yml --repo "$GH_REPO" --ref main -f "bump_now=${BUMP_NOW}"; then
+            echo "::notice::${VERSION} is released; site-bump-when-quiet.yml will bump both sites once the pipe is quiet (bump_now=${BUMP_NOW})."
+          else
+            echo "::warning::could not start site-bump-when-quiet.yml, so no site is bumped to ${VERSION}. Run: gh workflow run site-bump-when-quiet.yml -R ${GH_REPO} -f bump_now=true"
+          fi

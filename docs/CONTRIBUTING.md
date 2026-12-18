@@ -34,7 +34,12 @@ requires:
    - **A skipped loop run is green but NOT a validation.** On a bump-only push the
      recursion gate runs only the host loop (after the bump's deploy) and skips the
      others; watch that host run finish, and drive any other loop the change touches
-     by `workflow_dispatch`, confirming the heavy job ran.
+     by `workflow_dispatch`, confirming the heavy job ran. The host loop skips too when
+     no platform file between the old and new `platform_ref` is on the publish path
+     (`e2e/publish-path.js`), and a scheduled run skips when the same loop passed on
+     the same code in the last 24 hours (`e2e/loop-recent-green.js`). Before
+     dispatching a loop by hand, check its last green run (`docs/OPERATIONS.md`, "Site
+     bumps wait for a quiet pipe").
    - **PR-triggered workflows** (`parity`, `preview-media`, `e2e`, `visual-regression`,
      the preview-env loops) last ran on a PR head; a green run on the last real PR
      counts.

@@ -16,8 +16,8 @@
  *     no-op in a PATCH);
  *   - ruleset bodies stay PUT-payload-shaped (known rule types, non-empty
  *     required-check contexts, complete bypass_actors entries);
- *   - the release.yml fan-out consumers are a subset of the managed repos
- *     (a NEW consumer wired into the release fan-out without settings
+ *   - the release bump's consumers (scripts/bump-when-quiet.js SITES) are a
+ *     subset of the managed repos (a NEW consumer wired into the bump without settings
  *     governance is the pre-#109 gap all over again).
  *
  * Comment reading uses the yaml lib's parseDocument (comment-preserving);
@@ -280,26 +280,18 @@ test.describe("repo-settings.yml — manifest shape (#109)", () => {
     }
   });
 
-  test("cross-lock: every release.yml fan-out consumer is a managed repo", () => {
-    // release.yml dispatches platform-bump to its hardcoded consumer list; a
-    // consumer wired into the release fan-out but absent here would get
-    // platform code with UNGOVERNED settings — the pre-#109 gap.
-    const wf = parseYaml(readWorkflow("release.yml"));
-    const runs = [];
-    for (const job of Object.values(wf.jobs || {})) {
-      for (const step of job.steps || []) if (typeof step.run === "string") runs.push(step.run);
-    }
-    const fanout = [];
-    for (const run of runs) {
-      // Lexical extraction of the `dispatch "<owner>/<repo>"` call sites from
-      // the (already YAML-parsed) shell text — leaf-token regex, permitted.
-      for (const m of run.matchAll(/dispatch\s+"([^"]+\/[^"]+)"/g)) fanout.push(m[1]);
-    }
-    expect(fanout.length, "release.yml fan-out dispatch list not found").toBeGreaterThan(0);
+  test("cross-lock: every site the release bump reaches is a managed repo", () => {
+    // release.yml hands the site bump to site-bump-when-quiet.yml, whose
+    // script dispatches platform-bump to its hardcoded SITES list; a consumer
+    // wired in there but absent here would get platform code with UNGOVERNED
+    // settings — the pre-#109 gap.
+    const { SITES } = require("../scripts/bump-when-quiet");
+    const fanout = SITES.map((s) => s.repo);
+    expect(fanout.length, "bump-when-quiet SITES list not found").toBeGreaterThan(0);
     for (const repo of fanout) {
       expect(
         Object.keys(data.repos),
-        `release.yml fans out to ${repo}, which repo-settings.yml does not manage — ` +
+        `the release bump reaches ${repo}, which repo-settings.yml does not manage — ` +
           `add it under repos: (usually main: consumer-main + cms-feature-branches)`,
       ).toContain(repo);
     }

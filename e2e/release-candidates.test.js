@@ -415,7 +415,8 @@ test.describe("release.yml — one-dispatch mode (#898)", () => {
 
   test("only the release job can write: the mode's jobs are contents: read", () => {
     for (const name of ["preflight", "candidates", "wait-for-candidates"]) expect(jobs[name].permissions, name).toEqual({ contents: "read" });
-    expect(jobs.release.permissions).toBeUndefined();
+    // actions: write only starts site-bump-when-quiet.yml after the tag.
+    expect(jobs.release.permissions).toEqual({ contents: "write", actions: "write" });
   });
 
   test("the wait runs the wait script on the called workflow's draft numbers, bounded by the job wall", () => {

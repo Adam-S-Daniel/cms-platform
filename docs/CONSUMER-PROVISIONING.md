@@ -513,9 +513,10 @@ rulesets. A fine-grained PAT can't span owners, so one per owner:
 
 ### `BUMP_DISPATCH_ADAMDANIEL_AI` / `BUMP_DISPATCH_JODIDANIEL_COM` — release fan-out (back-documented)
 
-Consumed by `release.yml`'s "Fan out bump dispatches to consumers" step, which
-dispatches each consumer's `platform-bump.yml` right after `gh release create`
-(`platform-bump.yml` has no schedule, so this is its only automatic trigger), and by the
+Consumed by `site-bump-when-quiet.yml`, which `release.yml` starts after each stable
+release and which dispatches each consumer's `platform-bump.yml` once the platform pipe
+is quiet (`platform-bump.yml` has no schedule, so this is its only automatic trigger),
+and by the
 stable-release candidate gate (`docs/CONTRIBUTING.md`). One fine-grained PAT per
 consumer owner, on that ONE consumer repo: **Actions: Read and write**, plus Contents,
 Pull requests and Checks read for the candidate gate. FAIL-OPEN for the fanout: a

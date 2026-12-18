@@ -296,7 +296,10 @@ test("stable tag creation follows validation and report upload; prereleases bypa
   expect(steps[tagIndex].if).toBeUndefined();
   expect(steps[uploadIndex].if).toBe("${{ always() && inputs.prerelease != true }}");
   expect(steps[uploadIndex].with["if-no-files-found"]).toBe("error");
-  expect(steps.find((s) => s.name === "Fan out bump dispatches to consumers").if).toBe("${{ inputs.prerelease != true }}");
+  const handoff = steps.findIndex((s) => s.name === "Hand the site bumps to the quiet-pipe waiter");
+  expect(handoff).toBeGreaterThan(tagIndex);
+  expect(steps[handoff].if).toBe("${{ inputs.prerelease != true }}");
+  expect(steps[handoff].run).toContain("gh workflow run site-bump-when-quiet.yml");
 });
 // v0.1.213's first run passed both candidates and then failed at the create with
 // a bare HTTP 403 (run 48412475496). The step now says how far main moved past

@@ -24,9 +24,12 @@ anything meant for more than one site): ship it here, then release and bump
 `cms.analytics` opt-in; `admin/collections.site.yml`) take a site PR.
 
 **Flow.** A human cuts a release (`release.yml`, `workflow_dispatch` with
-`vX.Y.Z`). The release job dispatches each consumer's `platform-bump`
-(fail-open: a missing `BUMP_DISPATCH_<CONSUMER>` secret or failed dispatch only
-warns, naming `gh workflow run platform-bump.yml -R <owner>/<repo>`). Each bump
+`vX.Y.Z`). The release job starts `site-bump-when-quiet.yml`, which dispatches
+each consumer's `platform-bump` once no release is unfinished and no platform pull
+request is about to merge (cap 4 hours; `bump_now` skips the pull-request wait;
+`docs/OPERATIONS.md`, "Site bumps wait for a quiet pipe"). That is fail-open: a
+missing `BUMP_DISPATCH_<CONSUMER>` secret or failed dispatch only warns, naming
+`gh workflow run platform-bump.yml -R <owner>/<repo>`. Each bump
 PR enables auto-merge, lands when the site's required checks pass, and
 deploy-production takes it live. The consumer caller has no cron
 (`workflow_dispatch` only): a 2026-10-01 audit found 35 scheduled runs across both

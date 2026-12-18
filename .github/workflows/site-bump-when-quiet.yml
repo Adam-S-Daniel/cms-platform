@@ -1,0 +1,72 @@
+# Bump both consumer sites once the platform pipe is quiet.
+#
+# release.yml dispatches this after each stable release instead of bumping the
+# sites right away. It waits until no release.yml run is unfinished and no open
+# pull request here is about to merge (auto-merge armed or checks running),
+# for 15 minutes in a row, then dispatches each site's platform-bump. Several
+# releases cut close together therefore reach the sites as one bump and one
+# round of real-prod loops. After 4 hours the pull-request condition is
+# dropped; an unfinished release always holds the bump (a bump merging under
+# it fails that release). Logic and its tests: scripts/bump-when-quiet.js,
+# e2e/bump-when-quiet.test.js. Decision: Dec 18 2026, docs/OPERATIONS.md.
+#
+# Bump now (a fix that can't wait): gh workflow run site-bump-when-quiet.yml -f bump_now=true
+# It skips the pull-request wait but still waits out an unfinished release.
+#
+# Not a required check, and workflow_dispatch only. The concurrency group keeps
+# one waiter running; a second queues behind it and finds the sites already
+# bumped (platform-bump resolves releases/latest, so one dispatch carries every
+# release cut so far). A bump-now gets its own group so it never queues behind
+# a waiter.
+name: Bump sites when quiet
+run-name: "${{ inputs.bump_now && 'bump now' || 'bump when quiet' }} — @${{ github.triggering_actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump_now:
+        description: 'Bump the sites without waiting for open pull requests (still waits for an unfinished release).'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-bump-${{ inputs.bump_now && 'now' || 'quiet' }}
+  cancel-in-progress: false
+
+jobs:
+  bump-when-quiet:
+    runs-on: ubuntu-latest
+    # Covers the 4-hour cap plus an unfinished release after it; the script
+    # gives up at 330 minutes with an error naming the bump-now command.
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      actions: read
+    steps:
+      - name: Check out the waiter script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "20"
+
+      - name: Wait for a quiet pipe, then dispatch the site bumps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUMP_NOW: ${{ inputs.bump_now }}
+          TOKEN_ADAMDANIEL_AI: ${{ secrets.BUMP_DISPATCH_ADAMDANIEL_AI }}
+          TOKEN_JODIDANIEL_COM: ${{ secrets.BUMP_DISPATCH_JODIDANIEL_COM }}
+          POLL_SECONDS: "120"
+          QUIET_MINUTES: "15"
+          CAP_MINUTES: "240"
+          GIVE_UP_MINUTES: "330"
+        run: node scripts/bump-when-quiet.js
