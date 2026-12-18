@@ -10,7 +10,8 @@
  * `path.join` and constants imported from another harness module are resolved,
  * and a part known only at run time becomes `${…}`. So `_data/contact.yml`
  * fails however it is spelled, and `_posts/${…}.md` fails because nothing
- * shows it is a test's. A path known only at run time goes through
+ * shows it is a test's. Not judged: `index.html` and a path whose directory is
+ * known only at run time, which shared helpers also read. A path known only at run time goes through
  * `assertTestOnlyPath(...)`, which checks it then.
  */
 const fs = require("node:fs");
@@ -22,7 +23,8 @@ const { listWorkflows, parseYaml, allStrings, jobs, runScripts } = require("./wo
 const { isTestOnlyPath } = require("./prod-fixture-paths");
 
 const UNKNOWN = "${…}";
-const CONTENT_PATH = /^\/?(?:_[a-z][a-z0-9]*\/\S+\.(?:md|markdown|html|ya?ml|json|csv)|assets\/\S*(?:\.\w+|\$\{…\}))$/;
+const CONTENT_PATH =
+  /^\/?(?:(?:_[a-z][a-z0-9]*|pages)\/\S+\.(?:md|markdown|html|ya?ml|json|csv)|assets\/\S*(?:\.\w+|\$\{…\})|_config\.yml)$/;
 // Calls that only read the file they name.
 const READERS = new Set(["mainText", "readFileOnRef", "readFileSync", "existsSync"]);
 const GUARD = "assertTestOnlyPath";
@@ -160,11 +162,16 @@ function contentTargets(resolver, name) {
     const declared = chain.at(-2)?.type === "VariableDeclarator" ? chain.at(-2).id.name : null;
     const read = isArgumentOf(chain, READERS) || (declared && onlyRead(mod, declared));
     for (const value of resolver.values(mod, n)) {
-      const route = /\/collections\/([^/\s]+)\/entries\/([^/\s?]+)$/.exec(value);
+      const route = /\/collections\/([^/\s]+)\/(?:entries\/([^/\s?]+)|new)(?:\?\S*)?$/.exec(value);
       if (route) {
         const [, collection, slug] = route;
         // Built from a value that is checked where it is built.
         if (collection === UNKNOWN || collection === FIXTURE_COLLECTION) continue;
+        // A new entry has no name yet; its file path is checked where it is built.
+        if (slug === undefined) {
+          found.push({ path: value, line: n.loc.start.line, ok: collection in FOLDER_OF });
+          continue;
+        }
         const file = `${FOLDER_OF[collection] || `(${collection})`}/${slug}.md`;
         found.push({ path: value, line: n.loc.start.line, ok: RUN_TIME_SLUG.test(slug) ? collection in FOLDER_OF : isTestOnlyPath(file) });
       } else if (CONTENT_PATH.test(value) && !read) {
@@ -313,6 +320,10 @@ test.describe("a spec that writes a non-fixture path fails the lint", () => {
     ["a path it reads and also writes", 'const P = "_data/about.yml"; await mainText(P); put(P);', "_data/about.yml"],
     ["an upload named only at run time", "put(`assets/images/uploads/${name}`);", "assets/images/uploads/${…}"],
     ["a real entry's editor page", "page.goto(`${A}#/collections/site_contact/entries/contact`);", "${…}#/collections/site_contact/entries/contact"],
+    ["a page", 'put("pages/about.md");', "pages/about.md"],
+    ["the site's settings", 'put("_config.yml");', "_config.yml"],
+    ["an editor page with a query", 'page.goto("/admin/#/collections/site_about/entries/about?x=1");', "/admin/#/collections/site_about/entries/about?x=1"],
+    ["a new entry in a collection with no test names", 'page.goto("/admin/#/collections/books/new");', "/admin/#/collections/books/new"],
     ["a real post's editor page", 'page.goto("/admin/#/collections/posts/entries/2026-01-01-real");', "/admin/#/collections/posts/entries/2026-01-01-real"],
   ]) {
     test(how, () => expect(problems(source)).toEqual([bad]));

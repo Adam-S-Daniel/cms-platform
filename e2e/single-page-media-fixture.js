@@ -153,6 +153,16 @@ function buildImageRoundtrip({ runId } = {}) {
   };
 }
 
+// The data file without a picture a killed run left in the field, so the next
+// run clears it instead of refusing to start. Any other text comes back as is.
+function withoutLeftover(fileText, fieldPath) {
+  const value = readFieldPath(fileText, fieldPath);
+  if (typeof value !== "string" || !value.startsWith(`/${UPLOADS_DIR}/${UPLOAD_PREFIX}`)) return fileText;
+  const doc = YAML.parseDocument(String(fileText));
+  doc.setIn(fieldPath, "");
+  return doc.toString();
+}
+
 // How the editor puts the original value back:
 //   { kind: "remove" }                     the field was empty: "Remove image"
 //   { kind: "library", fileName, filePath } pick that file in the media library
@@ -185,5 +195,6 @@ module.exports = {
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,
+  withoutLeftover,
   restorePlan,
 };

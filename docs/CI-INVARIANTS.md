@@ -739,14 +739,17 @@ auto-merge lands it. `e2e/cms-delete-published.spec.js` covers that recovery.
 The prod loops push per-run branches that orphan when a run fails:
 `cms/posts/2099-12-31-e2e-prod-mutate-<runId>`,
 `cms/posts/2099-12-31-e2e-media-roundtrip-<runId>`, and the host loop's
-`cms/e2e/canary-*` + `cms/e2e-fixture/*`. Two defenses:
+`cms/e2e/canary-*`, `cms/e2e-fixture/*`, `cms/e2e_fixture/*` (the single-page
+loops' hidden entry) and `cms/media/{0-,}e2e-publish-loop-*`. Two defenses:
 
 - **An `if: always()` cleanup step** in each loop reusable, FAIL-OPEN
   (`continue-on-error: true`, every delete `|| echo`-guarded), deletes every
   branch on the loop's own prefix with **no open PR**. Auth: `CMS_E2E_PAT`.
 - **`sweep-stale-cms-prs.yml`**'s `TEST_ONLY_PATTERNS` includes both
   `cms/posts/2099-12-31-e2e-{prod-mutate,media-roundtrip}-` prefixes (never
-  human-authored), so the daily sweep reaps them too.
+  human-authored) and the single-page loops' prefixes, so the daily sweep reaps
+  them too. Those loops refuse to start while the hidden entry's PR is open, so
+  without the sweep one killed run would block every later one.
 
 The cleanup is one composite, `prune-ephemeral-branches`; each loop passes its
 own `prefixes` (one per line, each starting `cms/`). Lock:
@@ -1415,7 +1418,7 @@ collections, from the host loop only. It self-skips unless
   compares parsed data (`sameData`), never bytes.
 - **Locks:** `e2e/single-page-loop-fixture.test.js`,
   `e2e/single-page-detect.test.js`, `e2e/single-page-loop-gating.test.js`. The
-  host loop's branch cleanup covers `cms/media/0-e2e-publish-loop-*`, and
+  host loop's branch cleanup covers those items' and the entry's branches, and
   `e2e/cms-recursion-churn.js` lists `_media/0-e2e-publish-loop-*.md` as host-loop
   self-churn.
 - **The two skipped loops keep their required-check shape:** step-level
@@ -1493,9 +1496,11 @@ where a loop sees its edit arrive. `e2e/fixture-site-singlepage` is the example.
 
 - `e2e/prod-mutation-targets-lint.test.js` parses every spec that a workflow in
   the `prod-mutating-loop` group (or with `PROD_PLAYGROUND_MODE`) runs, and the
-  modules it loads. It fails on a content path outside the list, however the
-  path is built, and on a spec that does not check the next point. A path known
-  only at run time goes through `assertTestOnlyPath`.
+  modules it loads. It fails on a content path outside the list, resolving
+  constants, templates, `+` and `path.join`, and on a spec that does not check
+  the next point. A path known only at run time goes through
+  `assertTestOnlyPath`; the lint does not judge `index.html` or a path whose
+  directory it cannot resolve.
 - While its item is live, each prod spec asserts
   `hiddenFixtureProblems({ … })` is `[]` (`e2e/public-surface-check.js`): the
   run's marker is on no page the sitemap lists, in no sitemap, feed or section

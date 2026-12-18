@@ -137,8 +137,14 @@ class ExcludeE2EItemsBuildTest < Minitest::Test
     [
       '<!DOCTYPE html><html><head><title>t</title></head><body><header>h</header></body></html>',
       '<!DOCTYPE html><html><body>b</body></html>', '<!DOCTYPE html><p>p</p>', '<p>p</p>',
+      '<!-- <head> --><!DOCTYPE html><html><head><title>t</title></head><body>b</body></html>',
     ].each do |html|
       assert_equal ['noindex,nofollow'], robots(Jekyll::ExcludeE2EPosts.ensure_noindex(html)), html
     end
+  end
+
+  def test_robots_none_already_means_both
+    html = '<html><head><meta name="robots" content="none"></head></html>'
+    assert_equal html, Jekyll::ExcludeE2EPosts.ensure_noindex(html)
   end
 end

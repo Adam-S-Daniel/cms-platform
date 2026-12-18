@@ -83,6 +83,7 @@ const {
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,
+  withoutLeftover,
   restorePlan,
 } = require("./single-page-media-fixture");
 const {
@@ -197,8 +198,9 @@ test(
     const anchor = labelRe(target.anchorLabel);
     const fieldName = target.fieldPath.join(".");
 
-    const originalText = await mainText(target.filePath);
-    expect(originalText, `${target.filePath} must exist on main`).not.toBeNull();
+    const mainNow = await mainText(target.filePath);
+    expect(mainNow, `${target.filePath} must exist on main`).not.toBeNull();
+    const originalText = withoutLeftover(mainNow, target.fieldPath);
     const original = readFieldPath(originalText, target.fieldPath);
     // Throws (and so fails the run before any write) when the original value
     // cannot be chosen back through the editor.

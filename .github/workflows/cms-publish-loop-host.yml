@@ -331,7 +331,9 @@ jobs:
           prefixes: |
             cms/e2e/canary-
             cms/e2e-fixture/
+            cms/e2e_fixture/
             cms/media/0-e2e-publish-loop-
+            cms/media/e2e-publish-loop-
 
       # #689: an e2e tag on main is live on the public site, so a leftover
       # fails this daily run (scheduled-run-health turns that into an issue)

@@ -6,6 +6,7 @@ const {
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,
+  withoutLeftover,
   restorePlan,
 } = require("./single-page-media-fixture");
 
@@ -80,6 +81,14 @@ test.describe("single-page media round trip fixture (#1068)", () => {
     expect(u.imageValue).toBe(`/${u.imagePath}`);
     expect(isSelfChurn("media", u.imagePath)).toBe(true);
     expect(() => buildImageRoundtrip({})).toThrow(/runId/);
+  });
+
+  test("withoutLeftover: clears a killed run's picture, and nothing else", () => {
+    const text = (image) => `test_fixture: true\nmarker: idle\nimage: ${image}\n`;
+    expect(withoutLeftover(text("/assets/images/uploads/e2e-media-roundtrip-1.png"), ["image"])).toBe(text('""'));
+    for (const kept of [text('""'), text("/assets/images/uploads/share-card.png"), "marker: idle\n"]) {
+      expect(withoutLeftover(kept, ["image"])).toBe(kept);
+    }
   });
 
   test("restorePlan: empty → remove, an uploads file → choose it, anything else refuses", () => {

@@ -264,6 +264,19 @@ test.describe("sweep-stale-cms-prs prunes orphaned canary BRANCHES (#22)", () =>
     );
   });
 
+  // A killed single-page run leaves its PR open, and both loops refuse to start
+  // while the hidden entry's PR is open (#1367).
+  test("the sweep and the host loop cover the single-page loops' branches", () => {
+    const sweep = (parseYaml(readWorkflow(SWEEP)).jobs.sweep.steps || []).map((s) => String(s?.run || "")).join("\n");
+    const list = /TEST_ONLY_PATTERNS=\(([\s\S]*?)\n\s*\)/.exec(sweep)[1].split("\n").map((l) => l.trim());
+    const host = parseYaml(readWorkflow("cms-publish-loop-host.yml")).jobs["host-loop"].steps;
+    const pruned = String(host.find((s) => s.uses === PRUNE_USES).with.prefixes).split("\n").map((l) => l.trim());
+    for (const prefix of ["cms/e2e_fixture/", "cms/media/0-e2e-publish-loop-", "cms/media/e2e-publish-loop-"]) {
+      expect(list).toContain(`'${prefix}'`);
+      expect(pruned).toContain(prefix);
+    }
+  });
+
   test("the orphan-branch prune (incl. prod-loop) is fail-open", () => {
     const doc = parseYaml(readWorkflow(SWEEP));
     const sweepJob = doc.jobs.sweep;

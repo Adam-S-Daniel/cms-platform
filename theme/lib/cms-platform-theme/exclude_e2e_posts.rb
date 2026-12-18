@@ -228,7 +228,7 @@ module Jekyll
       require 'nokogiri'
       directives = Nokogiri::HTML5.parse(html).css('head meta').select { |m| m['name'].to_s.casecmp?('robots') }
                                   .flat_map { |m| m['content'].to_s.downcase.split(',').map(&:strip) }
-      (%w[noindex nofollow] - directives).empty?
+      directives.include?('none') || (%w[noindex nofollow] - directives).empty?
     end
 
     # The rendered page with the robots meta tag, added when its layout printed
@@ -243,7 +243,9 @@ module Jekyll
       # a page with many unclosed tags.
       start = [/<head[\s>]/i, /<html[\s>]/i, /<!doctype[\s>]/i].filter_map { |tag| html.index(tag) }.first
       stop = start && html.index('>', start)
-      stop ? "#{html[0..stop]}\n#{meta}#{html[(stop + 1)..]}" : "#{meta}\n#{html}"
+      placed = stop && "#{html[0..stop]}\n#{meta}#{html[(stop + 1)..]}"
+      # The tag found may sit in a comment or a script, where the meta does nothing.
+      placed && noindex?(placed) ? placed : "#{meta}\n#{html}"
     end
 
     # Names of the `_tags/` entries apply_tag stamped. Every public tag
