@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -190,8 +191,15 @@ class FakeAthena:
         return [c for c in self.calls if c[1] == name]
 
 
-def query(fake, **kwargs):
-    return trends.run_query(Aws(fake), "example-com-analytics", "example_com_analytics", BUCKET, sleep=lambda s: None, **kwargs)
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    """The module's clock moves only when it sleeps, and it never really sleeps."""
+    now = [0.0]
+    monkeypatch.setattr(trends, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)))
+
+
+def query(fake):
+    return trends.run_query(Aws(fake), "example-com-analytics", "example_com_analytics", BUCKET)
 
 
 def command(tmp_path, *extra):
@@ -199,8 +207,7 @@ def command(tmp_path, *extra):
             "--work", str(tmp_path / "work"), "--out", str(tmp_path / "out"), *extra]
 
 
-def test_build_command_end_to_end(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
+def test_build_command_end_to_end(tmp_path, capsys):
     fake = FakeAthena(rows=group(MIXED), archive=[("2026-12-01", 900)])
     assert trends.main(command(tmp_path), Aws(fake)) == 0
     [start] = fake.named("start-query-execution")
@@ -218,26 +225,23 @@ EMPTY_DAY = len(build_day([], "2026-12-02", b"x" * 32)[0])
 
 
 @pytest.mark.parametrize("archive", [[], [("2026-12-02", EMPTY_DAY)]])
-def test_an_archive_with_no_requests_writes_nothing(tmp_path, monkeypatch, capsys, archive):
-    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
+def test_an_archive_with_no_requests_writes_nothing(tmp_path, capsys, archive):
     assert trends.main(command(tmp_path), Aws(FakeAthena(rows=[], archive=archive))) == 0
     assert list((tmp_path / "out").iterdir()) == []
     assert "no requests yet" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("rows, missing", [([], "2 of 2"), (group(MIXED), "1 of 2")])
-def test_an_archived_day_missing_from_the_result_fails(tmp_path, monkeypatch, capsys, rows, missing):
+def test_an_archived_day_missing_from_the_result_fails(tmp_path, capsys, rows, missing):
     """A table that no longer matches the archive answers with nothing, not with an error."""
-    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
     archive = [("2026-12-01", 900), ("2026-12-02", 900), ("2026-12-03", EMPTY_DAY)]
     assert trends.main(command(tmp_path), Aws(FakeAthena(rows=rows, archive=archive))) == 1
     assert f"{missing} archived days are missing" in capsys.readouterr().out
     assert not (tmp_path / "out").exists()
 
 
-def test_requests_with_no_day_fail(tmp_path, monkeypatch, capsys):
+def test_requests_with_no_day_fail(tmp_path, capsys):
     """What a lost `mapping.day` gives: every row, with a null day."""
-    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
     assert "WHERE" not in trends.QUERY  # nothing filters such rows out unseen
     assert trends.main(command(tmp_path), Aws(FakeAthena(rows=[(rec(day=""), 5)]))) == 1
     assert "no day" in capsys.readouterr().out
@@ -265,10 +269,9 @@ def test_a_refused_call_prints_the_code_only(tmp_path, capsys):
 
 
 def test_an_overdue_query_is_stopped():
-    ticks = iter([0, 1, trends.QUERY_TIMEOUT_SECONDS + 1])
     fake = FakeAthena(states=["RUNNING"])
     with pytest.raises(trends.TrendsError, match="took longer"):
-        query(fake, clock=lambda: next(ticks))
+        query(fake)
     assert fake.named("stop-query-execution") == [
         ["athena", "stop-query-execution", "--query-execution-id", QUERY_ID, "--output", "json"],
     ]
@@ -279,8 +282,7 @@ def test_a_result_outside_the_bucket_is_refused():
         query(FakeAthena(location=f"s3://elsewhere/{QUERY_ID}.csv"))
 
 
-def test_unexpected_columns_are_refused(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(trends.time, "sleep", lambda s: None)
+def test_unexpected_columns_are_refused(tmp_path, capsys):
     fake = FakeAthena(rows=group(MIXED), columns=["x"] * (len(trends.COLUMNS) + 1))
     assert trends.main(command(tmp_path), Aws(fake)) == 1
     assert "expected columns" in capsys.readouterr().out

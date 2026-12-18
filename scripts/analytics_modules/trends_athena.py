@@ -53,7 +53,7 @@ import re
 import sys
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from analytics_rollup.rollup import MIN_COUNT, page_view_path, referrer_domain, site_hosts
@@ -127,14 +127,7 @@ def days_with_requests(aws: Aws, bucket: str) -> set[str]:
 # ── Athena ──────────────────────────────────────────────────────────────────
 
 
-def run_query(
-    aws: Aws,
-    workgroup: str,
-    database: str,
-    bucket: str,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-) -> str:
+def run_query(aws: Aws, workgroup: str, database: str, bucket: str) -> str:
     """Run QUERY and return its execution id once the result is in the bucket."""
     started = aws.call(
         "athena", "start-query-execution", "--work-group", workgroup, "--query-string", QUERY,
@@ -143,7 +136,7 @@ def run_query(
     query_id = started.get("QueryExecutionId") if isinstance(started, dict) else None
     if not isinstance(query_id, str) or not _QUERY_ID_RE.match(query_id):
         raise TrendsError("Athena gave no query id")
-    deadline = clock() + QUERY_TIMEOUT_SECONDS
+    deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
     while True:
         answer = aws.call("athena", "get-query-execution", "--query-execution-id", query_id, "--output", "json")
         execution = answer.get("QueryExecution") if isinstance(answer, dict) else None
@@ -157,13 +150,13 @@ def run_query(
             error_type = (status.get("AthenaError") or {}).get("ErrorType")
             detail = f", Athena error type {error_type}" if isinstance(error_type, int) else ""
             raise TrendsError(f"the query ended {state}{detail}")
-        if clock() >= deadline:
+        if time.monotonic() >= deadline:
             try:
                 aws.call("athena", "stop-query-execution", "--query-execution-id", query_id, "--output", "json")
             except AwsError as err:
                 print(f"trends: the overdue query could not be stopped ({err.code})", file=sys.stderr)
             raise TrendsError(f"the query took longer than {QUERY_TIMEOUT_SECONDS} seconds")
-        sleep(POLL_SECONDS)
+        time.sleep(POLL_SECONDS)
     location = (execution.get("ResultConfiguration") or {}).get("OutputLocation")
     if location != f"s3://{bucket}/{RESULTS_PREFIX}/{query_id}.csv":
         raise TrendsError("the result is not where the workgroup should put it")
