@@ -70,6 +70,8 @@ jobs:
       # in robots.txt, no /admin). Uncomment BOTH lines together, plus
       # platform_ref above (pin consistency requires it); the slug must be one
       # no Decap entry can produce (see the reusable's input description).
+      # preview_bucket is the previews bucket, or the launch preview's own
+      # (cms-platform docs/OPERATIONS.md, "A bucket of its own").
       # launch_preview_slug: launch
       # preview_bucket: example-com-previews
     secrets:

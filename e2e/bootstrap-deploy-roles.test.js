@@ -128,6 +128,26 @@ const LAUNCH_PREVIEW = [
   allow(["s3:ListBucket"], ["arn:aws:s3:::example-test-previews"], { StringLike: { "s3:prefix": "cms-*" } }),
 ];
 
+// With a bucket of its own (LaunchPreviewBucketName) the production role gets the
+// same two grants there, on top of what it had.
+const LAUNCH_BUCKET = "example-test-launch-preview";
+const LAUNCH_BUCKET_GRANTS = [
+  allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [`arn:aws:s3:::${LAUNCH_BUCKET}/cms-*`]),
+  allow(["s3:ListBucket"], [`arn:aws:s3:::${LAUNCH_BUCKET}`], { StringLike: { "s3:prefix": "cms-*" } }),
+];
+
+for (const mode of ["split", "shared"]) {
+  test(`${mode}: a launch preview bucket adds only its cms-* grants, and only to the production role`, () => {
+    const key = (s) => JSON.stringify(s);
+    const before = statements(role("GitHubActionsRole", { DeployRoleTrust: mode })).map(key);
+    const after = statements(role("GitHubActionsRole", { DeployRoleTrust: mode, LaunchPreviewBucketName: LAUNCH_BUCKET })).map(key);
+    expect(after.filter((s) => !before.includes(s))).toEqual(sorted(LAUNCH_BUCKET_GRANTS).map(key));
+    expect(before.filter((s) => !after.includes(s))).toEqual([]);
+    expect(statements(role("GitHubActionsPreviewRole", { DeployRoleTrust: mode, LaunchPreviewBucketName: LAUNCH_BUCKET })))
+      .toEqual(statements(role("GitHubActionsPreviewRole", { DeployRoleTrust: mode })));
+  });
+}
+
 test("the template defines exactly the two deploy roles", () => {
   expect(
     Object.entries(template.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role").map(([n]) => n).sort(),

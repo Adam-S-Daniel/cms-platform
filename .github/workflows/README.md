@@ -25,7 +25,7 @@ bucket, invalidates CloudFront, and registers a `production` GitHub Deployment.
 | `aws_region` | | `us-east-1` | |
 | `ruby_version` | | `3.2` | |
 | `launch_preview_slug` | | `""` | opt-in fixed launch preview at `preview-cms-<slug>.<apex>` (see `docs/OPERATIONS.md`) |
-| `preview_bucket` | | `""` | required with `launch_preview_slug` |
+| `preview_bucket` | | `""` | required with `launch_preview_slug`; the bucket it publishes to (the previews bucket, or its own: `docs/OPERATIONS.md`, "A bucket of its own") |
 
 | Secret | Required | Notes |
 |---|---|---|

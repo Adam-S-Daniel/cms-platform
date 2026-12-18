@@ -102,6 +102,8 @@ const EXPECTED_PARAMETERS = [
   "HostedZoneId=Z123EXAMPLE",
   "PreviewDomainName=*.example.test",
   "MediaArchiveBucketName=",
+  "LaunchPreviewBucketName=",
+  "LaunchPreviewSlug=",
   "AdminDomainName=",
   "HstsMaxAgeSeconds=31536000",
   "HstsScope=this-host-only",
@@ -176,6 +178,16 @@ case "$*" in
       missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
       denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
       *) echo "\${STUB_DEPLOYED_BOUNDARY-}" ;;
+    esac ;;
+  "cloudformation describe-stacks "*"ParameterKey=='LaunchPreviewBucketName'"*)
+    case "\${STUB_DEPLOYED_LAUNCH_BUCKET-}" in
+      denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+      *) echo "\${STUB_DEPLOYED_LAUNCH_BUCKET-}" ;;
+    esac ;;
+  "cloudformation describe-stacks "*"ParameterKey=='LaunchPreviewSlug'"*)
+    case "\${STUB_DEPLOYED_LAUNCH_SLUG-}" in
+      denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+      *) echo "\${STUB_DEPLOYED_LAUNCH_SLUG-}" ;;
     esac ;;
   "cloudformation describe-stacks "*"ParameterKey=='GitHubRepo'"*)
     case "\${STUB_DEPLOYED_REPO-example-repo}" in
@@ -1014,6 +1026,46 @@ for (const [what, extra] of [
     const r = runDeploy({ changes: SAFE_CHANGES, ...extra });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain(`of stack ${STACK}`);
+    expect(r.out).not.toContain("arn:aws");
+    expect(callsOf(r.calls, "deploy")).toEqual([]);
+  });
+}
+
+// The launch preview's own bucket and the slug served from it keep the deployed
+// value when unset, so a redeploy that forgets them neither drops the bucket
+// nor puts its host back on an old build in the previews bucket.
+const LAUNCH_BUCKET = "example-test-launch-preview";
+const launchSent = (r) => [...sent(r, "LaunchPreviewBucketName"), ...sent(r, "LaunchPreviewSlug")];
+
+test("LAUNCH_PREVIEW_BUCKET and _SLUG unset: the deployed values are kept", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_LAUNCH_BUCKET: LAUNCH_BUCKET, STUB_DEPLOYED_LAUNCH_SLUG: "launch" });
+  expect(r.status, r.out).toBe(0);
+  expect(launchSent(r)).toEqual([`LaunchPreviewBucketName=${LAUNCH_BUCKET}`, "LaunchPreviewSlug=launch"]);
+});
+
+test("LAUNCH_PREVIEW_BUCKET alone creates the bucket and routes nothing to it yet", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, LAUNCH_PREVIEW_BUCKET: LAUNCH_BUCKET });
+  expect(r.status, r.out).toBe(0);
+  expect(launchSent(r)).toEqual([`LaunchPreviewBucketName=${LAUNCH_BUCKET}`, "LaunchPreviewSlug="]);
+});
+
+test("LAUNCH_PREVIEW_SLUG set empty puts the launch preview back in the previews bucket", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, LAUNCH_PREVIEW_SLUG: "", STUB_DEPLOYED_LAUNCH_BUCKET: LAUNCH_BUCKET, STUB_DEPLOYED_LAUNCH_SLUG: "launch" });
+  expect(r.status, r.out).toBe(0);
+  expect(launchSent(r)).toEqual([`LaunchPreviewBucketName=${LAUNCH_BUCKET}`, "LaunchPreviewSlug="]);
+});
+
+for (const [what, extra, message] of [
+  ["a slug with no bucket", { LAUNCH_PREVIEW_SLUG: "launch" }, "LAUNCH_PREVIEW_SLUG needs LAUNCH_PREVIEW_BUCKET"],
+  ["the previews bucket as the launch bucket", { LAUNCH_PREVIEW_BUCKET: "example-test-previews" }, "already another of this stack's buckets"],
+  ["the production bucket as the launch bucket", { LAUNCH_PREVIEW_BUCKET: "example-test-production" }, "already another of this stack's buckets"],
+  ["an unreadable deployed bucket", { STUB_DEPLOYED_LAUNCH_BUCKET: "denied" }, `Could not read the deployed LaunchPreviewBucketName of stack ${STACK}`],
+  ["an unreadable deployed slug", { STUB_DEPLOYED_LAUNCH_SLUG: "denied" }, `Could not read the deployed LaunchPreviewSlug of stack ${STACK}`],
+]) {
+  test(`${what}: refused before the change set`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, ...extra });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(message);
     expect(r.out).not.toContain("arn:aws");
     expect(callsOf(r.calls, "deploy")).toEqual([]);
   });

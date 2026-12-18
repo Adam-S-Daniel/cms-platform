@@ -69,6 +69,13 @@
 # preview role), and a new stack gets `split`. See
 # docs/CONSUMER-PROVISIONING.md, "Deploy roles".
 #
+# Launch preview bucket: LAUNCH_PREVIEW_BUCKET gives the fixed launch preview a
+# private bucket of its own, and LAUNCH_PREVIEW_SLUG (the site's
+# launch_preview_slug) serves it from there. Set the bucket first, publish to
+# it, then set the slug; docs/OPERATIONS.md has the order. Unset, each keeps
+# the deployed stack's value; the empty string clears it (clearing the bucket
+# removes resources, so the destructive-change guard refuses it).
+#
 # Least-privilege deploys (AWS access strategy): set CFN_SERVICE_ROLE_ARN to
 # the CloudFormation service role, and the change set is created and run as
 # that role instead of the caller. PERMISSIONS_BOUNDARY_ARN is the managed
@@ -120,6 +127,8 @@ DEPLOY_ROLE_TRUST="${DEPLOY_ROLE_TRUST:-}"
 # Unset (or empty) = deploy as the caller. PERMISSIONS_BOUNDARY_ARN is read
 # below: unset keeps the deployed stack's value.
 CFN_SERVICE_ROLE_ARN="${CFN_SERVICE_ROLE_ARN:-}"
+# LAUNCH_PREVIEW_BUCKET and LAUNCH_PREVIEW_SLUG are read below: unset keeps the
+# deployed stack's value.
 # The AWS CLI's (and CloudFormation's) limit on a template sent inline.
 INLINE_LIMIT_BYTES=51200
 
@@ -361,6 +370,32 @@ else
   info "Tool apps CSP: TOOL_APPS_CSP is unset, so the deployed stack's value is kept (the public policy when there is no stack)"
 fi
 
+if [[ -n "${LAUNCH_PREVIEW_BUCKET+set}" ]]; then
+  info "Launch preview bucket: ${LAUNCH_PREVIEW_BUCKET:-none} (set by LAUNCH_PREVIEW_BUCKET)"
+else
+  LAUNCH_PREVIEW_BUCKET="$(deployed_parameter LaunchPreviewBucketName)" \
+    || error "Could not read the deployed LaunchPreviewBucketName of stack ${BOOTSTRAP_STACK_NAME}, and guessing could drop the launch preview's bucket; nothing was deployed. Check the AWS session, or set LAUNCH_PREVIEW_BUCKET explicitly (empty for none)."
+  info "Launch preview bucket: ${LAUNCH_PREVIEW_BUCKET:-none} (LAUNCH_PREVIEW_BUCKET is unset, so the deployed stack's value is kept)"
+fi
+if [[ -n "${LAUNCH_PREVIEW_SLUG+set}" ]]; then
+  info "Launch preview slug: ${LAUNCH_PREVIEW_SLUG:-none} (set by LAUNCH_PREVIEW_SLUG)"
+else
+  LAUNCH_PREVIEW_SLUG="$(deployed_parameter LaunchPreviewSlug)" \
+    || error "Could not read the deployed LaunchPreviewSlug of stack ${BOOTSTRAP_STACK_NAME}, and guessing could serve an old launch preview; nothing was deployed. Check the AWS session, or set LAUNCH_PREVIEW_SLUG explicitly (empty for none)."
+  info "Launch preview slug: ${LAUNCH_PREVIEW_SLUG:-none} (LAUNCH_PREVIEW_SLUG is unset, so the deployed stack's value is kept)"
+fi
+# The router would select an origin the distribution does not have, and the
+# launch preview's host would answer 5xx.
+if [[ -n "$LAUNCH_PREVIEW_SLUG" && -z "$LAUNCH_PREVIEW_BUCKET" ]]; then
+  error "LAUNCH_PREVIEW_SLUG needs LAUNCH_PREVIEW_BUCKET: there is no bucket to serve the launch preview from; nothing was deployed."
+fi
+if [[ -n "$LAUNCH_PREVIEW_BUCKET" ]]; then
+  for other_bucket in "$PREVIEW_BUCKET" "$PRODUCTION_BUCKET" "$ARTIFACT_BUCKET" "$MEDIA_ARCHIVE_BUCKET"; do
+    [[ "$LAUNCH_PREVIEW_BUCKET" != "$other_bucket" ]] \
+      || error "LAUNCH_PREVIEW_BUCKET=${LAUNCH_PREVIEW_BUCKET} is already another of this stack's buckets; nothing was deployed."
+  done
+fi
+
 # ── Auto-detect Route53 hosted zone if not specified ───────────────────────
 if [[ -z "$HOSTED_ZONE_ID" ]]; then
   info "Looking up Route53 hosted zone for ${APEX_DOMAIN}…"
@@ -400,6 +435,8 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "HostedZoneId=${HOSTED_ZONE_ID}" \
   "PreviewDomainName=${PREVIEW_DOMAIN}" \
   "MediaArchiveBucketName=${MEDIA_ARCHIVE_BUCKET}" \
+  "LaunchPreviewBucketName=${LAUNCH_PREVIEW_BUCKET}" \
+  "LaunchPreviewSlug=${LAUNCH_PREVIEW_SLUG}" \
   "AdminDomainName=${ADMIN_DOMAIN}" \
   "HstsMaxAgeSeconds=${HSTS_MAX_AGE_SECONDS}" \
   "HstsScope=${HSTS_SCOPE}" \

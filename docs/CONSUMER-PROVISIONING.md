@@ -303,7 +303,7 @@ The bootstrap stack makes two OIDC roles (security pass, 2026-11-30):
 
 | Secret | Stack output | Assumed by | Trusted `sub` | Can |
 |---|---|---|---|---|
-| `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket and the preview bucket's `cms-*` prefix (the launch preview), invalidate the production distribution, read the media archive |
+| `AWS_ROLE_ARN` | `RoleArn` | `deploy-production` (push to `main`, `workflow_dispatch` on `main`) | `repo:<owner>/<repo>:ref:refs/heads/main` | write the production bucket and the `cms-*` prefix of the preview bucket and of the launch preview's own bucket when it has one, invalidate the production distribution, read the media archive |
 | `AWS_PREVIEW_ROLE_ARN` | `PreviewRoleArn` | `deploy-preview`, `visual-regression` (`pull_request`) | `repo:<owner>/<repo>:pull_request` | write the preview bucket, read the media archive |
 
 Neither role can touch IAM, Lambda, CloudFormation, certificates or DNS; the
