@@ -110,6 +110,7 @@ const {
 } = require("./github-actions-poll");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { resolveCmsTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const { loudBail } = require("./fixture-baseline");
 const {
   setPublished,
@@ -473,6 +474,16 @@ test(
         (await res.body()).length,
         "live image response must have non-empty bytes",
       ).toBeGreaterThan(0);
+    });
+
+    await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [slug, title, imageName],
+          fixturePath: built.publicPath,
+        }),
+      ).toEqual([]);
     });
 
     // ── 8. Delete the post via the Decap UI ──────────────────────────

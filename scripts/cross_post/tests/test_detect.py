@@ -231,6 +231,20 @@ def test_detect_from_git_with_fake_run_finds_newly_published():
     assert result == ["_posts/2026-01-01-added.md", "_posts/2026-01-02-flipped.md"]
 
 
+def test_publish_test_items_are_never_cross_posted():
+    """cms-platform#1367: a prod loop's item goes live but is never offered for cross-posting."""
+    items = {
+        "_posts/2099-12-31-e2e-prod-mutate-1790000000001.md": make_post(["title: E2E run", "published: true"]),
+        "_posts/2099-12-31-ordinary-name.md": make_post(["title: T", "published: true", "test_fixture: true"]),
+        "_posts/2026-01-01-real.md": make_post(["title: Real", "published: true"]),
+    }
+    fake = FakeRun("".join(f"A\0{p}\0" for p in items), {("after", p): text for p, text in items.items()})
+    assert cross_post.detect_from_git("before", "after", run=fake) == ["_posts/2026-01-01-real.md"]
+    # Media items and data files are not read at all: the diff covers _posts/ only.
+    diff = next(c for c in fake.calls if c[1] == "diff")
+    assert diff[diff.index("--") + 1 :] == ["_posts/"]
+
+
 def test_detect_from_git_integration_with_real_git_repo(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

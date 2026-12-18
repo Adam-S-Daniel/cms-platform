@@ -30,6 +30,7 @@ Contents:
 - [Browser output in Actions logs](#browser-output-in-actions-logs-539)
 - [Publish watchdog](#publish-watchdog-a-stuck-publish-raises-an-issue)
 - [A loop that executed zero tests is a failure](#a-loop-that-executed-zero-tests-is-a-failure-1068)
+- [A prod test is invisible to the public](#a-prod-test-is-invisible-to-the-public-1367)
 
 ## Dependabot batch-strand re-arm sweep (#118-122 postmortem)
 
@@ -710,8 +711,9 @@ count):
   merged?" rather than taking a `requiredContexts` list, because there is no
   single source of those lists (#215).
 - **#21 is not a theme defect.** The 2099 canary's page builds;
-  `exclude_e2e_posts` only stamps `sitemap:false`/`feed_exclude:true`. Do not
-  touch it to fix a reflect miss.
+  `exclude_e2e_posts` only hides it (`sitemap:false`, `feed_exclude:true`,
+  `noindex,nofollow`), and the page still serves. Do not touch it to fix a
+  reflect miss.
 - Locks: `e2e/github-actions-poll.test.js`, `e2e/deploy-pill.test.js`.
 
 **Budgets must span auto-merge latency (#1815).** A reflect leg shorter than
@@ -737,14 +739,17 @@ auto-merge lands it. `e2e/cms-delete-published.spec.js` covers that recovery.
 The prod loops push per-run branches that orphan when a run fails:
 `cms/posts/2099-12-31-e2e-prod-mutate-<runId>`,
 `cms/posts/2099-12-31-e2e-media-roundtrip-<runId>`, and the host loop's
-`cms/e2e/canary-*` + `cms/e2e-fixture/*`. Two defenses:
+`cms/e2e/canary-*`, `cms/e2e-fixture/*`, `cms/e2e_fixture/*` (the single-page
+loops' hidden entry) and `cms/media/{0-,}e2e-publish-loop-*`. Two defenses:
 
 - **An `if: always()` cleanup step** in each loop reusable, FAIL-OPEN
   (`continue-on-error: true`, every delete `|| echo`-guarded), deletes every
   branch on the loop's own prefix with **no open PR**. Auth: `CMS_E2E_PAT`.
 - **`sweep-stale-cms-prs.yml`**'s `TEST_ONLY_PATTERNS` includes both
   `cms/posts/2099-12-31-e2e-{prod-mutate,media-roundtrip}-` prefixes (never
-  human-authored), so the daily sweep reaps them too.
+  human-authored) and the single-page loops' prefixes, so the daily sweep reaps
+  them too. Those loops refuse to start while the hidden entry's PR is open, so
+  without the sweep one killed run would block every later one.
 
 The cleanup is one composite, `prune-ephemeral-branches`; each loop passes its
 own `prefixes` (one per line, each starting `cms/`). Lock:
@@ -1399,21 +1404,22 @@ collections, from the host loop only. It self-skips unless
   publish, merge, deploy; then delete the same way. While `site_live` is false,
   `/media/<slug>/` must serve the coming-soon shell with none of the item's
   copy, and 4xx after the delete.
-- **Leg B, a data file:** edit `heading` in `_data/contact.yml`, publish, wait
-  for the merge commit's `deploy-production` success, then type the original
-  back and publish again. The heading is not rendered while gated, so the
-  deploy run is the proof. The loop refuses to start if `cms/site_contact/contact`
-  is already open.
+- **Leg B, a data file:** edit `marker` in `_data/e2e_publish_loop.yml`, publish,
+  wait for the merge commit's `deploy-production` success, see the edited value
+  on the fixture's own page, `/e2e/data/e2e-publish-loop/`, then type the
+  original back and publish again. No layout of the site reads that file
+  ([the rule](#a-prod-test-is-invisible-to-the-public-1367)). The loop refuses to
+  start if `cms/e2e_fixture/publish_loop` is already open.
 - **No API back doors in the spec body.** Writes go through the editor UI; the
   API only reads merged state. The `afterAll` repairs a run that died mid-flow
   (a removal PR for a leftover `_media/` item, a restore PR with the original
   bytes), both through `cms/ready`.
-- **Resting state:** no `_media/0-e2e-publish-loop-*` file, no open PR, the
-  heading unchanged. Decap re-serializes a data file it saves, so the loop
+- **Resting state:** no `_media/*e2e-publish-loop-*` file, no open PR, the
+  marker back to `idle`. Decap re-serializes a data file it saves, so the loop
   compares parsed data (`sameData`), never bytes.
 - **Locks:** `e2e/single-page-loop-fixture.test.js`,
   `e2e/single-page-detect.test.js`, `e2e/single-page-loop-gating.test.js`. The
-  host loop's branch cleanup covers `cms/media/0-e2e-publish-loop-*`, and
+  host loop's branch cleanup covers those items' and the entry's branches, and
   `e2e/cms-recursion-churn.js` lists `_media/0-e2e-publish-loop-*.md` as host-loop
   self-churn.
 - **The two skipped loops keep their required-check shape:** step-level
@@ -1429,18 +1435,15 @@ on a single-page site: its `Detect single-page site` step passes
 the site kind, the `prod-mutating-loop` lane and `--require-ran` are as for the
 posts spec.
 
-- **The field:** the first image field of the file entry holding the site's
-  coming-soon switch (`cms.site_gate.path`), read from the seam
-  (`e2e/single-page-media-fixture.js`). On jodidaniel.com that is Site
-  Settings' "Link Preview Image" (`share.image` in `_data/settings.yml`): it
-  only reaches og:image meta, so after go-live a test picture never shows on
-  the visible page, which the About section's Profile Photo would.
+- **The field:** the image field of the loops' hidden entry,
+  `_data/e2e_publish_loop.yml`, read from the seam
+  (`e2e/single-page-media-fixture.js`), so a test picture is never one the site
+  shows or shares ([the rule](#a-prod-test-is-invisible-to-the-public-1367)).
 - **The cycle:** upload `e2e-media-roundtrip-<runId>.png` through the field's
   media library, publish, wait for the merge, the image URL serves 200 with
   bytes; re-open the entry, choose the original picture back in the library
   ("Remove image" when the field was empty), publish, wait for the merge and
-  its `deploy-production`; the parsed file equals the original (the gate field
-  above all); delete the upload in the "Images & files" modal, the URL 404s.
+  its `deploy-production`; the parsed file equals the original; delete the upload in the "Images & files" modal, the URL 404s.
 - **Refuses to start** when `cms/<collection>/<entry>` already has an open PR
   (an editor's draft), or when the original value is not a file in
   `/assets/images/uploads/` that the library can choose back.
@@ -1450,8 +1453,60 @@ posts spec.
   once nothing on main names it; an upload left behind a restore in flight is
   reaped by `sweep-stale-cms-prs.yml`'s `e2e-media-roundtrip-*.png` sweep.
 - **Comments do not survive.** Decap re-serializes the file it saves, so the
-  first run drops the YAML comments from the settings file. Keep a site's notes
-  about that file in its docs, not in the file.
+  first run drops any YAML comments from the fixture file. Keep notes about it in
+  the docs, not in the file.
 - **Locks:** `e2e/single-page-media-fixture.test.js`,
   `e2e/single-page-loop-gating.test.js` (routing, ungated steps, the spec's
   self-skips), `e2e/single-page-detect.test.js` (the routing notice).
+
+## A prod test is invisible to the public (#1367)
+
+A test that runs against a production site changes only content that no public
+page renders, whether or not the site is live. jodidaniel.com's loop once edited
+the real Contact heading every day; only the coming-soon page hid it.
+
+**What a prod test may change** is the list in `e2e/prod-fixture-paths.js`:
+dated `_posts/*-e2e-*.md`, `_e2e/*.md`, `_tags/e2e-*.md`, `_media/` items named
+`e2e-` (a number may come first), `_data/e2e_*.yml` (or `e2e-`), and uploads
+named `e2e-`. Never a real section, setting or picture, even one put back.
+
+**What every such item carries**, from
+`theme/lib/cms-platform-theme/exclude_e2e_posts.rb`, at any `site_live`:
+
+- `noindex,nofollow`, added to the built page when its layout prints no robots
+  tag;
+- `sitemap: false` and `feed_exclude: true`. A listing a site builds itself must
+  skip `feed_exclude` items, as the theme's do;
+- no cross-post (`scripts/cross_post`).
+- `X-Robots-Tag: noindex, nofollow` on its URL, its uploads included, from the
+  bootstrap stack's `TestItemRobotsFunction`. It goes by the URL (an `e2e` or
+  `e2e-` path segment), so an item known only by `test_fixture: true` has just
+  the page's own tag. A release does not deploy it: run the site's
+  `infrastructure/bootstrap/deploy.sh`.
+
+An item counts by its name or by `test_fixture: true`, in every collection.
+
+**A site's fixture data file.** A single-page site carries
+`_data/e2e_publish_loop.yml` (`test_fixture: true`, `marker: idle`,
+`image: ""`) and, in `admin/collections.site.yml`, a file collection
+`e2e_fixture` with `hide: true`, so the editor's sidebar does not list it. The
+theme prints each `_data/e2e_*.yml` on a page of its own, `/e2e/data/<name>/`,
+where a loop sees its edit arrive. `e2e/fixture-site-singlepage` is the example.
+
+**Guards:**
+
+- `e2e/prod-mutation-targets-lint.test.js` parses every spec that a workflow in
+  the `prod-mutating-loop` group (or with `PROD_PLAYGROUND_MODE`) runs, and the
+  modules it loads. It fails on a content path outside the list, resolving
+  constants, templates, `+` and `path.join`, and on a spec that does not check
+  the next point. A path known only at run time goes through
+  `assertTestOnlyPath`; the lint does not judge `index.html` or a path whose
+  directory it cannot resolve.
+- While its item is live, each prod spec asserts
+  `hiddenFixtureProblems({ … })` is `[]` (`e2e/public-surface-check.js`): the
+  run's marker is on no page the sitemap lists, in no sitemap, feed or section
+  page, and the item's own page says `noindex,nofollow`.
+- `e2e/single-page-live-invisible.spec.js` asks the same of a local build with
+  `site_live` false and true, in `self-fixture-e2e.yml` and on a single-page
+  site's own pull requests.
+- `theme/spec/exclude_e2e_items_build_test.rb` builds one item of each kind.

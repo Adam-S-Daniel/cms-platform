@@ -14,7 +14,7 @@
 //       custom error responses cannot vary by host;
 //   (b) /admin on the apex or www goes to the admin host, path and query kept;
 //   (c) with AdminDomainName empty the stack is what it was before #517: no
-//       admin resource, no association, no change to the production
+//       admin resource, no redirect association, no change to the production
 //       distribution or certificate.
 // Function bodies are read out of the template (the single source of truth)
 // and `Fn::Sub` is simulated with a synthetic example.test apex, as the
@@ -42,6 +42,12 @@ const ADMIN_RESOURCES = [
   "AdminDistribution",
   "AdminDnsRecord",
 ];
+
+// On every production behavior, admin host or not (#1367).
+const TEST_ITEM_ROBOTS = {
+  EventType: "viewer-response",
+  FunctionARN: { "Fn::GetAtt": ["TestItemRobotsFunction", "FunctionARN"] },
+};
 
 function toCfn(node) {
   let value;
@@ -380,7 +386,7 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
       { Ref: "ProductionDomainName" },
       { "Fn::Sub": "www.${ProductionDomainName}" },
     ]);
-    expect(dist.DefaultCacheBehavior).not.toHaveProperty("FunctionAssociations");
+    expect(dist.DefaultCacheBehavior.FunctionAssociations).toEqual([TEST_ITEM_ROBOTS]);
   });
 
   test("opting in changes the production distribution only by the redirect, and never its certificate", () => {
@@ -392,12 +398,13 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
     ]);
 
     const onDist = structuredClone(on.ProductionDistribution.Properties.DistributionConfig);
-    const offDist = off.ProductionDistribution.Properties.DistributionConfig;
+    const offDist = structuredClone(off.ProductionDistribution.Properties.DistributionConfig);
     expect(onDist.Aliases, "the admin host is NOT an alias here").toEqual(offDist.Aliases);
     // Every behavior on the production distribution (the default and any
     // path behavior, such as #546's /admin/*) must redirect, or the apex
     // keeps serving the editor on the paths that behavior matches.
     const redirectAssoc = [
+      TEST_ITEM_ROBOTS,
       {
         EventType: "viewer-request",
         FunctionARN: { "Fn::GetAtt": ["ApexAdminRedirectFunction", "FunctionARN"] },
@@ -408,7 +415,8 @@ test.describe("bootstrap template wiring for the admin origin (#517)", () => {
       delete behavior.FunctionAssociations;
     }
     for (const behavior of [offDist.DefaultCacheBehavior, ...(offDist.CacheBehaviors || [])]) {
-      expect(behavior.FunctionAssociations, behavior.PathPattern || "default").toBeUndefined();
+      expect(behavior.FunctionAssociations, behavior.PathPattern || "default").toEqual([TEST_ITEM_ROBOTS]);
+      delete behavior.FunctionAssociations;
     }
     expect(onDist, "nothing else on the production distribution changes").toEqual(offDist);
   });

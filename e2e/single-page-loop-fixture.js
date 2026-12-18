@@ -7,8 +7,8 @@
  * the site's OWN collections instead:
  *
  *   Leg A: a `media` folder-collection entry (create, publish, delete).
- *   Leg B: one field of one `_data/*.yml` file collection entry (edit,
- *          publish, restore).
+ *   Leg B: one field of the hidden fixture entry, `_data/e2e_publish_loop.yml`
+ *          (edit, publish, restore).
  *
  * Everything a run names (title, slug, file path, branch, public path, the
  * edited value) is a pure function of the run id, so the spec and its
@@ -20,6 +20,7 @@
  * dash fails site-verify) and `date_display` is never blank.
  */
 const YAML = require("yaml");
+const { assertTestOnlyPath } = require("./prod-fixture-paths");
 
 const SINGLE_PAGE_SLUG_PREFIX = "e2e-publish-loop";
 
@@ -44,15 +45,19 @@ const MEDIA_SOURCE = "E2E publish loop";
 // get TEST_POST_MARKERS.
 const TEST_MEDIA_MARKERS = Object.freeze({ test_fixture: true });
 
-// Leg B's target: the contact section's heading. Plain text, not rendered
-// while the site is gated, and the file holds no comments for Decap to drop.
+// Leg B's target: a data file that exists only for these loops (#1367). The
+// site's seam gives it an entry in a file collection with `hide: true`, so the
+// editor's sidebar does not list it, and no layout reads the file. The theme
+// prints it on one page of its own, `publicPath` (noindex, in no sitemap, feed
+// or listing), which is where the loop sees an edit reach production.
+// cms-media-roundtrip-single-page.spec.js uses the same entry's image field.
 const DATA_TARGET = Object.freeze({
-  collection: "site_contact",
-  entry: "contact",
-  filePath: "_data/contact.yml",
-  field: "heading",
-  fieldLabel: "Heading",
-  navLabel: "Contact",
+  collection: "e2e_fixture",
+  entry: "publish_loop",
+  filePath: "_data/e2e_publish_loop.yml",
+  field: "marker",
+  fieldLabel: "Marker",
+  publicPath: "/e2e/data/e2e-publish-loop/",
 });
 
 function requireRunId(runId, who) {
@@ -145,7 +150,7 @@ function buildSinglePageMedia({ runId, shape } = {}) {
     title,
     slug,
     fileSlug,
-    filePath: `_media/${fileSlug}.md`,
+    filePath: assertTestOnlyPath(`_media/${fileSlug}.md`),
     // Decap's editorial branch for a folder entry is cms/<collection>/<file slug>.
     branch: `cms/media/${fileSlug}`,
     entryPath: `/collections/media/entries/${fileSlug}`,

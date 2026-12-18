@@ -175,7 +175,7 @@ jobs:
       # the loop daily (#1068). Detect it from the site's _config.yml (parsed by a
       # real YAML parser, e2e/site-capabilities.js) and run
       # cms-media-roundtrip-single-page.spec.js there instead: it round-trips an
-      # image through the image field of the site's settings entry. Routing is
+      # image through the loops' own hidden entry (#1367). Routing is
       # inside the run step, so no step or job is gated on the site kind. Locked
       # by e2e/single-page-loop-gating.test.js.
       - name: Detect single-page site

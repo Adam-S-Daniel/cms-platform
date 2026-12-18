@@ -617,9 +617,7 @@ Resources:
         function handler(event) {
           var response = event.response;
 
-          // (2) noindex header — applies to EVERY response from this
-          // distribution, regardless of status code or path. Use
-          // `value` per CloudFront Functions header API.
+          // (2) noindex header, on every response.
           response.headers['x-robots-tag'] = {
             value: 'noindex, nofollow'
           };
@@ -1125,6 +1123,31 @@ Resources:
           };
         }
 
+  # Asks search engines to ignore the test items the publish loops put on the
+  # live site (cms-platform#1367): X-Robots-Tag on anything under a path
+  # segment named `e2e`, or starting `e2e-` (after an optional order number).
+  # The theme's exclude_e2e_posts.rb puts the same request in each page; only a
+  # header can carry it for a file that is not a page, such as a test's upload.
+  # The rule here is the URL, so a `test_fixture: true` item with an ordinary
+  # name gets only the theme's tag. CloudFront does not run viewer-response
+  # functions on an error from the origin, and an error page is not indexed.
+  TestItemRobotsFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-test-item-robots"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: "noindex header on test items (#1367)"
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var response = event.response;
+          if (/\/(e2e(\/|$)|([0-9]+-)?e2e-)/.test(event.request.uri)) {
+            response.headers['x-robots-tag'] = { value: 'noindex, nofollow' };
+          }
+          return response;
+        }
+
   # ── CloudFront distribution for <apex> (production) ──────────────────────
   #
   # Uses the S3 website endpoint as a custom origin (not OAC) so that S3
@@ -1157,11 +1180,14 @@ Resources:
           # Opt-in admin origin (#517). Any cache behavior that matches /admin
           # paths must carry this same association, or the apex /admin
           # requests it matches are served here instead of redirected.
-          FunctionAssociations: !If
-            - HasAdminDomain
-            - - EventType: viewer-request
+          FunctionAssociations:
+            - EventType: viewer-response
+              FunctionARN: !GetAtt TestItemRobotsFunction.FunctionARN
+            - !If
+              - HasAdminDomain
+              - EventType: viewer-request
                 FunctionARN: !GetAtt ApexAdminRedirectFunction.FunctionARN
-            - !Ref "AWS::NoValue"
+              - !Ref "AWS::NoValue"
         # Identical to DefaultCacheBehavior except for the headers policy
         # (e2e/cloudfront-security-headers.test.js holds the two equal),
         # including the opt-in admin redirect (#517): without it the apex
@@ -1175,11 +1201,14 @@ Resources:
             AllowedMethods: [GET, HEAD, OPTIONS]
             CachedMethods: [GET, HEAD]
             Compress: true
-            FunctionAssociations: !If
-              - HasAdminDomain
-              - - EventType: viewer-request
+            FunctionAssociations:
+              - EventType: viewer-response
+                FunctionARN: !GetAtt TestItemRobotsFunction.FunctionARN
+              - !If
+                - HasAdminDomain
+                - EventType: viewer-request
                   FunctionARN: !GetAtt ApexAdminRedirectFunction.FunctionARN
-              - !Ref "AWS::NoValue"
+                - !Ref "AWS::NoValue"
           # A site's embedded tool apps (#1067): the default behavior with
           # their own policy. It carries the admin redirect association only
           # to stay identical to the default; no /admin path matches it.
@@ -1191,11 +1220,14 @@ Resources:
             AllowedMethods: [GET, HEAD, OPTIONS]
             CachedMethods: [GET, HEAD]
             Compress: true
-            FunctionAssociations: !If
-              - HasAdminDomain
-              - - EventType: viewer-request
+            FunctionAssociations:
+              - EventType: viewer-response
+                FunctionARN: !GetAtt TestItemRobotsFunction.FunctionARN
+              - !If
+                - HasAdminDomain
+                - EventType: viewer-request
                   FunctionARN: !GetAtt ApexAdminRedirectFunction.FunctionARN
-              - !Ref "AWS::NoValue"
+                - !Ref "AWS::NoValue"
         Origins:
           - Id: s3-website
             DomainName: !Sub "${ProductionBucketName}.s3-website-${AWS::Region}.amazonaws.com"

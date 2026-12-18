@@ -75,6 +75,7 @@ const {
 } = require("./cms-editor-ui");
 const { waitForChangeReflected } = require("./deploy-pill");
 const { prodTarget } = require("./cms-host");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 
 // Prod host triplet resolved through the shared cms-host SSOT (byte-identical
 // to the old hardcoded literals) so prod/preview surfaces can't drift.
@@ -359,6 +360,16 @@ test(
           getPr: () => getPullRequest({ prNumber: createPrNumber }),
         }),
       });
+    });
+
+    await test.step("The public cannot find it: no page, sitemap or feed shows it (#1367)", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [TAG_SLUG, TAG_NAME],
+          fixturePath: `/tags/${TAG_SLUG}/`,
+        }),
+      ).toEqual([]);
     });
 
     // -- 3b. Wait for the create PR to actually merge (not just the

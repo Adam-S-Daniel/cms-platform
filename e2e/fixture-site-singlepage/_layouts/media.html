@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+{%- comment -%}
+  A SITE-OWNED page layout, the shape of jodidaniel.com's _layouts/media.html:
+  it prints the item only once `site_live` is true, and knows nothing about
+  test items. The theme adds their robots tag (#1367).
+{%- endcomment -%}
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% if site.data.settings.site_live %}{{ page.title | escape }}{% else %}{{ site.title | escape }}{% endif %}</title>
+</head>
+<body>
+  <main>
+    <h1>{% if site.data.settings.site_live %}{{ page.title | escape }}{% else %}{{ site.title | escape }}{% endif %}</h1>
+    {%- if site.data.settings.site_live %}
+    <p><a href="{{ page.article_url | safe_link_url | escape }}">{{ page.source | escape }}</a></p>
+    {%- endif %}
+  </main>
+</body>
+</html>

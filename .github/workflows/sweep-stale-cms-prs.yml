@@ -91,6 +91,12 @@ jobs:
             'cms/e2e-fixture/'
             'cms/posts/2099-12-31-e2e-prod-mutate-'
             'cms/posts/2099-12-31-e2e-media-roundtrip-'
+            # The single-page loops' hidden entry and press item (#1367). Both
+            # loops refuse to start while the entry's PR is open, so a killed
+            # run's PR would block every later run.
+            'cms/e2e_fixture/'
+            'cms/media/0-e2e-publish-loop-'
+            'cms/media/e2e-publish-loop-'
           )
 
           THRESHOLD_TS=$(date -u -d "${THRESHOLD_HOURS} hours ago" +%s)
@@ -207,8 +213,9 @@ jobs:
           # else falls through to here.
           #
           # Same TEST_ONLY_PATTERNS safelist as Tier 1 (`cms/e2e/`,
-          # `cms/e2e-fixture/`, and the ephemeral prod-loop post branches
-          # `cms/posts/2099-12-31-e2e-{prod-mutate,media-roundtrip}-`) — DO
+          # `cms/e2e-fixture/`, the ephemeral prod-loop post branches
+          # `cms/posts/2099-12-31-e2e-{prod-mutate,media-roundtrip}-`, and the
+          # single-page loops' `cms/e2e_fixture/` + `cms/media/…e2e-publish-loop-`) — DO
           # NOT broaden further. Other `cms/<col>/` prefixes can host real
           # editor drafts and `claude/...` is used by human + agent authors.
           #

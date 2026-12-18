@@ -3,6 +3,7 @@ const vm = require("node:vm");
 const { test, expect } = require("./base");
 const { installTestEntryMarkers } = require("./cms-editor-ui");
 const { isSelfChurn } = require("./cms-recursion-churn");
+const { isTestOnlyPath } = require("./prod-fixture-paths");
 const {
   MEDIA_WEIGHT,
   MEDIA_SORT_DATE,
@@ -193,7 +194,7 @@ test.describe("single-page publish loop fixture (#1068)", () => {
   test("readDataField and sameData compare parsed data, not bytes", () => {
     const flow = 'heading: "Connect"\nlinks:\n  - { label: "A", url: "https://example.com/a" }\n';
     const block = "heading: Connect\nlinks:\n  - label: A\n    url: https://example.com/a\n";
-    expect(readDataField(flow, DATA_TARGET.field)).toBe("Connect");
+    expect(readDataField(flow, "heading")).toBe("Connect");
     expect(readDataField("- a\n- b\n", "heading")).toBeUndefined();
     expect(readDataField(": : :", "heading")).toBeUndefined();
     expect(sameData(flow, block)).toBe(true);
@@ -201,13 +202,24 @@ test.describe("single-page publish loop fixture (#1068)", () => {
     expect(sameData(flow, ": : :")).toBe(false);
   });
 
-  test("the data target names a seam entry that has no comments to lose", () => {
-    expect(DATA_TARGET).toMatchObject({
-      collection: "site_contact",
-      entry: "contact",
-      filePath: "_data/contact.yml",
-      field: "heading",
+  test("the data target is the hidden fixture entry, never the site's own content (#1367)", () => {
+    expect(DATA_TARGET).toEqual({
+      collection: "e2e_fixture",
+      entry: "publish_loop",
+      filePath: "_data/e2e_publish_loop.yml",
+      field: "marker",
+      fieldLabel: "Marker",
+      publicPath: "/e2e/data/e2e-publish-loop/",
     });
+    expect(isTestOnlyPath(DATA_TARGET.filePath)).toBe(true);
+    // Its edits merge to main; neither loop that makes them may start again for them.
+    expect(isSelfChurn("host", DATA_TARGET.filePath)).toBe(true);
+    expect(isSelfChurn("media", DATA_TARGET.filePath)).toBe(true);
+  });
+
+  test("a slug template that would name a non-test media file is refused", () => {
+    const shape = mediaEditorShape(DATE_ORDER_SEAM.replace('slug: "{{slug}}"', 'slug: "item-{{slug}}"'));
+    expect(() => buildSinglePageMedia({ runId: 1, shape })).toThrow(/not a test-only path/);
   });
 
   test("the preSave listener stamps test_fixture on exactly this run's media entry", () => {

@@ -10,4 +10,12 @@ title: Home
     collections via <code>cms.base_collections: []</code>, so it has no blog,
     no tags archive, and no e2e canaries — only its own admin-editable content.
   </p>
+  {%- if site.data.settings.site_live %}
+  {%- assign items = site.media | where_exp: "item", "item.feed_exclude != true" %}
+  <ul>
+    {%- for item in items %}
+    <li><a href="{{ item.url | relative_url | escape }}">{{ item.title | escape }}</a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
 </div>

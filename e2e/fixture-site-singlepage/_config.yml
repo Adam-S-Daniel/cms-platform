@@ -26,11 +26,14 @@ cms:
 # No `collections:` block, no future-dated posts, no e2e collection defaults —
 # a single-page consumer registers only what it actually ships. The custom
 # `notes` collection is output:false (admin-editable content, not a public
-# archive) to keep the build minimal.
+# archive) to keep the build minimal. `media` is jodidaniel.com's press list:
+# each item has a page, and the home page lists them once `site_live` is true.
 collections:
   notes: { output: false }
+  media: { output: true, permalink: /media/:slug/ }
 
 defaults:
+  - { scope: { path: "", type: "media" }, values: { layout: "media" } }
   - { scope: { path: "pages" }, values: { layout: "page" } }
 
 plugins:

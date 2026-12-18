@@ -133,7 +133,7 @@ collections reach local dev (locked by
 
 **The two fixtures:** `e2e/fixture-site` (FULL: every base collection, the 3
 canonical canaries) and `e2e/fixture-site-singlepage` (OPTED-OUT:
-`cms.base_collections: []`, one custom `notes` collection, no `_posts`/`_e2e`).
+`cms.base_collections: []`, its own `notes` and `media` collections, no `_posts`/`_e2e`).
 Three tests lock both paths:
 
 1. `e2e/site-capabilities.test.js`: the predicates against both fixtures.

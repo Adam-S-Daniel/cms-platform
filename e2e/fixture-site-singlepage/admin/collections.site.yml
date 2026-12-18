@@ -8,3 +8,33 @@
     fields:
       - { name: title, label: Title, widget: string, required: true }
       - { name: body,  label: Body,  widget: markdown, required: true }
+
+  - name: media
+    label: "Writing, talks & press"
+    label_singular: "Item"
+    folder: _media
+    create: true
+    delete: true
+    slug: "{{slug}}"
+    fields:
+      - { name: category, label: "Category", widget: select, options: ["Articles & Commentary", "Press Coverage"] }
+      - { name: title, label: "Title", widget: string }
+      - { name: source, label: "Source", widget: string }
+      - { name: date_display, label: "Date to Show", widget: string }
+      - { name: article_url, label: "Article URL", widget: string, required: false }
+
+  # The publish loops' own entry (#1367): `hide` keeps it out of the sidebar.
+  - name: e2e_fixture
+    label: "Automated tests"
+    hide: true
+    delete: false
+    editor:
+      preview: false
+    files:
+      - name: publish_loop
+        label: "Automated test data"
+        file: "_data/e2e_publish_loop.yml"
+        fields:
+          - { name: test_fixture, label: "Test Fixture", widget: hidden, default: true }
+          - { name: marker, label: "Marker", widget: string }
+          - { name: image, label: "Image", widget: image, required: false }

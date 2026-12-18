@@ -1,4 +1,4 @@
-// @lane: real — uploads a real image into a single-page site's settings entry on prod through Decap → GitHub, then restores and deletes it
+// @lane: real — uploads a real image into a single-page site's hidden fixture entry on prod through Decap → GitHub, then restores and deletes it
 // @select-skip-when-head-ref-prefix: cms/
 //
 // On `cms/*` PRs (Decap-opened editorial PRs) this spec self-skips at
@@ -12,23 +12,21 @@
  * cms-media-roundtrip.spec.js uploads its image into a throw-away post. A
  * single-page consumer (`cms.base_collections: []`, jodidaniel.com) has no
  * posts collection and no folder collection with an image field, so this spec
- * round-trips an image through the image field of the FILE entry that holds
- * the site's coming-soon switch (`cms.site_gate.path`): on jodidaniel.com,
- * Site Settings' "Link Preview Image" (`share.image` in _data/settings.yml).
- * That picture only ever reaches og:image meta, never the visible page, so a
- * daily test picture stays off the page after go-live too. The field, its
- * labels and the entry route come from the site's own seam and _config.yml
+ * round-trips an image through the image field of the loops' own hidden FILE
+ * entry, `_data/e2e_publish_loop.yml`, never through a picture the site uses
+ * (#1367): no layout reads that file, and the theme prints it only on a
+ * noindex page of its own. The field's labels come from the site's own seam
  * (single-page-media-fixture.js), not from this file.
  *
  *   1. Open the entry, upload a per-run-unique PNG through the field's media
  *      library ("Choose different image" → Upload → Choose selected).
  *   2. Save → Status:Ready → Publish now → cms PR → auto-merge → deploy.
- *   3. The image URL on prod serves 200 with real bytes.
+ *   3. The image URL on prod serves 200 with real bytes, and no public page,
+ *      sitemap or feed names it (public-surface-check.js).
  *   4. Re-open the entry as a published entry, choose the ORIGINAL picture back
  *      in the media library (or "Remove image" when the field was empty),
  *      publish again, wait for the merge and its deploy.
- *   5. The parsed data file equals the original; the coming-soon switch above
- *      all is unchanged.
+ *   5. The parsed data file equals the original.
  *   6. Delete the upload through the "Images & files" library modal → cms PR
  *      → auto-merge → deploy; the image URL 404s.
  *
@@ -69,6 +67,7 @@ const {
   describeError,
 } = require("./github-actions-poll");
 const { waitForChangeReflected } = require("./deploy-pill");
+const { hiddenFixtureProblems } = require("./public-surface-check");
 const {
   saveEntry,
   publishViaUi,
@@ -79,11 +78,12 @@ const {
 } = require("./cms-editor-ui");
 const { prodTarget } = require("./cms-host");
 const { loudBail } = require("./fixture-baseline");
-const { sameData } = require("./single-page-loop-fixture");
+const { DATA_TARGET, sameData } = require("./single-page-loop-fixture");
 const {
   imageRoundtripTarget,
   readFieldPath,
   buildImageRoundtrip,
+  withoutLeftover,
   restorePlan,
 } = require("./single-page-media-fixture");
 const {
@@ -140,7 +140,6 @@ async function mainText(filePath) {
 function siteTarget() {
   return imageRoundtripTarget({
     seamText: fs.readFileSync(path.join(SITE_ROOT, "admin", "collections.site.yml"), "utf8"),
-    configText: fs.readFileSync(path.join(SITE_ROOT, "_config.yml"), "utf8"),
   });
 }
 
@@ -172,7 +171,7 @@ async function chooseFromLibrary(page, fileName) {
 }
 
 test(
-  "single-page media round trip — upload into a settings image field → live → restore → delete → 404",
+  "single-page media round trip — upload into the hidden entry's image field → live → restore → delete → 404",
   { tag: ["@admin-write"] },
   async ({ page }) => {
     test.skip(
@@ -195,14 +194,14 @@ test(
     const upload = buildImageRoundtrip({ runId });
     const imageUrlAbs = `${PROD_HOST}${upload.imageValue}`;
     const entryUrl = `${PROD_ADMIN}#${target.entryRoute}`;
-    const navLink = new RegExp(`^${escapeRegExp(target.collectionLabel)}$`, "i");
+    const navLink = new RegExp(`^${escapeRegExp(target.navLabel)}$`, "i");
     const anchor = labelRe(target.anchorLabel);
     const fieldName = target.fieldPath.join(".");
 
-    const originalText = await mainText(target.filePath);
-    expect(originalText, `${target.filePath} must exist on main`).not.toBeNull();
+    const mainNow = await mainText(target.filePath);
+    expect(mainNow, `${target.filePath} must exist on main`).not.toBeNull();
+    const originalText = withoutLeftover(mainNow, target.fieldPath);
     const original = readFieldPath(originalText, target.fieldPath);
-    const originalGate = readFieldPath(originalText, [target.gateField]);
     // Throws (and so fails the run before any write) when the original value
     // cannot be chosen back through the editor.
     const plan = restorePlan(original);
@@ -211,8 +210,8 @@ test(
     test.info().annotations.push({ type: "fixture-path", description: upload.imagePath });
 
     await test.step("No editor already has the entry open as a draft", async () => {
-      // The entry is the site owner's real content: refuse to run over, or
-      // close, a draft that is theirs.
+      // The entry is a fixture, but someone may still have saved it by hand:
+      // refuse to run over, or close, a draft this run did not open.
       expect(
         await openPrNumbersOnBranch(target.branch),
         `${target.branch} already has an open PR; the loop will not touch an editor's draft`,
@@ -276,10 +275,6 @@ test(
       expect(readFieldPath(committed, target.fieldPath), `the PR head's ${fieldName}`).toBe(
         upload.imageValue,
       );
-      expect(
-        readFieldPath(committed, [target.gateField]),
-        `the PR must not change ${target.gateField}`,
-      ).toEqual(originalGate);
     });
 
     await test.step("Wait for the edit to merge", async () => {
@@ -310,6 +305,16 @@ test(
       expect(res.status(), `${imageUrlAbs} must resolve 200 on the live site`).toBe(200);
       expect((res.headers()["content-type"] || "").toLowerCase()).toContain("image");
       expect((await res.body()).length, "live image response must have bytes").toBeGreaterThan(0);
+    });
+
+    await test.step("The public cannot find the upload: no page, sitemap or feed names it", async () => {
+      expect(
+        await hiddenFixtureProblems({
+          host: PROD_HOST,
+          markers: [upload.imageName],
+          fixturePath: DATA_TARGET.publicPath,
+        }),
+      ).toEqual([]);
     });
 
     await test.step("Re-open the entry as a published entry", async () => {
@@ -356,11 +361,8 @@ test(
       });
     });
 
-    await test.step("The data is as it was, the coming-soon switch above all", async () => {
+    await test.step("The data is as it was", async () => {
       const restored = await mainText(target.filePath);
-      expect(readFieldPath(restored, [target.gateField]), `${target.gateField} is unchanged`).toEqual(
-        originalGate,
-      );
       expect(readFieldPath(restored, target.fieldPath), `${fieldName} is back`).toEqual(original);
       // Decap re-serializes the file, so compare the data, not the bytes.
       expect(sameData(restored, originalText), `${target.filePath} must hold the original data`).toBe(
@@ -427,8 +429,7 @@ test(
 // A run that died mid-flow can leave the upload in the data file, or the
 // upload on main. The data file is repaired first, through a restore PR with
 // the original bytes; the upload is removed only once nothing on main points
-// at it, because removing a picture the settings still name would fail the
-// site's own build checks. An upload left behind because a restore is still
+// at it, so the data never names a missing picture. An upload left behind because a restore is still
 // in flight is reaped by sweep-stale-cms-prs.yml (`e2e-media-roundtrip-*.png`
 // older than its threshold). Both PRs auto-merge in the background
 // (skipWaitForMerge: the hook's timeout is far shorter than a merge).
@@ -455,7 +456,7 @@ test.afterAll(async () => {
       console.warn(`[cleanup-harness] closed in-flight PR #${pr.number} editing ${target.filePath}`);
     }
     if (ours.length > 0) {
-      // A closed PR leaves its branch, which can make the owner's next save fail.
+      // A closed PR leaves its branch, which can make the next save of the entry fail.
       try {
         await deleteBranch(target.branch);
       } catch (e) {
