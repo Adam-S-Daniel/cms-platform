@@ -565,7 +565,6 @@ test.describe("#33 base_collections guard registry — no silent drift", () => {
       "admin-reviews-stats.spec.js": "reviews-dashboard",
       "preview-shell.spec.js": "preview-collection-variants",
       "cms-publish-loop.spec.js": "canary-readonly",
-      "cms-publish-loop-preview.spec.js": "canary-readonly",
       "cms-preview-pr-self-contained.spec.js": "canary-readonly",
       "draft-isolation.spec.js": "posts-draft-write",
     };

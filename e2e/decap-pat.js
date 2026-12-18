@@ -28,8 +28,7 @@
  *                                   DELETE /contents.
  *
  * Used by `e2e/cms-publish-loop.spec.js` (host repo, target main) and
- * `e2e/cms-publish-loop-preview.spec.js` (preview env, target PR head)
- * and `e2e/cms-delete-published.spec.js`.
+ * `e2e/cms-delete-published.spec.js`.
  */
 // Live key as of Decap CMS 3.12.2. If a future major bump renames it
 // again, the cms-publish-loop specs will get stuck on Decap's login

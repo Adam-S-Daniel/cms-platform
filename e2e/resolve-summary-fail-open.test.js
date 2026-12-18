@@ -58,7 +58,7 @@ test.describe("failure-summary resolve steps are fail-open", () => {
     expect(
       steps.length,
       "found no `mode: resolve` call sites — the detector is broken, not the fleet clean",
-    ).toBeGreaterThanOrEqual(10);
+    ).toBeGreaterThanOrEqual(7);
 
     const offenders = steps
       .filter((s) => s.step["continue-on-error"] !== true)

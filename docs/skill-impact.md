@@ -102,6 +102,10 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-18 — cms-platform/browser-testing, cms-stuck-pr-triage, post-failure-comment — edit
+- Change: removed pointers to the deleted dispatch-only preview loops (`cms-publish-loop-preview`, `cms-preview-loops`, `cms-delete-published-preview` and their failure markers); the delete-spec note now names `cms-delete-published.spec.js` (PR from branch `delete-preview-loops`)
+- Eval: wording-only: only references to deleted workflows and specs were dropped or repointed; no rule, command or trigger changed, and the frontmatter is untouched
+
 ## 2026-12-14 — cms-platform/platform-release-and-bump — edit
 - Change: the "wait for the real e2e run, not just the docs-stub" sentence no longer cites the stub caller by file name, because the template is deleted from `examples/site/.github/workflows/` and each site's copy goes with its next bump (PR from branch `claude/e2e-gate-20261214`)
 - Eval: wording-only: the parenthetical names the stub without a path that no longer resolves; the rule (wait for the real e2e run), the bump procedure, the verifier and the merge rule are unchanged

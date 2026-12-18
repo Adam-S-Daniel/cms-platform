@@ -654,7 +654,6 @@ into `.cms-platform/` and calls composites as `./.cms-platform/.github/actions/â
 |---|---|---|
 | `e2e-tests` | pull_request | â†’ `docs/E2E-PARALLELISM.md` |
 | `parity-preview`, `preview-media` | pull_request | always-run + early-skip: the reusable's salient detector IS the skip, so the caller has NO `paths:` (missing-check trap) |
-| `cms-publish-loop-preview`, `cms-delete-published-preview`, `cms-preview-loops` | workflow_dispatch | |
 | `canary-prod` | schedule + dispatch | |
 | `warm-e2e-apt-cache` | schedule + dispatch | seeds the apt `.deb` cache (default-branch-only saves) |
 | `cms-publish-loop-prod`, `cms-media-roundtrip`, `cms-publish-loop-host` | push + dispatch (media, host: + schedule) | the three real-prod loops, below |

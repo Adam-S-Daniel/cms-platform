@@ -271,7 +271,7 @@ test(
       // an extra `<textarea tabindex="-1" aria-hidden="true">` clipboard
       // shadow input, and an unqualified `textarea.last()` picks that
       // hidden textarea up instead of the visible body field. Sibling
-      // specs (cms-publish-loop, cms-publish-loop-preview) navigate to
+      // specs (cms-publish-loop) navigate to
       // an EXISTING entry edit page (`/collections/e2e/entries/<slug>`)
       // which doesn't render that hidden textarea, so a plain
       // `textarea.last()` works there. The `:visible` pseudo-class is

@@ -98,9 +98,7 @@ function sel(changed, opts, scope, has = [], lacks = []) {
 }
 
 const LOOP = "e2e/cms-publish-loop.spec.js";
-const LOOP_PREVIEW = "e2e/cms-publish-loop-preview.spec.js";
 const DELETE = "e2e/cms-delete-published.spec.js";
-const DELETE_PREVIEW = "e2e/cms-delete-published-preview.spec.js";
 const REAL = { lane: "real" };
 const CMS_REAL = { headRef: "cms/foo", lane: "real" };
 
@@ -226,7 +224,7 @@ test.describe("select-specs", () => {
 
   test("canary collection edit on lane=real → publish-loop specs only", () => {
     // canary-content.test.js is @lane: local so it doesn't survive.
-    sel(["_e2e/canary-post.md"], REAL, "subset", [LOOP, LOOP_PREVIEW], ["e2e/canary-content.test.js"]);
+    sel(["_e2e/canary-post.md"], REAL, "subset", [LOOP], ["e2e/canary-content.test.js"]);
   });
 
   test("canary layout change → canary invariants run", () => {
@@ -237,11 +235,11 @@ test.describe("select-specs", () => {
   test("github-actions-poll helper change → publish-loop specs (lane=real)", () => {
     // The publish-loop specs are @lane: real, so the default-lane run
     // collapses to skip; the real-lane view selects them.
-    sel(["e2e/github-actions-poll.js"], REAL, "subset", [LOOP, LOOP_PREVIEW]);
+    sel(["e2e/github-actions-poll.js"], REAL, "subset", [LOOP]);
   });
 
   test("decap-pat helper change → publish-loop specs (lane=real)", () => {
-    sel(["e2e/decap-pat.js"], REAL, "subset", [LOOP, LOOP_PREVIEW]);
+    sel(["e2e/decap-pat.js"], REAL, "subset", [LOOP]);
   });
 
   // #185 — HOST_REPO must stay env-derived; the local-lane unit test
@@ -249,33 +247,6 @@ test.describe("select-specs", () => {
   // shows up on the DEFAULT lane, not the `real`-lane view checked above.
   test("decap-pat helper change → its own HOST_REPO unit test (default lane)", () => {
     sel(["e2e/decap-pat.js"], undefined, "subset", ["e2e/decap-pat.test.js"]);
-  });
-
-  // ── Preview delete-published spec (issue #1004) ────────────────────
-
-  test("cms-delete-published-preview is registered HEAVY (shard-budget neutral)", () => {
-    expect(HEAVY.has(DELETE_PREVIEW)).toBe(true);
-  });
-
-  test("admin/ change selects the preview delete spec (lane=real)", () => {
-    sel(["admin/index.html"], REAL, "subset", [DELETE_PREVIEW]);
-  });
-
-  test("its dedicated workflow change selects the preview delete spec (lane=real)", () => {
-    sel([".github/workflows/cms-delete-published-preview.yml"], REAL, "subset", [DELETE_PREVIEW]);
-  });
-
-  test("run-cms-loop spine change → preview delete spec (real) + run-cms-loop unit test (local)", () => {
-    sel(["e2e/run-cms-loop.js"], REAL, "subset", [DELETE_PREVIEW]);
-    sel(["e2e/run-cms-loop.js"], { lane: "local" }, "subset", ["e2e/run-cms-loop.test.js"]);
-  });
-
-  test("cms/* head ref drops the preview delete spec (self-skips at runtime anyway)", () => {
-    // admin/ change selects it; the @select-skip-when-head-ref-prefix: cms/
-    // directive takes it back out on cms/* head refs. lane=real keeps it in
-    // play pre-directive (see the publish-loop directive tests).
-    const r = sel(["admin/index.html"], CMS_REAL, "subset", [], [DELETE_PREVIEW]);
-    expect(r.skippedByDirective).toContain(DELETE_PREVIEW);
   });
 
   // ── Spec-header directives (Layer 3.A) ──────────────────────────────
@@ -326,7 +297,7 @@ test.describe("select-specs", () => {
       // admin-bundle-parity is also @lane:real and survives the rule pass.
       ["e2e/admin-bundle-parity.spec.js"],
       // cms-smoke is @lane:local — won't appear on a real-lane subset.
-      [LOOP, LOOP_PREVIEW, "e2e/cms-publish-loop-prod-mutate.spec.js", DELETE, "e2e/cms-smoke.spec.js"]);
+      [LOOP, "e2e/cms-publish-loop-prod-mutate.spec.js", DELETE, "e2e/cms-smoke.spec.js"]);
     // Traceability output records what got dropped.
     expect(Array.isArray(r.skippedByDirective)).toBe(true);
     expect(r.skippedByDirective).toContain(LOOP);
@@ -355,7 +326,7 @@ test.describe("select-specs", () => {
   // declare only `cms/`) fires no directive. lane=real puts the publish-loop
   // @lane:real specs in play.
   for (const [title, headRef, has] of [
-    ["selectSpecs with headRef='main' includes annotated specs", "main", [LOOP, LOOP_PREVIEW]],
+    ["selectSpecs with headRef='main' includes annotated specs", "main", [LOOP]],
     ["selectSpecs with empty headRef includes annotated specs (cron / dispatch)", "", [LOOP]],
     ["selectSpecs with headRef='dependabot/foo' (unmatched prefix) keeps cms-only directives", "dependabot/npm/playwright-1.60", [LOOP]],
   ]) {
@@ -436,11 +407,11 @@ test.describe("pickShardCount", () => {
   });
 
   test("subset with 2 HEAVY + 1 light → 1 shard (1 light is in 0-2 bucket)", () => {
-    expect(subsetShards([LOOP, LOOP_PREVIEW, "e2e/blog-post.spec.js"])).toBe(1);
+    expect(subsetShards([LOOP, "e2e/cms-publish-loop-prod-mutate.spec.js", "e2e/blog-post.spec.js"])).toBe(1);
   });
 
   test("mixed: 2 HEAVY + 4 light → 2 shards (only light counts)", () => {
-    expect(subsetShards([LOOP, LOOP_PREVIEW, ...LIGHT.slice(0, 4)])).toBe(2);
+    expect(subsetShards([LOOP, "e2e/cms-publish-loop-prod-mutate.spec.js", ...LIGHT.slice(0, 4)])).toBe(2);
   });
 
   test("required-check safety: shard_count is never 0", () => {

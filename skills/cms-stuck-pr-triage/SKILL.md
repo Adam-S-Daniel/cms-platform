@@ -5,7 +5,7 @@ description: Diagnose "stuck" or "repeatedly failing" runs of cms-publish-loop-h
 
 # CMS publish-loop / canary stuck-PR triage
 
-The publish-loop and canary workflows in this platform (`cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`, plus the preview loops in `cms-preview-loops.yml`) all follow the same shape: open a `cms/<col>/<slug>` PR via Decap CMS → wait for the editorial-workflow auto-merge to fire → wait for `deploy-production.yml` to finish → assert the live URL.
+The publish-loop and canary workflows in this platform (`cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`) all follow the same shape: open a `cms/<col>/<slug>` PR via Decap CMS → wait for the editorial-workflow auto-merge to fire → wait for `deploy-production.yml` to finish → assert the live URL.
 
 When a run "gets stuck" it almost never means the workflow is misbehaving. The default failure mode is:
 
@@ -22,7 +22,7 @@ Most user-facing symptoms ("stuck for 30 min", "cancelled and restarted three ti
 
 ## A diagnostic script exists, but the procedure below is still manual
 
-The platform *does* ship `scripts/diagnose-stuck-pr.js` — a read-only diagnostic that enumerates the suspect PRs, classifies each (`BLOCKED` by failing checks, `DIRTY` with a real conflict, `DIRTY` with a newline-only conflict the auto-resolver will fix, a queued `deploy-production` run holding the lane), and prints a Markdown report. It is wired up two ways: (1) `e2e/with-stuck-pr-diagnostic.js` is the in-spec wrapper (Layer 1) — when a wait helper (`waitForMerge`, `waitForCmsPullRequest`, etc.) is about to throw a `Timed out waiting for …` error, the wrapper spawns the script and appends its Markdown output to that error's message; (2) `cms-publish-loop-host.yml` references it in a comment for the same failure class. There is no separate standalone `Diagnose stuck PRs` workflow step, and no auto-generated PR *comment* from the script itself — the diagnostic output lands in the spec's own error message / test-failure output, which is what `post-failure-comment` then surfaces as a PR comment (markers `host-loop-failure-summary`, `prod-mutate-failure-summary`, `preview-loop-failure-summary`).
+The platform *does* ship `scripts/diagnose-stuck-pr.js` — a read-only diagnostic that enumerates the suspect PRs, classifies each (`BLOCKED` by failing checks, `DIRTY` with a real conflict, `DIRTY` with a newline-only conflict the auto-resolver will fix, a queued `deploy-production` run holding the lane), and prints a Markdown report. It is wired up two ways: (1) `e2e/with-stuck-pr-diagnostic.js` is the in-spec wrapper (Layer 1) — when a wait helper (`waitForMerge`, `waitForCmsPullRequest`, etc.) is about to throw a `Timed out waiting for …` error, the wrapper spawns the script and appends its Markdown output to that error's message; (2) `cms-publish-loop-host.yml` references it in a comment for the same failure class. There is no separate standalone `Diagnose stuck PRs` workflow step, and no auto-generated PR *comment* from the script itself — the diagnostic output lands in the spec's own error message / test-failure output, which is what `post-failure-comment` then surfaces as a PR comment (markers `host-loop-failure-summary` and `prod-mutate-failure-summary`).
 
 So when a publish-loop spec times out, that failure-summary comment often already contains the offending PR number, its merge state, and the diagnostic's classification. Read that comment first — but the script only diagnoses the one PR's context around a specific timeout; it doesn't run the fleet-wide enumeration below. The enumeration / classification / remediation procedure below is still manual.
 
@@ -215,7 +215,7 @@ The new run opens a fresh `cms/<col>/<slug>` PR on top of current main; with the
 
 ### 6. Delete-spec specific: `delete:` flag on the collection
 
-`cms-delete-published-preview.yml`'s delete spec clicks the Decap UI's "Delete published entry" menuitem. Decap renders that menuitem ONLY when the entry's collection has `delete: true` in `admin/config.yml`. If the collection is `delete: false` the status menu opens but renders an empty list, the menuitem never appears, and `getByRole("menuitem", { name: /delete (published )?entry/i }).click()` times out at the action-timeout.
+`cms-delete-published.spec.js` (run by `cms-publish-loop-host.yml`) clicks the Decap UI's "Delete published entry" menuitem. Decap renders that menuitem ONLY when the entry's collection has `delete: true` in `admin/config.yml`. If the collection is `delete: false` the status menu opens but renders an empty list, the menuitem never appears, and `getByRole("menuitem", { name: /delete (published )?entry/i }).click()` times out at the action-timeout.
 
 When triaging a stuck delete-spec, before chasing infrastructure, check the `delete:` flag for the relevant collection: `grep -A1 "name: e2e\|name: posts\|name: <collection>" _site/admin/config.yml`. NOTE (v0.1.4+): the live `config.yml` is **rendered** by the theme gem at build time — there is no hand-authored source `admin/config.yml` in a consuming site. Grep the **rendered** output `_site/admin/config.yml` (or fetch the served `/admin/config.yml`), or the platform's template `theme/admin/config.base.yml`.
 
@@ -252,7 +252,7 @@ The sweep has three tiers: branch-prefix safelist (closes + deletes), `automated
 ## Reference
 
 - Triage workflows the platform ships: `.github/workflows/sweep-stale-cms-prs.yml` (nightly cleanup), `.github/workflows/auto-resolve-newline-conflict.yml` (re-resolves newline-only `cms/*` conflicts), `.github/workflows/cms-automerge-nudge.yml` (recovers green-but-BLOCKED CMS PRs via an explicit merge; the `*/5` cron in each site's caller runs hours apart in practice).
-- Loop workflows: `.github/workflows/cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`, `cms-preview-loops.yml`.
-- Failure surfacing: `post-failure-comment` composite action (markers `host-loop-failure-summary`, `prod-mutate-failure-summary`, `preview-loop-failure-summary`); inline error augmentation by `e2e/with-stuck-pr-diagnostic.js`.
+- Loop workflows: `.github/workflows/cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`.
+- Failure surfacing: `post-failure-comment` composite action (markers `host-loop-failure-summary` and `prod-mutate-failure-summary`); inline error augmentation by `e2e/with-stuck-pr-diagnostic.js`.
 - Spec-helper that owns the timeout: `e2e/github-actions-poll.js` (the `Timed out waiting for PR #N to merge` error originates in its `waitForMerge`).
 - Content-fixture discovery (the de-coupled pattern that prevents PR-CI failures when fixtures change): `e2e/content-fixtures.js`.

@@ -51,9 +51,8 @@ Consumed by **16** dictated callers (an under-count is how a permission goes mis
 - **CMS automation:** `cms-automerge-nudge`, `cms-editorial-workflow`,
   `auto-resolve-newline-conflict`, `sweep-stale-cms-prs`, `regression-review-reaper`,
   `publish-scheduled-posts`
-- **Canary / real-prod loops:** `cms-publish-loop-prod` / `-host` / `-preview`,
-  `cms-scheduled-publish-loop`, `cms-media-roundtrip`, `cms-preview-loops`,
-  `cms-delete-published-preview`
+- **Canary / real-prod loops:** `cms-publish-loop-prod` / `-host`,
+  `cms-scheduled-publish-loop`, `cms-media-roundtrip`
 - **PR-triggered lanes:** `e2e-tests`, `parity-preview`, `visual-regression`
 
 Regenerate rather than trust: `grep -l CMS_E2E_PAT examples/site/.github/workflows/*.yml`.

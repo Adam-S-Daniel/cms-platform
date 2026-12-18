@@ -95,8 +95,7 @@ function testTimeout(src) {
 
 // makeDeployQueueExtender's `maxTotalExtendMs` DEFAULT — the most extra time a
 // reflect leg can accumulate past its own urlTimeoutMs (#215). Read from the
-// source (first occurrence = makeDeployQueueExtender's signature; the sibling
-// makePreviewCanaryRecoverer declares the same option further down) so a change
+// source (makeDeployQueueExtender's signature) so a change
 // to that default fails this lint instead of truncating a spec's budget.
 function extenderMaxTotalExtendMs() {
   const src = fs.readFileSync(path.join(HARNESS, "github-actions-poll.js"), "utf8");

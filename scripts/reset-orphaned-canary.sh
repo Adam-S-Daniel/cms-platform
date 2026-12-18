@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Idempotent self-heal for orphaned publish-loop canary markers.
 #
-# The publish loops (cms-publish-loop-host.yml / cms-publish-loop-prod.yml
-# / cms-publish-loop-preview.yml) inject a transient marker —
+# The publish loops (cms-publish-loop-host.yml / cms-publish-loop-prod.yml)
+# inject a transient marker —
 # `e2e-publish-loop:<id>:<runId>` — into a `_e2e/` canary source file,
 # drive a Decap → cms-PR → auto-merge → deploy round trip, then reset the
 # file back to its canonical baseline in cleanup.
@@ -13,10 +13,8 @@
 # e2e/canary-content.test.js then (correctly) fails, and because the
 # required e2e check is path-filtered it may not re-report, wedging the
 # whole lane (see adamdaniel.ai#1861, which had to be unwedged by hand).
-# For the preview loop the working ref is the PR head feature branch — a
-# leftover marker there has no required-check blast radius (the branch is
-# deleted when the parent PR closes) but can still confuse the next run's
-# forward leg, so we heal it too for consistency.
+# The CANARY_RESET_BRANCH mode below heals a feature branch instead (the
+# retired preview loop's working ref); no workflow sets it today.
 #
 # This script runs VERY EARLY in each loop job, BEFORE a fresh marker is
 # injected, and resets any canary whose body still carries a leftover
@@ -29,9 +27,9 @@
 #     blocked by the main-branch ruleset, so the reset goes through the
 #     SAME `cms/ready` labelled-PR + auto-merge path the spec's own
 #     setup-reset uses (e2e/cms-fixture-pr.js::seedFixtureViaPr).
-#   - SET to a branch (preview, target = PR head): the feature branch is
+#   - SET to a branch (target = a PR head): the feature branch is
 #     unprotected, so the reset is a direct Contents-API PUT on that
-#     branch — exactly what cms-publish-loop-preview.spec.js does.
+#     branch.
 #
 # Contract: FAIL-OPEN. A clean repo, a missing PAT, or any API hiccup
 # must NEVER break the loop — every exit path here is 0. The worst case

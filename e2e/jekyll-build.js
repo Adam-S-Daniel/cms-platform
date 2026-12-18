@@ -82,8 +82,7 @@ function readOwner(lockDir) {
 // `staleMs`/`waitMs`/`pollMs`/`breakLock`/`onWait` are all dep-injectable so
 // jekyll-build.test.js can drive the timeout and stale-lock paths in
 // milliseconds instead of the real 300 s, and prove the deadline is honoured
-// even when a break can never succeed — the same reason e2e/run-cms-loop.js is
-// dep-injected for its own unit tests. `onWait` exists solely so jekyllBuild
+// even when a break can never succeed. `onWait` exists solely so jekyllBuild
 // can credit the wait to the caller's test budget AS IT HAPPENS (see there).
 function acquire(
   lockDir,

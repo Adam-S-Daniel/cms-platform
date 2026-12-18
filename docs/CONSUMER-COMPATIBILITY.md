@@ -112,7 +112,7 @@ registries are **disjoint**.
 - **`CAPABILITY_GUARDS`** (#21): coarse single-page guards on a named predicate
   in `CAPABILITY_PREDICATES` (`isSinglePage`, `hasE2ECanaries`). Members:
   `preview-shell`, `admin-reviews-health`, `admin-reviews-stats`
-  (`isSinglePage`), and `cms-publish-loop`, `cms-publish-loop-preview`,
+  (`isSinglePage`), and `cms-publish-loop` and
   `cms-preview-pr-self-contained` (`hasE2ECanaries`).
 
 The reviews dashboards and `preview-shell` are de-identified (they read

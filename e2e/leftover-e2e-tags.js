@@ -24,7 +24,8 @@ const { listAllPages } = require("./cms-fixture-pr");
 const TAGS_DIR = "_tags";
 const E2E_PREFIX = "e2e-";
 // e2e-tags-canary-<ms> (cms-tags-lifecycle.spec.js) and
-// e2e-tags-canary-preview-<ms> (cms-tags-lifecycle-preview.spec.js).
+// e2e-tags-canary-preview-<ms> (left by the retired preview tags loop; still
+// reaped if one is orphaned).
 const CANARY_TAG_RE = /^e2e-tags-canary-(?:preview-)?(\d{13})\.md$/;
 const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
 // A stamp this far past `now` was not written by a run's Date.now(): clock

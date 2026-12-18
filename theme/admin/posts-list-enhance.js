@@ -1318,7 +1318,7 @@
       );
     }
     // The per-PR preview build mirrors production's publish semantics (see
-    // e2e/cms-unpublish-republish-preview.spec.js): a `published: false`
+    // e2e/cms-unpublish-republish.spec.js): a `published: false`
     // entry is built at NEITHER prod NOR the preview env, so a switched-off
     // draft gets no link. A preview-only PR has no preview-pr<N> at all
     // (#642): Live Preview in the editor is its preview. An address the list

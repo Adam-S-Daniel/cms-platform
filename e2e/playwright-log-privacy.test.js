@@ -13,12 +13,9 @@ const { summarize, summarizeFile, nothingRan, UNAVAILABLE } = require("./summari
 const RUNS = new Map([
   ["e2e-tests.yml", "playwright-output"],
   ["canary-prod.yml", "canary-output"],
-  ["cms-delete-published-preview.yml", "preview-delete"],
   ["cms-scheduled-publish-loop.yml", "scheduled-publish-loop"],
   ["cms-publish-loop-host.yml", "host-loop"],
-  ["cms-preview-loops.yml", "preview-loops"],
   ["preview-media.yml", "preview-media"],
-  ["cms-publish-loop-preview.yml", "preview-loop"],
   ["cms-publish-loop-prod.yml", "prod-mutate"],
   ["parity-preview.yml", "parity-preview"],
   ["page-frame-live.yml", "page-frame-live"],
@@ -28,11 +25,8 @@ const RUNS = new Map([
 ]);
 // These lanes already attempted an artifact upload when their job was canceled.
 const CANCELED_UPLOADS = new Set([
-  "cms-delete-published-preview.yml",
   "cms-scheduled-publish-loop.yml",
   "cms-publish-loop-host.yml",
-  "cms-preview-loops.yml",
-  "cms-publish-loop-preview.yml",
   "cms-publish-loop-prod.yml",
   "cms-media-roundtrip.yml",
 ]);

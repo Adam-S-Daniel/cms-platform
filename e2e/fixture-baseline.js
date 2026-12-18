@@ -20,8 +20,8 @@
  *
  * The fix is to NEVER trust the on-disk `published:` value: always
  * force it to `false` when constructing the baseline. Several specs
- * had each grown their own copy of this logic (`sanitizeToBaseline`,
- * `forcePublishedFalse`, `readPublishedFlag`); this module is the one
+ * had each grown their own copy of this logic (`forcePublishedFalse`,
+ * `readPublishedFlag`); this module is the one
  * shared implementation so a future spec can't reintroduce the
  * trust-the-file bug by copy-paste drift.
  *
@@ -33,10 +33,9 @@
  * `reconstructBaseline`/`PROD_FIXTURES_CANON`, and the diff-aware
  * `shouldEnforceBaseline`/`baselineAssertionApplies`/`parseTouchedFixtures`
  * baseline-gating plumbing all retired with them. What remains is the
- * SMALL surface the still-persistent specs need: `forcePublishedFalse` /
- * `sanitizeToBaseline` (the toggle-only `cms-unpublish-republish*` +
- * `cms-publish-loop-prod-mutate-preview` specs, which write the fixture
- * back to a PR head branch — never main), plus `readPublishedFlag` and
+ * SMALL surface the still-persistent specs need: `forcePublishedFalse` (the
+ * toggle-only `cms-unpublish-republish` spec, which writes the fixture back
+ * through a PR — never directly to main), plus `readPublishedFlag` and
  * the `loudBail` / `isScheduledMustRun` loud-skip doctrine.
  *
  * Pure Node — deliberately NO `require("./base")`. `loudBail` takes
@@ -91,17 +90,6 @@ function forcePublishedFalse(fileText, fixturePath) {
   return `${frontMatterPublishedFalse(frontMatter)}${body}`;
 }
 
-// Force `published: false` AND replace the body with a canonical,
-// marker-free baseline. Use this when the body itself is churned by
-// the spec and a prior crashed run may have left a run-marker in it
-// (the preview prod-mutate parity spec, which writes the fixture back
-// to a PR head branch — never main). `baselineBody` is everything that
-// should follow the closing front-matter `---`.
-function sanitizeToBaseline(fileText, fixturePath, baselineBody) {
-  const { frontMatter } = splitFrontMatter(fileText, fixturePath);
-  return `${frontMatterPublishedFalse(frontMatter)}\n---\n${baselineBody}`;
-}
-
 // True when this process is a scheduled / manually-dispatched CI run
 // that is SUPPOSED to execute the loop for real. In that context a
 // precondition bail must be a LOUD red failure, never a green
@@ -135,7 +123,6 @@ module.exports = {
   readPublishedFlag,
   splitFrontMatter,
   forcePublishedFalse,
-  sanitizeToBaseline,
   isScheduledMustRun,
   loudBail,
 };

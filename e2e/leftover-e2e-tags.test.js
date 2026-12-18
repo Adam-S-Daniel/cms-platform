@@ -483,7 +483,6 @@ function filePathArg(call) {
 test.describe("Decap-created fixtures close the in-flight PR before reading the ref (#689)", () => {
   for (const [spec, closedPaths] of [
     ["cms-tags-lifecycle.spec.js", ["TAG_FILE_PATH"]],
-    ["cms-tags-lifecycle-preview.spec.js", ["TAG_FILE_PATH"]],
     ["cms-publish-loop-prod-mutate.spec.js", ["filePath"]],
     ["cms-delete-published.spec.js", ["filePath"]],
     ["cms-media-roundtrip.spec.js", ["filePath", "imagePath"]],
@@ -514,7 +513,6 @@ test.describe("Decap-created fixtures close the in-flight PR before reading the 
 // whole AST, so a helper outside the afterAll (tryHardDelete) is covered too.
 const SAFETY_NET_SPECS = [
   "cms-tags-lifecycle.spec.js",
-  "cms-tags-lifecycle-preview.spec.js",
   "cms-publish-loop-prod-mutate.spec.js",
   "cms-delete-published.spec.js",
   "cms-media-roundtrip.spec.js",
