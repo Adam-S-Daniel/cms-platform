@@ -18,8 +18,11 @@
 //      job that syncs passes `force_full_upload` through;
 //   5. a change to the upload rules uploads everything once, by itself: the
 //      helper skips nothing unless the prefix's marker holds the current
-//      fingerprint of the rules (the helper and both deploy workflows), and
+//      fingerprint of the rules (the helper, both deploy workflows and the
+//      Content-Type of each extension it may skip; never the runner's image,
+//      kernel or AWS CLI release), and
 //      each sync writes the marker only after it succeeds and never prunes it.
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -27,7 +30,7 @@ const path = require("node:path");
 const { test, expect } = require("./base");
 const { loadWorkflow, parseYaml, awsCommands, shellCommands, flagValues } = require("./workflow-yaml-utils");
 const {
-  MARKER, MIME_TYPES, FINGERPRINT_FILES, parseDest, planTouches, fingerprint, markerBody, main,
+  MARKER, MIME_TYPES, MIME_FILES, TYPED_EXTENSIONS, FINGERPRINT_FILES, extensionOf, typeRules, parseDest, planTouches, fingerprint, markerBody, main,
 } = require("../scripts/s3-sync-skip-unchanged.js");
 
 const md5 = (text) => crypto.createHash("md5").update(text).digest("hex");
@@ -81,7 +84,7 @@ test.describe("skip-unchanged: what is skipped", () => {
     const { touches, counts } = planTouches({
       local, remote, prefix: "p/", now: NOW, md5: (rel) => { hashed.push(rel); return md5(contents[rel]); },
     });
-    expect(counts).toEqual({ matched: 1, changed: 2, new: 1, multipart: 1 });
+    expect(counts).toEqual({ matched: 1, changed: 2, new: 1, multipart: 1, untyped: 0 });
     const byRel = Object.fromEntries(touches.map((t) => [t.rel, t]));
     expect(byRel["same.css"]).toMatchObject({ skip: true, mtime: new Date(OLD) });
     for (const rel of ["edited.html", "grown.html", "added.png", "big.mp4"]) expect(byRel[rel].skip).toBe(false);
@@ -276,7 +279,7 @@ test.describe("skip-unchanged: a change to the upload rules uploads everything o
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(path.join(__dirname, "..", "scripts", rel), to);
     }
-    const cli = () => "aws-cli/2.0.0 Python/3.13";
+    const cli = () => "aws-cli/2.0.0 Python/3.13.1 Linux/7.0.0 exe/x86_64";
     const fp = (dir) => fingerprint(dir, fs.readFileSync, cli);
     const before = fp(scripts);
     expect(before).toBe(fp(path.join(__dirname, "..", "scripts")));
@@ -290,15 +293,99 @@ test.describe("skip-unchanged: a change to the upload rules uploads everything o
     expect(fp(scripts)).not.toBe(before);
   });
 
-  test("a new AWS CLI or a new mime table changes the fingerprint: they decide Content-Type", () => {
-    const scripts = path.join(__dirname, "..", "scripts");
-    const readWith = (mime) => (file) => (file === MIME_TYPES ? Buffer.from(mime) : fs.readFileSync(file));
-    const base = fingerprint(scripts, readWith("image/avif avif"), () => "aws-cli/2.0.0");
-    expect(fingerprint(scripts, readWith("image/avif avif"), () => "aws-cli/2.0.1")).not.toBe(base);
-    expect(fingerprint(scripts, readWith("image/avif avif\ntext/javascript mjs"), () => "aws-cli/2.0.0")).not.toBe(base);
-    const noFile = (file) => { if (file === MIME_TYPES) throw Object.assign(new Error("x"), { code: "ENOENT" }); return fs.readFileSync(file); };
-    expect(fingerprint(scripts, noFile, () => "aws-cli/2.0.0")).toMatch(/^[0-9a-f]{64}$/);
+  // `aws --version` as three GitHub runners printed it on 2026-12-18 UTC: two
+  // images, and one image on two clouds.
+  const RUNNERS = [
+    "aws-cli/2.42.5 Python/3.14.10 Linux/7.0.0-1020-azure exe/x86_64.ubuntu.26",
+    "aws-cli/2.44.0 Python/3.14.10 Linux/7.0.0-1021-aws exe/x86_64.ubuntu.26",
+    "aws-cli/2.44.0 Python/3.14.10 Linux/7.0.0-1024-azure exe/x86_64.ubuntu.26",
+  ];
+  const scripts = path.join(__dirname, "..", "scripts");
+  const enoent = () => Object.assign(new Error("x"), { code: "ENOENT" });
+  // `files`: the mime.types files that exist, by path; rule files are real.
+  const readWith = (files) => (file) => {
+    if (!MIME_FILES.includes(file)) return fs.readFileSync(file);
+    if (!(file in files)) throw enoent();
+    return Buffer.from(files[file]);
+  };
+  // Ubuntu's table names every listed extension, so most of these do too.
+  const NAMED = `text/x-all ${TYPED_EXTENSIONS.filter(Boolean).join(" ")}\n`;
+  const MIME = `${NAMED}# a comment\nimage/png\t\tpng\ntext/html html htm # css\nchemical/x-cif cif\n`;
+  const fpOn = (version, mime = MIME, more = {}) =>
+    fingerprint(scripts, readWith({ [MIME_TYPES]: mime, ...more }), () => `${version}\n`);
+
+  test("another runner image, cloud, kernel or AWS CLI release keeps the fingerprint", () => {
+    expect(new Set(RUNNERS.map((v) => fpOn(v))).size).toBe(1);
+    // With every extension named, not even the CLI's Python counts.
+    expect(fpOn(RUNNERS[0].replace("3.14.10", "3.15.0"))).toBe(fpOn(RUNNERS[0]));
+    // A mime table that differs only for types no skippable file has, or in layout.
+    expect(fpOn(RUNNERS[0], `${NAMED}text/html   htm\nimage/png png\ntext/html html\nchemical/x-mop mop\n`)).toBe(fpOn(RUNNERS[0]));
+  });
+
+  test("anything that changes a skippable file's Content-Type changes the fingerprint", () => {
+    const base = fpOn(RUNNERS[0]);
+    const differs = {
+      "a retyped extension": fpOn(RUNNERS[0], MIME.replace("image/png", "image/x-png")),
+      "a dropped extension": fpOn(RUNNERS[0], MIME.replace(" md ", " ")),
+      "a later line for the same extension": fpOn(RUNNERS[0], `${MIME}image/x-png png\n`),
+      "a later mime.types file": fpOn(RUNNERS[0], MIME, { "/etc/apache2/mime.types": "image/x-png png\n" }),
+      "a new AWS CLI major version": fpOn(RUNNERS[0].replace("aws-cli/2", "aws-cli/3")),
+      "no mime.types at all": fingerprint(scripts, readWith({}), () => RUNNERS[0]),
+    };
+    for (const [name, print] of Object.entries(differs)) {
+      expect(print, name).toMatch(/^[0-9a-f]{64}$/);
+      expect(print, name).not.toBe(base);
+    }
+  });
+
+  test("an extension mime.types does not name is tied to the CLI's exact Python", () => {
+    // CPython changes its table in patch releases too: 3.12.5 added `md`.
+    const rules = (python, mime) => typeRules(`aws-cli/2.1.0 Python/${python} Linux/x`, [mime]);
+    const noMd = NAMED.replace(" md ", " ");
+    expect(rules("3.12.5", noMd)).not.toBe(rules("3.12.4", noMd));
+    expect(rules("3.12.5", NAMED)).toBe(rules("3.12.4", NAMED));
+    // A name after `#` is a comment, not a type.
+    expect(rules("3.12.5", `${noMd}text/html html # md\n`)).not.toBe(rules("3.12.4", `${noMd}text/html html # md\n`));
+  });
+
+  test("mime.types files are read in Python's order, the last one winning", () => {
+    const python = "import mimetypes, json; print(json.dumps(mimetypes.knownfiles))";
+    const found = spawnSync("python3", ["-I", "-c", python], { encoding: "utf8" });
+    test.skip(found.status !== 0, "no python3 here");
+    expect(MIME_FILES).toEqual(JSON.parse(found.stdout));
+    const [first, last] = [MIME_FILES[0], MIME_FILES.at(-1)];
+    const read = (a, b) => fingerprint(scripts, readWith({ [first]: `${NAMED}${a}`, [last]: b }), () => RUNNERS[0]);
+    expect(read("image/a png", "image/b png")).toBe(read("image/c png", "image/b png"));
+    expect(read("image/a png", "image/b png")).not.toBe(read("image/b png", "image/a png"));
+  });
+
+  test("a missing aws, an unknown version line or an unreadable mime table gives no fingerprint", () => {
     expect(() => fingerprint(scripts, fs.readFileSync, () => { throw new Error("no aws"); })).toThrow();
+    for (const v of ["", "aws-cli/2.44.0", "something else"]) expect(() => fpOn(v), v).toThrow();
+    const denied = (file) => {
+      if (file === MIME_TYPES) throw Object.assign(new Error("x"), { code: "EACCES" });
+      return readWith({})(file);
+    };
+    expect(() => fingerprint(scripts, denied, () => RUNNERS[0])).toThrow();
+  });
+
+  test("a file whose Content-Type the fingerprint does not cover is always uploaded", () => {
+    const files = { "a.png": "1", "CNAME": "2", "x/.gitkeep": "3", "b.PNG": "4", "c.bib": "5", "d.json.gz": "6" };
+    const dir = tree(files);
+    const objects = Object.entries(files).map(([rel, text]) => object(rel, text));
+    const { lines } = run([dir, "s3://site-production/"], { run: fakeAws([...objects, marker()]) });
+    const skipped = Object.keys(files).filter((rel) => mtime(dir, rel) === Date.parse(OLD));
+    expect(skipped).toEqual(["a.png", "CNAME", "x/.gitkeep"]);
+    expect(lines.join("\n")).toContain("3 unchanged (skipped), 0 changed, 0 new, 3 not comparable.");
+  });
+
+  test("extensions are read as the AWS CLI reads them, and no compression suffix is skippable", () => {
+    const cases = { "a/b.c/d": "", "a/b.tar.gz": "gz", ".gitkeep": "", "..x.css": "css", "a.": "", "A.PNG": "PNG", "x.css": "css" };
+    for (const [rel, ext] of Object.entries(cases)) expect(extensionOf(rel), rel).toBe(ext);
+    // Python's mimetypes strips or rewrites these before it looks at the type.
+    const stripped = ["gz", "z", "bz2", "xz", "br", "svgz", "tgz", "taz", "tz", "tbz2", "txz"];
+    expect(TYPED_EXTENSIONS.filter((e) => stripped.includes(e) || e !== e.toLowerCase())).toEqual([]);
+    expect(new Set(TYPED_EXTENSIONS).size).toBe(TYPED_EXTENSIONS.length);
   });
 
   // A small fake bucket: list, rm and cp of the marker, as the helper calls them.
