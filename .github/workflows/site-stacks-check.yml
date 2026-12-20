@@ -4,9 +4,10 @@
 # WHAT THIS DOES. Once a day (the site's scheduler.yml entry dispatches the
 # thin caller) it reads <prefix>-bootstrap, -oauth-proxy, -rum, -analytics and
 # -analytics-api through the describe-only check role and compares each with
-# the platform release the site pins: the template digest, the release stamp,
-# the identity parameters, and whether the stack is on its site's own service
-# role and permissions boundary. Nothing here deploys: the bootstrap, OAuth
+# the platform release the site pins: the template digest (TemplateDigest;
+# PlatformRelease is informational and not compared), the identity
+# parameters, and whether the stack is on its site's own service role and
+# permissions boundary. Nothing here deploys: the bootstrap, OAuth
 # proxy and RUM stacks are deployed by hand, and the fix for each is printed.
 #
 # THE RESULT IS AN ISSUE, NOT A RED RUN. A stack that is behind or has drifted

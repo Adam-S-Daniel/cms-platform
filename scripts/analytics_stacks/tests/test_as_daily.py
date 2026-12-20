@@ -355,3 +355,13 @@ def test_rollup_and_stacks_still_block_on_another_role_or_boundary(context: str)
         f.on("cloudformation", "describe-stacks", "--stack-name", s.name(PREFIX),
              answer=ok({"Stacks": [stack(s.name(PREFIX), params(key), role=other if key == "api" else OWN_ROLE)]}))
     assert run(ROOT, CONFIG, "Owner", "example.com", Aws(f), context)[0] == "blocked"
+
+
+def test_a_missing_boundary_fix_says_the_first_deploy_runs_as_admin() -> None:
+    from analytics_stacks.check import fix_for
+
+    _, site, findings, _ = daily(world(over={"oauth-proxy": {"PermissionsBoundaryArn": ""}}))
+    (f,) = [x for x in findings if x.state == "blocked"]
+    fix = fix_for(f, site, "v9.9.9", "daily")
+    assert "AWS_PROFILE=admin and CFN_SERVICE_ROLE_ARN unset" in fix
+    assert "arn:aws" not in fix

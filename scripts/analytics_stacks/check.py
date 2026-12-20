@@ -248,7 +248,15 @@ def fix_for(finding: Finding, site: Site, release: str, context: str) -> str:
         return "deploying it now"
     if finding.state == "blocked" and finding.message.endswith("_IN_PROGRESS") and "REVIEW_IN_PROGRESS" not in finding.message:
         return "an operation is in progress on it; re-run when it settles (do not deploy over it)"
-    return "deploy by hand (docs/SITE-ANALYTICS.md, Keeping the stacks current): " + hand_deploy(finding.stack, site, release, context)
+    fix = "deploy by hand (docs/SITE-ANALYTICS.md, Keeping the stacks current): " + hand_deploy(finding.stack, site, release, context)
+    if context == "daily" and finding.state == "blocked" and "PermissionsBoundaryArn is not" in finding.message:
+        # A service role may only touch roles that already carry a boundary it
+        # allows, so the deploy that first adds one runs as admin, unassisted.
+        fix += (
+            " (if the stack's roles carry no permissions boundary yet, run this once with "
+            "AWS_PROFILE=admin and CFN_SERVICE_ROLE_ARN unset, then once more as shown)"
+        )
+    return fix
 
 
 def annotate(findings: list[Finding], state: str, site: Site, release: str, context: str) -> list[str]:
