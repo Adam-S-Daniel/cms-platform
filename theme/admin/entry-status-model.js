@@ -253,8 +253,9 @@
       );
     }
     return (
-      "“" + TOGGLE_LABEL + "” is on, so this will be saved but stay off " + dest.noun +
-      ". Turn off “" + TOGGLE_LABEL + "” and Save to show it. Publish it hidden?" + later
+      "“" + TOGGLE_LABEL + "” is on, so publishing finishes this draft but keeps it off " + dest.noun +
+      ". To show it instead, click Cancel, turn off “" + TOGGLE_LABEL + "” and Save, then Publish. " +
+      "Publish it hidden?" + later
     );
   }
 
@@ -714,8 +715,9 @@
           ". Click Publish to take it off " + dest.noun + "." + later;
       } else if (intent === INTENT.HIDDEN) {
         draftDetail =
-          "This is saved, but it will stay off " + dest.noun + " even after you publish, " + toggleOn +
-          ". Turn off “" + TOGGLE_LABEL + "” and Save to show it." + later;
+          "“" + TOGGLE_LABEL + "” is on, so Publish will finish this draft but keep it off " +
+          dest.noun + ". To show it, turn off “" + TOGGLE_LABEL + "” and Save first, then Publish." +
+          later;
       } else if (intent === INTENT.SCHEDULED) {
         draftDetail =
           "This is saved. Click Publish, and it appears on " + dest.noun + " automatically on " +
