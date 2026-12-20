@@ -265,8 +265,8 @@ on 2026-12-20. The numbers and all four options:
   taken over 5 minutes on either site.
 - **Previews stay.** The preview deploy finishes before the parity probe needs
   it, so dropping it for content would not shorten a publish.
-- **The one change taken:** check for due scheduled posts every 15 minutes
-  instead of once a day
+- **The one change recommended out of it:** check for due scheduled posts
+  every 15 minutes instead of once a day
   ([#1274](https://github.com/Adam-S-Daniel/cms-platform/issues/1274), item 5).
   A daily check was the largest wait and needs no migration to remove.
 - **Deferred:** folding the skipped `e2e / project` jobs into one. See

@@ -93,8 +93,9 @@ GitHub Actions is free on public repositories. Upkeep and what is lost did.
   the merge. Decap's drafts (a pull request per entry), the per-post preview
   and the status words in `/admin` would all need rework. It would save
   about 75 s a publish, the time the checks take; the price is the checks.
-- *Check for due scheduled posts every 15 minutes.* Taken. It removes the
-  largest wait and needs no change of architecture.
+- *Check for due scheduled posts every 15 minutes.* Recommended and tracked
+  in issue 1274. It removes the largest wait and needs no change of
+  architecture.
 
 **B. A database CMS feeding the static site** (a hosted CMS, or an editor of
 our own on DynamoDB). Turned down. The static deploy stays, so the gain is the
