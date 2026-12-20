@@ -183,13 +183,18 @@ jobs:
 
       - name: Commit the flips to a scheduled-publish branch and push
         if: steps.check.outputs.changed == 'true' && steps.stack.outputs.skip != 'true'
+        # No `${{ }}` in the script (the fleet's workflow rules): the count
+        # arrives through `env:`, and GITHUB_RUN_ID is the runner's own copy
+        # of `github.run_id`, the value the next step's BRANCH is built from.
+        env:
+          COUNT: ${{ steps.check.outputs.count }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "cms/posts/scheduled-publish-${{ github.run_id }}"
+          git checkout -b "cms/posts/scheduled-publish-${GITHUB_RUN_ID}"
           git add _posts/
-          git commit -m "chore: auto-publish ${{ steps.check.outputs.count }} scheduled post(s)"
-          git push origin "cms/posts/scheduled-publish-${{ github.run_id }}"
+          git commit -m "chore: auto-publish ${COUNT} scheduled post(s)"
+          git push origin "cms/posts/scheduled-publish-${GITHUB_RUN_ID}"
 
       - name: Open the auto-publish PR and label it for auto-merge
         if: steps.check.outputs.changed == 'true' && steps.stack.outputs.skip != 'true'
