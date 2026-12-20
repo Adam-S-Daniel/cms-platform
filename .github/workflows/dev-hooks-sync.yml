@@ -50,7 +50,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
       # Credential for the PR: the CMS automation App, and nothing else (#238,
       # #871). The branch push itself rides the checkout's own GITHUB_TOKEN (no

@@ -68,7 +68,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         timeout-minutes: 5
         with:
-          node-version: '20'
+          node-version: '24'
       - name: Install harness deps (for the yaml parser; no browsers)
         working-directory: e2e
         env:

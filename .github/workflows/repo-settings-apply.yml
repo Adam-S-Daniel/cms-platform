@@ -179,7 +179,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         timeout-minutes: 5
         with:
-          node-version: '20'
+          node-version: '24'
 
       # Header note 7, before ANY step reads the key: an environment that is
       # missing or not `main`-only means the key is not branch-scoped.
@@ -356,7 +356,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       # Header note 7, before the converge composite reads the key.
@@ -410,7 +410,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Verify the reviewer gate actually exists and is main-only
@@ -453,7 +453,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
       - name: Close the approval issue
         env:

@@ -88,7 +88,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         timeout-minutes: 5
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Install the YAML parser
         # The check PARSES: GitHub has allowed YAML anchors in workflows since
         # 2025-09-18, so a `uses:` or a `platform_ref:` can be an ALIAS whose

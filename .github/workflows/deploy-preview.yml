@@ -384,7 +384,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Sync to S3
         # The regression.* excludes spare what visual-regression.yml uploads
@@ -723,7 +723,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Sweep previews of pull requests that are no longer open
         # Not every close starts this job (a release-candidate draft closed by
