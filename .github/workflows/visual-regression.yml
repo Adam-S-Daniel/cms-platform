@@ -169,6 +169,7 @@ jobs:
       # under node (ubuntu-latest's default Node moves from 22 to 24 with
       # Ubuntu 26.04, actions/runner-images#14748).
       - name: Set up Node
+        timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"
@@ -416,6 +417,7 @@ jobs:
           path: .cms-platform
 
       - name: Setup Node
+        timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '20'

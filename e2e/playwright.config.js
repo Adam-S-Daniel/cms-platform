@@ -788,6 +788,11 @@ const PLATFORM_META_SPECS = [
   // stalled one for 39 min, blocking a canary PR and failing a prod loop).
   // Platform-internal, self-CI only.
   "playwright-install-bounded.test.js",
+  // #1375: reads every platform workflow DEFINITION and composite action to
+  // assert each actions/setup-node step carries its own step-level wall (a
+  // stalled Node download must fail the job, not hold it until a job wall ends
+  // it `cancelled`). Platform-internal, self-CI only.
+  "setup-node-bounded.test.js",
   // Reads every platform workflow DEFINITION to assert each Playwright browser
   // cache key names the runner image (a 24.04 WebKit build restored on 26.04
   // failed every webkit-iphone16 test). Platform-internal, self-CI only.
