@@ -332,6 +332,13 @@ exists with a required reviewer and a `main`-only branch policy
 name it, because naming a missing environment creates it unprotected. Locked by
 `e2e/analytics-stacks-workflows.test.js`. It publishes no required context.
 
+`site-stacks-check.yml` (#1343) is the daily read-only sibling: dispatch-only,
+no concurrency group, no `paths` filter, no required context. A finding opens or
+updates one `site-stacks` issue and the run stays green; an unassumable check
+role is a finding (`continue-on-error` on the assume step), so a site whose
+aws-estate trust is not yet deployed does not go red. Locked by
+`e2e/site-stacks-check-workflow.test.js`.
+
 ### The sequel: a constant group across a MATRIX is the same bug, renamed
 
 `apply` is a two-leg matrix (one per owner; an installation token is per

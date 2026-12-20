@@ -41,8 +41,8 @@ is a stack parameter — nothing is hardcoded to a specific domain.
   `AdminCspMode` (`ADMIN_CSP_MODE`; unset keeps the deployed stack's value,
   and only a new stack or one without the parameter gets `report-only`; an
   explicit `enforce` or `report-only` always wins), `HstsMaxAgeSeconds`
-  (`HSTS_MAX_AGE_SECONDS`, default one year) and `HstsScope` (`HSTS_SCOPE`,
-  default `this-host-only`) tune them; the rollout runbook is in
+  (`HSTS_MAX_AGE_SECONDS`, kept when unset; a new stack gets one year) and `HstsScope` (`HSTS_SCOPE`,
+  kept when unset; a new stack gets `this-host-only`) tune them; the rollout runbook is in
   `docs/ADMIN-AUTH-SECURITY.md`. An account holds at most 20 custom response
   headers policies, four per site (baseline, admin, tool apps, and the
   preview's `regression.json` CORS policy).
@@ -88,9 +88,13 @@ bash infrastructure/rum/deploy.sh            # optional analytics
   Re-run with `ALLOW_DESTRUCTIVE_CHANGES=1` only when that is the intent.
   Otherwise it executes the change set and waits for the stack. An empty change
   set is a success. Every parameter is passed from the environment on every
-  run, so the usual cause of a refusal is a missing setting: a live apex
-  without `CREATE_APEX_DNS_RECORDS=true` (removes the apex and `www` records)
-  or a site with an admin host but no `ADMIN_DOMAIN` (removes it).
+  run. `CREATE_APEX_DNS_RECORDS`, `CREATE_OIDC_PROVIDER`, `GITHUB_ORG`,
+  `ADMIN_DOMAIN`, `HSTS_MAX_AGE_SECONDS` and `HSTS_SCOPE` keep the stack's
+  DEPLOYED value when unset (an explicit value wins; a new stack gets the
+  default; a stack it cannot read stops the deploy), so the usual causes of a
+  refusal are an explicit `CREATE_APEX_DNS_RECORDS=false` on a live apex
+  (removes the apex and `www` records) or `ADMIN_DOMAIN=` set empty (removes
+  the admin host on purpose; unset keeps it).
 - **Creating a stack.** A change set that would create the stack (it does not
   exist yet) is all `Add` actions, so the guard above would pass a mistyped
   stack name. The script refuses to execute it unless `ALLOW_STACK_CREATE=1`

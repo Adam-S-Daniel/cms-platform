@@ -413,7 +413,10 @@ names resources per stack (`scripts/analytics_stacks/changeset.py`,
 ### Analytics stack roles and the `aws` environment (#1331)
 
 Two more secrets per site, for `analytics-stacks.yml` (deploys the analytics
-stacks when a bump merges) and `analytics-rollup.yml`'s `currency` gate. Their
+stacks when a bump merges), `analytics-rollup.yml`'s `currency` gate and
+`site-stacks-check.yml` (the daily check of all five stacks; its role trust
+must name that workflow too, and a role that cannot be assumed is reported as
+an open `site-stacks` issue). Their
 values are outputs of aws-estate's `site-deploy-bootstrap` stack
 (`infrastructure/site-deploy-bootstrap.yml`), deployed under `admin`:
 
