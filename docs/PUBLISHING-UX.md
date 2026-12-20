@@ -563,7 +563,7 @@ Publishing…, then Live, Hidden or Scheduled.
 |---|---|---|---|---|---|
 | show | `published` is not `false` | This is saved, but it is not on <site> yet. (an edit: "Your changes are saved, but they are not on <site> yet.") | This is on its way to <site>. | Live | Put this on <site>? |
 | takedown | saved `false`, live version `true` | "Hidden" is now on, but this is still on <site>. | This is on its way off <site>. | Hidden | Take this off <site>? It will disappear in about 5 minutes. |
-| hidden | saved `false` otherwise | This is saved, but it will stay off <site> even after you publish … | This is being saved to <site>, but it will stay off the site … | Hidden | "Hidden" is on, so this will be saved but stay off <site>. … Publish it hidden? |
+| hidden | saved `false` otherwise | "Hidden" is on, so you don't need to publish this. Publish would not show it on <site>, only change it from Draft to Hidden. To show it, turn off "Hidden" and Save first, then Publish. | This is being saved to <site>, but it will stay off the site … | Hidden | "Hidden" is on, so you don't need to publish this. Publishing will not show it on <site>, only change it from Draft to Hidden. … Publish it hidden? |
 | scheduled | saved `false`, a future `publish_date`, never shown | This is saved. Click Publish, and it appears on <site> automatically on <date>. | This is being saved to <site>. It appears there automatically on <date>. | Scheduled for <date> | This will appear on <site> automatically on <date>. Publish it now? |
 
 Where the facts come from: `publish-progress.js` reads the PR's own file list

@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.245)
+## Version history (v0.1.0 → v0.1.246)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.246 — The editor's status bar says what Publish does while "Hidden" is on.**
+[#1386](https://github.com/Adam-S-Daniel/cms-platform/pull/1386). A draft with "Hidden" on sat under a Publish button the bar never mentioned. The bar and the "Publish it hidden?" question now say that publishing is not needed, that it would only change the entry from Draft to Hidden, and that showing the entry takes the switch, Save, then Publish. Words only: Publish still never moves the switch, and the takedown and scheduled sentences are unchanged.
 
 **v0.1.245 — A daily read-only check covers all five of a site's hand-deployed AWS stacks, three more stacks carry a template stamp, and a bootstrap redeploy keeps the deployed values it was not told to change.**
 [#1387](https://github.com/Adam-S-Daniel/cms-platform/pull/1387) ([#1343](https://github.com/Adam-S-Daniel/cms-platform/issues/1343)). The bootstrap, oauth-proxy and RUM stacks now record a `TemplateDigest` (and an informational `PlatformRelease`) the way the two analytics stacks already did, and `scripts/analytics_stacks` knows all five. The new `site-stacks-check.yml` reusable and its dispatch-only thin caller run the check daily at 09:31 UTC from the fleet scheduler: it reads each stack's digest, identity parameters and service role, and keeps one `site-stacks` issue per site that it closes once every stack is current. Before the check role can read a stack it reports `unreadable` in that issue rather than failing the run; the run goes red only when the script or `gh` fails. `deploy.py` passes the stack's current service role when it is the shared one or the site's own. `infrastructure/bootstrap/deploy.sh` keeps the deployed value of `HSTS_MAX_AGE_SECONDS`, `HSTS_SCOPE`, `CREATE_APEX_DNS_RECORDS`, `CREATE_OIDC_PROVIDER`, `GITHUB_ORG` and `ADMIN_DOMAIN` when the caller leaves them unset. Nothing deploys these stacks from GitHub. **Consumer effect:** the bump seeds `site-stacks-check.yml` and adds its entry to the site's `scheduler.yml`. It reads the existing `ANALYTICS_STACKS_CHECK_ROLE_ARN` secret and needs aws-estate PR 48's role changes deployed before it can read the three new stacks; until then its issue says `unreadable`. No new secret or variable.
