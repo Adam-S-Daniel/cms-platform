@@ -200,8 +200,8 @@
         var where = window.CMSHostname ? window.CMSHostname.destination() : "this address";
         if (hidden) {
           return (
-            "“Hidden” is on, so Publish will finish this draft but keep it off " + where +
-            ". To show it, turn off “Hidden” and Save first, then Publish."
+            "“Hidden” is on, so Publish will not show this on " + where +
+            ". It only changes this from Draft to Hidden. To show it, turn off “Hidden” and Save first, then Publish."
           );
         }
         // Site in coming-soon mode: the 5-minute promise would be false for

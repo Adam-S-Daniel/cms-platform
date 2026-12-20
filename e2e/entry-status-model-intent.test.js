@@ -122,7 +122,7 @@ test.describe("A — a new post saved with “Hidden” on", () => {
     expect(got.badge).toBe(m.BADGE.DRAFT);
     expect(got.label, "one word; the sentence says it will stay hidden").toBe("Draft");
     expect(got.detail).toBe(
-      "“Hidden” is on, so Publish will finish this draft but keep it off example.com. " +
+      "“Hidden” is on, so Publish will not show this on example.com. It only changes this from Draft to Hidden. " +
         "To show it, turn off “Hidden” and Save first, then Publish.",
     );
   });
@@ -131,7 +131,7 @@ test.describe("A — a new post saved with “Hidden” on", () => {
     const m = loadEntryStatusModel();
     const note = m.confirmNote(facts({ ...STATES.draft, ...A }), HOST);
     expect(note).toBe(
-      "“Hidden” is on, so publishing finishes this draft but keeps it off example.com. " +
+      "“Hidden” is on, so publishing will not show this on example.com. It only changes this from Draft to Hidden. " +
         "To show it instead, click Cancel, turn off “Hidden” and Save, then Publish. Publish it hidden?",
     );
   });
@@ -490,10 +490,10 @@ function loadEditor(barFacts, { toggle, unsaved = false, hiddenSwitch = false } 
 test.describe("the editor — bar and confirmation follow the saved toggle", () => {
   test("A: a saved hidden draft (toggle off) says it stays hidden, and so does the question", () => {
     const ed = loadEditor(facts({ hasOpenPr: true }), { toggle: false });
-    expect(ed.text()).toMatch(/^Draft“Hidden” is on, so Publish will finish this draft but keep it off example\.com\./);
+    expect(ed.text()).toMatch(/^Draft“Hidden” is on, so Publish will not show this on example\.com\./);
     expect(ed.text()).not.toMatch(/put it on/i);
     const asked = ed.confirm();
-    expect(asked).toMatch(/^“Hidden” is on, so publishing finishes this draft but keeps it off example\.com\./);
+    expect(asked).toMatch(/^“Hidden” is on, so publishing will not show this on example\.com\./);
     expect(asked).not.toMatch(/Put this on/);
   });
 
@@ -520,7 +520,7 @@ test.describe("the editor — bar and confirmation follow the saved toggle", () 
 
   test("the Hidden switch is read inverted: on is a hidden draft, off an ordinary one", () => {
     const hidden = loadEditor(facts({ hasOpenPr: true }), { toggle: false, hiddenSwitch: true });
-    expect(hidden.text()).toMatch(/^Draft“Hidden” is on, so Publish will finish this draft but keep it off example\.com\./);
+    expect(hidden.text()).toMatch(/^Draft“Hidden” is on, so Publish will not show this on example\.com\./);
     const shown = loadEditor(facts({ hasOpenPr: true }), { toggle: true, hiddenSwitch: true });
     expect(shown.text()).toMatch(/^DraftThis is saved, but it is not on example\.com yet\./);
     expect(shown.confirm()).toMatch(/^Put this on example\.com\?/);
