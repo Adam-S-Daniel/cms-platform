@@ -1,0 +1,36 @@
+# Thin caller — copied into a site repo as
+# `.github/workflows/site-stacks-check.yml`. The daily check of the site's five
+# stacks (<prefix>-bootstrap, -oauth-proxy, -rum, -analytics, -analytics-api)
+# against the platform release platform.lock pins (cms-platform#1343;
+# docs/SITE-ANALYTICS.md, "The daily five-stack check").
+#
+# Dispatch only: the daily run is this repository's scheduler.yml entry
+# (`scheduler.yml` carries every cron). A stack that is behind or has drifted
+# keeps one open `site-stacks` issue; the run itself stays green. Nothing here
+# deploys.
+#
+# Secret (aws-estate infrastructure/site-deploy-bootstrap.yml output
+# Site<N>AnalyticsCheckRoleArn): ANALYTICS_STACKS_CHECK_ROLE_ARN, the same
+# describe-only role analytics-stacks.yml uses. Without it the run ends green
+# with a notice.
+#
+# Not a required status check, and no concurrency group.
+name: Site stacks check
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+        && format('dispatch — @{0}', github.actor)
+   || format('{0}', github.event_name) }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+
+jobs:
+  check:
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/site-stacks-check.yml@v0.1.243
+    secrets:
+      check_role_arn: ${{ secrets.ANALYTICS_STACKS_CHECK_ROLE_ARN }}
