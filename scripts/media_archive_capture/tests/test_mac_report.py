@@ -39,6 +39,70 @@ def test_an_issue_without_the_marker_is_not_ours():
     assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "created"
 
 
+def _marked(n, labels=True):
+    return {"number": n, "body": report.MARKER + f"\nold{n}", "state": "open",
+            "labels": [{"name": report.LABEL}] if labels else []}
+
+
+def test_creation_does_not_depend_on_labels_sticking(capsys):
+    gh = FakeGitHub(drop_labels=True)
+    rows = [("A", "", "blocked")]
+    assert report.sync_issue(gh, "o/r", rows) == "created"
+    assert report.sync_issue(gh, "o/r", rows) == "unchanged"
+    assert len(gh.issues) == 1
+    assert any(c[0] == "POST" and c[1].endswith("/issues/7/labels") for c in gh.calls)
+    assert "::warning::" not in capsys.readouterr().err
+
+
+def test_a_refused_label_call_warns_and_does_not_refile(capsys):
+    gh = FakeGitHub(drop_labels=True, refuse_labeling=True)
+    rows = [("A", "", "blocked")]
+    assert report.sync_issue(gh, "o/r", rows) == "created"
+    assert report.sync_issue(gh, "o/r", rows) == "unchanged"
+    assert len(gh.issues) == 1
+    err = capsys.readouterr().err
+    assert "::warning::" in err and "HTTP 403" in err and "Issues: write" in err
+
+
+def test_duplicates_are_closed_in_favor_of_the_oldest():
+    gh = FakeGitHub(issues=[_marked(n) for n in (12, 9, 4, 30)])
+    assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "updated"
+    assert [i["number"] for i in gh.issues] == [4]
+    assert gh.issues[0]["body"] == report.body([("A", "", "blocked")])
+    assert sorted(i["number"] for i in gh.closed) == [9, 12, 30]
+    assert all(i["state_reason"] == "duplicate" for i in gh.closed)
+    assert sorted(n for n, _ in gh.comments) == [9, 12, 30]
+    assert all("#4" in text for _, text in gh.comments)
+
+
+def test_duplicates_alone_count_as_an_update():
+    text = report.body([("A", "", "blocked")])
+    gh = FakeGitHub(issues=[{**_marked(1), "body": text}, {**_marked(2), "body": text}])
+    assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "updated"
+    assert [i["number"] for i in gh.issues] == [1]
+
+
+def test_an_empty_list_closes_every_marker_issue():
+    gh = FakeGitHub(issues=[_marked(1), _marked(2), {"number": 3, "body": "other"}])
+    assert report.sync_issue(gh, "o/r", []) == "closed"
+    assert [i["number"] for i in gh.issues] == [3]
+    assert all(i["state_reason"] == "completed" for i in gh.closed)
+
+
+def test_the_marker_issue_is_found_past_the_first_page():
+    others = [{"number": n, "body": "x"} for n in range(100, 200)]
+    gh = FakeGitHub(issues=others + [_marked(5)])
+    assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "updated"
+    assert not any(c[0] == "POST" and c[1].endswith("/issues") for c in gh.calls)
+    pages = [c[1] for c in gh.calls if c[0] == "GET"]
+    assert len(pages) == 2 and "page=2" in pages[1]
+
+
+def test_pull_requests_are_skipped():
+    gh = FakeGitHub(issues=[{**_marked(1), "pull_request": {}}])
+    assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "created"
+
+
 def test_upload_sends_if_none_match_and_never_overwrites():
     s3 = FakeS3()
     day = date(2026, 12, 5)
