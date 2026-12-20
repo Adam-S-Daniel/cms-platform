@@ -1042,9 +1042,18 @@ What it still allows, and why:
 
 - **Inline scripts and styles** (`'unsafe-inline'`). The theme's analytics
   loader and share row, a site's own layout and an HTML embed in a post are
-  inline today. Dropping it from `script-src` is the next step: it would stop
-  a script written into a post from running anywhere, and it needs those
-  scripts moved into files first.
+  inline today. Dropping it from `script-src` would stop a script written
+  into a post from running anywhere, and it needs those scripts moved into
+  files first. **Deferred by the owner on 2026-12-20.** On the production
+  hosts the public pages hold nothing to steal: sign-in and its token live on
+  the admin host, whose `script-src` has no `'unsafe-inline'`. Preview hosts
+  are the exception: each serves its admin next to that build's public pages,
+  so a token from a preview sign-in does sit beside inline scripts (see
+  "Per-PR preview admins are unchanged" above). And dropping it has a cost:
+  an HTML embed with an inline script in a post would stop working. Take it
+  up when a bootstrap redeploy is due for another reason, or if the production
+  public pages come to carry a form, a sign-in or anything else worth
+  protecting.
 - **`connect-src https://api.github.com` and `img-src blob:`**, for the live
   preview page (`/preview/`), which shows an image the editor has uploaded but
   not published by reading it from the entry's branch. On a site whose editor
