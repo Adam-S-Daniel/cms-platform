@@ -637,6 +637,10 @@ const PLATFORM_META_SPECS = [
   // analytics-stacks.yml reusable, analytics-rollup.yml's currency gate and
   // their examples/site callers. Platform tree only.
   "analytics-stacks-workflows.test.js",
+  // #1343 — the daily five-stack check: asserts the shape of the
+  // site-stacks-check.yml reusable, its examples/site caller and its
+  // scheduler entry. Platform tree only.
+  "site-stacks-check-workflow.test.js",
   // The Trends section of /admin/analytics/: serves theme/admin's own files,
   // which a consumer does not have.
   "analytics-trends-page.test.js",

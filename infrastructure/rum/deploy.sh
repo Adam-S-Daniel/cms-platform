@@ -18,6 +18,12 @@
 # After it finishes, copy the AppMonitorId and IdentityPoolId outputs into
 # `_config.yml` under `analytics.cloudwatch_rum`, then deploy the site.
 #
+# Role and boundary (AWS access strategy, cms-platform#1343): run it as the
+# site operator with CFN_SERVICE_ROLE_ARN=<cfn-site-<prefix> ARN> and
+# PERMISSIONS_BOUNDARY_ARN=<boundary-rum-guest-<prefix> ARN>. The daily
+# `Site stacks check` prints this command, with those two as placeholders,
+# when the stack is stale.
+#
 # This script is idempotent — safe to re-run at any time.
 # =============================================================================
 
@@ -50,7 +56,22 @@ command -v aws >/dev/null 2>&1 || error "AWS CLI not found. Install: https://doc
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-info "Deploying stack: ${STACK_NAME} to ${AWS_REGION}"
+# ── The stamps the daily site stacks check compares ────────────────────────
+# A digest of the files this stack is built from, and the platform release
+# they came from. Both land on the guest role's Description, so a stamp-only
+# change is a real update. A digest that cannot be computed stops here, before
+# any AWS call (docs/SITE-ANALYTICS.md, "Keeping the stacks current").
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+command -v python3 >/dev/null 2>&1 || error "python3 not found (it computes the template digest)."
+TEMPLATE_DIGEST="$(PYTHONPATH="$REPO_ROOT/scripts" python3 -P -m analytics_stacks.digest --root "$REPO_ROOT" rum)" \
+  || error "Could not compute the template digest; nothing was deployed."
+[[ "$TEMPLATE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || error "The template digest is malformed; nothing was deployed."
+if ! PLATFORM_RELEASE="$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null)"; then
+  PLATFORM_RELEASE="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || PLATFORM_RELEASE="unknown"
+fi
+[[ "$PLATFORM_RELEASE" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]] || PLATFORM_RELEASE="unknown"
+
+info "Deploying stack: ${STACK_NAME} to ${AWS_REGION} (platform ${PLATFORM_RELEASE})"
 
 # ── Deploy ─────────────────────────────────────────────────────────────────
 # CFN_SERVICE_ROLE_ARN: run the deploy as that CloudFormation service role
@@ -73,6 +94,8 @@ DEPLOY_ARGS+=(
   --parameter-overrides
   "AppMonitorName=${APP_MONITOR_NAME}"
   "Domain=${APEX_DOMAIN}"
+  "PlatformRelease=${PLATFORM_RELEASE}"
+  "TemplateDigest=${TEMPLATE_DIGEST}"
 )
 if [[ -n "${PERMISSIONS_BOUNDARY_ARN+set}" ]]; then
   DEPLOY_ARGS+=("PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}")

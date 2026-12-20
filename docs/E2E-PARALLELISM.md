@@ -29,6 +29,7 @@ in this repo's `skills/`).
 - [The mirror-switch freeze: a bounded index refresh](#the-mirror-switch-freeze-a-bounded-index-refresh-2026-10-28)
 - [Rejected: skipping tests per diff](#rejected-skipping-tests-per-diff)
 - [Rejected: generating the matrix from a setup job](#rejected-generating-the-matrix-from-a-setup-job)
+- [Deferred: one detect job for content-only pull requests](#deferred-one-detect-job-for-content-only-pull-requests-2026-12-20)
 - [Isolation bugs that parallelism exposed](#isolation-bugs-that-parallelism-exposed)
 - [The result](#the-result)
 - [Where the remaining time actually goes (and why to stop here)](#where-the-remaining-time-actually-goes-and-why-to-stop-here)
@@ -455,6 +456,30 @@ project list starts changing often.
 `warm-e2e-apt-cache.yml` does derive its engines from a setup job
 (`node e2e/ci-matrix.js --engines`): it is off every critical path, so the
 serial job costs nobody a wait.
+
+## Deferred: one detect job for content-only pull requests (2026-12-20)
+
+On the content route every one of the 14 `e2e / project` jobs boots, decides
+the route and exits. One job could decide for all of them. The objection above
+(a serial job on every run's critical path) can be avoided: run the detect job
+only when the head branch starts with `cms/`, let the matrix `needs` it under
+`if: always()`, and on any doubt fall back to the in-job routing every job has
+today. Other pull requests would pay nothing.
+
+Deferred by the owner on 2026-12-20, because it would barely shorten a
+publish. The skipped jobs are rarely the last check to finish: on
+jodidaniel.com `site-verify` ends within a second of `e2e / e2e`, and on a
+post publish the parity probe ends later than both. Where `e2e / e2e` was
+last ([adamdaniel.ai 5874](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5874),
+a canary whose parity probe ended early), the next required check had
+finished 7 s before it, so 7 s is the most a fold could have saved. The slow
+publishes that prompted the idea
+(about 14% over 5 minutes on jodidaniel.com) came from overlapping test-loop
+publishes and have not recurred since the 2026-12-18 loop trims. Numbers:
+[`docs/evidence/2026-12-20-git-or-database-publish-wait.md`](evidence/2026-12-20-git-or-database-publish-wait.md).
+
+Take it up if more than 5% of content publishes in a week take over 5 minutes,
+or when jodidaniel.com goes live and its owner's edits become real publishes.
 
 ## Isolation bugs that parallelism exposed
 

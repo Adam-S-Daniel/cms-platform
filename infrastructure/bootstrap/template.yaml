@@ -241,6 +241,21 @@ Parameters:
       AWS access strategy creates roles only with its boundary, so a deploy
       through that role must pass it.
 
+  # Stamps (docs/SITE-ANALYTICS.md, "Keeping the stacks current"). A
+  # parameter alone never reaches a change set (a parameter-only change
+  # counts as "no changes"), so both land on the production deploy role's Description.
+  TemplateDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9a-f]{64}$"
+    Description: "Template digest; deploy.sh sets it"
+
+  PlatformRelease:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9._/+-]{1,100}$"
+    Description: "Platform release; deploy.sh sets it"
+
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   ShouldCreateOIDCProvider: !Equals [!Ref CreateOIDCProvider, "true"]
@@ -1525,6 +1540,8 @@ Resources:
   GitHubActionsRole:
     Type: AWS::IAM::Role
     Properties:
+      # The stamps land here so a stamp-only change is a real update.
+      Description: !Sub "Production deploy ${PlatformRelease} ${TemplateDigest}"
       PermissionsBoundary: !If
         - HasPermissionsBoundary
         - !Ref PermissionsBoundaryArn
