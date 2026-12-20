@@ -25,7 +25,7 @@ def cfg(tmp_path: Path) -> Path:
     return p
 
 
-def world(*, infra_changes=None, api_changes=None, infra_params_=None, api_params_=None) -> FakeAws:
+def world(*, infra_changes=None, api_changes=None, infra_params_=None, api_params_=None, roles=None) -> FakeAws:
     """A stale site: both stacks exist; each change set holds the given changes
     (None: an empty change set)."""
     f = FakeAws()
@@ -37,7 +37,8 @@ def world(*, infra_changes=None, api_changes=None, infra_params_=None, api_param
 
     def describe_stacks(args):
         name = args[args.index("--stack-name") + 1]
-        return ok({"Stacks": [stack(name, stacks[name], status=status[name])]})
+        role = (roles or {}).get(name, f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks")
+        return ok({"Stacks": [stack(name, stacks[name], status=status[name], role=role)]})
 
     def package(args):
         Path(args[args.index("--output-template-file") + 1]).write_text(
@@ -280,3 +281,40 @@ def test_superseded(lock: str, release: str, expected: bool) -> None:
 def test_sanitize_cuts_arns_and_account_ids() -> None:
     text = sanitize(f"Role arn:aws:iam::{ACCOUNT}:role/x not allowed for {ACCOUNT}.")
     assert ACCOUNT not in text and "arn:" not in text
+
+
+# cms-platform#1343: each change set runs as the stack's CURRENT service role.
+OWN_ROLE = f"arn:aws:iam::{ACCOUNT}:role/cfn-site-example-com"
+
+
+def _role_args(f: FakeAws) -> dict[str, str]:
+    return {c[c.index("--stack-name") + 1]: c[c.index("--role-arn") + 1] for c in f.made("cloudformation", "create-change-set")}
+
+
+def test_each_change_set_runs_as_the_stacks_current_role_shared_or_own(cfg: Path, tmp_path: Path) -> None:
+    f = world(infra_changes=ROUTINE_INFRA, api_changes=ROUTINE_API, roles={INFRA: OWN_ROLE})
+    rc, out, _ = prepare(f, cfg, tmp_path)
+    assert rc == 0 and out["route"] == "routine"
+    assert _role_args(f) == {INFRA: OWN_ROLE, API_STACK: f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks"}
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        f"arn:aws:iam::{ACCOUNT}:role/someone-else",
+        f"arn:aws:iam::{ACCOUNT}:role/cfn-site-other-com",  # another site's role
+        f"arn:aws:iam::{ACCOUNT}:role/cfn-site-example-com-extra",
+        f"arn:aws:iam::{ACCOUNT}:role/path/cfn-site-example-com",
+        "",
+    ],
+)
+def test_a_stack_on_another_role_stops_the_run_and_names_no_arn(cfg: Path, tmp_path: Path, capsys, role: str) -> None:
+    f = world(infra_changes=ROUTINE_INFRA, api_changes=ROUTINE_API, roles={API_STACK: role})
+    rc, out, _ = prepare(f, cfg, tmp_path)
+    # The mask command is the one line that carries the id, on purpose.
+    text = "\n".join(l for l in capsys.readouterr().out.splitlines() if not l.startswith("::add-mask::"))
+    assert rc == 1 and "route" not in out
+    assert "deploy it by hand" in text
+    assert "arn:" not in text and ACCOUNT not in text
+    # The infrastructure change set made before the refusal is deleted again.
+    assert f.sets == {}  # type: ignore[attr-defined]

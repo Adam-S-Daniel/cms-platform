@@ -1,0 +1,220 @@
+# Reusable: the daily check of a site's five CloudFormation stacks
+# (cms-platform#1343; docs/SITE-ANALYTICS.md, "The daily five-stack check").
+#
+# WHAT THIS DOES. Once a day (the site's scheduler.yml entry dispatches the
+# thin caller) it reads <prefix>-bootstrap, -oauth-proxy, -rum, -analytics and
+# -analytics-api through the describe-only check role and compares each with
+# the platform release the site pins: the template digest (TemplateDigest;
+# PlatformRelease is informational and not compared), the identity
+# parameters, and whether the stack is on its site's own service role and
+# permissions boundary. Nothing here deploys: the bootstrap, OAuth
+# proxy and RUM stacks are deployed by hand, and the fix for each is printed.
+#
+# THE RESULT IS AN ISSUE, NOT A RED RUN. A stack that is behind or has drifted
+# keeps ONE open issue per site repository (label `site-stacks`) whose body is
+# the report. Findings that change update the body and add one comment; the
+# same findings add nothing; a clean check closes the issue. The job fails
+# only when the check itself cannot run (the script exits non-zero, or the
+# issue API refuses). A check role that cannot be assumed, or cannot read the
+# stacks, is a FINDING: aws-estate's site-deploy-bootstrap may not yet have
+# been deployed with this workflow in the role's trust.
+#
+# WHICH RELEASE. The commit this reusable was called at, resolved from the job
+# context as analytics-stacks.yml does (#424), so the scripts, the templates
+# they digest and the release they stamp are one commit.
+#
+# PUBLIC LOGS AND ISSUES. Site repositories are public. The account id is
+# masked as soon as it is known; the report holds logical ids, states and
+# placeholder ARNs, never a real ARN, physical id or the account id. Nothing
+# from `inputs`, `secrets` or `vars` is interpolated into a `run:` body.
+#
+# NOT a required status context and dispatch-only, so it carries no `paths`
+# filter and no concurrency group (a cancelled run could not block a merge,
+# and one daily run does not race itself).
+name: Site stacks check (reusable)
+
+on:
+  workflow_call:
+    secrets:
+      check_role_arn:
+        description: "The site's stack check role (aws-estate site-deploy-bootstrap output Site<N>AnalyticsCheckRoleArn)."
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    steps:
+      - name: Resolve the platform commit this reusable was called at
+        id: self
+        env:
+          # job.workflow_* through toJSON(job), never directly: actionlint does
+          # not type them yet (scheduled-run-health.yml has the full story).
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")
+          sha=$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")
+          wref=$(jq -r '.workflow_ref // ""' <<<"$JOB_CONTEXT")
+          ref=${wref##*@}
+          ref=${ref#refs/tags/}
+          ref=${ref#refs/heads/}
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$ref" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]]; then
+            echo "::error::the job context does not name the platform commit this workflow was called at; refusing to guess"
+            exit 1
+          fi
+          {
+            echo "repository=$repo"
+            echo "sha=$sha"
+            echo "ref=$ref"
+          } >>"$GITHUB_OUTPUT"
+          echo "Platform release: $ref ($sha)"
+
+      - name: Checkout site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: _config.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the platform scripts and templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          path: .cms-platform
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/analytics_rollup
+            scripts/analytics_stacks
+            scripts/requirements/pyyaml.txt
+            infrastructure/analytics
+            infrastructure/bootstrap
+            infrastructure/rum
+            analytics-api
+            oauth-proxy
+          sparse-checkout-cone-mode: false
+
+      # A pinned runtime, not the runner image's (e2e/workflow-runtime-pinned.test.js).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      # Hashed (#1197): this job holds AWS credentials.
+      - name: Install the YAML parser
+        run: python3 -m pip install --disable-pip-version-check --quiet --require-hashes -r .cms-platform/scripts/requirements/pyyaml.txt
+
+      - name: Look for the check role secret
+        id: settings
+        env:
+          CHECK_ROLE_ARN: ${{ secrets.check_role_arn }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CHECK_ROLE_ARN" ]]; then
+            echo "::notice::the ANALYTICS_STACKS_CHECK_ROLE_ARN secret is not set, so the site's stacks are not checked (docs/SITE-ANALYTICS.md, The daily five-stack check)"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      # A role that cannot be assumed is a finding, not a failed run: the
+      # report below says so and the issue carries it.
+      - name: Assume the stack check role
+        id: assume
+        if: steps.settings.outputs.run == 'true'
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ secrets.check_role_arn }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: Check the stacks
+        id: check
+        if: steps.settings.outputs.run == 'true' && steps.assume.outcome == 'success'
+        env:
+          PYTHONPATH: .cms-platform/scripts
+          REPOSITORY: ${{ github.repository }}
+          RELEASE: ${{ steps.self.outputs.ref }}
+          REPORT: ${{ runner.temp }}/site-stacks-report.md
+        run: |
+          set -euo pipefail
+          python3 -P -m analytics_stacks.check --root .cms-platform --config _config.yml \
+            --repository "$REPOSITORY" --release "$RELEASE" --context daily \
+            --report "$REPORT" --github-output "$GITHUB_OUTPUT"
+
+      - name: Report that the check role could not be assumed
+        id: unassumable
+        if: steps.settings.outputs.run == 'true' && steps.assume.outcome != 'success'
+        env:
+          REPORT: ${{ runner.temp }}/site-stacks-report.md
+        run: |
+          set -euo pipefail
+          {
+            echo "### Site stacks: the check role could not be assumed"
+            echo
+            echo "The daily check could not assume the site's stack check role, so no stack was read."
+            echo
+            echo "### Fix"
+            echo
+            echo "- Deploy aws-estate's \`site-deploy-bootstrap\` stack with the five-stack check role: its trust must name \`site-stacks-check.yml@refs/tags/v*\`, and its output \`Site<N>AnalyticsCheckRoleArn\` must be this repository's \`ANALYTICS_STACKS_CHECK_ROLE_ARN\` secret."
+          } > "$REPORT"
+          echo "state=unreadable" >> "$GITHUB_OUTPUT"
+
+      - name: Keep one issue for the findings
+        if: steps.settings.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.check.outputs.state || steps.unassumable.outputs.state }}
+          REPORT: ${{ runner.temp }}/site-stacks-report.md
+        run: |
+          set -euo pipefail
+          label="site-stacks"
+          marker="<!-- site-stacks-check -->"
+          if [[ -z "$STATE" || ! -s "$REPORT" ]]; then
+            echo "::error::the stack check produced no result"
+            exit 1
+          fi
+          existing_labels="$(gh label list --limit 200 --json name --jq '.[].name')"
+          if ! grep -qxF -- "$label" <<<"$existing_labels"; then
+            gh label create site-stacks --color B60205 --description "A CloudFormation stack is behind the pinned platform release or has drifted"
+          fi
+          number="$(gh issue list --label "$label" --state open --limit 20 --json number,body \
+            --jq "[.[] | select(.body | contains(\"$marker\"))][0].number // empty")"
+          sum="$(sha256sum "$REPORT" | cut -d' ' -f1)"
+          if [[ "$STATE" == "current" ]]; then
+            if [[ -n "$number" ]]; then
+              gh issue comment "$number" --body "Every stack is current again; closing."
+              gh issue close "$number" --reason completed
+            fi
+            echo "Site stacks: current"
+            exit 0
+          fi
+          body="$RUNNER_TEMP/site-stacks-issue.md"
+          {
+            cat "$REPORT"
+            echo
+            echo "<!-- site-stacks-check:sha256=$sum -->"
+            echo "$marker"
+          } > "$body"
+          if [[ -z "$number" ]]; then
+            gh issue create --title "Site stacks are not current" --label "$label" --body-file "$body"
+            echo "Site stacks: $STATE (issue opened)"
+            exit 0
+          fi
+          old="$(gh issue view "$number" --json body --jq .body)"
+          if grep -qF -- "site-stacks-check:sha256=$sum" <<<"$old"; then
+            echo "Site stacks: $STATE (findings unchanged)"
+            exit 0
+          fi
+          gh issue edit "$number" --body-file "$body"
+          gh issue comment "$number" --body "The findings changed; the description above is current."
+          echo "Site stacks: $STATE (issue updated)"

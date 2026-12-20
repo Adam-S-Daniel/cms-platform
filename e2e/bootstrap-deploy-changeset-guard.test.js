@@ -54,6 +54,15 @@
 //     enforce or report-only, explicit or deployed, stops before the deploy,
 //     and so does a describe-stacks failure other than "does not exist".
 //
+//   - cms-platform#1343: HSTS_MAX_AGE_SECONDS, HSTS_SCOPE, CREATE_APEX_DNS_RECORDS,
+//     CREATE_OIDC_PROVIDER, GITHUB_ORG and ADMIN_DOMAIN keep the deployed
+//     stack's value when UNSET (an explicit value wins; a new stack or a stack
+//     without the parameter gets the default; an unreadable stack stops the
+//     deploy before the change set). ADMIN_DOMAIN set to the empty string is
+//     the explicit removal, which is not the same as unset. TemplateDigest and
+//     PlatformRelease are sent, and a digest that cannot be computed stops the
+//     deploy before any aws call.
+//
 // SEALED: PATH is a stub directory plus a private bin of symlinks to the few
 // tools deploy.sh needs, taken from /usr/bin or /bin only; the environment is
 // built from scratch (no AWS_PROFILE, no AWS_ACCESS_KEY_ID, no session token),
@@ -76,6 +85,7 @@ const BOOTSTRAP = path.join(REPO_ROOT, "infrastructure", "bootstrap");
 const DEPLOY = path.join(BOOTSTRAP, "deploy.sh");
 const MINIFIER = path.join(BOOTSTRAP, "minify-template.rb");
 const TEMPLATE = path.join(BOOTSTRAP, "template.yaml");
+const ANALYTICS_STACKS = path.join(REPO_ROOT, "scripts", "analytics_stacks");
 const INLINE_LIMIT_BYTES = 51200;
 const STACK = "example-test-bootstrap";
 // What a site-params.env fixture exports for the OAuth proxy stack.
@@ -114,6 +124,9 @@ const EXPECTED_PARAMETERS = [
   "DeployRoleTrust=split",
   "PermissionsBoundaryArn=",
 ];
+// The stamps follow the list: the release depends on the checkout (a tag, or
+// the commit), the digest is analytics_stacks.digest's for template.yaml.
+const STAMP_PARAMETERS = [/^PlatformRelease=[A-Za-z0-9._/+-]{1,100}$/, /^TemplateDigest=[0-9a-f]{64}$/];
 
 // The tools deploy.sh runs besides aws (bash builtins aside), plus the
 // delegating wrapper's awk and git (it clones a local fixture "platform").
@@ -125,6 +138,15 @@ const SAFE_DIRS = ["/usr/bin", "/bin"];
 // exactly TOOLS.
 const STUB = (bash) => `#!${bash}
 { printf 'CALL\\n'; for a in "$@"; do printf 'ARG\\t%s\\n' "$a"; done; } >>"$STUB_LOG"
+# One canned DescribeStacks answer for a parameter query: "missing-stack" and
+# "denied" play the two failures, anything else is the deployed value.
+emit() {
+  case "$1" in
+    missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
+    denied) echo "An error occurred (AccessDenied) when calling the DescribeStacks operation: User: arn:aws:iam::000000000000:user/example is not authorized" >&2; exit 254 ;;
+    *) echo "$1" ;;
+  esac
+}
 case "$*" in
   "cloudformation deploy "*)
     prev=""
@@ -140,6 +162,12 @@ case "$*" in
       *) printf 'Waiting for changeset to be created..\\nChangeset created successfully. Run the following command to review changes:\\naws cloudformation describe-change-set --change-set-name %s\\n' "$STUB_ARN" ;;
     esac ;;
   "cloudformation describe-change-set "*) printf '%s\\n' "$(<"$STUB_CHANGESET_JSON")" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='HstsMaxAgeSeconds'"*) emit "\${STUB_DEPLOYED_HSTS_MAX_AGE-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='HstsScope'"*) emit "\${STUB_DEPLOYED_HSTS_SCOPE-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='CreateApexDnsRecords'"*) emit "\${STUB_DEPLOYED_APEX_DNS-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='CreateOIDCProvider'"*) emit "\${STUB_DEPLOYED_OIDC-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='GitHubOrg'"*) emit "\${STUB_DEPLOYED_ORG-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='AdminDomainName'"*) emit "\${STUB_DEPLOYED_ADMIN_DOMAIN-}" ;;
   "cloudformation describe-stacks "*"ParameterKey=='AdminCspMode'"*)
     case "\${STUB_DEPLOYED_CSP-report-only}" in
       missing-stack) echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id example does not exist" >&2; exit 254 ;;
@@ -248,6 +276,11 @@ test.beforeAll(() => {
   const pb = path.join(platformRepo, "infrastructure", "bootstrap");
   fs.mkdirSync(pb, { recursive: true });
   for (const f of [DEPLOY, MINIFIER, TEMPLATE]) fs.copyFileSync(f, path.join(pb, path.basename(f)));
+  // deploy.sh computes the template digest with analytics_stacks.digest.
+  fs.mkdirSync(path.join(platformRepo, "scripts", "analytics_stacks"), { recursive: true });
+  for (const f of fs.readdirSync(ANALYTICS_STACKS)) {
+    if (f.endsWith(".py")) fs.copyFileSync(path.join(ANALYTICS_STACKS, f), path.join(platformRepo, "scripts", "analytics_stacks", f));
+  }
   const git = (...args) => {
     const g = spawnSync(path.join(binDir, "git"), ["-C", platformRepo, ...args], { env: sealedEnv({}), encoding: "utf8" });
     if (g.status !== 0) throw new Error(`git ${args[0]} failed: ${g.stderr}`);
@@ -529,7 +562,16 @@ test("deploy sends the minified template inline, never executes, and keeps the c
   const deploys = callsOf(r.calls, "deploy");
   expect(deploys).toHaveLength(1);
   const [deploy] = deploys;
-  expect(overrides(deploy)).toEqual(EXPECTED_PARAMETERS);
+  const params = overrides(deploy);
+  expect(params.slice(0, EXPECTED_PARAMETERS.length)).toEqual(EXPECTED_PARAMETERS);
+  expect(params).toHaveLength(EXPECTED_PARAMETERS.length + STAMP_PARAMETERS.length);
+  STAMP_PARAMETERS.forEach((re, i) => expect(params[EXPECTED_PARAMETERS.length + i]).toMatch(re));
+  const digest = spawnSync("python3", ["-P", "-m", "analytics_stacks.digest", "--root", REPO_ROOT, "bootstrap"], {
+    env: { PATH: process.env.PATH, PYTHONPATH: path.join(REPO_ROOT, "scripts") },
+    encoding: "utf8",
+  });
+  expect(digest.status, digest.stderr).toBe(0);
+  expect(params[params.length - 1]).toBe(`TemplateDigest=${digest.stdout.trim()}`);
   expect(flagValue(deploy, "--stack-name")).toBe(STACK);
   expect(flagValue(deploy, "--region")).toBe("us-east-1");
   expect(flagValue(deploy, "--capabilities")).toBe("CAPABILITY_NAMED_IAM");
@@ -577,9 +619,15 @@ test("the parameters keep passing through when a site sets them", () => {
 // The script reads ./template.yaml next to itself, so a copy of the script
 // and the minifier beside a synthetic template exercises the refusals without
 // any test-only switch in deploy.sh.
+// The synthetic template sits at infrastructure/bootstrap/ of a scratch tree
+// that also has scripts/analytics_stacks, because deploy.sh digests its own
+// template from <script dir>/../.. before anything else.
 function deployBeside(dirName, templateText) {
-  const dir = path.join(scratch, dirName);
+  const root = path.join(scratch, dirName);
+  const dir = path.join(root, "infrastructure", "bootstrap");
   fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.symlinkSync(ANALYTICS_STACKS, path.join(root, "scripts", "analytics_stacks"));
   fs.copyFileSync(DEPLOY, path.join(dir, "deploy.sh"));
   fs.copyFileSync(MINIFIER, path.join(dir, "minify-template.rb"));
   fs.writeFileSync(path.join(dir, "template.yaml"), templateText);
@@ -1111,4 +1159,100 @@ test("CFN_SERVICE_ROLE_ARN: the change set is created as that role, and only the
   const without = runDeploy({ changes: SAFE_CHANGES });
   expect(without.status, without.out).toBe(0);
   expect(callsOf(without.calls, "deploy")[0]).not.toContain("--role-arn");
+});
+
+// ── cms-platform#1343: keep the deployed value of six more parameters ────────
+// [variable, parameter, stub variable, deployed value, explicit value, default]
+const KEPT = [
+  ["HSTS_MAX_AGE_SECONDS", "HstsMaxAgeSeconds", "STUB_DEPLOYED_HSTS_MAX_AGE", "63072000", "300", "31536000"],
+  ["HSTS_SCOPE", "HstsScope", "STUB_DEPLOYED_HSTS_SCOPE", "include-subdomains", "this-host-only", "this-host-only"],
+  ["CREATE_APEX_DNS_RECORDS", "CreateApexDnsRecords", "STUB_DEPLOYED_APEX_DNS", "true", "false", "false"],
+  ["CREATE_OIDC_PROVIDER", "CreateOIDCProvider", "STUB_DEPLOYED_OIDC", "false", "true", "true"],
+  ["GITHUB_ORG", "GitHubOrg", "STUB_DEPLOYED_ORG", "example-org", "other-org", "Adam-S-Daniel"],
+  ["ADMIN_DOMAIN", "AdminDomainName", "STUB_DEPLOYED_ADMIN_DOMAIN", "admin.example.test", "admin.other.test", ""],
+];
+
+for (const [variable, parameter, stub, deployed, explicit, fallback] of KEPT) {
+  test(`${variable} unset: the deployed ${parameter} is kept`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, [stub]: deployed });
+    expect(r.status, r.out).toBe(0);
+    expect(sent(r, parameter)).toEqual([`${parameter}=${deployed}`]);
+    expect(r.out).toContain("kept from deployed stack");
+  });
+
+  test(`${variable} set: the explicit value wins over the deployed one, and the stack is not asked`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, [stub]: deployed, [variable]: explicit });
+    expect(r.status, r.out).toBe(0);
+    expect(sent(r, parameter)).toEqual([`${parameter}=${explicit}`]);
+    const asked = r.calls.filter((c) => c.some((a) => a.includes(`ParameterKey=='${parameter}'`)));
+    expect(asked).toEqual([]);
+  });
+
+  for (const [what, value] of [["a new stack", "missing-stack"], ["a stack without the parameter", ""], ["a stack answering None", "None"]]) {
+    test(`${variable} unset, ${what}: today's default (${JSON.stringify(fallback)})`, () => {
+      const r = runDeploy({ changes: SAFE_CHANGES, [stub]: value });
+      expect(r.status, r.out).toBe(0);
+      expect(sent(r, parameter)).toEqual([`${parameter}=${fallback}`]);
+    });
+  }
+
+  test(`${variable} unset and unreadable: refused before the change set, the CLI's message not echoed`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, [stub]: "denied" });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(`Could not read the deployed ${parameter} of stack ${STACK}`);
+    expect(r.stderr).toContain("nothing was deployed");
+    expect(r.out).not.toContain("arn:aws");
+    expect(r.out).not.toContain(ACCOUNT_ID);
+    expect(callsOf(r.calls, "deploy")).toEqual([]);
+  });
+}
+
+test("ADMIN_DOMAIN set but empty is an explicit removal; unset keeps the deployed host", () => {
+  const removed = runDeploy({ changes: SAFE_CHANGES, ADMIN_DOMAIN: "", STUB_DEPLOYED_ADMIN_DOMAIN: "admin.example.test" });
+  expect(removed.status, removed.out).toBe(0);
+  expect(sent(removed, "AdminDomainName")).toEqual(["AdminDomainName="]);
+  expect(removed.out).toContain("Admin host: none (set by ADMIN_DOMAIN)");
+  const kept = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_ADMIN_DOMAIN: "admin.example.test" });
+  expect(kept.status, kept.out).toBe(0);
+  expect(sent(kept, "AdminDomainName")).toEqual(["AdminDomainName=admin.example.test"]);
+});
+
+test("a kept deployed value is rejected when it is not what the template takes", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES, STUB_DEPLOYED_APEX_DNS: "maybe" });
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain("not true or false");
+  expect(callsOf(r.calls, "deploy")).toEqual([]);
+});
+
+for (const [name, extra, text] of [
+  ["CREATE_APEX_DNS_RECORDS=yes", { CREATE_APEX_DNS_RECORDS: "yes" }, "CREATE_APEX_DNS_RECORDS=yes is not true or false"],
+  ["CREATE_OIDC_PROVIDER=1", { CREATE_OIDC_PROVIDER: "1" }, "CREATE_OIDC_PROVIDER=1 is not true or false"],
+  ["HSTS_SCOPE=everything", { HSTS_SCOPE: "everything" }, "HSTS_SCOPE=everything is not"],
+  ["HSTS_MAX_AGE_SECONDS=a year", { HSTS_MAX_AGE_SECONDS: "a year" }, "is not a whole number"],
+  ["ADMIN_DOMAIN=Not A Host", { ADMIN_DOMAIN: "Not A Host" }, "is not a host name"],
+]) {
+  test(`${name}: refused before any aws call`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, ...extra });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(text);
+    expect(r.calls).toEqual([]);
+  });
+}
+
+test("the stamps: PlatformRelease is the checkout's tag, else its commit", () => {
+  const r = runDeploy({ changes: SAFE_CHANGES });
+  expect(r.status, r.out).toBe(0);
+  const [release] = sent(r, "PlatformRelease");
+  expect(release).toMatch(/^PlatformRelease=(v\d+\.\d+\.\d+[A-Za-z0-9._+-]*|[0-9a-f]{40}|unknown)$/);
+});
+
+test("a digest that cannot be computed stops the deploy before any aws call", () => {
+  const root = path.join(scratch, "nodigest");
+  const dir = path.join(root, "infrastructure", "bootstrap");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of [DEPLOY, MINIFIER, TEMPLATE]) fs.copyFileSync(f, path.join(dir, path.basename(f)));
+  const r = runDeploy({ deployScript: path.join(dir, "deploy.sh") });
+  expect(r.status, r.out).not.toBe(0);
+  expect(r.stderr).toContain("Could not compute the template digest; nothing was deployed.");
+  expect(r.calls).toEqual([]);
 });

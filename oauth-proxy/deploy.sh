@@ -68,6 +68,17 @@ error() {
   exit 1
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The stamp the daily site stacks check compares (docs/SITE-ANALYTICS.md,
+# "Keeping the stacks current"): a digest of lambda.py and template.yaml. It
+# lands on the function's TEMPLATE_DIGEST variable, so a stamp-only change is a
+# real update. Computed first: a digest that cannot be computed stops the
+# deploy before any AWS call, the client secret's write included.
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TEMPLATE_DIGEST="$(PYTHONPATH="$REPO_ROOT/scripts" python3 -P -m analytics_stacks.digest --root "$REPO_ROOT" oauth-proxy)" \
+  || error "Could not compute the template digest; nothing was deployed."
+[[ "$TEMPLATE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || error "The template digest is malformed; nothing was deployed."
+
 # ── Validate the OAuth App credentials (#518) ─────────────────────────────
 # Deploying a placeholder overwrites the live client secret and breaks every
 # sign-in, so refuse the shapes this repo ships as examples: the all-x values
@@ -308,6 +319,7 @@ DEPLOY_ARGS=(
   "GitHubScope=${GITHUB_SCOPE}"
   "FunctionName=${FUNCTION_NAME}"
   "PlatformRelease=${PROXY_RELEASE}"
+  "TemplateDigest=${TEMPLATE_DIGEST}"
 )
 # Omitted when unset: sam then keeps the stack's value on an update (or uses
 # the template's empty default), and no '*' entry got past the check above.

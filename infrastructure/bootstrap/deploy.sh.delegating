@@ -17,9 +17,12 @@
 #      delegate to .cms-platform/infrastructure/bootstrap/deploy.sh.
 #
 # NOTE for a LIVE apex: the platform template gates the apex/www A-records on
-# CreateApexDnsRecords (DEFAULT false, safe for pre-go-live sites). Once your
-# site is live at its apex, export CREATE_APEX_DNS_RECORDS=true (here or in
-# site-params.env) so a redeploy never deletes the production apex/www records.
+# CreateApexDnsRecords (DEFAULT false, safe for pre-go-live sites). The platform
+# script keeps the DEPLOYED value of CREATE_APEX_DNS_RECORDS (and of
+# CREATE_OIDC_PROVIDER, GITHUB_ORG, ADMIN_DOMAIN, HSTS_MAX_AGE_SECONDS and
+# HSTS_SCOPE) when you set none, so a redeploy no longer deletes a live apex
+# for want of an export. Set CREATE_APEX_DNS_RECORDS=true (here or in
+# site-params.env) for the FIRST deploy that makes the records, or to pin it.
 # The platform script creates a change set, prints it, and refuses to execute
 # one that removes or replaces a resource unless ALLOW_DESTRUCTIVE_CHANGES=1.
 #

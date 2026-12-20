@@ -144,6 +144,12 @@ secrets-scan.yml:
   schedules:
     - cron: "0 7 * * 0"
 
+site-stacks-check.yml:
+  # 09:31 UTC daily, after the 06:17 analytics rollup and the 08:xx health
+  # audits, off the hour. A finding opens an issue; the run stays green.
+  schedules:
+    - cron: "31 9 * * *"
+
 sweep-stale-cms-prs.yml:
   schedules:
     - cron: "0 4 * * *"

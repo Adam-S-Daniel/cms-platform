@@ -66,6 +66,17 @@ Parameters:
       The cms-platform tag (or commit) this proxy was deployed from. deploy.sh
       sets it and /health reports it, so a person can name the live build.
 
+  # The stamp the daily site stacks check compares (docs/SITE-ANALYTICS.md,
+  # "Keeping the stacks current"). It lands on the function's environment
+  # (TEMPLATE_DIGEST), so a stamp-only change is a real update.
+  TemplateDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9a-f]{64}$"
+    Description: >
+      sha256 of lambda.py and template.yaml (scripts/analytics_stacks/digest.py).
+      deploy.sh sets it.
+
   PermissionsBoundaryArn:
     Type: String
     Default: ""
@@ -91,6 +102,7 @@ Globals:
         SITE_APEX:            !Ref SiteApex
         GITHUB_SCOPE:         !Ref GitHubScope
         PLATFORM_RELEASE:     !Ref PlatformRelease
+        TEMPLATE_DIGEST:      !Ref TemplateDigest
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]

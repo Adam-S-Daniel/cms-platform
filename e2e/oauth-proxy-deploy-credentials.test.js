@@ -165,11 +165,11 @@ function readCalls(log) {
   return calls;
 }
 
-function runDeploy(extra) {
+function runDeploy(extra, script = DEPLOY) {
   const env = sealedEnv(extra);
   fs.rmSync(env.STUB_LOG, { force: true });
   for (const ext of ["", ".path", ".mode"]) fs.rmSync(env.STUB_STDIN + ext, { force: true });
-  const r = spawnSync(bash, [DEPLOY], { env, encoding: "utf8" });
+  const r = spawnSync(bash, [script], { env, encoding: "utf8" });
   const stdins = fs.existsSync(env.STUB_STDIN)
     ? fs.readFileSync(env.STUB_STDIN, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
     : [];
@@ -610,3 +610,26 @@ for (const [label, extra, message] of [
     expect(r.calls).toEqual([]);
   });
 }
+
+// cms-platform#1343: the stamp the daily site stacks check compares.
+test("TemplateDigest is analytics_stacks.digest's value for the proxy's two files", () => {
+  const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "absent" });
+  expect(r.status, r.out).toBe(0);
+  const digest = spawnSync("python3", ["-P", "-m", "analytics_stacks.digest", "--root", REPO_ROOT, "oauth-proxy"], {
+    env: { PATH: process.env.PATH, PYTHONPATH: path.join(REPO_ROOT, "scripts") },
+    encoding: "utf8",
+  });
+  expect(digest.status, digest.stderr).toBe(0);
+  expect(digest.stdout.trim()).toMatch(/^[0-9a-f]{64}$/);
+  expect(overrides(samDeploy(r.calls))).toContain(`TemplateDigest=${digest.stdout.trim()}`);
+});
+
+test("a digest that cannot be computed stops the deploy before any aws or sam call, the secret's write included", () => {
+  const dir = path.join(scratch, "nodigest", "oauth-proxy");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(DEPLOY, path.join(dir, "deploy.sh"));
+  const r = runDeploy({ GITHUB_CLIENT_ID: FAKE_ID, GITHUB_CLIENT_SECRET: FAKE_SECRET, STUB_STACK: "absent" }, path.join(dir, "deploy.sh"));
+  expect(r.status, r.out).not.toBe(0);
+  expect(r.stderr).toContain("Could not compute the template digest; nothing was deployed.");
+  expect(r.calls).toEqual([]);
+});

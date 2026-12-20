@@ -416,8 +416,10 @@ unattended, the rest at the `aws` environment.
 1. The platform release and the consumer bumps. The bump seeds
    `analytics-rollup.yml` into each site, and it stays a no-op there until a site
    sets `cms.analytics`.
-2. The AWS access strategy's CloudFormation service role (`cfn-site-stacks`)
-   and boundary policy (`boundary-site-stacks`) exist (aws-estate). Both deploy
+2. The AWS access strategy's CloudFormation service role (`cfn-site-<prefix>`,
+   formerly the shared `cfn-site-stacks`) and boundary policy
+   (`boundary-site-<prefix>`, formerly `boundary-site-stacks`) exist (aws-estate;
+   The daily five-stack check says which stacks are not on them yet). Both deploy
    scripts take them:
    - `CFN_SERVICE_ROLE_ARN` (or `--role-arn`) is passed to CloudFormation's
      `--role-arn` only when it is set.
@@ -571,12 +573,76 @@ overwritten object.
 The summary lists logical ids, actions, replacement flags and property
 names, never ARNs, physical ids or the account id.
 
+## The daily five-stack check
+
+A site has five stacks, and only the analytics pair is deployed by a workflow.
+`<prefix>-bootstrap`, `<prefix>-oauth-proxy` and `<prefix>-rum` are deployed by
+hand, so nothing told anyone when a release left them behind (#1343).
+`site-stacks-check.yml` (thin caller `examples/site/.github/workflows/
+site-stacks-check.yml`, dispatched daily by the site's `scheduler.yml`
+entry) reads all five through the same describe-only check role and compares
+each with the platform release `platform.lock` pins. It deploys nothing.
+
+**Stamps on the hand-deployed stacks.** Each takes `TemplateDigest` and
+`PlatformRelease`, landing on a resource property (the bootstrap stack's
+production deploy role `Description`, the RUM guest role's `Description`, the
+OAuth proxy functions' `TEMPLATE_DIGEST` and `PLATFORM_RELEASE`
+environment), so a stamp-only change is a real update. The digest covers the
+stack's deployed files (`scripts/analytics_stacks/digest.py` takes
+`bootstrap`, `oauth-proxy`, `rum`, `infrastructure` or `api`); a test fails when another
+deployed file lands in a folder without joining its list. The three hand
+`deploy.sh` scripts compute the digest first and stop before any AWS write
+when they cannot.
+
+**Which stacks are expected.** Bootstrap and OAuth proxy always. RUM only when
+the site sets `analytics.cloudwatch_rum.app_monitor_id` (top level of
+`_config.yml`). The analytics pair only when `cms.analytics` is set. A stack
+that is absent and not expected is not a finding; one that exists is always
+checked.
+
+**Per-site role and boundary.** Each site deploys through its own
+`cfn-site-<prefix>` role under `boundary-site-<prefix>`, and RUM's guest role
+under `boundary-rum-guest-<prefix>`, replacing the shared `cfn-site-stacks` and
+`boundary-site-stacks`. While the old names are still deployed, `rollup` and
+`stacks` accept either; `daily` reports a stack still on the shared names as
+`stale` ("not yet on its site's service role/boundary"), which is the
+migration list. `deploy.py` passes a stack's current RoleARN to CloudFormation
+only when it is `cfn-site-stacks` or the site's own `cfn-site-<prefix>`;
+any other role stops the deploy.
+
+| State | Meaning |
+|---|---|
+| `current` | every expected stack matches |
+| `stale` | a stamp is empty or differs, or the stack is still on the shared role or boundary |
+| `drift` | an identity parameter differs: bootstrap `GitHubOrg`, `GitHubRepo`, `ResourcePrefix`, `ProductionDomainName`; OAuth proxy `SiteApex`, `FunctionName`; RUM `AppMonitorName`, `Domain` |
+| `blocked` | a stack is missing, unsettled, or on an unexpected role or boundary |
+| `unreadable` | the check role cannot assume or read the stacks (aws-estate's `site-deploy-bootstrap` is not yet deployed with the five-stack role) |
+
+**The result.** The run stays green. A state other than `current` keeps one
+open issue labelled `site-stacks` in the site repository, whose body is the
+report: a table, and one hand-deploy command per stack to fix, written with
+placeholder ARNs (the repository is public; take the real ones from
+`site-deploy-bootstrap`'s outputs). A changed finding list edits the body and
+adds one comment; an unchanged one adds nothing; `current` closes it. The run
+fails only when the check itself cannot run (a script error or the issue API
+refusing). The role secret is the same `ANALYTICS_STACKS_CHECK_ROLE_ARN`;
+unset, the run is green with a notice.
+
+**Hand deploys keep what is deployed.** `infrastructure/bootstrap/deploy.sh`
+keeps the stack's deployed `HstsMaxAgeSeconds`, `HstsScope`,
+`CreateApexDnsRecords`, `CreateOidcProvider`, `GitHubOrg` and `AdminDomainName`
+when the caller sets none of `HSTS_MAX_AGE_SECONDS`, `HSTS_SCOPE`,
+`CREATE_APEX_DNS_RECORDS`, `CREATE_OIDC_PROVIDER`, `GITHUB_ORG`, `ADMIN_DOMAIN`.
+An explicit value wins; a new stack gets the default; a stack it cannot read
+stops the deploy with nothing deployed. `ADMIN_DOMAIN=` (set, empty) still
+removes the admin host, which is not the same as unset.
+
 The roles are aws-estate's, per site, named outside the site prefix so
 `cfn-site-stacks` cannot change them:
 
 | Role | Trust | May |
 |---|---|---|
-| `gha-analytics-check-<prefix>` | `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `ref` `refs/heads/main`; the repository and owner ids; `job_workflow_ref` `analytics-rollup.yml` or `analytics-stacks.yml` `@refs/tags/v*` | `cloudformation:DescribeStacks` on the two analytics stacks |
+| `gha-analytics-check-<prefix>` | `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `ref` `refs/heads/main`; the repository and owner ids; `job_workflow_ref` `analytics-rollup.yml`, `analytics-stacks.yml` or `site-stacks-check.yml` `@refs/tags/v*` | `cloudformation:DescribeStacks` on the site's five stacks (`<prefix>-bootstrap`, `-oauth-proxy`, `-rum`, `-analytics`, `-analytics-api`) |
 | `gha-analytics-deploy-<prefix>` | `sub` the main branch or `environment:aws`; `ref` `refs/heads/main`; the ids; `job_workflow_ref` `analytics-stacks.yml@refs/tags/v*` | create change sets on the two stacks only with `cfn-site-stacks` as the role (plus the Serverless transform); describe, run and delete them; describe the stacks; pass `cfn-site-stacks`; `s3:PutObject` on `<prefix>-cfn-artifacts/analytics-api/*` |
 
 The unattended path relaxes aws-estate's per-change approval for routine
