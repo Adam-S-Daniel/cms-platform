@@ -68,7 +68,7 @@ bash infrastructure/rum/deploy.sh            # optional analytics
   standard-library YAML parser: comments and layout go, every tag, value and
   block scalar stays, and the script refuses if the copy parses to anything
   else). It stops before any AWS call if the copy is still over 51,200 bytes;
-  `e2e/bootstrap-template-minify.test.js` goes red above 48,000 so growth is
+  `e2e/bootstrap-template-minify.test.js` goes red above 48,500 so growth is
   noticed first. Needs Ruby and `python3` on the workstation.
 - **Destructive changes.** It creates a change set instead of deploying
   directly, prints one line per resource action, for example

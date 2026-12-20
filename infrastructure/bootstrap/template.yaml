@@ -248,16 +248,13 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^$|^[0-9a-f]{64}$"
-    Description: >
-      sha256 of the files this stack was built from
-      (scripts/analytics_stacks/digest.py). deploy.sh sets it; the daily site
-      stacks check compares it with the platform's.
+    Description: "Template digest; deploy.sh sets it"
 
   PlatformRelease:
     Type: String
     Default: ""
     AllowedPattern: "^$|^[A-Za-z0-9._/+-]{1,100}$"
-    Description: "The cms-platform tag or commit this stack was deployed from"
+    Description: "Platform release; deploy.sh sets it"
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
@@ -1544,7 +1541,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       # The stamps land here so a stamp-only change is a real update.
-      Description: !Sub "Production deploy (platform ${PlatformRelease}, template ${TemplateDigest})"
+      Description: !Sub "Production deploy ${PlatformRelease} ${TemplateDigest}"
       PermissionsBoundary: !If
         - HasPermissionsBoundary
         - !Ref PermissionsBoundaryArn
