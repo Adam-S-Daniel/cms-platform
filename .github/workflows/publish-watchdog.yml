@@ -172,7 +172,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Ensure the default issue label exists
         # The label name is a literal on purpose: e2e/preview-only-label-
         # description.test.js bans a `run:` step creating a label from a

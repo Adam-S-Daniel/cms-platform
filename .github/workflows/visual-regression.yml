@@ -172,7 +172,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Fetch history to the merge base
         # Fetches origin/$BASE and deepens the shallow checkout until the
         # merge base of origin/$BASE and HEAD is PROVEN (no shallow boundary
@@ -420,7 +420,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install npm dependencies
         working-directory: .cms-platform/e2e

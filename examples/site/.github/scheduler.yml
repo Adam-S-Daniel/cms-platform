@@ -114,8 +114,19 @@ page-frame-live.yml:
     dry_run: "false"
 
 publish-scheduled-posts.yml:
+  # 14:00 UTC daily: every job (due posts, past events, PDF copies). At the
+  # quarter-hours (:02, :17, :32, :47) the run checks only for due posts, so
+  # a post shows within about 15 minutes of its Publish Date. 14:02 is left
+  # out so the posts-only run never overlaps the full one. A site with no
+  # posts collection can drop the two posts-only entries.
   schedules:
     - cron: "0 14 * * *"
+    - cron: "2,17,32,47 0-13,15-23 * * *"
+      inputs:
+        only: posts
+    - cron: "17,32,47 14 * * *"
+      inputs:
+        only: posts
 
 publish-watchdog.yml:
   # Every 6 hours at an off-peak minute; lag does not matter for a catch-all.

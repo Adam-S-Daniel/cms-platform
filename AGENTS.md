@@ -46,7 +46,7 @@ same Jekyll + Decap + AWS stack and improvements sync **both ways**. Design:
 (consumer 1) and **jodidaniel.com** (consumer 2, a single-page
 bio).
 
-**Current release: `v0.1.243`** (`v0.1.0`–`v0.1.243` are tagged; cut one with
+**Current release: `v0.1.244`** (`v0.1.0`–`v0.1.244` are tagged; cut one with
 `gh workflow run release.yml -f version=vX.Y.Z`). The bump is ONE atomic edit in
 the release PR, before the dispatch: this line, both plugin manifests
 (`plugin.json` + `.claude-plugin/plugin.json`), the `docs/VERSION-HISTORY.md`
@@ -61,18 +61,10 @@ PR (a manifest `version` change, or a `release/*` branch) also needs
 reviewer independent of the author after reviewing that head (#526 criterion 3,
 owner decision 2026-10-05): the REQUIRED `release-review-gate` check fails
 without it, and a new push makes the stamp stale.
-Before a stable tag, `release.yml` also requires open draft candidate PR numbers
-for BOTH consumers, each pinned to the dispatched platform commit's full SHA.
-`scripts/release-candidate-gate.js` validates their own required results and all
-e2e/site-verifier work jobs while production pins stay fixed. Missing, skipped,
-failed or cancelled validation refuses promotion. One `release-candidates.yml`
-dispatch on `main` prepares both drafts through `platform-bump`'s
-`candidate_sha` mode, once each consumer's caller has it. A stable `release.yml`
-dispatch with both candidate PR inputs empty chains it: it opens the drafts,
-waits for `scripts/release-candidate-wait.js` to see the gate pass (or stops at
-the first failure), then runs the unchanged release job (#898). See
-[`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) for preparing the drafts and the
-`release-candidate-results` artifact; prereleases bypass this stable gate.
+A stable tag also needs both consumers' draft candidate PRs green against the
+dispatched commit (`scripts/release-candidate-gate.js`; a `release.yml` dispatch
+with no candidate inputs opens them itself, #898); prereleases bypass it. →
+[`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) § "Releases: the review stamp and the candidate gate".
 
 ## The model
 
@@ -175,11 +167,9 @@ lets Decap authenticate and read but silently fails every persist (#26). →
 
 ## Publishing is presented as nine overlapping statuses (#329 follow-on)
 
-An editor meets nine notions of "published" across four systems, two invisible:
-the nine required checks and a MANUAL `regression-review` gate that parks a publish
-with no error in `/admin`. All five phases shipped in **v0.1.96**
-(`one-door-publish.js`, `publish-button.js`, `publish-progress.js`, and the one
-derivation `entry-status-model.js`). Rules that outlive them: no shim paints a
+Nine notions of "published" across four systems, two invisible (the required
+checks and the MANUAL `regression-review` gate); collapsed in **v0.1.96**
+(`entry-status-model.js` is the one derivation). Rules that outlive them: no shim paints a
 `position: fixed` overlay over the toolbar (§2.3); a banner on the editor route
 needs `cms-notice-band` (#412); a re-arm removes the label first; hiding a
 control RETARGETS selectors matching it by ROLE AND NAME; `mergeable` is absent
@@ -256,32 +246,19 @@ that drift piecemeal — a stale `platform_ref` once silently ran a
 `platform-release-and-bump` skill) before changing
 `check-platform-pin-consistency.js` or `platform-bump.yml`'s seeding.
 
-### A caller naming the version twice must name it the same twice (#283)
+### Pin rules that outlive their incidents
 
-A fleet caller naming it in both `uses:@` and `platform_ref:` gets half-bumped
-by Dependabot and reports green having run an old script
-(`docs/PIN-CONSISTENCY.md` § Pin AGREEMENT). **#424 removed the second
-reference** for `scheduled-run-health.yml`, which checks its script out at
-`job.workflow_repository`@`job.workflow_sha`. Never put `inputs.platform_ref`
-back into that checkout. Never drop a fleet repo's cms-platform Dependabot
-`ignore` before its caller deletes `platform_ref`. →
-`docs/FLEET-CALLER-CURRENCY.md`.
-
-### Dependabot must not bump ANY cms-platform reference (#242, #244)
-
-`platform-bump` owns the version atomically in ONE PR; a Dependabot bump sees
-one slice and skews it. Both consumers and `examples/site` carry an UNSCOPED
-`ignore` — `cms-platform-theme` under `bundler` (#242),
-`Adam-S-Daniel/cms-platform/*` under `github-actions` (#244) — lint-locked. →
-`docs/SYNC.md`.
-
-### A pin carries no version comment - lint-locked (2026-08-20)
-
-The managed half of this file states the rule;
-`e2e/action-pin-comment-lint.test.js` (platform, in `PLATFORM_META_SPECS`) and
-`e2e/consumer-action-pin-comment-lint.test.js` (consumer, deliberately NOT
-registered — the #244 lesson) stop it drifting back, both driving
-`e2e/pin-comment-rules.js`, which PARSES.
+- **A caller naming the version twice names it the same twice** (#283):
+  `scheduled-run-health.yml` checks its script out at
+  `job.workflow_repository`@`job.workflow_sha` (#424); never put
+  `inputs.platform_ref` back, nor drop a fleet repo's cms-platform Dependabot
+  `ignore` before its caller deletes `platform_ref`. →
+  `docs/FLEET-CALLER-CURRENCY.md`.
+- **Dependabot bumps NO cms-platform reference** (#242, #244): both consumers
+  and `examples/site` carry an unscoped, lint-locked `ignore` under `bundler`
+  and `github-actions`, since `platform-bump` owns the version. → `docs/SYNC.md`.
+- **A pin carries no version comment**, lint-locked for platform and consumer
+  (the consumer lint deliberately unregistered). → `docs/PIN-CONSISTENCY.md`.
 
 ### No `actions.lock` here or in either consumer ([ADR 0024](https://github.com/Adam-S-Daniel/_agent-guidance/blob/main/docs/decisions/0024-actions-pin-through-lockfiles.md))
 
@@ -312,14 +289,10 @@ from the lint's `repos:` FAILS. → `docs/CONSUMER-COMPATIBILITY.md`.
 
 ## Editorial-workflow label audit (v0.1.6; self-heal + label-at-creation v0.1.48)
 
-Decap re-runs its label migration — the persistent "adding labels to N of your
-Editorial Workflow entries" dialog — on **every** `/admin` load while an open
-`cms/*` PR is missing its `decap-cms/<status>` label.
-`scripts/audit-editorial-labels.js --fix` (the reusable's default since v0.1.48)
-SELF-HEALS and fails only when a fix didn't stick (why detect-only was the wrong
-contract: `docs/CI-INVARIANTS.md`). The caller MUST pass `--repo
-${{ github.repository }}` (v0.1.16) and `pull-requests: write`. →
-`docs/CI-INVARIANTS.md`.
+An open `cms/*` PR missing its `decap-cms/<status>` label makes Decap show its
+"adding labels" dialog on every `/admin` load; `scripts/audit-editorial-labels.js
+--fix` self-heals it, and the caller MUST pass `--repo ${{ github.repository }}`
+and `pull-requests: write`. → `docs/CI-INVARIANTS.md`.
 
 ## Dependabot batch-strand re-arm sweep (#118-122 postmortem)
 
@@ -334,13 +307,12 @@ Scheduled workflows fail silently, so a broken daily audit can run red for
 weeks. → `docs/CI-INVARIANTS.md` before changing `scheduled-run-health.yml` or
 `audit-scheduled-runs.js`.
 
-## E2E parallelism — one CI job per Playwright project (v0.1.68-v0.1.70)
+## E2E parallelism and the prod loops
 
-`e2e-tests.yml` runs one CI job per Playwright project (the two admin projects
-split into three jobs each), and the install restores apt's `.deb`s from a
-cache only the default branch saves (consumers seed it daily with
-`warm-e2e-apt-cache.yml`). All of it rests on counter-intuitive worker-count,
-shard and apt measurements that are easy to undo. → `docs/E2E-PARALLELISM.md`.
+One CI job per Playwright project and a default-branch-only apt cache rest on
+measurements that are easy to undo → `docs/E2E-PARALLELISM.md`. The real-prod
+loops share a mutual-exclusion lane, a recursion gate and a merge-aware deploy
+diagnostic → `docs/CI-INVARIANTS.md`.
 
 ## A cancelled required check blocks the merge (#1815, #285, #289)
 
@@ -369,21 +341,16 @@ crons to `scheduler.yml`, all in the bump commit, or pin-consistency fails (`wor
 
 ## Self-CI lanes
 
-`.github/workflows/self-ci.yml` is this repo's merge gate. Six lanes, all
-REQUIRED: **actionlint**, **ruby-theme-specs**, **node-unit-lints** (pure-fs
-`e2e/*.test.js`, DENY list), **plugin-validate** (NON-STRICT deliberately),
-**python-unit-tests** and **cfn-lint** (no `continue-on-error` since #525). Four
-more required contexts come from siblings: `agent-checks`, `scan / scan`, **`fixture-e2e`**
-(#527: the `@lane: local` specs against the two
-`e2e/fixture-site*` fixtures; legs in `docs/CONTRIBUTING.md`) and
-**`release-review-gate`** (#526: the review stamp above; the one PR workflow
-that fires on `edited`, because the stamp is a body edit).
-→ `docs/CONTRIBUTING.md`.
+`self-ci.yml` is the merge gate: six REQUIRED lanes (**actionlint**,
+**ruby-theme-specs**, **node-unit-lints**, **plugin-validate** (non-strict on
+purpose), **python-unit-tests**, **cfn-lint**), plus required `agent-checks`,
+`scan / scan`, **`fixture-e2e`** (#527) and **`release-review-gate`** (#526, the
+one PR workflow firing on `edited`). → `docs/CONTRIBUTING.md`.
 
 | PR/push workflow | Salient paths |
 |---|---|
 | `self-ci.yml`, `self-secrets-scan.yml` | all (required; no filter; skill gates in-job: `skills/`, `docs/skill-impact.md`, `scripts/skill_gates/`); a push to main skips five lanes in-job when nothing they read changed (`docs/CONTRIBUTING.md`) |
-| `self-fixture-e2e.yml` | in-job deny-list: all but `docs/`, `infrastructure/`, `oauth-proxy/`, `scripts/{cross_post,media_discovery,skill_gates}/`, `.githooks/`, `skills.lock`, `LICENSE`, `*.md` outside `e2e/fixture-site*/`; a push to main uses the same list on `before..after`, and runs in full on an empty, all-zero or failed diff |
+| `self-fixture-e2e.yml` | all, with an in-job deny-list of paths no fixture spec reads (list and push-to-main rule: `docs/CONTRIBUTING.md`) |
 | `self-release-review-gate.yml` | all (required; in-job: enforces only on a release-bearing PR, success otherwise) |
 | `self-dependabot-auto-merge.yml` | all (an actuator, skipped unless Dependabot) |
 | `agent-checks.yml` | all (required; fleet-synced; no filter, `pull_request` incl. `edited`, `push` to main) |
@@ -413,24 +380,15 @@ workflow in ALL THREE repos run after the last real push and latest SUCCESS (her
 when a named verifier exits 0 (consumer bump: `scripts/verify-consumer-pins.sh`).
 → `docs/CONTRIBUTING.md`.
 
-## E2E workflow matrix (ported)
-
-The real-prod loops (`cms-publish-loop-prod`/`-host`, `cms-media-roundtrip`)
-share a hard-mutual-exclusion concurrency lane, a recursion gate that runs only
-the host loop on a bump-only push, and a deploy-lane diagnostic that asks whether the PR merged
-before blaming the deploy chain. → `docs/CI-INVARIANTS.md` (and the
-`ci-watcher-loops` / `cms-stuck-pr-triage` skills).
-
 ## Consumers
 
 - **adamdaniel.ai** — consumer 1, user-owned, the dogfood: gem-delivered admin
   and the daily editorial-label-audit; its trigger history is in
   `docs/evidence/skill-and-agents-narratives.md`.
-- **jodidaniel.com** — consumer 2, org-owned, a SINGLE-PAGE bio: 10 per-section
-  collections (6 folder ones, all `output:false` except `media`; 4 file ones
-  reading `_data/*.yml`), `cms.base_collections: []`, and `_data/settings.yml`
-  `site_live` (default `false`) keeping prod in coming-soon mode; go-live is jodidaniel
-  #26. Its CMS automation runs on a **`CMS_E2E_PAT` repo secret**.
+- **jodidaniel.com** — consumer 2, org-owned, a SINGLE-PAGE bio with
+  `cms.base_collections: []`, held in coming-soon mode by `_data/settings.yml`
+  `site_live` until its go-live (jodidaniel #26); its own `AGENTS.md` has the
+  content model. CMS automation runs on a **`CMS_E2E_PAT` repo secret**.
 
 ## Operations: the short rules (→ `docs/OPERATIONS.md` for each how-to)
 

@@ -1,7 +1,8 @@
 # Reusable: publish due scheduled posts via the platform's own PR +
 # auto-merge path.
 #
-# A consuming site calls this from a thin daily-cron caller (see
+# A consuming site calls this from a thin caller the fleet scheduler
+# dispatches daily, and every 15 minutes with `only: posts` (see
 # examples/site/.github/workflows/publish-scheduled-posts.yml). The
 # platform-owned scripts/publish_scheduled_posts.py flips
 # `published: false → true` on every `_posts/*.md` whose `publish_date`
@@ -75,6 +76,13 @@ on:
       platform_ref:
         type: string
         default: main
+      # "" (the default) runs every job. "posts" runs only `publish`, for a
+      # site that checks for due posts every 15 minutes: `past-events` and
+      # `pdf-archive` (a 50-minute job that fetches pages and files an issue)
+      # stay on the daily full run (cms-platform#1274, item 5).
+      only:
+        type: string
+        default: ""
     secrets:
       CMS_E2E_PAT:
         required: false
@@ -93,8 +101,16 @@ permissions:
   contents: read
 
 jobs:
+  # The stacking guard below is check-then-act, so two overlapping runs (a
+  # late dispatch, a manual run beside a scheduled one) could each open a PR
+  # flipping the same posts; the loser would conflict, stay open, and make
+  # the guard skip every later run. The group queues them instead. Not a
+  # required check, so a superseded pending run ending `cancelled` is harmless.
   publish:
     runs-on: ubuntu-latest
+    concurrency:
+      group: scheduled-publish-${{ github.repository }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -305,6 +321,7 @@ jobs:
   # browser script hides it) but stayed under "Upcoming Events" in /admin
   # and never reached the list of past talks.
   past-events:
+    if: inputs.only != 'posts'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -489,6 +506,7 @@ jobs:
   # exchange. The job group keeps a dispatched run from racing the cron run
   # into two uploads of one item; nothing here is a required check.
   pdf-archive:
+    if: inputs.only != 'posts'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     concurrency:
@@ -604,7 +622,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       # e2e/package-lock.json pins @playwright/test 1.65.1, which installs
