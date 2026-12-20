@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from analytics_stacks import ALL_STACKS, API, BOOTSTRAP, INFRASTRUCTURE, OAUTH_PROXY, RUM
+from analytics_stacks import ALL_STACKS, RUM
 from analytics_stacks.aws import Aws
 from analytics_stacks.check import main, report, run, run_all
 from analytics_stacks.digest import stack_digest
