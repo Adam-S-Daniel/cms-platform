@@ -10,8 +10,8 @@ the why, so nobody re-measures or re-proposes a ruled-out option.
 | Do not fold the 14 skipped `e2e / project` jobs into one | deferred by the owner | [`docs/E2E-PARALLELISM.md`](../E2E-PARALLELISM.md#deferred-one-detect-job-for-content-only-pull-requests-2026-12-20) |
 | Do not drop `'unsafe-inline'` from the public `script-src` | deferred by the owner | [`docs/ADMIN-AUTH-SECURITY.md`](../ADMIN-AUTH-SECURITY.md), "What it still allows, and why" |
 | Site stacks: one daily check for all five; the bootstrap, sign-in and RUM stacks keep deploying by hand | decided by the owner; to build | [#1343](https://github.com/Adam-S-Daniel/cms-platform/issues/1343) |
-| Check for due scheduled posts every 15 minutes, not once a day | recommended; to build | [#1274](https://github.com/Adam-S-Daniel/cms-platform/issues/1274), item 5 |
-| Move CI from Node 20 to Node 24 | recommended; to build | [#1375](https://github.com/Adam-S-Daniel/cms-platform/issues/1375) |
+| Check for due scheduled posts every 15 minutes, not once a day | recommended; the owner has not answered | [#1274](https://github.com/Adam-S-Daniel/cms-platform/issues/1274), item 5 |
+| Move CI from Node 20 to Node 24 | recommended; the owner has not answered | [#1375](https://github.com/Adam-S-Daniel/cms-platform/issues/1375) |
 
 ## 1. What a publish waits on (measured 2026-12-18)
 
@@ -29,8 +29,9 @@ test-loop publishes, not an editor's.
 - On jodidaniel.com about 14% of publishes took over 5 minutes. Each pull
   request starts about 45 CI jobs, and overlapping test-loop publishes ran the
   organization out of runners.
-- A scheduled post went out at the next daily check (9 AM US Eastern), so up
-  to 24 hours after its `publish_date`. This was the largest single wait.
+- A scheduled post went out at the next daily check (14:00 UTC, 9 AM US
+  Eastern in winter), so up to 24 hours after its `publish_date`. This was the
+  largest single wait.
 - Not measured: how long `/admin` takes to load, and when a CloudFront
   invalidation completes.
 
@@ -38,18 +39,21 @@ test-loop publishes, not an editor's.
 
 After the 2026-12-18 loop trims
 ([`2026-12-18-loop-volume-and-deploy-cost.md`](2026-12-18-loop-volume-and-deploy-cost.md)).
-`cms/` pull requests opened since 2026-12-19 00:00 UTC, open to merge:
+`cms/` pull requests opened from 2026-12-19 00:00 UTC to 2026-12-20 14:00 UTC,
+open to merge:
 
 | Site | Count | Median | p90 | Max |
 |---|---|---|---|---|
 | jodidaniel.com | 15 | 87 s | 95 s | 100 s |
 | adamdaniel.ai | 27 | 85 s | 114 s | 128 s |
 
-None took over 5 minutes on either site. The sample is small.
+None took over 5 minutes on either site. The sample is small, and every pull
+request in it came from a test loop, a canary or a fixture; none was an
+editor's.
 
 Step by step, on single pull requests:
 
-- **A real post publish**
+- **A post publish by the unpublish-canary loop**
   ([adamdaniel.ai 5879](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5879),
   merged at 102 s). The last required check was `parity / parity`. Its work
   job, `parity-probe`, ran from 10 s to 90 s: Node setup 5 s, two dependency
@@ -62,16 +66,29 @@ Step by step, on single pull requests:
   `site-verify / site-verify` at 79 s. The 14 `e2e / project` jobs, each of
   which only decides the route and exits, started between 10 s and 52 s as
   runners came free. The preview deploy finished at 88 s, after the merge.
+- **A canary publish with a short parity probe**
+  ([adamdaniel.ai 5874](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5874),
+  merged at 58 s). The probe ended at 33 s, so the last required check was
+  `e2e / e2e` at 55 s. The next was `visual-regression / approve-regression`
+  at 48 s. The preview deploy finished at 53 s.
 
 Two things follow:
 
-1. **The preview deploy is not what a publish waits on.** The parity probe's
-   own setup takes longer than the preview takes to deploy. Dropping previews
-   for content, or running the parity specs against a site built inside CI,
-   would save about nothing.
-2. **With Git and Decap kept, about 10 to 20 s is left to trim** (a cached
-   browser and one dependency install in the parity probe), not the 45 s
-   sketched on 2026-12-18.
+1. **The preview deploy is not what a publish waits on today.** The parity
+   probe's own setup takes longer than the preview takes to deploy. On 5879
+   the preview was ready 17 s before the probe asked for it. On
+   [5876](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5876) it
+   finished at 55 s, about 4 s before a probe on the same schedule would ask.
+   Dropping previews for content, or running the parity specs against a site
+   built inside CI, would save about nothing as things stand.
+2. **With the pull request and its checks kept, under 20 s is left to trim,
+   and the preview deploy caps it.** One dependency install instead of two in
+   the parity probe is about 8 s. Caching its browser download is at most
+   about 10 s more, and was measured and rejected on 2026-09-30
+   ([`docs/E2E-PARALLELISM.md`](../E2E-PARALLELISM.md#rejected-caching-the-browser-install)).
+   A probe that set up faster would then wait on the preview, so the gain is
+   no more than that margin, 4 to 17 s here. The first estimate, made on
+   2026-12-18 before these step timings were read, was 45 s.
 
 ## 3. The options, and why each was turned down
 
@@ -81,7 +98,7 @@ GitHub Actions is free on public repositories. Upkeep and what is lost did.
 
 **A. Keep Decap and Git, cut the wait.** Three parts, judged one by one:
 
-- *Trim the pull request checks.* Section 2 shows the gain is 10 to 20 s, so
+- *Trim the pull request checks.* Section 2 shows the gain is under 20 s, so
   it is not a project. The one structural trim, folding the skipped e2e jobs,
   is deferred with a trigger
   ([`docs/E2E-PARALLELISM.md`](../E2E-PARALLELISM.md#deferred-one-detect-job-for-content-only-pull-requests-2026-12-20)).
@@ -92,7 +109,8 @@ GitHub Actions is free on public repositories. Upkeep and what is lost did.
   after the edit is on `main`, so a bad edit would block the deploy instead of
   the merge. Decap's drafts (a pull request per entry), the per-post preview
   and the status words in `/admin` would all need rework. It would save
-  about 75 s a publish, the time the checks take; the price is the checks.
+  about 75 s a publish, most of the 85 s the checks and auto-merge take; the
+  price is the checks.
 - *Check for due scheduled posts every 15 minutes.* Recommended and tracked
   in issue 1274. It removes the largest wait and needs no change of
   architecture.
@@ -106,8 +124,8 @@ pull request checks and the `/admin` work built on Decap.
 **C. A database with pages rendered on request.** Turned down. It is the
 fastest: a save is live at once. But it puts a server on the public path of
 two sites that are static files today, with dependencies to patch, a firewall
-to pay for again (about $9 a month; the last one was deleted on 2026-11-30)
-and a new way for reads to fail.
+to pay for again (the account's last one cost about $9 a month and has been
+removed) and a new way for reads to fail.
 
 **D. Git stays the record, and a Save also goes live directly.** Turned down.
 It makes two write paths that can disagree about what is live, and content

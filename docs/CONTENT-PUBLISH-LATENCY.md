@@ -2,7 +2,8 @@
 
 **Status: a content route shipped on 2026-11-19 (v0.1.181), simpler than the
 2026-10 proposal the owner shelved on 2026-10-02.** "What shipped" is the
-system as it is; everything after it is historical record.
+system as it is, "The 2026-12 migration question" is a standing decision, and
+the rest is historical record.
 
 Contents:
 
@@ -10,6 +11,7 @@ Contents:
 - [The 2026-10 proposal (historical)](#the-2026-10-proposal-historical-shelved-2026-10-02-superseded-above)
 - [Constraints a revival must respect](#constraints-a-revival-must-respect)
 - [Defects found that outlive the shelving](#defects-found-that-outlive-the-shelving)
+- [The 2026-12 migration question](#the-2026-12-migration-question-decided-2026-12-20-stay-on-git-and-decap)
 - [Re-measuring](#re-measuring)
 
 ## What shipped
@@ -261,10 +263,12 @@ on 2026-12-20. The numbers and all four options:
   before it merges, and drafts, previews and the `/admin` status words all
   rest on that pull request.
 - **Why the wait is acceptable.** A content publish merges about 85 s after
-  Save and is live about 45 s later. Since the 2026-12-18 loop trims none has
-  taken over 5 minutes on either site.
-- **Previews stay.** The preview deploy finishes before the parity probe needs
-  it, so dropping it for content would not shorten a publish.
+  Save and is live about 45 to 55 s later. Since the 2026-12-18 loop trims
+  none has taken over 5 minutes on either site. Both numbers come from
+  test-loop publishes; no editor's publish fell in the sample.
+- **Dropping the preview for content would not help** (a finding of the
+  measurement, not an owner decision). The preview deploy finishes before the
+  parity probe needs it, by 4 to 17 s on the pull requests measured.
 - **The one change recommended out of it:** check for due scheduled posts
   every 15 minutes instead of once a day
   ([#1274](https://github.com/Adam-S-Daniel/cms-platform/issues/1274), item 5).
