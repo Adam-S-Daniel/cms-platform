@@ -246,6 +246,36 @@ fixed-width iframe, or the
 [owner's acceptance](https://github.com/Adam-S-Daniel/cms-platform/issues/540#issuecomment-5986221705)
 of fixtures plus consumer CI instead.
 
+## The 2026-12 migration question (decided 2026-12-20: stay on Git and Decap)
+
+Asked on 2026-12-18: how much of a publish's wait comes from keeping content in
+Git, and would a database remove it? Measured, weighed and decided by the owner
+on 2026-12-20. The numbers and all four options:
+[`docs/evidence/2026-12-20-git-or-database-publish-wait.md`](evidence/2026-12-20-git-or-database-publish-wait.md).
+
+- **Publishing stays on Git and Decap.** No database behind the editor, no page
+  rendered on request, and no save that goes live outside Git.
+- **Content does not commit straight to `main`.** It would save about 75 s a
+  publish, and it would cost the things that time buys: `consumer-main` has no
+  bypass actor by design, the checks on a `cms/` pull request catch a bad edit
+  before it merges, and drafts, previews and the `/admin` status words all
+  rest on that pull request.
+- **Why the wait is acceptable.** A content publish merges about 85 s after
+  Save and is live about 45 s later. Since the 2026-12-18 loop trims none has
+  taken over 5 minutes on either site.
+- **Previews stay.** The preview deploy finishes before the parity probe needs
+  it, so dropping it for content would not shorten a publish.
+- **The one change taken:** check for due scheduled posts every 15 minutes
+  instead of once a day
+  ([#1274](https://github.com/Adam-S-Daniel/cms-platform/issues/1274), item 5).
+  A daily check was the largest wait and needs no migration to remove.
+- **Deferred:** folding the skipped `e2e / project` jobs into one. See
+  [Deferred: one detect job for content-only pull requests](E2E-PARALLELISM.md#deferred-one-detect-job-for-content-only-pull-requests-2026-12-20).
+
+Reopen it only on one of the triggers in section 4 of the evidence file: slow
+publishes return, an editor needs a save live in seconds, or real publishes
+become frequent.
+
 ## Re-measuring
 
 Job and step durations: see
