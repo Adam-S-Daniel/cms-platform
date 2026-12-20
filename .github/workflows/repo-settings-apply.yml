@@ -177,6 +177,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        timeout-minutes: 5
         with:
           node-version: '20'
 
@@ -352,6 +353,7 @@ jobs:
       # Pinned: the verifier below runs under node, and ubuntu-latest's default
       # Node moves with the image (actions/runner-images#14748).
       - name: Set up Node
+        timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"
@@ -405,6 +407,7 @@ jobs:
       # Pinned: the verifier below runs under node, and ubuntu-latest's default
       # Node moves with the image (actions/runner-images#14748).
       - name: Set up Node
+        timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"
@@ -447,6 +450,7 @@ jobs:
       # default Node moves from 22 to 24 with Ubuntu 26.04,
       # actions/runner-images#14748).
       - name: Set up Node
+        timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "20"

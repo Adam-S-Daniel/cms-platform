@@ -39,9 +39,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("./base");
+const { loadWorkflow } = require("./workflow-yaml-utils");
 
 const HARNESS = __dirname;
-const WORKFLOWS = path.join(HARNESS, "..", ".github", "workflows");
 const MIN = 60 * 1000;
 
 const MEDIA_SPEC = "cms-media-roundtrip.spec.js";
@@ -106,12 +106,15 @@ function extenderMaxTotalExtendMs() {
   return resolveMs(m[1], src);
 }
 
-// The media loop's job `timeout-minutes:` in cms-media-roundtrip.yml.
-function jobTimeoutMinutes(wf) {
-  const src = fs.readFileSync(path.join(WORKFLOWS, wf), "utf8");
-  const m = src.match(/timeout-minutes:\s*(\d+)/);
-  if (!m) throw new Error(`cms-loop-budget-alignment: no timeout-minutes in ${wf}`);
-  return Number(m[1]);
+// The loop JOB's own `timeout-minutes:`, read from the parsed workflow. A
+// first-match text scan returned 5, the step-level wall on the recursion
+// gate's setup-node (e2e/setup-node-bounded.test.js), not the job's.
+function jobTimeoutMinutes(wf, job) {
+  const wall = ((loadWorkflow(wf).jobs || {})[job] || {})["timeout-minutes"];
+  if (!Number.isInteger(wall)) {
+    throw new Error(`cms-loop-budget-alignment: job ${job} in ${wf} has no whole-number timeout-minutes`);
+  }
+  return wall;
 }
 
 test.describe("#1815 real-prod loop budget alignment — media >= prod-mutate", () => {
@@ -171,15 +174,22 @@ test.describe("#1815 real-prod loop budget alignment — media >= prod-mutate", 
   test("#215 worst case: TEST_TIMEOUT_MS spans MIN reflect leg + the extender's max total extension", () => {
     const cap = extenderMaxTotalExtendMs();
     const loops = [
-      { spec: MEDIA_SPEC, src: mediaSrc, minReflect: mediaMinReflect, wf: "cms-media-roundtrip.yml" },
+      {
+        spec: MEDIA_SPEC,
+        src: mediaSrc,
+        minReflect: mediaMinReflect,
+        wf: "cms-media-roundtrip.yml",
+        job: "media-roundtrip",
+      },
       {
         spec: PRODMUTATE_SPEC,
         src: prodSrc,
         minReflect: prodMinReflect,
         wf: "cms-publish-loop-prod.yml",
+        job: "prod-mutate",
       },
     ];
-    for (const { spec, src, minReflect, wf } of loops) {
+    for (const { spec, src, minReflect, wf, job } of loops) {
       const tt = testTimeout(src);
       expect(
         tt,
@@ -188,7 +198,7 @@ test.describe("#1815 real-prod loop budget alignment — media >= prod-mutate", 
           `(${cap / MIN}min) — otherwise Playwright kills the test mid-extension and the run ` +
           `reports "Test timeout" instead of the extender's own verdict (#215).`,
       ).toBeGreaterThanOrEqual(minReflect + cap);
-      const jobMin = jobTimeoutMinutes(wf);
+      const jobMin = jobTimeoutMinutes(wf, job);
       expect(
         jobMin,
         `${wf}'s timeout-minutes (${jobMin}) must still accommodate ${spec}'s TEST_TIMEOUT_MS ` +
@@ -199,7 +209,7 @@ test.describe("#1815 real-prod loop budget alignment — media >= prod-mutate", 
 
   test("media job timeout-minutes accommodates its TEST_TIMEOUT_MS", () => {
     const mediaTT = testTimeout(mediaSrc);
-    const jobMin = jobTimeoutMinutes("cms-media-roundtrip.yml");
+    const jobMin = jobTimeoutMinutes("cms-media-roundtrip.yml", "media-roundtrip");
     expect(
       jobMin,
       `cms-media-roundtrip.yml's timeout-minutes (${jobMin}) must be >= the spec's ` +

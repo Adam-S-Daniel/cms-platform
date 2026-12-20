@@ -86,6 +86,7 @@ jobs:
           sparse-checkout-cone-mode: false
           path: .cms-platform
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        timeout-minutes: 5
         with:
           node-version: "20"
       - name: Install the YAML parser

@@ -614,6 +614,71 @@ eviction, org cancellation policy.
 the runner-starvation carve-out is a cancelled shape, and that audit scans
 `schedule`/`push`, while this failure is on `pull_request`.
 
+### A step that downloads Node carries its own wall (#1375)
+
+**Every `actions/setup-node` step has a step-level `timeout-minutes`: 5, or 2
+in a job walled at 5 minutes or less.** A step killed at its own wall is a
+FAILED step, so its job and check run end `failure` within minutes. A job
+killed at its JOB wall ends `cancelled`, the conclusion the rule above
+forbids, and a job with no wall waits for GitHub's 360 minutes. Measured with
+three one-minute walls on a scratch branch (run 50568359880):
+
+| Wall | Step | Job and check run |
+|---|---|---|
+| step `timeout-minutes` | `failure`: "The action '<name>' has timed out after 1 minutes." | `failure`; the later step is skipped |
+| the same step with `continue-on-error: true` | outcome `failure`, conclusion `success` | `success`; the later step runs |
+| job `timeout-minutes` | `cancelled`: "The operation was canceled." | `cancelled` |
+
+**The stall (2026-12-18, both consumers on v0.1.242).** The workflows ask for
+Node 20. The `ubuntu-26.04` image does not carry it (its tool cache holds 22,
+24 and 26), so every setup-node step downloads it. Five jobs stalled there
+between 20:23 and 21:32 UTC, out of the 906 setup-node steps in each site's
+600 runs up to 22:28 UTC that evening:
+
+| Job | Setup Node ran | Ended by |
+|---|---|---|
+| jodidaniel.com `e2e / project (chromium-mobile)` (job 155433783190) | 44 min 57 s | the 45-minute job wall: `cancelled` |
+| adamdaniel.ai `e2e / project (chromium-large-text)` (155438332073) | 22 min 3 s | a cancel of the run |
+| adamdaniel.ai `prerelease-guard / prerelease-guard` (155447600926), a required check with no job wall | 6 min 52 s | a cancel of the run |
+| adamdaniel.ai `preview-media / media-probe` (155455024885) | 8 min 31 s | a cancel of the run |
+| adamdaniel.ai `signal / signal` (155474434811) | 4 min 56 s | the 5-minute job wall: `cancelled` |
+
+In the first four, the first download request hung until the action's own
+"Request timeout" six minutes later, its retry succeeded within 20 seconds,
+the step printed `node: v20.20.2`, and then the step never exited (38 minutes
+more in the first row); the fifth met its job wall while that first request
+still hung. Thirteen sibling project jobs of that jodidaniel.com run set Node
+up in 3 to 5 seconds in the same half minute: a stall is one connection's bad
+luck, not a slow network. This repo's own runs
+show none (0 of 571 steps over the 400 runs to 2026-12-19, and none in its 60
+cancelled runs since June).
+
+**Why 5.** A healthy step takes seconds: those 571 ran 3 s to 62 s (median 5 s,
+p99 11 s; the 62 s one was a slow download that finished), and the sites' 901
+healthy steps in the incident hours ran 2 s to 37 s. No larger number rescues
+a stalled step, because it hangs after its work is done; five minutes is about
+five times the slowest healthy step and under the action's six-minute request
+timeout. **Why not a retry.** A second setup-node behind `continue-on-error`
+would turn a stall into a two-minute delay, but it doubles 49 steps and their
+`with:` blocks for an event seen on one day. Asking for a Node version the
+image already holds removes the download, and with it the stall.
+
+`e2e/setup-node-bounded.test.js` locks the rule, and two shapes a bare "has a
+timeout" check would miss:
+
+- **A job wall at or below the step wall fires first**, and the job ends
+  `cancelled` after all (the last row above). Hence 2 in the four jobs walled
+  at 5 minutes or less.
+- **A composite action's step cannot carry `timeout-minutes`**: the runner's
+  action schema has no such key. `repo-settings-converge` runs setup-node, so
+  each job that calls it must first run a bounded setup-node for the same
+  version; the composite's copy is then served from the runner's tool cache
+  ("Found in cache @ /opt/hostedtoolcache/node/20.20.2/x64", job 154719757138)
+  and downloads nothing.
+
+Not covered: the other steps that fetch from the network (checkout,
+setup-ruby, cache and artifact steps).
+
 ## A required context has one publisher (#1276)
 
 A REQUIRED context must be reported by exactly one workflow per head commit.

@@ -135,6 +135,7 @@ jobs:
 
       - name: Setup Node
         if: steps.pr.outputs.number != ''
+        timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '20'
