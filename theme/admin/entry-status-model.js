@@ -253,8 +253,8 @@
       );
     }
     return (
-      "“" + TOGGLE_LABEL + "” is on, so publishing will not show this on " + dest.noun +
-      ". It only changes this from " + STATUS_LABELS[STATUS.DRAFT] + " to " +
+      "“" + TOGGLE_LABEL + "” is on, so you don’t need to publish this. Publishing will not show it on " +
+      dest.noun + ", only change it from " + STATUS_LABELS[STATUS.DRAFT] + " to " +
       STATUS_LABELS[STATUS.HIDDEN] + ". To show it instead, click Cancel, turn off “" + TOGGLE_LABEL + "” and Save, then Publish. " +
       "Publish it hidden?" + later
     );
@@ -716,8 +716,8 @@
           ". Click Publish to take it off " + dest.noun + "." + later;
       } else if (intent === INTENT.HIDDEN) {
         draftDetail =
-          "“" + TOGGLE_LABEL + "” is on, so Publish will not show this on " + dest.noun +
-          ". It only changes this from " + STATUS_LABELS[STATUS.DRAFT] + " to " +
+          "“" + TOGGLE_LABEL + "” is on, so you don’t need to publish this. Publish would not show it on " +
+          dest.noun + ", only change it from " + STATUS_LABELS[STATUS.DRAFT] + " to " +
           STATUS_LABELS[STATUS.HIDDEN] + ". To show it, turn off “" + TOGGLE_LABEL +
           "” and Save first, then Publish." + later;
       } else if (intent === INTENT.SCHEDULED) {
