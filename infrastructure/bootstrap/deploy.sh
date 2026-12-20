@@ -20,6 +20,23 @@
 # If a GitHub OIDC provider already exists in this account:
 #   CREATE_OIDC_PROVIDER=false bash infrastructure/bootstrap/deploy.sh
 #
+# Keep-the-deployed-value rule (cms-platform#1343): for HSTS_MAX_AGE_SECONDS,
+# HSTS_SCOPE, CREATE_APEX_DNS_RECORDS, CREATE_OIDC_PROVIDER, GITHUB_ORG and
+# ADMIN_DOMAIN an explicit value always wins; UNSET keeps the deployed stack's
+# value (a redeploy that forgets one never removes a live apex's DNS records or
+# its admin host, or flips an HSTS policy); only a stack that does not exist
+# yet (or has no such parameter) gets the default (HSTS 31536000 and
+# this-host-only, CREATE_APEX_DNS_RECORDS=false, CREATE_OIDC_PROVIDER=true,
+# GITHUB_ORG=Adam-S-Daniel, no admin host). A stack that cannot be read stops
+# the deploy before anything is changed. ADMIN_DOMAIN tells SET-BUT-EMPTY (an
+# explicit removal, the rollback `ADMIN_DOMAIN= bash infrastructure/bootstrap/deploy.sh`)
+# from UNSET (keep); for the other five an empty value counts as unset.
+#
+# Stamps: the script passes TemplateDigest (analytics_stacks.digest over
+# template.yaml) and PlatformRelease (this checkout's release tag, else its
+# commit) so the daily site stacks check can tell a current stack from a stale
+# one. A digest that cannot be computed stops the deploy before any AWS call.
+#
 # Stack name: BOOTSTRAP_STACK_NAME, default <prefix>-bootstrap. STACK_NAME is
 # NOT read as this stack's name: site-params.env exports it for the OAuth proxy
 # stack, and a bootstrap stack created under that name would be all Add
@@ -93,7 +110,9 @@ set -euo pipefail
 
 # Site parameters. Export per site (the scaffolder writes these); only
 # GITHUB_REPO + APEX_DOMAIN are required, the rest derive sensibly.
-GITHUB_ORG="${GITHUB_ORG:-Adam-S-Daniel}"
+# Unset (or empty) = keep the deployed stack's GitHubOrg, resolved below
+# (Adam-S-Daniel for a new stack).
+GITHUB_ORG="${GITHUB_ORG:-}"
 GITHUB_REPO="${GITHUB_REPO:?set GITHUB_REPO, e.g. example.com}"
 APEX_DOMAIN="${APEX_DOMAIN:?set APEX_DOMAIN, e.g. example.com}"
 RESOURCE_PREFIX="${RESOURCE_PREFIX:-$(printf '%s' "$APEX_DOMAIN" | tr '.' '-')}"
@@ -105,19 +124,23 @@ PRODUCTION_BUCKET="${PRODUCTION_BUCKET:-${RESOURCE_PREFIX}-production}"
 # existing site a new bucket on its next bootstrap redeploy, which nobody asked
 # for. Set it to opt in; see docs/MEDIA-ARCHIVE.md.
 MEDIA_ARCHIVE_BUCKET="${MEDIA_ARCHIVE_BUCKET:-}"
-# OPTIONAL editor host on its own origin, e.g. admin.<apex> (#517). Unset = off;
-# a redeploy WITHOUT it removes a host that was set. See
-# docs/ADMIN-AUTH-SECURITY.md.
-ADMIN_DOMAIN="${ADMIN_DOMAIN:-}"
+# OPTIONAL editor host on its own origin, e.g. admin.<apex> (#517). Unset keeps
+# the deployed stack's host (none for a new stack); SET to the empty string
+# removes it. Read below with `${ADMIN_DOMAIN+set}`, so do not default it here.
+# See docs/ADMIN-AUTH-SECURITY.md.
 PREVIEW_DOMAIN="${PREVIEW_DOMAIN:-*.${APEX_DOMAIN}}"
 DEFAULT_BOOTSTRAP_STACK_NAME="${RESOURCE_PREFIX}-bootstrap"
 AWS_REGION="${AWS_REGION:-us-east-1}"
-CREATE_OIDC_PROVIDER="${CREATE_OIDC_PROVIDER:-true}"
+# Unset (or empty) = keep the deployed stack's value, resolved below
+# (CREATE_OIDC_PROVIDER true and CREATE_APEX_DNS_RECORDS false for a new stack).
+CREATE_OIDC_PROVIDER="${CREATE_OIDC_PROVIDER:-}"
+CREATE_APEX_DNS_RECORDS="${CREATE_APEX_DNS_RECORDS:-}"
 HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-}"
-# Security headers (cms-platform#515); defaults match the template's. See
+# Security headers (cms-platform#515). Unset (or empty) = keep the deployed
+# stack's value, resolved below; a new stack gets the template's defaults. See
 # docs/ADMIN-AUTH-SECURITY.md before widening HSTS_SCOPE or enforcing the CSP.
-HSTS_MAX_AGE_SECONDS="${HSTS_MAX_AGE_SECONDS:-31536000}"
-HSTS_SCOPE="${HSTS_SCOPE:-this-host-only}"
+HSTS_MAX_AGE_SECONDS="${HSTS_MAX_AGE_SECONDS:-}"
+HSTS_SCOPE="${HSTS_SCOPE:-}"
 # Unset (or empty) = keep the deployed stack's AdminCspMode, resolved below.
 ADMIN_CSP_MODE="${ADMIN_CSP_MODE:-}"
 # Same for the public pages' policy (cms-platform#1067).
@@ -164,6 +187,24 @@ case "$DEPLOY_ROLE_TRUST" in
   "" | split | shared) ;;
   *) error "DEPLOY_ROLE_TRUST=${DEPLOY_ROLE_TRUST} is not split or shared; nothing was deployed. Unset it to keep the deployed stack's value." ;;
 esac
+case "$CREATE_OIDC_PROVIDER" in
+  "" | true | false) ;;
+  *) error "CREATE_OIDC_PROVIDER=${CREATE_OIDC_PROVIDER} is not true or false; nothing was deployed. Unset it to keep the deployed stack's value." ;;
+esac
+case "$CREATE_APEX_DNS_RECORDS" in
+  "" | true | false) ;;
+  *) error "CREATE_APEX_DNS_RECORDS=${CREATE_APEX_DNS_RECORDS} is not true or false; nothing was deployed. Unset it to keep the deployed stack's value." ;;
+esac
+case "$HSTS_SCOPE" in
+  "" | this-host-only | include-subdomains | include-subdomains-preload) ;;
+  *) error "HSTS_SCOPE=${HSTS_SCOPE} is not this-host-only, include-subdomains or include-subdomains-preload; nothing was deployed. Unset it to keep the deployed stack's value." ;;
+esac
+if [[ -n "$HSTS_MAX_AGE_SECONDS" && ! "$HSTS_MAX_AGE_SECONDS" =~ ^[0-9]+$ ]]; then
+  error "HSTS_MAX_AGE_SECONDS=${HSTS_MAX_AGE_SECONDS} is not a whole number of seconds; nothing was deployed. Unset it to keep the deployed stack's value."
+fi
+if [[ -n "${ADMIN_DOMAIN+set}" && -n "$ADMIN_DOMAIN" && ! "$ADMIN_DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
+  error "ADMIN_DOMAIN=${ADMIN_DOMAIN} is not a host name; nothing was deployed. Unset it to keep the deployed stack's host, or set it to the empty string to remove it."
+fi
 # The template's AllowedPattern refuses these too, but only after a change set
 # is created; say it here, before any AWS call.
 if [[ "${PUBLIC_CSP_CONNECT_SRC-}" == *[\;,\"$'\r\n']* ]]; then
@@ -216,6 +257,19 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# ── The stamps the daily site stacks check compares ────────────────────────
+# Both land on the production deploy role's Description, so a stamp-only change
+# is a real update. A digest that cannot be computed stops here, before any
+# AWS call (docs/SITE-ANALYTICS.md, "Keeping the stacks current").
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+TEMPLATE_DIGEST="$(PYTHONPATH="$REPO_ROOT/scripts" python3 -P -m analytics_stacks.digest --root "$REPO_ROOT" bootstrap)" \
+  || error "Could not compute the template digest; nothing was deployed."
+[[ "$TEMPLATE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || error "The template digest is malformed; nothing was deployed."
+if ! PLATFORM_RELEASE="$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null)"; then
+  PLATFORM_RELEASE="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || PLATFORM_RELEASE="unknown"
+fi
+[[ "$PLATFORM_RELEASE" =~ ^[A-Za-z0-9._/+-]{1,100}$ ]] || PLATFORM_RELEASE="unknown"
+
 # ── Minify the template so it can be sent inline ───────────────────────────
 # Done before ANY aws call, so an over-size template stops here with nothing
 # touched. minify-template.rb refuses itself if its output would parse to
@@ -233,8 +287,7 @@ fi
 
 info "Deploying stack: ${BOOTSTRAP_STACK_NAME} to ${AWS_REGION}"
 info "Template: ${TEMPLATE_BYTES} bytes minified (inline limit ${INLINE_LIMIT_BYTES})"
-info "Create OIDC provider: ${CREATE_OIDC_PROVIDER}"
-info "HSTS: max-age=${HSTS_MAX_AGE_SECONDS}, ${HSTS_SCOPE}"
+info "Platform release: ${PLATFORM_RELEASE}"
 
 # ── Resolve the admin CSP mode ─────────────────────────────────────────────
 # Read the deployed value rather than leaning on `deploy`'s UsePreviousValue
@@ -293,6 +346,47 @@ deployed_parameter() {
     return 1
   fi
 }
+
+# ── Keep the deployed value of six more parameters (cms-platform#1343) ─────
+# resolve_kept <VARIABLE> <ParameterKey> <default for a new stack> <label>:
+# an explicit (non-empty) value wins; otherwise the deployed stack's value is
+# kept, and the default applies only when the stack does not exist or does not
+# have the parameter. A stack that cannot be read stops the deploy: a guess
+# could remove a live apex's DNS records, its admin host or its HSTS policy.
+resolve_kept() {
+  local var="$1" key="$2" default="$3" label="$4" deployed
+  if [[ -n "${!var}" ]]; then
+    info "${label}: ${!var} (set by ${var})"
+    return 0
+  fi
+  deployed="$(deployed_parameter "$key")" \
+    || error "Could not read the deployed ${key} of stack ${BOOTSTRAP_STACK_NAME}, and guessing could change a live site; nothing was deployed. Check the AWS session, or set ${var} explicitly."
+  if [[ -n "$deployed" ]]; then
+    printf -v "$var" '%s' "$deployed"
+    info "${label}: ${deployed} (kept from deployed stack)"
+  else
+    printf -v "$var" '%s' "$default"
+    info "${label}: ${default} (default: no deployed ${key})"
+  fi
+}
+resolve_kept HSTS_MAX_AGE_SECONDS HstsMaxAgeSeconds 31536000 "HSTS max-age"
+resolve_kept HSTS_SCOPE HstsScope this-host-only "HSTS scope"
+resolve_kept CREATE_APEX_DNS_RECORDS CreateApexDnsRecords false "Create apex DNS records"
+resolve_kept CREATE_OIDC_PROVIDER CreateOIDCProvider true "Create OIDC provider"
+resolve_kept GITHUB_ORG GitHubOrg Adam-S-Daniel "GitHub org"
+case "$CREATE_APEX_DNS_RECORDS$CREATE_OIDC_PROVIDER" in
+  truetrue | truefalse | falsetrue | falsefalse) ;;
+  *) error "Stack ${BOOTSTRAP_STACK_NAME} has a CreateApexDnsRecords or CreateOIDCProvider that is not true or false; nothing was deployed. Set the variable explicitly." ;;
+esac
+# ADMIN_DOMAIN is the one that can be SET to nothing: set-but-empty removes the
+# host on purpose, unset keeps it.
+if [[ -n "${ADMIN_DOMAIN+set}" ]]; then
+  info "Admin host: ${ADMIN_DOMAIN:-none} (set by ADMIN_DOMAIN)"
+else
+  ADMIN_DOMAIN="$(deployed_parameter AdminDomainName)" \
+    || error "Could not read the deployed AdminDomainName of stack ${BOOTSTRAP_STACK_NAME}, and guessing could remove the admin host; nothing was deployed. Check the AWS session, or set ADMIN_DOMAIN explicitly (empty for none)."
+  info "Admin host: ${ADMIN_DOMAIN:-none} (ADMIN_DOMAIN is unset, so the deployed stack's value is kept; none when there is no stack)"
+fi
 
 if [[ -n "$PUBLIC_CSP_MODE" ]]; then
   info "Public CSP mode: ${PUBLIC_CSP_MODE} (set by PUBLIC_CSP_MODE)"
@@ -415,9 +509,9 @@ if [[ -z "$HOSTED_ZONE_ID" ]]; then
 fi
 
 # ── Create the change set (never executed blind) ───────────────────────────
-# Every parameter is passed explicitly from this script's defaults, so a run
-# with a missing setting (CREATE_APEX_DNS_RECORDS, ADMIN_DOMAIN) can remove
-# live resources. The change set is read back below and refused if anything
+# Every parameter is passed explicitly (an unset setting keeps the deployed
+# value, resolved above), so a mistyped or explicitly emptied setting
+# (CREATE_APEX_DNS_RECORDS, ADMIN_DOMAIN) can still remove live resources. The change set is read back below and refused if anything
 # would be removed or replaced.
 info "Creating change set for ${BOOTSTRAP_STACK_NAME}…"
 DEPLOY_STDERR="${WORK_DIR}/deploy-stderr.txt"
@@ -438,7 +532,7 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "ProductionBucketName=${PRODUCTION_BUCKET}" \
   "ProductionDomainName=${APEX_DOMAIN}" \
   "CreateOIDCProvider=${CREATE_OIDC_PROVIDER}" \
-  "CreateApexDnsRecords=${CREATE_APEX_DNS_RECORDS:-false}" \
+  "CreateApexDnsRecords=${CREATE_APEX_DNS_RECORDS}" \
   "HostedZoneId=${HOSTED_ZONE_ID}" \
   "PreviewDomainName=${PREVIEW_DOMAIN}" \
   "MediaArchiveBucketName=${MEDIA_ARCHIVE_BUCKET}" \
@@ -452,7 +546,9 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "PublicCspConnectSrc=${PUBLIC_CSP_CONNECT_SRC}" \
   "ToolAppsCsp=${TOOL_APPS_CSP}" \
   "DeployRoleTrust=${DEPLOY_ROLE_TRUST}" \
-  "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}" 2>"$DEPLOY_STDERR")"; then
+  "PermissionsBoundaryArn=${PERMISSIONS_BOUNDARY_ARN}" \
+  "PlatformRelease=${PLATFORM_RELEASE}" \
+  "TemplateDigest=${TEMPLATE_DIGEST}" 2>"$DEPLOY_STDERR")"; then
   DEPLOY_ERROR="$(<"$DEPLOY_STDERR")"
   # A stack in a failed state cannot take a change set; say what to do rather
   # than echo the CLI's message (it carries the stack ARN, account id included).
