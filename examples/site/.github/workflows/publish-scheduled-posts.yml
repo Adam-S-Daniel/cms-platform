@@ -22,6 +22,12 @@ run-name: >-
    || format('manual — @{0}', github.actor) }}
 on:
   workflow_dispatch:
+    inputs:
+      # "posts" checks only for due posts (a site's 15-minute schedule in
+      # `.github/scheduler.yml`); empty runs every job (the daily run).
+      only:
+        type: string
+        default: ""
 # The reusable only reads the repo with GITHUB_TOKEN — every write (the
 # branch push, the PR, the labels) goes through CMS_E2E_PAT. The old
 # `contents: write` grant belonged to the retired push-to-main shape.
@@ -35,6 +41,7 @@ jobs:
     uses: Adam-S-Daniel/cms-platform/.github/workflows/publish-scheduled-posts.yml@v0.1.243
     with:
       platform_ref: v0.1.243
+      only: ${{ inputs.only }}
     secrets:
       CMS_E2E_PAT: ${{ secrets.CMS_E2E_PAT }}
       MEDIA_ARCHIVE_CAPTURE_ROLE_ARN: ${{ secrets.MEDIA_ARCHIVE_CAPTURE_ROLE_ARN }}
