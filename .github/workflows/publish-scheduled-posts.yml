@@ -101,8 +101,16 @@ permissions:
   contents: read
 
 jobs:
+  # The stacking guard below is check-then-act, so two overlapping runs (a
+  # late dispatch, a manual run beside a scheduled one) could each open a PR
+  # flipping the same posts; the loser would conflict, stay open, and make
+  # the guard skip every later run. The group queues them instead. Not a
+  # required check, so a superseded pending run ending `cancelled` is harmless.
   publish:
     runs-on: ubuntu-latest
+    concurrency:
+      group: scheduled-publish-${{ github.repository }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

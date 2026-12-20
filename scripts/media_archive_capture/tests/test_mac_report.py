@@ -123,3 +123,12 @@ def test_a_412_by_status_alone_is_taken():
     assert upload.put_new(FakeS3(fail=ClientError("", 412)), "b", "x.pdf", b"") == "taken"
     assert upload.put_new(FakeS3(fail=ClientError("AccessDenied", 403)), "b", "x.pdf", b"") == "error"
     assert upload.put_new(FakeS3(fail=RuntimeError("no response")), "b", "x.pdf", b"") == "error"
+
+
+def test_an_issue_that_only_quotes_the_marker_is_left_alone():
+    quoting = {"number": 1, "body": "The job's body starts with " + report.MARKER + " ..."}
+    gh = FakeGitHub(issues=[quoting, _marked(2)])
+    assert report.sync_issue(gh, "o/r", [("A", "", "blocked")]) == "updated"
+    assert sorted(i["number"] for i in gh.issues) == [1, 2]
+    assert gh.issues[0]["body"] == quoting["body"]
+    assert gh.closed == [] and gh.comments == []

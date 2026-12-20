@@ -1,8 +1,8 @@
 """The one open issue listing items whose copy the job has stopped trying.
 
 When an item reaches "stopped", a person has to decide: make a copy by hand, or
-go without. The job keeps ONE open issue in the site repository (found by its
-marker alone, never by label) listing each such item that still has no
+go without. The job keeps ONE open issue in the site repository (found by the
+marker that opens its body, never by label) listing each such item that still has no
 archived file, as its /admin edit link plus the reason in plain words, and
 closes it when the list is empty.
 
@@ -86,7 +86,7 @@ def _open_issues(gh: GitHub, repo: str) -> list[dict]:
         data = data if isinstance(data, list) else []
         for issue in data:
             if (isinstance(issue, dict) and "pull_request" not in issue
-                    and MARKER in (issue.get("body") or "")):
+                    and (issue.get("body") or "").startswith(MARKER)):
                 found.append(issue)
         if len(data) < PER_PAGE:
             break
@@ -122,10 +122,14 @@ def sync_issue(gh: GitHub, repo: str, rows: list[tuple[str, str, str]]) -> str:
         return "closed" if found else "unchanged"
     text = body(rows)
     if not found:
-        gh._call("POST", f"/repos/{r}/labels", "POST /repos/{repo}/labels",
-                 {"name": LABEL, "color": "c5def5",
-                  "description": "Media items whose private PDF copy needs a person"},
-                 ok=(201, 422))
+        try:
+            gh._call("POST", f"/repos/{r}/labels", "POST /repos/{repo}/labels",
+                     {"name": LABEL, "color": "c5def5",
+                      "description": "Media items whose private PDF copy needs a person"},
+                     ok=(201, 422))
+        except GitHubError as err:
+            print(f"::warning::Could not create the {LABEL} label (HTTP {err.status}); "
+                  "filing the issue without it.", file=sys.stderr)
         _, made = gh._call("POST", f"/repos/{r}/issues", "POST /repos/{repo}/issues",
                            {"title": TITLE, "body": text, "labels": [LABEL]})
         if isinstance(made, dict) and made.get("number") is not None:
@@ -145,9 +149,11 @@ def sync_issue(gh: GitHub, repo: str, rows: list[tuple[str, str, str]]) -> str:
         _add_label(gh, r, number)
     for dupe in dupes:
         d = int(dupe["number"])
+        # Close first: a failed close must not leave a comment that the next
+        # run repeats.
+        _close(gh, r, d, "duplicate")
         gh._call("POST", f"/repos/{r}/issues/{d}/comments",
                  "POST /repos/{repo}/issues/{number}/comments",
                  {"body": f"Closed as a duplicate of #{number}, which this daily job keeps "
                           "up to date."})
-        _close(gh, r, d, "duplicate")
     return "updated" if changed else "unchanged"
