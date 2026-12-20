@@ -77,7 +77,7 @@ const PROD_HINTS = {
     published:
       "Turn this on to keep the post off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it. To show it automatically later, set a Publish Date below.",
     publish_date:
-      "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and the post appears at the site's next daily check after that time, with this as its date. Turning Hidden off clears it.",
+      "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and the post appears at the site's next scheduled check after that time, with this as its date. Turning Hidden off clears it.",
     body: "The post itself. Add images, code and formatting here; to embed a video or form, use the HTML Embed button in the toolbar.",
   },
   tags: {

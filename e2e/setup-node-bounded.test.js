@@ -6,7 +6,8 @@
 // WHY THIS EXISTS (#1375, measured 2026-12-18; the full write-up is in
 // docs/CI-INVARIANTS.md, "A step that downloads Node carries its own wall").
 // The ubuntu-26.04 image does not carry Node 20 (its tool cache holds 22, 24
-// and 26), so every setup-node step DOWNLOADS it. Five consumer jobs stalled
+// and 26), so every setup-node step then DOWNLOADED it (the workflows ask for
+// 24 since v0.1.244, a cache hit). Five consumer jobs stalled
 // in that step in one evening. In four (adamdaniel.ai jobs 155438332073,
 // 155447600926 and 155455024885, jodidaniel.com job 155433783190) the first
 // download request hung until the action's own "Request timeout" six minutes
@@ -53,6 +54,18 @@ const TEMPLATE_WORKFLOW_DIR = path.join(ROOT, "examples", "site", ".github", "wo
 // The largest step wall this lint accepts. See the header for the numbers.
 const MAX_STEP_WALL_MINUTES = 5;
 
+// The Node every setup-node step asks for: one the hosted ubuntu-24.04 and
+// ubuntu-26.04 images both keep in their tool cache, so the step downloads
+// nothing (#1375; docs/CI-INVARIANTS.md, "Node 24 since v0.1.244").
+const CACHED_NODE = "24";
+
+// What is wrong with one setup-node step's version, or "" when it is CACHED_NODE.
+function versionProblem(step) {
+  const v = (step.with || {})["node-version"];
+  if (String(v) === CACHED_NODE) return "";
+  return `asks for Node ${JSON.stringify(v === undefined ? null : v)}; ask for "${CACHED_NODE}", which the runner image already holds, so the step fetches nothing`;
+}
+
 // Owner and repository names are case-insensitive to GitHub.
 const isSetupNode = (step) => /^actions\/setup-node@/i.test(String((step && step.uses) || ""));
 const stepLabel = (step, index) => `step ${JSON.stringify((step && step.name) || `#${index + 1}`)}`;
@@ -89,6 +102,7 @@ function setupNodeSteps(file, wf) {
       found.push({
         where: `${file} :: ${jobName} :: ${stepLabel(step, index)}`,
         problem: stepWallProblem(step, job),
+        version: versionProblem(step),
       });
     });
   }
@@ -204,6 +218,21 @@ test.describe("the tree", () => {
     ).toEqual([]);
   });
 
+  test("every setup-node step asks for the Node the runner image caches", () => {
+    const findings = files.flatMap(({ file, wf }) =>
+      setupNodeSteps(file, wf)
+        .filter((s) => s.version)
+        .map((s) => `${s.where} ${s.version}`),
+    );
+    for (const { name, action } of compositeActions()) {
+      for (const step of compositeSetupNode(name, action).steps) {
+        const problem = versionProblem(step);
+        if (problem) findings.push(`${name}/action.yml setup-node ${problem}`);
+      }
+    }
+    expect(findings).toEqual([]);
+  });
+
   test("a composite that runs setup-node is only called after a bounded one for the same version", () => {
     const findings = [];
     for (const { name, action } of compositeActions()) {
@@ -222,6 +251,13 @@ test.describe("the rules", () => {
   const USES = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
   const wfWith = (step, job = {}) => ({ jobs: { build: { "runs-on": "ubuntu-latest", ...job, steps: [{ run: "true" }, step] } } });
   const findings = (step, job) => wallFindings(".github/workflows/x.yml", wfWith(step, job));
+
+  test("only the cached Node version passes the version rule", () => {
+    expect(versionProblem({ uses: USES, with: { "node-version": "24" } })).toBe("");
+    expect(versionProblem({ uses: USES, with: { "node-version": 24 } })).toBe("");
+    expect(versionProblem({ uses: USES, with: { "node-version": "20" } })).toContain('asks for Node "20"');
+    expect(versionProblem({ uses: USES })).toContain("asks for Node null");
+  });
 
   test("a step with no wall is a finding that names the file, the job and the step", () => {
     const got = findings({ name: "Setup Node", uses: USES, with: { "node-version": "20" } });

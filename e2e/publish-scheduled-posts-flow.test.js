@@ -407,3 +407,61 @@ test.describe("cms-scheduled-publish-loop wiring (reusable + caller + spec)", ()
     expect(exampleSchedulerCrons(path.basename(CALLER)).length).toBeGreaterThan(0);
   });
 });
+
+// cms-platform#1274 item 5: a 15-minute check for due posts that runs only the
+// `publish` job. `past-events` and `pdf-archive` stay on the daily full run.
+test.describe("the posts-only run (`only: posts`)", () => {
+  const PUBLISH_SCHEDULER_CALLER = path.join(
+    __dirname,
+    "..",
+    "examples",
+    "site",
+    ".github",
+    "workflows",
+    SCHEDULER_WF,
+  );
+
+  test("the reusable declares `only`, defaulting to every job", () => {
+    const input = schedulerDoc().on.workflow_call.inputs.only;
+    expect(input, "publish-scheduled-posts.yml lost its `only` input").toBeTruthy();
+    expect(input.default).toBe("");
+  });
+
+  test("only `publish` runs when `only` is posts", () => {
+    const jobs = schedulerDoc().jobs;
+    expect(jobs.publish.if, "publish must run on every run").toBeUndefined();
+    for (const name of ["past-events", "pdf-archive"]) {
+      expect(jobs[name].if, `${name} must skip a posts-only run`).toBe("inputs.only != 'posts'");
+    }
+  });
+
+  test("the thin caller takes `only` as a dispatch input and passes it on", () => {
+    const doc = parseYaml(fs.readFileSync(PUBLISH_SCHEDULER_CALLER, "utf8"));
+    const on = doc.on || doc[true];
+    expect(on.workflow_dispatch.inputs.only.default).toBe("");
+    expect(doc.jobs.publish.with.only).toBe("${{ inputs.only }}");
+  });
+
+  test("the template schedule runs posts-only every 15 minutes and never at the full run's minute", () => {
+    const file = path.resolve(__dirname, "..", "examples", "site", ".github", "scheduler.yml");
+    const spec = parseYaml(fs.readFileSync(file, "utf8"))[SCHEDULER_WF];
+    const full = spec.schedules.filter((s) => !(s.inputs && s.inputs.only));
+    const postsOnly = spec.schedules.filter((s) => s.inputs && s.inputs.only === "posts");
+    expect(full.map((s) => s.cron)).toEqual(["0 14 * * *"]);
+    // Expand the two posts-only crons (minute and hour lists or ranges only)
+    // into the hour:minute slots of one day.
+    const expand = (field) =>
+      field.split(",").flatMap((part) => {
+        const [a, b] = part.split("-").map(Number);
+        return b === undefined ? [a] : Array.from({ length: b - a + 1 }, (_, i) => a + i);
+      });
+    const slots = new Set();
+    for (const { cron } of postsOnly) {
+      const [min, hour, dom, mon, dow] = cron.split(" ");
+      expect([dom, mon, dow]).toEqual(["*", "*", "*"]);
+      for (const h of expand(hour)) for (const m of expand(min)) slots.add(h * 60 + m);
+    }
+    expect(slots.size, "one posts-only check per quarter-hour, less the full run's").toBe(95);
+    expect(slots.has(14 * 60 + 2), "the 14:02 check would overlap the 14:00 full run").toBe(false);
+  });
+});

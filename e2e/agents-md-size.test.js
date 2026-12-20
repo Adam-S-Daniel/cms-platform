@@ -7,13 +7,20 @@
 // 2026-10-03 the file measured 32,097 bytes, 671 under that cut
 // (cms-platform#538), and any one more rule would have fallen off the end.
 //
-// The budget is 28 KiB (28,672 bytes), 4 KiB below the cut — the target
-// proposed on cms-platform#538. The headroom is for the part of the file this
-// repo does not control: everything above `## Repo-specific additions` is the
-// `_agent-guidance` managed block, rewritten by its sync. It was ~4.9 KB when
-// this lint landed, and 4 KiB lets it nearly double before a sync could push
-// this repo's own rules past the cut. A budget AT the cut would fail only once
-// the damage is already possible.
+// Two numbers, one per half of the file (cms-platform#1382). Everything above
+// the `## Repo-specific additions` heading line is the `_agent-guidance`
+// managed block, rewritten by its sync; this repo cannot edit it. Until
+// 2026-12-20 one 28 KiB budget covered the whole file, so growth in the
+// managed block spent this repo's budget and the failure landed on the sync
+// pull request, whose author cannot act on it (sync PR 1349 sat armed and red
+// for two days).
+//
+// - REPO_HALF_BUDGET_BYTES caps this repo's half, from the heading line to the
+//   end: 25 KiB, about 1.3 KB above its trimmed size. A repo-side addition
+//   fails against this number.
+// - HARD_CAP_BYTES caps the whole file at 31 KiB, 1 KiB under Codex's cut. Only
+//   a managed-block change that would really get this repo's rules cut fails
+//   here; the managed block may grow to ~6.5 KB before it does.
 //
 // When this fails, do NOT raise the budget. Move detail into the matching
 // `docs/*.md` file (AGENTS.md's "Deeper references" table names it) and leave
@@ -34,8 +41,9 @@ const AGENTS_MD = path.join(REPO_ROOT, "AGENTS.md");
 
 // Codex's default `project_doc_max_bytes`.
 const CODEX_TRUNCATION_BYTES = 32 * 1024;
-// See the header for why 4 KiB of headroom.
-const BUDGET_BYTES = 28 * 1024;
+// See the header for both numbers.
+const HARD_CAP_BYTES = 31 * 1024;
+const REPO_HALF_BUDGET_BYTES = 25 * 1024;
 
 // The header that splits the managed block from this repo's half. `\r?\n` on
 // both sides: a Windows checkout with core.autocrlf has CRLF line endings, and
@@ -61,24 +69,50 @@ function docPointers(text) {
   return [...out];
 }
 
+// The budget failures for a whole AGENTS.md (a Buffer or a string), as
+// messages that say which half grew. Empty when both numbers hold.
+function budgetFailures(content) {
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+  const total = buf.length;
+  const half = repoHalf(buf.toString("utf8"));
+  if (half === null) return ["AGENTS.md lost its `## Repo-specific additions` heading line"];
+  const repoBytes = Buffer.byteLength(half, "utf8");
+  const managedBytes = total - repoBytes;
+  const out = [];
+  if (repoBytes > REPO_HALF_BUDGET_BYTES) {
+    out.push(
+      `The repo-owned half of AGENTS.md (from \`## Repo-specific additions\`) is ` +
+        `${repoBytes} bytes, over its ${REPO_HALF_BUDGET_BYTES}-byte budget. Do not raise ` +
+        "the budget: move detail into the matching docs/*.md file and leave a one-line " +
+        "rule plus a pointer. See this file's header.",
+    );
+  }
+  if (total > HARD_CAP_BYTES) {
+    out.push(
+      `AGENTS.md is ${total} bytes (managed block ${managedBytes}, repo half ${repoBytes}), ` +
+        `over the ${HARD_CAP_BYTES}-byte hard cap, ${CODEX_TRUNCATION_BYTES - HARD_CAP_BYTES} ` +
+        `under Codex's ${CODEX_TRUNCATION_BYTES}-byte cut. ` +
+        (repoBytes > REPO_HALF_BUDGET_BYTES
+          ? "The repo half is over its own budget too: trim it first."
+          : "The managed block grew: trim the repo half to make room, or shrink the " +
+            "block in `_agent-guidance`."),
+    );
+  }
+  return out;
+}
+
 function missingDocs(pointers) {
   return pointers.filter((rel) => !fs.existsSync(path.join(REPO_ROOT, rel)));
 }
 
 test.describe("AGENTS.md stays under its byte budget", () => {
-  test("the budget leaves real headroom below Codex's truncation point", () => {
-    expect(CODEX_TRUNCATION_BYTES - BUDGET_BYTES).toBeGreaterThanOrEqual(4 * 1024);
+  test("the hard cap sits below Codex's truncation point and leaves the managed block room", () => {
+    expect(HARD_CAP_BYTES).toBeLessThan(CODEX_TRUNCATION_BYTES);
+    expect(HARD_CAP_BYTES - REPO_HALF_BUDGET_BYTES).toBeGreaterThanOrEqual(4 * 1024);
   });
 
-  test(`AGENTS.md is at most ${BUDGET_BYTES} UTF-8 bytes`, () => {
-    const bytes = fs.readFileSync(AGENTS_MD).length;
-    expect(
-      bytes,
-      `AGENTS.md is ${bytes} bytes, over its ${BUDGET_BYTES}-byte budget ` +
-        `(Codex silently truncates at ${CODEX_TRUNCATION_BYTES}). Do not raise the ` +
-        "budget: move detail below `## Repo-specific additions` into the matching " +
-        "docs/*.md file and leave a one-line rule plus a pointer. See this file's header.",
-    ).toBeLessThanOrEqual(BUDGET_BYTES);
+  test("AGENTS.md is within both its repo-half budget and the hard cap", () => {
+    expect(budgetFailures(fs.readFileSync(AGENTS_MD))).toEqual([]);
   });
 
   test("every docs/*.md file AGENTS.md points at exists", () => {
@@ -91,6 +125,43 @@ test.describe("AGENTS.md stays under its byte budget", () => {
     const named = docPointers(src);
     expect(named.length, "AGENTS.md should point at its docs/ long forms").toBeGreaterThan(0);
     expect(missingDocs(named), "AGENTS.md points at docs that do not exist").toEqual([]);
+  });
+});
+
+test.describe("the budget check's own logic", () => {
+  // A file the size of today's halves, then 2 KB more in one half or the other.
+  const managed = (n) => "# AGENTS.md\n\nSee `## Repo-specific additions` below.\n" + "m".repeat(n) + "\n";
+  const repo = (n) => "## Repo-specific additions\n" + "r".repeat(n) + "\n";
+  const base = { managed: 2800, repo: 24300 };
+
+  test("2 KB of growth in the managed half passes", () => {
+    expect(budgetFailures(managed(base.managed) + repo(base.repo))).toEqual([]);
+    expect(budgetFailures(managed(base.managed + 2048) + repo(base.repo))).toEqual([]);
+  });
+
+  test("the same 2 KB in the repo half fails and names that half", () => {
+    const failures = budgetFailures(managed(base.managed) + repo(base.repo + 2048));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain("repo-owned half");
+  });
+
+  test("a managed block big enough to reach the hard cap fails and names the managed block", () => {
+    const failures = budgetFailures(managed(8 * 1024) + repo(base.repo));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain("The managed block grew");
+  });
+
+  test("the split is the heading LINE, not the same words in the intro", () => {
+    // The intro sentence above names the heading inline; only a line of its own splits.
+    const text = managed(10) + repo(10);
+    expect(repoHalf(text).trimStart().startsWith("## Repo-specific additions\n")).toBe(true);
+    expect(repoHalf(text)).not.toContain("m");
+  });
+
+  test("bytes, not characters", () => {
+    const emDashes = "\u2014".repeat(REPO_HALF_BUDGET_BYTES / 3 + 10);
+    expect(emDashes.length).toBeLessThan(REPO_HALF_BUDGET_BYTES);
+    expect(budgetFailures(managed(10) + repo(0) + emDashes)[0]).toContain("repo-owned half");
   });
 });
 

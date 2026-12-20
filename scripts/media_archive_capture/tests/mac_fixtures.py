@@ -132,10 +132,21 @@ class FakeS3:
         self.objects[kw["Key"]] = kw["Body"]
 
 
+from media_discovery.github_api import GitHubError  # noqa: E402
+
+
 class FakeGitHub:
     """read_json / write_json / ensure_branch plus the issue calls, in memory."""
 
-    def __init__(self, status_doc=None, sha=None, issues=None):
+    def __init__(self, status_doc=None, sha=None, issues=None, drop_labels=False,
+                 refuse_labeling=False):
+        # drop_labels: a create silently ignores `labels`, as GitHub does when the
+        # caller may not set them. refuse_labeling: the separate labels call is a 403.
+        self.drop_labels = drop_labels
+        self.refuse_labeling = refuse_labeling
+        self.next_number = 7
+        self.comments: list[tuple[int, str]] = []
+        self.closed: list[dict] = []
         self.files = {}
         if status_doc is not None or sha is not None:
             self.files[("persistent/media-archive", "capture-status.json")] = (status_doc, sha or "s1")
@@ -173,15 +184,37 @@ class FakeGitHub:
     def _call(self, method, path, endpoint, payload=None, ok=(200, 201), accept=None):
         self.calls.append((method, path, payload))
         if method == "GET" and "/issues?" in path:
-            return 200, [dict(i) for i in self.issues]
+            query = dict(p.split("=", 1) for p in path.split("?", 1)[1].split("&"))
+            if "labels" in query:
+                raise AssertionError("the issue lookup must not filter by label")
+            per, page = int(query.get("per_page", 30)), int(query.get("page", 1))
+            return 200, [dict(i) for i in self.issues][(page - 1) * per:page * per]
         if method == "POST" and path.endswith("/issues"):
-            self.issues.append({"number": 7, "body": payload["body"], "state": "open"})
-            return 201, {"number": 7}
+            number = self.next_number
+            self.next_number += 1
+            kept = [] if self.drop_labels else [{"name": n} for n in payload.get("labels", [])]
+            self.issues.append({"number": number, "body": payload["body"], "state": "open",
+                                "labels": kept})
+            return 201, {"number": number, "labels": list(kept)}
+        if method == "POST" and path.endswith("/labels") and "/issues/" in path:
+            if self.refuse_labeling:
+                raise GitHubError(403, endpoint)
+            number = int(path.split("/issues/")[1].split("/")[0])
+            for issue in self.issues:
+                if issue["number"] == number:
+                    issue["labels"] = [{"name": n} for n in payload["labels"]]
+            return 200, []
+        if method == "POST" and path.endswith("/comments"):
+            number = int(path.split("/issues/")[1].split("/")[0])
+            self.comments.append((number, payload["body"]))
+            return 201, {}
         if method == "PATCH":
             number = int(path.rsplit("/", 1)[1])
             for issue in self.issues:
                 if issue["number"] == number:
                     issue.update(payload)
+                    if payload.get("state") == "closed":
+                        self.closed.append(dict(issue))
             self.issues[:] = [i for i in self.issues if i.get("state", "open") == "open"]
             return 200, {}
         return 201, {}

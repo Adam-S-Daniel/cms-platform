@@ -305,7 +305,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Sync to S3
         # `admin/*` is excluded and uploaded by the "Upload admin (not
@@ -725,7 +725,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Sync to S3 — launch preview
         timeout-minutes: 8

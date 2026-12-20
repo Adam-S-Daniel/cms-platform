@@ -232,7 +232,7 @@ collections:
         date_format: "YYYY-MM-DD"
         time_format: "HH:mm"
         format: "YYYY-MM-DD HH:mm:ss ZZ"
-        hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and the post appears at the site's next daily check after that time, with this as its date. Turning Hidden off clears it."
+        hint: "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: Hidden turns on until then, and the post appears at the site's next scheduled check after that time, with this as its date. Turning Hidden off clears it."
 
       - name: excerpt
         label: Excerpt

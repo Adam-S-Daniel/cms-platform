@@ -60,7 +60,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "20"
+          node-version: "24"
       # Every PR field comes from the event file ($GITHUB_EVENT_PATH), never a
       # `${{ github.event.* }}` interpolation: the body and branch name are
       # author-controlled text. The manifests are read at the MERGE BASE (from

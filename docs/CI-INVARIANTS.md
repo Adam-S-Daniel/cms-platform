@@ -663,6 +663,13 @@ would turn a stall into a two-minute delay, but it doubles 49 steps and their
 `with:` blocks for an event seen on one day. Asking for a Node version the
 image already holds removes the download, and with it the stall.
 
+**Node 24 since v0.1.244.** Every `setup-node` step here asks for Node 24,
+which both `ubuntu-24.04` and `ubuntu-26.04` keep in their tool cache (24 is
+the default on 26.04), so the step is a local lookup on either image
+`ubuntu-latest` points at and fetches nothing (#1375). Node 20 reached end of
+life in April 2026. The step walls stay: they cost nothing and still cover a
+runner image that drops 24 from its cache.
+
 `e2e/setup-node-bounded.test.js` locks the rule, and two shapes a bare "has a
 timeout" check would miss:
 

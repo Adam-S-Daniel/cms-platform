@@ -20,7 +20,7 @@ const POST_PUBLISHED_HINT =
   "To show it automatically later, set a Publish Date below.";
 const POST_DATE_HINT =
   "Optional. Choose a future date and time, in your computer's own time zone, to show this post on {{CMS_CURRENT_HOST}} automatically: " +
-  "Hidden turns on until then, and the post appears at the site's next daily check after that time, with this as its date. " +
+  "Hidden turns on until then, and the post appears at the site's next scheduled check after that time, with this as its date. " +
   "Turning Hidden off clears it.";
 const PAGE_PUBLISHED_HINT =
   "Turn this on to keep the page off {{CMS_CURRENT_HOST}}, even after you publish, without deleting it.";
@@ -30,7 +30,7 @@ const CONTENT_PUBLISHED_HINT =
 // collection declares its own pair, so the library's says it does nothing
 // elsewhere rather than promise what no other collection gets.
 const CONTENT_DATE_HINT =
-  "Optional, and used only on blog posts: the site's daily check shows a hidden post once this date has passed. " +
+  "Optional, and used only on blog posts: the site's scheduled check shows a hidden post once this date has passed. " +
   "On other content nothing acts on it.";
 
 class FakeStyle {
