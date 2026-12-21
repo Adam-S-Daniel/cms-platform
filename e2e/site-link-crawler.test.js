@@ -15,6 +15,7 @@ const TOOL_PAGE = `<!doctype html><html><head>
 <!-- <a href="/commented-out/">old</a> -->
 <textarea><a href="/textarea-text/"></textarea>
 <template><a href="/stamped/">later</a></template>
+<noscript><a href="/no-js/">no script</a></noscript>
 <script>
   function row(Q) { return '<a href="' + esc(Q.url) + '" rel="noopener">' + Q.title + '</a>'; }
   const other = "<a href='/script-single/'>x</a>";
@@ -34,7 +35,7 @@ function fakeSite(files) {
 
 test.describe("anchorHrefs", () => {
   test("reads real anchors and nothing from script, style, comments or textarea text", () => {
-    expect(anchorHrefs(TOOL_PAGE)).toEqual(["/about/", "/missing-page/", "/stamped/"]);
+    expect(anchorHrefs(TOOL_PAGE)).toEqual(["/about/", "/missing-page/", "/stamped/", "/no-js/"]);
   });
 
   test("decodes character references and keeps both quote styles", () => {
@@ -51,12 +52,13 @@ test.describe("crawlSite", () => {
       "index.html": `<a href="/tools/map/">Map</a>`,
       "about/index.html": "<p>about</p>",
       "stamped/index.html": "<p>stamped</p>",
+      "no-js/index.html": "<p>no script</p>",
       "tools/map/index.html": TOOL_PAGE,
     });
     try {
       const { pages, checked, broken } = crawlSite(site);
-      expect(pages.length).toBe(4);
-      expect(checked).toBe(4);
+      expect(pages.length).toBe(5);
+      expect(checked).toBe(5);
       expect(broken.map(({ page, href, why }) => [path.relative(site, page), href, why])).toEqual([
         [path.join("tools", "map", "index.html"), "/missing-page/", "no such file in the build"],
       ]);
@@ -74,6 +76,24 @@ test.describe("crawlSite", () => {
     try {
       const { broken } = crawlSite(site, "/blog");
       expect(broken.map(({ href, why }) => [href, why])).toEqual([["../../etc/passwd", "resolves outside _site"]]);
+    } finally {
+      fs.rmSync(site, { recursive: true, force: true });
+    }
+  });
+
+  test("an e2e- fixture post may link a missing tag archive; any other page may not", () => {
+    const post = `<article class="post"><a href="/tags/e2e-only/">tag</a></article>`;
+    const site = fakeSite({
+      "blog/e2e-seed/index.html": post,
+      "blog/real-post/index.html": post,
+      "blog/e2e-not-a-post/index.html": `<a href="/tags/e2e-only/">tag</a>`,
+    });
+    try {
+      const { broken } = crawlSite(site);
+      expect(broken.map(({ page }) => path.relative(site, page)).sort()).toEqual([
+        path.join("blog", "e2e-not-a-post", "index.html"),
+        path.join("blog", "real-post", "index.html"),
+      ]);
     } finally {
       fs.rmSync(site, { recursive: true, force: true });
     }

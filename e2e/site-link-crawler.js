@@ -8,7 +8,8 @@
  * page named `' + esc(Q.url) + '` and failed every e2e project on
  * adamdaniel.ai#5917. The parser treats script and style bodies, comments and
  * `<textarea>` text as text, the way a browser does, so only real anchors count.
- * A `<template>`'s anchors are still checked: they become live links when a
+ * A `<noscript>`'s anchors are checked as a browser without script shows them,
+ * and a `<template>`'s anchors are still checked: they become live links when a
  * script stamps the template out.
  */
 const fs = require("node:fs");
@@ -49,7 +50,9 @@ function anchorHrefs(html) {
     for (const child of node.childNodes || []) visit(child);
     if (node.content) visit(node.content); // <template>
   };
-  visit(parse5.parse(String(html)));
+  // scriptingEnabled: false parses <noscript> as markup: a visitor without
+  // script sees its links, so they are checked too.
+  visit(parse5.parse(String(html), { scriptingEnabled: false }));
   return out;
 }
 
