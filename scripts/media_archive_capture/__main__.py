@@ -5,8 +5,9 @@
 
 `settings` reads `cms.pdf_archive` from `_config.yml` and writes enabled=true|false
 and region to $GITHUB_OUTPUT. `run` (called by publish-scheduled-posts.yml's
-pdf-archive job, with the capture role's AWS credentials in the environment and
-a GitHub token in MEDIA_ARCHIVE_GITHUB_TOKEN):
+pdf-archive job, with the capture role's AWS credentials in the environment, a
+GitHub token that can write the status branch in MEDIA_ARCHIVE_GITHUB_TOKEN, and
+one that can write issues in MEDIA_ARCHIVE_ISSUES_TOKEN):
 
 1. reads the status file from `persistent/media-archive`;
 2. lists the media items (real YAML parse) with an http(s) `article_url` and no
@@ -55,6 +56,7 @@ ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 @dataclass
 class Deps:
     github: object
+    issues: object
     s3: object
     printer: object
     fetch: object = capture_mod.fetch_raw
@@ -282,8 +284,10 @@ def run(site: Path, repo: str, settings: Settings, today: date, skip: set[str],
         if item is not None and needs_copy(item):
             rows.append((item.title or slug, report.edit_link(admin, collection, slug), failure))
     try:
-        out.counts[f"issue_{report.sync_issue(deps.github, repo, rows)}"] += 1
-    except GitHubError:
+        out.counts[f"issue_{report.sync_issue(deps.issues, repo, rows)}"] += 1
+    except GitHubError as err:
+        # Its text is an HTTP status and an endpoint template, nothing else.
+        print(f"The stopped-items issue: {err}")
         out.problems.append("issue")
     return out
 
@@ -374,9 +378,14 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         print("::error::MEDIA_ARCHIVE_GITHUB_TOKEN is not set")
         return 1
+    issues_token = os.environ.get("MEDIA_ARCHIVE_ISSUES_TOKEN", "")
+    if not issues_token:
+        print("::error::MEDIA_ARCHIVE_ISSUES_TOKEN is not set")
+        return 1
     skip = {s.strip() for s in os.environ.get("SKIP_SLUGS", "").splitlines() if s.strip()}
     with capture_mod.Printer() as printer:
-        deps = Deps(github=GitHub(token), s3=s3_client(settings.region), printer=printer)
+        deps = Deps(github=GitHub(token), issues=GitHub(issues_token),
+                    s3=s3_client(settings.region), printer=printer)
         try:
             out = run(site, args.repo, settings, today, skip, deps)
         except (status.StatusError, GitHubError):

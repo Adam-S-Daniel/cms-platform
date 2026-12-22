@@ -70,15 +70,16 @@ test.describe("the pdf-archive job", () => {
     expect(secrets[SECRET].required).toBe(false);
   });
 
-  test("is the only job that may mint an OIDC token", () => {
+  test("is the only job that may mint an OIDC token or write issues", () => {
     const doc = loadWorkflow(WF);
     expect(doc.permissions).toEqual({ contents: "read" });
     for (const [name, j] of Object.entries(doc.jobs)) {
       const perms = j.permissions || {};
       if (name === "pdf-archive") {
-        expect(perms).toEqual({ contents: "read", "id-token": "write" });
+        expect(perms).toEqual({ contents: "read", "id-token": "write", issues: "write" });
       } else {
         expect(perms["id-token"], `${name} must not request id-token`).toBeUndefined();
+        expect(perms.issues, `${name} must not request issues`).toBeUndefined();
       }
     }
   });
@@ -153,9 +154,18 @@ test.describe("the pdf-archive job", () => {
     expect(step(last).if).toContain("steps.check.outputs.followup_ok == 'false'");
   });
 
-  test("the examples/site caller grants id-token and passes the secret", () => {
+  // #1381: the site PAT could open the stopped-items issue but not edit or
+  // close it, so a new one opened every day.
+  test("keeps its issue with the job's own token, not the PAT", () => {
+    const env = step("Save PDF copies").env;
+    expect(env.MEDIA_ARCHIVE_ISSUES_TOKEN).toBe("${{ github.token }}");
+    expect(env.MEDIA_ARCHIVE_GITHUB_TOKEN).toBe("${{ secrets.CMS_E2E_PAT }}");
+  });
+
+  // A reusable job asking for more than its caller grants fails at startup.
+  test("the examples/site caller grants what the job asks for and passes the secret", () => {
     const caller = parseYaml(fs.readFileSync(CALLER, "utf8"));
-    expect(caller.permissions).toEqual({ contents: "read", "id-token": "write" });
+    expect(caller.permissions).toEqual(job().permissions);
     expect(caller.jobs.publish.secrets[SECRET]).toBe(`\${{ secrets.${SECRET} }}`);
   });
 });

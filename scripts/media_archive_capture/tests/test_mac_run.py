@@ -63,11 +63,12 @@ def url_for(slug: str) -> str:
 GOOD = article("Pat Rivera of Northwind")
 
 
-def deps(gh=None, s3=None, pages=None, fetch_routes=None, clock=None):
+def deps(gh=None, s3=None, pages=None, fetch_routes=None, clock=None, issues=None):
+    gh = gh or FakeGitHub()
     routes = {cap.CDX + "?*": Raw(200, "application/json", b"[]")}
     routes.update(fetch_routes or {})
     clock = clock or Clock()
-    return cli.Deps(github=gh or FakeGitHub(), s3=s3 or FakeS3(),
+    return cli.Deps(github=gh, issues=issues or gh, s3=s3 or FakeS3(),
                     printer=FakePrinter(pages if pages is not None else {}),
                     fetch=FakeFetch(routes), clock=clock, gate=fake_gate(Clock()))
 
@@ -334,6 +335,24 @@ def test_a_failure_is_recorded_and_waits_for_the_next_day(tmp_path):
     assert again.counts["waiting"] == 1
 
 
+class RefusingIssues(FakeGitHub):
+    def _call(self, method, path, endpoint, payload=None, ok=(200, 201), accept=None):
+        raise GitHubError(403, endpoint)
+
+
+def test_the_issue_goes_through_its_own_client_and_a_refusal_names_the_status(tmp_path, capsys):
+    root = make_site(tmp_path)
+    add_item(root, "gone", url_for("gone"))
+    doc = {"version": 1, "items": {"gone": {"state": "stopped", "failure": "not_found"}}}
+    gh, issues = FakeGitHub(doc, "s1"), FakeGitHub()
+    out = run(root, deps(gh, issues=issues))
+    assert out.counts["issue_created"] == 1 and len(issues.issues) == 1
+    assert gh.calls == [] and issues.writes == []
+    out = run(root, deps(gh, issues=RefusingIssues()))
+    assert out.problems == ["issue"]
+    assert "GET /repos/{repo}/issues returned HTTP 403" in capsys.readouterr().out
+
+
 def test_three_failures_stop_and_open_the_issue(tmp_path):
     root = make_site(tmp_path)
     add_item(root, "gone", url_for("gone"), title="Old [talk](javascript:x) @someone #12")
@@ -537,6 +556,15 @@ def test_main_refuses_bad_settings_and_a_missing_token(tmp_path, monkeypatch):
     (tmp_path / "_config.yml").write_text(CONFIG)
     assert cli.main(["run", "--site", str(tmp_path), "--today", "2026-12-05"]) == 1
     assert cli.main(["run", "--site", str(tmp_path), "--today", "Dec 5"]) == 1
+
+
+def test_main_refuses_a_missing_issues_token(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setenv("MEDIA_ARCHIVE_GITHUB_TOKEN", "t")
+    monkeypatch.delenv("MEDIA_ARCHIVE_ISSUES_TOKEN", raising=False)
+    root = make_site(tmp_path)
+    assert cli.main(["run", "--site", str(root), "--today", "2026-12-05"]) == 1
+    assert "MEDIA_ARCHIVE_ISSUES_TOKEN is not set" in capsys.readouterr().out
 
 
 def test_admin_link_falls_back_to_the_site_url_and_folder_name(tmp_path):

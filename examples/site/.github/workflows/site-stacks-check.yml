@@ -31,6 +31,6 @@ permissions:
 
 jobs:
   check:
-    uses: Adam-S-Daniel/cms-platform/.github/workflows/site-stacks-check.yml@v0.1.247
+    uses: Adam-S-Daniel/cms-platform/.github/workflows/site-stacks-check.yml@v0.1.248
     secrets:
       check_role_arn: ${{ secrets.ANALYTICS_STACKS_CHECK_ROLE_ARN }}
