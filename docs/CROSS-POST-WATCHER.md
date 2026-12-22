@@ -132,7 +132,7 @@ session it started.
 - **Name:** `Cross-post watcher`
 - **Id:** `trig_013iDZwBZ5mY5zcAayas6ASW`
   (https://claude.ai/code/routines/trig_013iDZwBZ5mY5zcAayas6ASW)
-- **Model:** `claude-sonnet-5-5`, chosen by name. "Default" follows the
+- **Model:** `claude-sonnet-5-6`, chosen by name. "Default" follows the
   account's default model, which may cost more.
 - **Trigger:** an API trigger, fired by the reusable
   `.github/workflows/cross-post.yml`. **Schedule:** none.
