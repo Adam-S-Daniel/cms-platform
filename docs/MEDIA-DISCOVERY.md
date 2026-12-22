@@ -28,8 +28,8 @@ Publish.
 
 ## What one run does
 
-1. **Ask** (`llm.py`). One streaming request to Claude Opus 5.5
-   (`claude-opus-5-5`) with web search (≤ 25), web fetch (≤ 25) and
+1. **Ask** (`llm.py`). One streaming request to Claude Opus 5.6
+   (`claude-opus-5-6`) with web search (≤ 25), web fetch (≤ 25) and
    `submit_candidates`, a client tool whose strict input schema is the
    candidate list. The model has no tool that writes. Adaptive thinking at
    `effort: high`, up to 5 `pause_turn` continuations, server-side refusal
@@ -348,7 +348,7 @@ that matched and the sentence around the name, plus the model's reasoning.
 
 ## Cost
 
-Claude Opus 5.5 is $4 per million input tokens and $20 per million output
+Claude Opus 5.6 is $4 per million input tokens and $20 per million output
 tokens; web search is $10 per 1,000 searches (web fetch has no per-use fee
 beyond its tokens). A typical run (~40 searches, ~300k tokens read) costs about
 $2-4, so about $10-15 a month per site weekly. The per-request caps (25

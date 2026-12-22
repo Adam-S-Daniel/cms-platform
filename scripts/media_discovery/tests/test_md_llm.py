@@ -77,7 +77,7 @@ def test_request_shape():
     client = FakeClient(message("tool_use", submit({"candidates": []})))
     assert run(client) == ([], [])
     kw = client.calls[0]
-    assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] == 64000
+    assert kw["model"] == "claude-opus-5-6" and kw["max_tokens"] == 64000
     assert kw["tool_choice"] == {"type": "auto"}
     assert kw["thinking"] == {"type": "adaptive"}
     assert kw["output_config"] == {"effort": "high"}
@@ -206,6 +206,11 @@ def test_refusal_returns_nothing_even_with_a_partial_submit():
 def test_max_tokens_returns_nothing():
     client = FakeClient(message("max_tokens", submit({"candidates": [GOOD]})))
     assert run(client) == ([], [llm.TRUNCATED])
+
+
+def test_schema_failure_discards_the_submitted_list():
+    client = FakeClient(message("schema_enforcement_failed", submit({"candidates": [GOOD]})))
+    assert run(client) == ([], [llm.SCHEMA_FAILED])
 
 
 def test_missing_submit_returns_a_reason():

@@ -17,7 +17,7 @@ from .candidate import CANDIDATES_JSON_SCHEMA, Candidate, parse_candidates
 from .config import Config
 from .dedupe import ExistingItem
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 MAX_TOKENS = 64000
 MAX_CONTINUATIONS = 5
 EXISTING_CAP = 200
@@ -30,8 +30,9 @@ SUBMIT_TOOL = "submit_candidates"
 REFUSED = "the model declined the request (stop reason: refusal)"
 NO_SUBMIT = "the model finished without calling submit_candidates"
 TRUNCATED = "the response hit max_tokens before the candidates were complete"
+SCHEMA_FAILED = "the submitted list did not match its schema, so it was discarded"
 STILL_PAUSED = "the search was still paused after the continuation limit"
-OUTCOME_NOTES = (REFUSED, NO_SUBMIT, TRUNCATED, STILL_PAUSED)
+OUTCOME_NOTES = (REFUSED, NO_SUBMIT, TRUNCATED, SCHEMA_FAILED, STILL_PAUSED)
 
 # Keywords structured outputs does not accept in a strict tool schema. Each one
 # is enforced again in code by parse_candidates, so dropping them loses nothing.
@@ -206,6 +207,10 @@ def find_candidates(cfg: Config, existing: list[ExistingItem], today: date, clie
             return [], [REFUSED]
         if msg.stop_reason == "max_tokens":
             return [], [TRUNCATED]
+        # From Opus 5.6 on, a strict tool call that never matched its schema ends
+        # this way (HTTP 200) with the call still in `content`: run none of it.
+        if msg.stop_reason == "schema_enforcement_failed":
+            return [], [SCHEMA_FAILED]
         submits = [b for b in msg.content
                    if getattr(b, "type", None) == "tool_use" and b.name == SUBMIT_TOOL]
         if submits:
