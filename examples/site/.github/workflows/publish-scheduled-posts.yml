@@ -28,14 +28,16 @@ on:
       only:
         type: string
         default: ""
-# The reusable only reads the repo with GITHUB_TOKEN — every write (the
-# branch push, the PR, the labels) goes through CMS_E2E_PAT. The old
+# The reusable only reads the repo's code with GITHUB_TOKEN — every content
+# write (the branch push, the PR, the labels) goes through CMS_E2E_PAT. The old
 # `contents: write` grant belonged to the retired push-to-main shape.
 # `id-token: write` lets the pdf-archive job (and only it) exchange an OIDC
-# token for the capture role.
+# token for the capture role; `issues: write` lets it (and only it) keep the
+# one issue listing media items whose PDF copy needs a person.
 permissions:
   contents: read
   id-token: write
+  issues: write
 jobs:
   publish:
     uses: Adam-S-Daniel/cms-platform/.github/workflows/publish-scheduled-posts.yml@v0.1.248

@@ -165,8 +165,8 @@ before:
    bucket is created) and outputs its ARN as `MediaArchiveCaptureRoleArn`. Store
    it as the site repo secret `MEDIA_ARCHIVE_CAPTURE_ROLE_ARN`. The thin caller
    (`examples/site/.github/workflows/publish-scheduled-posts.yml`) passes it and
-   grants `id-token: write`; `platform-bump` reconciles both into a consumer's
-   caller.
+   grants `id-token: write` and `issues: write`; `platform-bump` reconciles all
+   of it into a consumer's caller.
 
 The job also needs `CMS_E2E_PAT` (it opens the pull request), as the other
 content-writing jobs do; without it the job fails loudly rather than saving
@@ -320,7 +320,9 @@ prints one `::error::`.
 - **One GitHub issue**, labeled `pdf-archive` and found by a marker comment,
   lists every stopped item as its `/admin` edit link plus the plain reason.
   The job opens it when the first item stops, updates it, and closes it when
-  the list is empty. Titles go through `render.safe_md`.
+  the list is empty. It writes with the job's own `GITHUB_TOKEN`
+  (`issues: write`), so the PAT's Issues permission does not matter here
+  (#1381). Titles go through `render.safe_md`.
 
 To retry a stopped item, delete its entry from `capture-status.json`; to keep
 one from ever being tried, give it `{"state": "stopped"}` in the status file, or put a

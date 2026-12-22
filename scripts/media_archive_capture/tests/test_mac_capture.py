@@ -664,6 +664,7 @@ def test_the_browser_fetches_one_hop_and_checks_where_a_redirect_goes():
 
 def test_the_browser_runs_without_the_jobs_secrets():
     env = {"PATH": "/usr/bin", "HOME": "/home/runner", "MEDIA_ARCHIVE_GITHUB_TOKEN": "t",
+           "MEDIA_ARCHIVE_ISSUES_TOKEN": "t",
            "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "s", "GITHUB_TOKEN": "t"}
     assert cap.browser_env(env) == {"PATH": "/usr/bin", "HOME": "/home/runner"}
 

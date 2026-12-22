@@ -10,7 +10,8 @@ The lookup ignores labels because GitHub silently drops `labels` on a create
 when the caller may not set them, so a label-filtered lookup would never see
 the issue it just filed and a new one would open every day. The label is added
 in its own call after the create; if that is refused the job warns and carries
-on. If several open issues carry the marker (an earlier run filed them), the
+on. The caller passes the job's own token (`issues: write`), not the site's PAT,
+which on one site could open this issue but not edit or close it (#1381). If several open issues carry the marker (an earlier run filed them), the
 oldest is kept and the rest are closed as duplicates with a comment.
 
 Item titles are web text an editor or a search typed, so each goes through

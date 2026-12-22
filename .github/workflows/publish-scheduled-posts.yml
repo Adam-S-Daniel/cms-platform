@@ -512,9 +512,14 @@ jobs:
     concurrency:
       group: pdf-archive-${{ github.repository }}
       cancel-in-progress: false
+    # `issues: write` is for the stopped-items issue alone. It goes through the
+    # job's own token, not the PAT, whose Issues permission is per site: on
+    # jodidaniel.com it could open that issue but not edit or close it, so a
+    # new one opened every day (#1381).
     permissions:
       contents: read
       id-token: write
+      issues: write
     steps:
       # No token is left in .git/config: the headless browser renders pages
       # from the open web in this workspace, so the push below passes the PAT
@@ -658,6 +663,7 @@ jobs:
         env:
           SKIP_SLUGS: ${{ steps.open.outputs.slugs }}
           MEDIA_ARCHIVE_GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT }}
+          MEDIA_ARCHIVE_ISSUES_TOKEN: ${{ github.token }}
           PYTHONPATH: ${{ github.workspace }}/.cms-platform/scripts
         run: python3 -m media_archive_capture run --site . --repo "$GITHUB_REPOSITORY"
 
