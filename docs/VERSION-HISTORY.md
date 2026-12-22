@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.247)
+## Version history (v0.1.0 → v0.1.248)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.248 — Media discovery asks Opus 5.6, and drops an answer the API could not fit to the schema.**
+[#1392](https://github.com/Adam-S-Daniel/cms-platform/pull/1392). `scripts/media_discovery/llm.py` moves from `claude-opus-5-5` to `claude-opus-5-6` (same price). On that model a structured answer can end with `stop_reason: "schema_enforcement_failed"`; it is discarded with a note, like a refusal, and nothing from it is used. Locked by `scripts/media_discovery/tests/test_md_llm.py`. The cross-post watcher's setup doc names Sonnet 5.6. [#1391](https://github.com/Adam-S-Daniel/cms-platform/pull/1391) syncs `.githooks/agent-checks` from _agent-guidance. **Consumer effect:** none to prepare; no new input, secret, variable or permission.
 
 **v0.1.247 — The public link crawler reads links from a real HTML parse, so a link built inside a page's script no longer fails e2e.**
 [#1389](https://github.com/Adam-S-Daniel/cms-platform/issues/1389). `e2e/site-link-crawler.spec.js` ran one pattern over each built page's text, so `'<a href="' + esc(Q.url) + '">'` inside a vendored tool page's `<script>` was reported as a link to a page named `' + esc(Q.url) + '`, and eight e2e projects failed on [adamdaniel.ai#5917](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/5917). The crawl moves to `e2e/site-link-crawler.js`, which collects `<a href>` from a parse5 tree: script and style bodies, comments and `<textarea>` text are text, as in a browser; a `<noscript>`'s anchors are checked as a browser without script shows them, and a `<template>`'s anchors still are. A real anchor to a missing page still fails. Locked by `e2e/site-link-crawler.test.js`. **Consumer effect:** none to prepare. No theme, admin or workflow change, and no new input, secret, variable or permission.
