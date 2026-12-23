@@ -131,15 +131,15 @@ jobs:
           python-version: '3.12'
 
       # Pins: anthropic 2.3.0 (2026-10-23) and PyYAML 6.0.3 (2025-09-25), each
-      # the newest release at least 7 days old as of 2026-11-04; pypdf 6.21.4
-      # (2026-10-28), the newest at least 7 days old as of 2026-11-10, reads
+      # the newest release at least 7 days old as of 2026-11-04; pypdf 7.4.0
+      # (2026-12-14), the newest at least 7 days old as of 2026-12-23, reads
       # PDF sources; playwright 1.65.2 (2026-11-14) retries a source in headless
       # Chromium, and its wheel must look for the Chromium build the e2e harness
       # installs (e2e/python-playwright-pin.test.js).
       - name: Install media discovery dependencies
         if: steps.detect.outputs.configured == 'true'
         # Hashed, transitive pins included (#1197): anthropic==2.3.0
-        # pyyaml==6.0.3 pypdf==6.21.4 playwright==1.65.2. The file's header says
+        # pyyaml==6.0.3 pypdf==7.4.0 playwright==1.65.2. The file's header says
         # how to regenerate it.
         run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/media-discovery.txt
 
