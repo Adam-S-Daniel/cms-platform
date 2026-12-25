@@ -35,7 +35,7 @@ const { listWorkflows, runScripts } = require("./workflow-yaml-utils");
 
 // PyPI playwright version → the Chromium build its bundled driver looks for.
 const PYTHON_WHEEL_CHROMIUM = {
-  "1.66.0": "1259",
+  "1.66.1": "1260",
 };
 
 const CORE = path.resolve(__dirname, "node_modules", "playwright-core");
