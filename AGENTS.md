@@ -108,6 +108,7 @@ Each section below keeps the rule and its incident; `docs/` has the long form.
 | `docs/PIN-CONSISTENCY.md` | pin consistency, the pin-comment lint, `platform-bump.yml`. |
 | `docs/CONSUMER-PROVISIONING.md` | the secrets, PATs, App credentials and repo variables a consumer site needs; platform-repo secrets (`REPO_SETTINGS_READ_*`, `BUMP_DISPATCH_*`); a workflow failing on a missing secret. |
 | `docs/FLEET-CALLER-CURRENCY.md` | how a fleet repo's `scheduled-run-health` caller stays current: the self-resolving checkout, the currency lane, a fleet repo's cms-platform Dependabot `ignore`. |
+| `docs/STUCK-PR-TRIAGE.md` | a publish loop or canary that is stuck or repeatedly failing; a `cms/*` PR `BLOCKED` with green checks. |
 | `docs/CI-INVARIANTS.md` | a required check, a scheduled workflow, the label audit, `site-verify.yml`, `site-agent-checks.yml`, the webServer, a loop. |
 | `docs/E2E-PARALLELISM.md` | e2e workers, sharding, the browser install. |
 | `docs/CONTENT-PUBLISH-LATENCY.md` | the content route, a post's time-to-live, an e2e or site-verify job that did no work. |
