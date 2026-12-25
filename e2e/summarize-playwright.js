@@ -84,7 +84,7 @@ function failureKind(result) {
   const text = errors
     .map((err) => (err && typeof err.message === "string" ? stripVTControlCharacters(err.message) : ""))
     .join("\n");
-  const net = /\bnet::ERR_[A-Z_]{1,40}\b/.exec(text);
+  const net = /\bnet::ERR_[A-Z0-9_]{1,40}\b/.exec(text);
   if (net) return net[0];
   const http = /\bHTTP ([45]\d{2})\b/.exec(text);
   if (http) return `HTTP ${http[1]}`;

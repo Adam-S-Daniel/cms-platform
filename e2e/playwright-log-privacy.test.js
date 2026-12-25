@@ -253,6 +253,7 @@ test("a failed test's kind is a fixed word, a net:: code or a status, never erro
   const RED = "\u001b[31m", OFF = "\u001b[39m";
   for (const [message, want] of [
     ["page.goto: net::ERR_FAILED at https://admin.example.com/admin/", "net::ERR_FAILED"],
+    ["page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://example.com/", "net::ERR_HTTP2_PROTOCOL_ERROR"],
     [`Error: seed failed: gh: HTTP 403 ${HOSTILE}`, "HTTP 403"],
     [`${RED}Test timeout of 30000ms exceeded.${OFF}`, "test timeout"],
     [`Error: ${RED}expect(${OFF}locator${RED}).${OFF}toBeVisible() failed\nTimeout: 5000ms`, "failed check"],
