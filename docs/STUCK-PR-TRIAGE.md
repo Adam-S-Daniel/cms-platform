@@ -1,9 +1,12 @@
----
-name: cms-stuck-pr-triage
-description: Diagnose "stuck" or "repeatedly failing" runs of cms-publish-loop-host.yml, cms-publish-loop-prod.yml, canary-prod.yml, or any workflow that opens a `cms/<col>/<slug>` PR via Decap and waits for it to auto-merge. The workflow itself is rarely the bug — almost always the cause is a long-lived BLOCKED PR whose CI ran on a stale base, or a PR stuck BLOCKED with all checks green. Use when the user says a publish-loop is "stuck", cancels & restarts a run, or asks why a daily canary keeps failing.
----
-
 # CMS publish-loop / canary stuck-PR triage
+
+Read this when `cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`,
+`canary-prod.yml`, or any workflow that opens a `cms/<col>/<slug>` PR through
+Decap and waits for its auto-merge is "stuck" or "repeatedly failing": a
+publish loop or daily canary that keeps failing, a run that was cancelled and
+restarted, a log ending in `Error: Timed out waiting for PR #N to merge`, or a
+PR stuck `BLOCKED` with all checks green. Also audit the open `cms/*` PRs after
+a change to which specs run, since their checks ran against the older tree.
 
 The publish-loop and canary workflows in this platform (`cms-publish-loop-host.yml`, `cms-publish-loop-prod.yml`, `canary-prod.yml`) all follow the same shape: open a `cms/<col>/<slug>` PR via Decap CMS → wait for the editorial-workflow auto-merge to fire → wait for `deploy-production.yml` to finish → assert the live URL.
 
@@ -12,13 +15,6 @@ When a run "gets stuck" it almost never means the workflow is misbehaving. The d
 > A *prior* run opened a `cms/<col>/<slug>` PR, that PR's required checks fail or hang, auto-merge can't fire, the spec waits up to 13–40 minutes, and times out with `Timed out waiting for PR #N to merge`. The current run then opens a *new* PR (or pushes onto the same one) — same fate.
 
 Most user-facing symptoms ("stuck for 30 min", "cancelled and restarted three times", "Docker config warning at top of log") are not the bug. Read the loop's own verdict first (its failure-summary comment, below); when it points at a PR, the bug is usually in the open-PR queue.
-
-## When to invoke
-
-- The user says any of: "publish-loop is stuck / failing / not succeeding", "I cancelled a stuck run", "the canary keeps failing", "this workflow has been running for an hour".
-- A `gh run view` log ends with `Error: Timed out waiting for PR #N to merge`.
-- A workflow run was just cancelled and a new one was kicked off — before suggesting any workflow changes, finish this triage.
-- After landing changes that affect e2e spec selection (lane filtering, the spec set itself), proactively audit open `cms/*` PRs whose CI ran against the pre-fix tree.
 
 ## A diagnostic script exists, but the procedure below is still manual
 
@@ -139,7 +135,7 @@ gh api "repos/{owner}/{repo}/commits/$SHA/status" --paginate --jq '[.statuses[].
 
 Any required context with no reported name to match is the cause. If no workflow in the repo (or the reusable workflow its caller invokes) publishes a check by that name, it can never arrive, and no nudge, re-run or close-and-reopen fixes it: the remedy is to restore the context's publisher or remove the context from the ruleset. That is a repository-settings change for a human to make; triage names the context and recommends it.
 
-**If the diff is empty, look for a WITHDRAWN context before anything else.** A required context `X / Y` is usually a reusable workflow's job `Y` under a caller job `X`. When a later event on the same sha (an `edited`, a re-label) starts a newer run whose caller job `X` is skipped by its `if:`, that run reports a single `skipped` check run named just `X`, and GitHub evaluates the newest run of each workflow, so the context the earlier run reported green no longer counts. The name diff cannot see this: the green `X / Y` run is still listed. List the skipped check runs named exactly like a required context's prefix:
+**If the diff is empty, look for a WITHDRAWN context before anything else.** A required context `X / Y` is usually a reusable workflow's job `Y` under a caller job `X`. When a later event on the same sha (an `edited`, a re-label) starts a newer run whose caller job `X` is skipped by its `if:`, that run reports a single `skipped` check run named just `X`, and GitHub evaluates the newest run of each workflow, so the context the earlier run reported green does not count. The name diff cannot see this: the green `X / Y` run is still listed. List the skipped check runs named exactly like a required context's prefix:
 
 ```bash
 gh api "repos/{owner}/{repo}/commits/$SHA/check-runs" --paginate \

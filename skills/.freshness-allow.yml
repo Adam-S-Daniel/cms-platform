@@ -37,11 +37,6 @@ allow:
     reason: Illustrative name for a spec the reader is about to create.
     marker: "1. Create `e2e/my-feature.spec.js`"
 
-  - skill: cms-stuck-pr-triage
-    citation: config.yml
-    reason: The Decap config the theme gem renders at build time; no file of that name is committed here.
-    marker: "the live `config.yml` is **rendered** by the theme gem"
-
   - skill: code-quality
     citation: .github/workflows/code-quality.yml
     reason: Never ported to cms-platform; the skill says it does not exist here.
