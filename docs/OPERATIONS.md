@@ -148,14 +148,16 @@ the release: another release's bump, an editor's publish, a loop's fixture PR (v
 failed twice this way with two sessions releasing at once). It fails safe (no tag);
 dispatch again.
 
-A merge to THIS repo's `main` that changes `.github/workflows/` in that window fails it
-too, at the very end: "Create the release" gets `HTTP 403: Resource not accessible by
-integration`. The job's token has `contents: write` but no `workflows` permission, and
-the tag it creates sits at the dispatched commit, whose workflow files no longer match
-`main`'s. v0.1.213's first run ([48412475496](https://github.com/Adam-S-Daniel/cms-platform/actions/runs/48412475496))
-passed both candidates and then hit this, because Dependabot's action-pin bump #1243
-auto-merged nine minutes after the dispatch; the same version dispatched again on the
-new `main` tagged cleanly. No tag is made; dispatch again on the current `main`.
+A merge to THIS repo's `main` in that window can fail it too, at the very end: "Create
+the release" gets `HTTP 403: Resource not accessible by integration`. This happened once,
+to v0.1.213's first run ([48412475496](https://github.com/Adam-S-Daniel/cms-platform/actions/runs/48412475496)):
+`main` took three pushes during the candidate wait, one of them Dependabot's action-pin
+bump #1243 to a workflow file, and the same version dispatched again on the new `main`
+tagged cleanly. The likely cause is that workflow-file change: the token can write
+contents but not workflows, and the tagged commit's workflow files no longer matched
+`main`'s. That was not isolated by a test, and the release-tag App that cuts the tag since
+v0.1.235 also has Contents permission only, so treat any merge in the window as a risk. No
+tag is made; dispatch again on the current `main`.
 A failed create now ends with one `Release not created` error giving how many commits
 `main` is past the dispatched commit and how many files under `.github/workflows/`
 changed in between (0 and 0 means `main` did not move: read `gh`'s own message).

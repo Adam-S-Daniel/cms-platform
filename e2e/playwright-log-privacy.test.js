@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const acorn = require("acorn");
 const { test, expect } = require("./base");
 const { readWorkflow, listWorkflows, parseYaml } = require("./workflow-yaml-utils");
-const { summarize, summarizeFile, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
+const { summarize, summarizeFile, failureKind, nothingRan, UNAVAILABLE } = require("./summarize-playwright");
 
 const RUNS = new Map([
   ["e2e-tests.yml", "playwright-output"],
@@ -229,8 +229,8 @@ test("summary names each failed test and fatal error by location only", () => {
     const lines = out(report, true).split("\n");
     expect(lines).toEqual([
       "Playwright: 2 passed, 1 failed, 0 flaky, 0 skipped, 2 fatal errors.",
-      "::error title=Failed test::a.spec.js:7 [chromium-desktop-3k] failed 2 attempt(s); " +
-        "the error is in this run's results artifact",
+      "::error title=Failed test::a.spec.js:7 [chromium-desktop-3k] failed 2 attempt(s) " +
+        "(other error, test timeout); the error is in this run's results artifact",
       "::error title=Fatal error outside a test::b.spec.js:12; the error is in this run's results artifact",
       "::error title=Fatal error outside a test::no location; the error is in this run's results artifact",
     ]);
@@ -243,6 +243,31 @@ test("summary names each failed test and fatal error by location only", () => {
     expect(hostile).toContain("x%25%0D%0A::warning::y.spec.js:7");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Issue 1274 item 3: a red loop's public line says what kind of failure it was,
+// from a fixed vocabulary, whatever text surrounds the token it matched.
+test("a failed test's kind is a fixed word, a net:: code or a status, never error text", () => {
+  const kind = (message, extra = {}) => failureKind({ status: "failed", error: { message }, ...extra });
+  const RED = "\u001b[31m", OFF = "\u001b[39m";
+  for (const [message, want] of [
+    ["page.goto: net::ERR_FAILED at https://admin.example.com/admin/", "net::ERR_FAILED"],
+    [`Error: seed failed: gh: HTTP 403 ${HOSTILE}`, "HTTP 403"],
+    [`${RED}Test timeout of 30000ms exceeded.${OFF}`, "test timeout"],
+    [`Error: ${RED}expect(${OFF}locator${RED}).${OFF}toBeVisible() failed\nTimeout: 5000ms`, "failed check"],
+    ["Error: expect.poll: Timeout 60000ms exceeded while waiting on the predicate", "failed check"],
+    [`Error: Timed out waiting for PR #7 to merge ${HOSTILE}`, "timed-out wait"],
+    ["locator.click: Timeout 30000ms exceeded.", "timed-out wait"],
+    [HOSTILE, "other error"],
+    [`HTTP 200 net::err_failed ${HOSTILE}`, "other error"],
+  ]) expect(kind(message), message).toBe(want);
+  // The network error is the cause, whichever error reports it.
+  expect(failureKind({ status: "timedOut", errors: [
+    { message: "Test timeout of 1ms exceeded." }, { message: "net::ERR_CONNECTION_RESET" }] })).toBe("net::ERR_CONNECTION_RESET");
+  expect(failureKind({ status: "timedOut" })).toBe("test timeout");
+  for (const odd of [undefined, null, {}, { error: null }, { errors: [null, { message: 7 }] }]) {
+    expect(failureKind(odd)).toBe("other error");
   }
 });
 
