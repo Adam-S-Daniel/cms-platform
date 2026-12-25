@@ -73,6 +73,29 @@ function failedTests(report) {
   return testsWithStatus(report, "unexpected");
 }
 
+// What KIND of failure ended a test, so a red loop can be told apart (a refused
+// network call, a timeout, a failed check) without its artifact (issue 1274
+// item 3). An error's text can hold page content, so none of it is printed: the
+// result is one of these fixed words, a Chromium net:: code or a 3-digit status.
+// The net:: code comes first: it is the cause of the timeout or check it ends in.
+function failureKind(result) {
+  const errors = result && Array.isArray(result.errors) && result.errors.length
+    ? result.errors : [result && result.error];
+  const text = errors
+    .map((err) => (err && typeof err.message === "string" ? stripVTControlCharacters(err.message) : ""))
+    .join("\n");
+  const net = /\bnet::ERR_[A-Z0-9_]{1,40}\b/.exec(text);
+  if (net) return net[0];
+  const http = /\bHTTP ([45]\d{2})\b/.exec(text);
+  if (http) return `HTTP ${http[1]}`;
+  if ((result && result.status === "timedOut") || /\bTest timeout of \d+ms exceeded\b/.test(text)) {
+    return "test timeout";
+  }
+  if (/^(?:Error: )?expect[.(]/m.test(text)) return "failed check";
+  if (/\bTimeout \d+ms exceeded\b|\bTimed out\b/.test(text)) return "timed-out wait";
+  return "other error";
+}
+
 function testsWithStatus(report, status) {
   const found = [];
   const walk = (suite) => {
@@ -81,11 +104,13 @@ function testsWithStatus(report, status) {
       for (const t of Array.isArray(spec && spec.tests) ? spec.tests : []) {
         if (!t || t.status !== status) continue;
         const results = Array.isArray(t.results) ? t.results : [];
+        const failures = results.filter((r) => r && r.status !== "passed" && r.status !== "skipped");
         found.push({
           file: String(spec.file || suite.file || "unknown"),
           line: Number.isSafeInteger(spec.line) ? spec.line : 0,
           project: String(t.projectName || ""),
-          failed: results.filter((r) => r && r.status !== "passed" && r.status !== "skipped").length,
+          failed: failures.length,
+          kinds: [...new Set(failures.map(failureKind))],
         });
       }
     }
@@ -96,12 +121,12 @@ function testsWithStatus(report, status) {
 }
 
 // Where each test failure, and each fatal error outside a test, came from:
-// location only, for the reason at the top of this file. The error itself is
-// in the run's results artifact.
+// location only (plus a failed test's kind, above), for the reason at the top
+// of this file. The error itself is in the run's results artifact.
 function failureLines(report, annotate) {
-  const lines = failedTests(report).map(({ file, line, project, failed }) => {
+  const lines = failedTests(report).map(({ file, line, project, failed, kinds }) => {
     const text = escapeData(`${file}:${line} [${project}] failed ${failed} ` +
-      "attempt(s); the error is in this run's results artifact");
+      `attempt(s)${kinds.length ? ` (${kinds.join(", ")})` : ""}; the error is in this run's results artifact`);
     return annotate ? `::error title=Failed test::${text}` : `Failed test: ${text}`;
   });
   for (const err of fatalErrors(report)) {
@@ -188,4 +213,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { summarize, summarizeFile, flakyTests, failedTests, nothingRan, UNAVAILABLE };
+module.exports = { summarize, summarizeFile, flakyTests, failedTests, failureKind, nothingRan, UNAVAILABLE };

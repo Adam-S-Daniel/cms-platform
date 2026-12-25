@@ -1293,6 +1293,12 @@ green with only "N flaky" in the counts. The summary adds one `::warning
 title=Flaky test (passed on retry)::` per flaky test, naming its spec file, line
 and project (never its title or error). A flaky warning is a bug to fix.
 
+Each failed test gets one `::error title=Failed test::` line with the same
+location and the kind of failure: `test timeout`, `failed check`, `timed-out
+wait`, a Chromium `net::ERR_…` code, `HTTP 4xx`/`5xx`, or `other error`. The kind
+is matched against fixed patterns (`failureKind`), so no error text is printed;
+the error itself is in the results artifact.
+
 A run that passes `--max-failures=N` stops at its Nth failed test, and Playwright
 records that as an `errors[]` entry. The summary does not count that entry as a
 fatal error: it prints "Stopped early after N failed tests (the failure cap);
