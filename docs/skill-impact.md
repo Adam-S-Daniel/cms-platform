@@ -104,12 +104,12 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ## 2026-12-25 — cms-platform/cms-stuck-pr-triage — remove
 - Motivation: its skills-evals verdict is `retire` (no benefit in any cell with headroom; no recorded local use in the four weeks before the verdict), filed as https://github.com/Adam-S-Daniel/skills-evals/issues/1513.
-- Change: the skill directory is deleted; its diagnosis procedure and symptom strings move to `docs/STUCK-PR-TRIAGE.md`, and the pointers to the skill follow.
+- Change: the skill directory is deleted; its diagnosis procedure and symptom strings move to `docs/STUCK-PR-TRIAGE.md`, and the pointers to the skill follow (PR #1401).
 - Eval: https://github.com/Adam-S-Daniel/skills-evals/issues/1513 (verdict `retire`).
 - Outcome: pending merge. Reverting the merge restores the skill.
 
 ## 2026-12-25 — cms-platform/editorial-label-audit — edit
-- Change: the closing pointer for a stuck auto-merge names `docs/STUCK-PR-TRIAGE.md` in place of the removed skill.
+- Change: the closing pointer for a stuck auto-merge names `docs/STUCK-PR-TRIAGE.md` in place of the removed skill (PR #1401).
 - Eval: wording-only: corrects a pointer to moved content; no rule, command or trigger changed.
 
 ---
