@@ -201,7 +201,7 @@ def test_dependencies_are_installed_pinned(reusable):
     assert words[words.index("--user") + 1:] == [
         "--require-hashes", "-r", ".cms-platform/scripts/requirements/media-discovery.txt"]
     req = (REPO_ROOT / "scripts" / "requirements" / "media-discovery.txt").read_text()
-    for pin in ("anthropic==2.3.0", "pyyaml==6.0.3", "pypdf==6.21.4", "playwright==1.66.0"):
+    for pin in ("anthropic==2.3.0", "pyyaml==6.0.3", "pypdf==7.4.0", "playwright==1.66.0"):
         assert pin in req, pin
 
 

@@ -4,7 +4,8 @@ Operational rules for the platform's CI machinery, each with the guard that
 holds it. Read the relevant section before touching a required-context job,
 a scheduled audit, a prod loop, the local e2e `webServer`, or any `run:` /
 `actions/github-script` body that reads a `${{ … }}` expression. See also the
-`ci-watcher-loops`, `cms-stuck-pr-triage` and `browser-testing` skills.
+`ci-watcher-loops` and `browser-testing` skills, and
+[`STUCK-PR-TRIAGE.md`](STUCK-PR-TRIAGE.md) for a stuck publish loop.
 History lives in `docs/VERSION-HISTORY.md`; the issue numbers here point to it.
 
 Contents:
@@ -758,7 +759,7 @@ Composites: `.github/actions/await-prod-deploy` (deploy-wait URL from a
 "PLATFORM PORT NOTES" header): the GHCR prebaked runner image, `build-image`
 jobs and `container:` blocks (deps install inline). Ported helpers: `scripts/diagnose-stuck-pr.js`
 (via `e2e/with-stuck-pr-diagnostic.js`), `scripts/auto-resolve-newline-conflict.js`;
-see the `cms-stuck-pr-triage` skill. `visual-regression` needs a buildable
+see [`STUCK-PR-TRIAGE.md`](STUCK-PR-TRIAGE.md). `visual-regression` needs a buildable
 Jekyll site, AWS OIDC/S3/CloudFront and a `regression-review` environment;
 baselines are per site.
 

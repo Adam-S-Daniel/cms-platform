@@ -102,6 +102,18 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-25 — cms-platform/cms-stuck-pr-triage — remove
+- Motivation: its skills-evals verdict is `retire` (no benefit in any cell with headroom; no recorded local use in the four weeks before the verdict), filed as https://github.com/Adam-S-Daniel/skills-evals/issues/1513.
+- Change: the skill directory is deleted; its diagnosis procedure and symptom strings move to `docs/STUCK-PR-TRIAGE.md`, and the pointers to the skill follow (PR #1401).
+- Eval: https://github.com/Adam-S-Daniel/skills-evals/issues/1513 (verdict `retire`).
+- Outcome: pending merge. Reverting the merge restores the skill.
+
+## 2026-12-25 — cms-platform/editorial-label-audit — edit
+- Change: the closing pointer for a stuck auto-merge names `docs/STUCK-PR-TRIAGE.md` in place of the removed skill (PR #1401).
+- Eval: wording-only: corrects a pointer to moved content; no rule, command or trigger changed.
+
+---
+
 ## 2026-12-18 — cms-platform/platform-release-and-bump — edit
 - Change: the bump is now described as dispatched by `site-bump-when-quiet.yml` once the pipe is quiet (not by `release.yml` directly), with `bump_now` and a pointer to `docs/OPERATIONS.md`
 - Eval: wording-only: one sentence corrects who dispatches the bump after #1364; no rule, command or trigger of the skill changed, and the frontmatter is untouched

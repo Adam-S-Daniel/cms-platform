@@ -104,4 +104,5 @@ so a red audit run means self-heal failed and needs investigation — see
 Remediation above.
 
 Related: stuck `cms/*` PRs that won't auto-merge are the upstream cause — see the
-`cms-stuck-pr-triage` skill for diagnosing the auto-merge failure itself.
+[`docs/STUCK-PR-TRIAGE.md`](https://github.com/Adam-S-Daniel/cms-platform/blob/main/docs/STUCK-PR-TRIAGE.md)
+for diagnosing the auto-merge failure itself.
