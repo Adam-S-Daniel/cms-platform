@@ -163,7 +163,13 @@ test.describe(
       const preview = await context.newPage();
       await preview.goto("/preview/?collection=posts");
       const variant = preview.locator('[data-preview-layout="posts"]');
-      await expect(variant.locator('[data-preview-slot="title"]')).toHaveText("Saved, never re-saved");
+      // The answer comes from the background editor tab. WebKit on a starved
+      // runner has taken 8.4 s to deliver it (median 13 ms when idle), so the
+      // default 5 s failed a preview that was about to render (#1404).
+      await expect(variant.locator('[data-preview-slot="title"]')).toHaveText(
+        "Saved, never re-saved",
+        { timeout: 20_000 },
+      );
       await expect(variant.locator('[data-preview-slot="body"]')).toContainText(
         "Body from the editor tab.",
       );
