@@ -607,7 +607,7 @@ jobs:
               );
             }
 
-      # Pins: pypdf 7.4.0 (2026-12-14) and playwright 1.66.0 (2026-12-10),
+      # Pins: pypdf 7.4.0 (2026-12-14) and playwright 1.66.1 (2026-12-18),
       # the same as media-discovery.yml; boto3 1.44.12 (2026-11-25), the newest
       # release at least 7 days old as of 2026-12-04. The playwright wheel must
       # look for the Chromium build the e2e harness installs below; a PyPI
@@ -616,7 +616,7 @@ jobs:
       - name: Install capture dependencies
         if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
         # Hashed, transitive pins included (#1197): pypdf==7.4.0
-        # playwright==1.66.0 boto3==1.44.12. The file's header says how to
+        # playwright==1.66.1 boto3==1.44.12. The file's header says how to
         # regenerate it.
         run: python3 -m pip install --user --require-hashes -r .cms-platform/scripts/requirements/pdf-capture.txt
 
@@ -630,8 +630,8 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      # e2e/package-lock.json pins @playwright/test 1.66.0, which installs
-      # Chromium build 1259, the build the Python package above looks for.
+      # e2e/package-lock.json pins @playwright/test 1.66.1, which installs
+      # Chromium build 1260, the build the Python package above looks for.
       - name: Install the browser installer
         if: steps.settings.outputs.enabled == 'true' && steps.open.outputs.skip != 'true'
         working-directory: .cms-platform/e2e
