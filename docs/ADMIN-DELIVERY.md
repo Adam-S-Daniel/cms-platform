@@ -532,6 +532,13 @@ page of both consumers. Same shadowing pattern as the logo:
   `/favicon.ico` or `/apple-touch-icon.png` gets each linked automatically (the
   include checks `site.static_files`; no file, no tag), so it needs no
   `favicon.html` override (`theme/spec/public_theme_seams_build_test.rb`).
+- **The admin pages link the site's `/apple-touch-icon.png` too**, for a page
+  saved to an iPhone or iPad Home Screen. They are static files, so the link is
+  written in each one and both render paths remove it when the built site has
+  no such file (`theme/lib/cms-platform-theme/admin_touch_icon.rb`). On a
+  separate admin host the request is redirected to the apex, which the admin
+  Content-Security-Policy's `img-src` names. `admin/not-found.html` links
+  nothing by design.
 
 Locked by `theme/spec/neutral_favicon_test.rb` (wordless, square viewBox,
 override comment) and `e2e/scaffold-seeds-favicon.test.js` (scaffold output,
