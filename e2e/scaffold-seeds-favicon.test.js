@@ -197,6 +197,11 @@ test.describe("admin shells load the neutral favicon (#325)", () => {
       const imgSrc = policy.split(";").map((part) => part.trim()).find((part) => part.startsWith("img-src "));
       expect(imgSrc, "admin CSP must have an img-src directive").toBeTruthy();
       expect(imgSrc.split(/\s+/), "same-origin favicon must be allowed by img-src").toContain("'self'");
+      // The separate admin host redirects /assets/favicon.svg and
+      // /apple-touch-icon.png to the apex, and img-src judges that hop too.
+      expect(imgSrc.split(/\s+/), "the apex the icons are redirected to must be allowed").toContain(
+        "https://${ProductionDomainName}",
+      );
     }
   });
 });

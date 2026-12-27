@@ -368,6 +368,59 @@ class DecapConfigHookRenderTest < Minitest::Test
     end
   end
 
+  # Every admin page but not-found.html (inert by design) links the site's own
+  # /apple-touch-icon.png, which iOS uses for a page saved to the Home Screen.
+  # The gem ships no such file, so a site without one gets no link. Globbed, so
+  # a new page without the link fails here.
+  def touch_icon_pages(out)
+    Dir.glob("**/*.html", base: out).reject { |f| f.start_with?("vendor/") || f == "not-found.html" }.sort
+  end
+
+  def assert_touch_icons(out, shipped:)
+    pages = touch_icon_pages(out)
+    assert_operator pages.size, :>=, 7, pages.inspect
+    pages.each do |page|
+      html = File.read(File.join(out, page), encoding: "utf-8")
+      links = Nokogiri::HTML(html).css("head > link[rel='apple-touch-icon']").map { |l| l["href"] }
+      want = shipped ? ["#{"../" * (page.count("/") + 1)}apple-touch-icon.png"] : []
+      assert_equal want, links, page
+      # Removing the link removes its line and nothing else.
+      source = File.read(File.join(THEME_ROOT, "admin", page), encoding: "utf-8")
+      source = source.lines.reject { |l| l.include?('rel="apple-touch-icon"') }.join unless shipped
+      assert_equal source, html, page
+    end
+    assert_empty Dir.glob(File.join(out, "**", "*.tmp.*"))
+  end
+
+  def test_admin_pages_link_the_touch_icon_the_site_ships
+    File.binwrite(File.join(@dest, "apple-touch-icon.png"), "\x89PNG")
+    with_default_external(Encoding::UTF_8) { CmsPlatformTheme::DecapConfig.run(@site) }
+    assert_touch_icons(File.join(@dest, "admin"), shipped: true)
+  end
+
+  def test_admin_pages_link_no_touch_icon_when_the_site_ships_none
+    with_default_external(Encoding::US_ASCII) { CmsPlatformTheme::DecapConfig.run(@site) }
+    assert_touch_icons(File.join(@dest, "admin"), shipped: false)
+  end
+
+  def test_the_deploy_script_treats_the_touch_icon_like_the_hook
+    [true, false].each do |shipped|
+      Dir.mktmpdir("decap-script-") do |dir|
+        FileUtils.cp_r(File.join(THEME_ROOT, "admin"), File.join(dir, "admin"))
+        FileUtils.cp(File.join(@source, "admin", "collections.site.yml"), File.join(dir, "admin"))
+        File.write(File.join(dir, "_config.yml"), YAML.dump(@site.config))
+        out = File.join(dir, "_site")
+        FileUtils.mkdir_p(out)
+        FileUtils.cp_r(File.join(THEME_ROOT, "admin"), File.join(out, "admin"))
+        File.binwrite(File.join(out, "apple-touch-icon.png"), "\x89PNG") if shipped
+        script = File.expand_path("../../scripts/render-decap-config.rb", __dir__)
+        log, status = Open3.capture2e(RbConfig.ruby, script, dir, out)
+        assert status.success?, log
+        assert_touch_icons(File.join(out, "admin"), shipped: shipped)
+      end
+    end
+  end
+
   def test_script_safe_escapes_only_what_can_leave_a_script_block
     assert_equal '"Example Site"', CmsPlatformTheme::ScriptSafe.js("Example Site")
     assert_equal '"a\\u003c/script\\u003e\\u0026\\u2028\\u2029"',

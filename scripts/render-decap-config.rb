@@ -39,6 +39,7 @@ require_relative '../theme/lib/cms-platform-theme/field_library'
 require_relative '../theme/lib/cms-platform-theme/script_safe'
 require_relative '../theme/lib/cms-platform-theme/media_order'
 require_relative '../theme/lib/cms-platform-theme/analytics_api'
+require_relative '../theme/lib/cms-platform-theme/admin_touch_icon'
 
 # Ruby takes Encoding.default_external from the ambient locale, so a shell with
 # no LANG resolves it to US-ASCII and File.read tags these files as ASCII —
@@ -121,6 +122,8 @@ if from_gem
     end
   end
 end
+
+CmsPlatformTheme::AdminTouchIcon.remove_unless_shipped(admin_out)
 
 # 1. base config(s) -> live config(s); text gsub preserves the rich comments.
 #    The collections seam is ALWAYS site-owned — read it from <site_root>/admin,

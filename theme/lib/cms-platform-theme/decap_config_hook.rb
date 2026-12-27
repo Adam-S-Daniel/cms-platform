@@ -30,6 +30,7 @@ require_relative "field_library"
 require_relative "script_safe"
 require_relative "media_order"
 require_relative "analytics_api"
+require_relative "admin_touch_icon"
 
 module CmsPlatformTheme
   module DecapConfig
@@ -80,6 +81,8 @@ module CmsPlatformTheme
           end
         end
       end
+
+      AdminTouchIcon.remove_unless_shipped(out)
 
       cms  = site.config["cms"] || {}
       url  = (site.config["url"] || "").sub(%r{/+\z}, "")
