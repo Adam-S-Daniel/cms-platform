@@ -19,7 +19,7 @@ on:
   # triggers on admin/** + playwright.config.js + package*.json + _config.yml +
   # _layouts/post.html, so a single infra push fires this loop ALONE. The media
   # + host loops drop those paths from their push triggers (they cover infra via
-  # their daily crons) — DISJOINT push paths = no co-arrival eviction in the
+  # their weekly crons) — DISJOINT push paths = no co-arrival eviction in the
   # shared `prod-mutating-loop` lane (#70).
   push:
     branches: [main]

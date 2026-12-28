@@ -309,7 +309,7 @@ test.describe("select-specs", () => {
     // canary-content specs. canary-content.test.js is in ALWAYS_RUN and
     // stays; the directive filters the publish-loop specs out. Only the
     // baseline remains → skip, the outcome we want for this PR shape on a
-    // cms/* branch (the publish-loop workflow runs them nightly).
+    // cms/* branch (the publish-loop workflow runs them weekly).
     sel(["_e2e/canary-post.md"], { headRef: "cms/foo" }, "skip");
   });
 

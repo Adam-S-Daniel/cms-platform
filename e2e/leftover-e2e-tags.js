@@ -7,7 +7,7 @@
  * 2026-08-06 until adamdaniel.ai#4090 removed it, live on the public site the
  * whole time. scripts/reset-orphaned-canary.sh, which runs early in every
  * main-targeting publish loop, calls sweepLeftoverE2eTags so a leftover is
- * removed on the next loop and the host loop's daily run fails (reported by
+ * removed on the next loop and the host loop's weekly run fails (reported by
  * scheduled-run-health) instead of nobody noticing.
  *
  * What gets removed is deliberately narrow: only a run-stamped canary name

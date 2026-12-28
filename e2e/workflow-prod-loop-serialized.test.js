@@ -288,7 +288,7 @@ test.describe("real-prod loop push triggers are pairwise-disjoint (#70 — no co
         const shared = [...sets[i].paths].filter((p) => sets[j].paths.has(p));
         expect(
           shared,
-          `${sets[i].wf} and ${sets[j].wf} share push path(s) [${shared}] — a single push to those fires BOTH loops and co-arrival-evicts one in the shared prod-mutating-loop lane (#70). Give the path to exactly ONE loop (prod owns the shared infra paths; media/host cover them via their daily cron).`,
+          `${sets[i].wf} and ${sets[j].wf} share push path(s) [${shared}] — a single push to those fires BOTH loops and co-arrival-evicts one in the shared prod-mutating-loop lane (#70). Give the path to exactly ONE loop (prod owns the shared infra paths; media/host cover them via their weekly cron).`,
         ).toEqual([]);
       }
     }
@@ -307,4 +307,17 @@ test.describe("real-prod loop push triggers are pairwise-disjoint (#70 — no co
       }
     }
   });
+});
+
+// Each scheduled loop run publishes to production several times, so a loop runs
+// weekly, on its own weekday (owner decision, 2026-12-28).
+test("the example site schedules each prod loop once a week, on its own weekday", () => {
+  const sched = parseYaml(fs.readFileSync(path.join(REPO_ROOT, "examples", "site", ".github", "scheduler.yml"), "utf8"));
+  const days = ["cms-publish-loop-host.yml", "cms-scheduled-publish-loop.yml", "cms-media-roundtrip.yml"].map((wf) => {
+    const crons = sched[wf].schedules.map((s) => s.cron);
+    expect(crons, wf).toHaveLength(1);
+    expect(crons[0], `${wf} must run weekly`).toMatch(/^\d+ \d+ \* \* [0-6]$/);
+    return crons[0].split(" ")[4];
+  });
+  expect(new Set(days).size, `weekdays ${days}`).toBe(days.length);
 });

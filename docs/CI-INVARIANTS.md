@@ -744,8 +744,8 @@ into `.cms-platform/` and calls composites as `./.cms-platform/.github/actions/â
   mutual exclusion), a `recursion-gate` job and the `await-prod-deploy` gate.
 - The example callers' push triggers are **pairwise-disjoint** (#70): prod OWNS
   the shared infra paths (`admin/**`, `playwright.config.js`, `package*.json`,
-  `_config.yml`, `_layouts/post.html`); media and host cover them by daily
-  cron. One push cannot fire two loops and evict one in the shared lane.
+  `_config.yml`, `_layouts/post.html`); media and host cover them by weekly
+  cron (host Tuesday, scheduled-publish Wednesday, media Thursday). One push cannot fire two loops and evict one in the shared lane.
 - **The lane is REPOSITORY-scoped.** Actions has no cross-repo concurrency, and
   the group is evaluated in the caller's repo, so the two consumers' loops can
   and should overlap (verified: overlapping runs both succeed). Do NOT add
@@ -866,7 +866,8 @@ the gate a `heavy-job`:
   (`e2e/loop-recent-green.js`; lock `e2e/loop-recent-green.test.js`). The fleet
   scheduler's dispatch (`asd-fleet-workflow-scheduler[bot]`) counts as scheduled; a
   person's or agent's dispatch always runs. A skipped run is not evidence, so skips
-  never chain. The window is 20 hours, not 24: at 24 each daily run found the previous
+  never chain. The window is 20 hours, not 24: while the loops ran daily (until 2026-12-28;
+  weekly since), at 24 each run found the previous
   day's scheduled pass and skipped, so the loop ran every other day.
 
 Until 2026-12-11 the rule skipped all three, on the theory that the bump PR's

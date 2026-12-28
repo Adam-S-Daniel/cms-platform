@@ -49,7 +49,7 @@
  *   - `chromium-desktop-3k` only.
  *
  * IMPORTANT: do NOT run this spec locally against a live site. It mutates the
- * real production tree. The workflow runs it daily.
+ * real production tree. The workflow runs it weekly.
  */
 const fs = require("node:fs");
 const path = require("node:path");

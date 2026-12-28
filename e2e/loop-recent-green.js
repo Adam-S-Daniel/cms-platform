@@ -7,10 +7,12 @@
  * production again to learn nothing new (Dec 18 2026 decision; about 84 of
  * 426 prod deploys over Dec 10-17 were such repeats). The scheduled run still
  * catches outside drift (GitHub, Decap's CDN, AWS) because a skip needs a
- * green run inside the window, so the loop runs at least once a day.
+ * green run inside the window, so a skipped weekly run was tested less than a
+ * day earlier.
  *
  * The window is 20 hours, not 24, so a scheduled run never skips on the
- * strength of the previous day's scheduled run. At 24 hours each daily run
+ * strength of the previous day's scheduled run. The loops ran daily until
+ * Dec 28 2026 (weekly since); at 24 hours each daily run
  * found yesterday's pass inside the window and skipped, and the next day had
  * no recent pass (a skip is no evidence) and ran: the loop ran every other
  * day. Only an extra run (a bump, a merge, a manual dispatch) in the 20 hours

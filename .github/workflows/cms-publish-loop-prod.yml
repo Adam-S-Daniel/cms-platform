@@ -106,7 +106,7 @@ jobs:
       # keys concurrency groups by string ACROSS workflows, so one constant
       # group on these three loop jobs keeps them mutually exclusive: only
       # one real-prod loop runs at a time, whatever the trigger (push /
-      # workflow_dispatch / host's daily cron all converge here). They each
+      # workflow_dispatch / host's weekly cron all converge here). They each
       # mutate prod through Decap → cms-PR → auto-merge → deploy-production
       # and a parallel pair races deploy-production's `group: production`,
       # blowing each other's URL-reflect budgets. cancel-in-progress:false
@@ -164,7 +164,7 @@ jobs:
         run: npm ci
 
       # Single-page sites (cms.base_collections: []) have no posts collection, so
-      # this loop would publish nothing and --require-ran would fail it daily
+      # this loop would publish nothing and --require-ran would fail every run
       # (#1068). Detect it from the site's _config.yml (parsed by a real YAML
       # parser, e2e/site-capabilities.js) and skip the heavy steps below with a
       # notice; the job still reports success. The host loop covers such a site

@@ -37,9 +37,9 @@ cms-automerge-nudge.yml:
     - cron: "*/5 * * * *"
 
 cms-media-roundtrip.yml:
-  # 15:00 UTC daily. This loop covers shared-infra changes (admin/**,
+  # Thursdays 15:00 UTC. This loop covers shared-infra changes (admin/**,
   # playwright.config.js, package*.json, _config.yml, _layouts/post.html) via
-  # this daily cron; on PUSH it triggers ONLY on its own caller file so a
+  # this weekly cron; on PUSH it triggers ONLY on its own caller file so a
   # single infra push fires cms-publish-loop-prod ALONE (prod OWNS the
   # infra-change canary on push). DISJOINT push paths across the three loops
   # = no co-arrival eviction in the shared `prod-mutating-loop` lane (#70;
@@ -47,11 +47,13 @@ cms-media-roundtrip.yml:
   # serializes any cron/dispatch/push TIME-overlap (queues, 1 running + 1
   # pending).
   schedules:
-    - cron: "0 15 * * *"
+    - cron: "0 15 * * 4"
 
 cms-publish-loop-host.yml:
-  # 12:00 UTC daily. This loop covers shared-infra changes (admin/**,
-  # playwright.config.js, package*.json, _config.yml) via this daily cron;
+  # Tuesdays 12:00 UTC; the three prod-mutating loops each take their own
+  # weekday. A platform bump that touches the publish path also runs this loop
+  # at once. This loop covers shared-infra changes (admin/**,
+  # playwright.config.js, package*.json, _config.yml) via this weekly cron;
   # on PUSH it triggers ONLY on its OWN surfaces (this caller + the canary
   # collection fixtures/layouts), NOT the shared infra paths — those fire
   # cms-publish-loop-prod ALONE on push (prod owns the infra-change canary).
@@ -60,16 +62,16 @@ cms-publish-loop-host.yml:
   # still serializes any cron/dispatch/push TIME-overlap (queues, never two
   # loops mutating prod at once).
   schedules:
-    - cron: "0 12 * * *"
+    - cron: "0 12 * * 2"
 
 cms-scheduled-publish-loop.yml:
-  # 05:00 UTC daily — a free slot in the consumer's daily cron map
+  # Wednesdays 05:00 UTC — a free slot in the consumer's cron map
   # (04 sweep, 07 platform-bump, 08 rearm/health, 11 cleanup,
   # 12 canary + host loop, 13 label audit, 14 scheduled posts,
   # 15 media loop), well clear of the other prod-mutating loop crons
   # so the shared lane rarely queues. Tune per site.
   schedules:
-    - cron: "0 5 * * *"
+    - cron: "0 5 * * 3"
 
 cross-post.yml:
   # Weekly (Mondays): the scheduled run ONLY checks the LinkedIn token's age
