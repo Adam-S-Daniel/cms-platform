@@ -102,6 +102,14 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-28 — cms-platform/code-quality — edit
+- Motivation: the 2026-12-28 prompt audit found that the description and banner promised rule relaxations and a toolchain table the file does not have, and named tools nothing here runs (Bandit, mypy, yamllint, markdownlint)
+- Change: the description and banner say what `scripts/lint-staged.sh` runs and what CI gates; step 4 of adding a linter names that list and AGENTS.md "Self-CI lanes" (PR #1411)
+- Eval: local exhibit (not badge input), 1 trial per arm, skills-evals `evals/code-quality` at 3b1478f6, Claude Code 2.1.358, claude-sonnet-5-6, skill text from commit ecfff4c2: with_skill objective 9/9, without_skill objective 8/9 (`workflows-unchanged` failed); no judge score, because the harness skips the judge when with_skill passes more checks. A first attempt's with_skill arm was voided by the harness (`agent_wrote_agent_config`: files under `~/.claude/plugins` changed during the trial), so both arms were run again
+- Outcome: pending merge
+
+---
+
 ## 2026-12-28 — cms-platform/admin-config-render, browser-testing, editorial-label-audit, platform-release-and-bump, post-failure-comment — edit
 - Change: corrected stale facts found by the 2026-12-28 prompt audit: the media and host loops run weekly, the label audit and `canary-prod` crons live in the site's `scheduler.yml`, the fanout list gains `feed.xml` and `e2e-tests.yml`, the config line count is gone, and the bump credential is described as it is now (PR from branch `claude/project-thread-vglrad`)
 - Eval: wording-only: each edit corrects a fact or pointer; no rule, command or trigger changed, and the frontmatter is untouched
