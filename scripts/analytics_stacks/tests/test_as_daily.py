@@ -144,19 +144,11 @@ def test_analytics_stacks_absent_but_turned_on_are_blocked() -> None:
 
 # ── role and boundary ───────────────────────────────────────────────────────
 @pytest.mark.parametrize("key", [s.key for s in ALL_STACKS])
-def test_the_shared_role_is_stale_not_yet_on_the_sites_role(key: str) -> None:
-    state, _, findings, _ = daily(world(role={key: SHARED_ROLE}))
-    assert state == "stale"
-    assert [(f.stack.key, f.state) for f in findings] == [(key, "stale")]
-    assert "not yet on its site's service role" in findings[0].message
-
-
-@pytest.mark.parametrize("key", [s.key for s in ALL_STACKS])
-def test_the_shared_boundary_is_stale_not_yet_on_the_sites_boundary(key: str) -> None:
-    state, _, findings, _ = daily(world(over={key: {"PermissionsBoundaryArn": SHARED_BOUNDARY}}))
-    assert state == "stale"
-    assert [(f.stack.key, f.state) for f in findings] == [(key, "stale")]
-    assert "not yet on its site's boundary" in findings[0].message
+def test_the_retired_shared_role_or_boundary_is_blocked(key: str) -> None:
+    # Neither exists in AWS any more (cms-platform#1343), so a stack that names one needs a hand deploy.
+    for f in (world(role={key: SHARED_ROLE}), world(over={key: {"PermissionsBoundaryArn": SHARED_BOUNDARY}})):
+        state, _, findings, _ = daily(f)
+        assert state == "blocked" and states(findings) == {key: ["blocked"]}
 
 
 @pytest.mark.parametrize("role", ["", f"arn:aws:iam::{ACCOUNT}:role/someone-else", f"arn:aws:iam::{ACCOUNT}:role/cfn-site-other-com"])
@@ -179,8 +171,6 @@ def test_the_rum_stack_wants_its_own_guest_boundary_not_the_site_boundary() -> N
     # (bucket writes, the OAuth secret read) would be far too wide for it.
     state, _, findings, _ = daily(world(over={"rum": {"PermissionsBoundaryArn": OWN_BOUNDARY}}))
     assert state == "blocked" and states(findings) == {"rum": ["blocked"]}
-    state, _, findings, _ = daily(world(over={"rum": {"PermissionsBoundaryArn": SHARED_BOUNDARY}}))
-    assert state == "stale" and states(findings) == {"rum": ["stale"]}
 
 
 def test_the_bootstrap_boundary_is_the_site_boundary() -> None:
@@ -233,9 +223,10 @@ def test_an_unsettled_status_is_blocked() -> None:
 
 
 def test_severity_blocked_over_unreadable_over_drift_over_stale() -> None:
-    f = world(role={"api": SHARED_ROLE}, over={"rum": {"Domain": "x.com"}})
+    stale = {"api": {"TemplateDigest": ""}}
+    f = world(over={**stale, "rum": {"Domain": "x.com"}})
     assert daily(f)[0] == "drift"
-    f = world(role={"api": SHARED_ROLE, "bootstrap": ""})
+    f = world(role={"bootstrap": ""}, over=stale)
     assert daily(f)[0] == "blocked"
 
 
@@ -330,18 +321,24 @@ def test_the_report_is_deterministic_and_markdown_safe() -> None:
     assert "| Stack | State | Finding |" in ra
 
 
-# ── the two analytics contexts accept the shared OR the site's own ──────────
+# ── the two analytics contexts ──────────────────────────────────────────────
 @pytest.mark.parametrize("context", ["rollup", "stacks"])
-@pytest.mark.parametrize("role", [SHARED_ROLE, OWN_ROLE])
-@pytest.mark.parametrize("boundary", [SHARED_BOUNDARY, OWN_BOUNDARY])
-def test_rollup_and_stacks_accept_either_role_and_boundary(context: str, role: str, boundary: str) -> None:
+@pytest.mark.parametrize(
+    ("role", "boundary", "want"),
+    [
+        (OWN_ROLE, OWN_BOUNDARY, "current"),
+        (SHARED_ROLE, OWN_BOUNDARY, "blocked"),
+        (OWN_ROLE, SHARED_BOUNDARY, "blocked"),
+    ],
+)
+def test_rollup_and_stacks_want_the_sites_own_role_and_boundary(context: str, role: str, boundary: str, want: str) -> None:
     f = FakeAws()
     for key in ("infrastructure", "api"):
         s = next(x for x in ALL_STACKS if x.key == key)
         f.on("cloudformation", "describe-stacks", "--stack-name", s.name(PREFIX),
              answer=ok({"Stacks": [stack(s.name(PREFIX), params(key, PermissionsBoundaryArn=boundary), role=role)]}))
     state, _, findings = run(ROOT, CONFIG, "Owner", "example.com", Aws(f), context)
-    assert (state, findings) == ("current", [])
+    assert state == want and (want == "blocked") == bool(findings)
     # They read only the two analytics stacks.
     assert all("bootstrap" not in " ".join(c) and "oauth" not in " ".join(c) for c in f.calls)
 

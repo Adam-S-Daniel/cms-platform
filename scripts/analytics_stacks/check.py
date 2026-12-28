@@ -11,8 +11,9 @@ and reports one state, most severe first:
   blocked     needs a hand deploy: a stack is missing, its status is not a
               settled *_COMPLETE (in progress, REVIEW_IN_PROGRESS,
               UPDATE_ROLLBACK_FAILED, ROLLBACK_COMPLETE), it was not deployed
-              through a site service role, or its PermissionsBoundaryArn is
-              not a site boundary.
+              through its site's service role (`cfn-site-<prefix>`), or its
+              PermissionsBoundaryArn is not its site's boundary
+              (`boundary-site-<prefix>`; RUM: `boundary-rum-guest-<prefix>`).
   unreadable  (--context daily only) the check role was refused reading a
               stack: aws-estate's site-deploy-bootstrap stack has not been
               deployed with the five-stack check role yet. A finding, not an
@@ -23,24 +24,18 @@ and reports one state, most severe first:
               prefix or its host. A change set keeps every such parameter, so
               only a hand deploy fixes it.
   stale       a stack's TemplateDigest is empty or differs from the digest of
-              the platform commit at --root, or (daily) it is still on the
-              shared `cfn-site-stacks` role or `boundary-site-stacks`
-              boundary, not its site's own (cms-platform#1343).
+              the platform commit at --root.
   current     every stamp matches.
 
 Contexts:
-  rollup, stacks  the two analytics stacks (STACKS). The role is
-                  `cfn-site-stacks` or `cfn-site-<prefix>` and the boundary is
-                  `boundary-site-stacks` or `boundary-site-<prefix>`, so a site
-                  mid-migration does not turn red.
+  rollup, stacks  the two analytics stacks (STACKS).
   daily           all five stacks (ALL_STACKS): bootstrap, oauth-proxy, rum
                   (only when the site's _config.yml sets
                   analytics.cloudwatch_rum.app_monitor_id, or the stack
                   exists), analytics and analytics-api (only when the site
-                  sets cms.analytics, or the stack exists). The shared role
-                  and boundary read `stale`: the stack is not yet on its
-                  site's own. Never red: it feeds the `Site stacks check`
-                  issue (--report writes its Markdown body).
+                  sets cms.analytics, or the stack exists). Never red: it
+                  feeds the `Site stacks check` issue (--report writes its
+                  Markdown body).
 
 (`unknown`, a role secret that is not set, is decided by the workflow before
 this runs.) Writes `state=<state>` and `prefix=<prefix>` to --github-output
@@ -67,12 +62,10 @@ from analytics_stacks import (
     ALL_STACKS,
     API,
     BOOTSTRAP,
-    BOUNDARY_NAME,
     DIGEST_PARAMETER,
     INFRASTRUCTURE,
     OAUTH_PROXY,
     RUM,
-    SERVICE_ROLE_NAME,
     STACKS,
     Stack,
     rum_boundary,
@@ -148,10 +141,8 @@ def own_boundary(stack: Stack, prefix: str) -> str:
     return rum_boundary(prefix) if stack is RUM else site_boundary(prefix)
 
 
-def evaluate_stack(stack: Stack, desc: dict | None, digest: str, site: Site, context: str = "stacks") -> list[Finding]:
-    """The findings for one stack. `context` decides how the shared role and
-    boundary read: `daily` says `stale` (not yet on the site's own); the
-    analytics contexts accept either, so nothing turns red mid-migration."""
+def evaluate_stack(stack: Stack, desc: dict | None, digest: str, site: Site) -> list[Finding]:
+    """The findings for one stack."""
     name = stack.name(site.prefix)
     if desc is None:
         return [Finding(stack, "blocked", f"{name} does not exist")]
@@ -159,23 +150,14 @@ def evaluate_stack(stack: Stack, desc: dict | None, digest: str, site: Site, con
     status = str(desc.get("StackStatus") or "")
     if not _settled(status):
         found.append(Finding(stack, "blocked", f"{name} is in status {status or 'unknown'}"))
-    daily = context == "daily"
     own_role = site_role(site.prefix)
     role = _name_after(str(desc.get("RoleARN") or ""), "role")
-    if role == own_role or (role == SERVICE_ROLE_NAME and not daily):
-        pass
-    elif role == SERVICE_ROLE_NAME:
-        found.append(Finding(stack, "stale", f"{name} is not yet on its site's service role ({own_role}), still on {SERVICE_ROLE_NAME}"))
-    else:
-        found.append(Finding(stack, "blocked", f"{name} was not deployed through a site service role ({own_role})"))
+    if role != own_role:
+        found.append(Finding(stack, "blocked", f"{name} was not deployed through its site's service role ({own_role})"))
     params = parameters(desc)
     own_bound = own_boundary(stack, site.prefix)
     bound = _name_after(params.get("PermissionsBoundaryArn", ""), "policy")
-    if bound == own_bound or (bound == BOUNDARY_NAME and not daily):
-        pass
-    elif bound == BOUNDARY_NAME:
-        found.append(Finding(stack, "stale", f"{name} is not yet on its site's boundary ({own_bound}), still on {BOUNDARY_NAME}"))
-    else:
+    if bound != own_bound:
         found.append(Finding(stack, "blocked", f"{name}'s PermissionsBoundaryArn is not {own_bound}"))
     for key, want in expected_identity(stack, site).items():
         if params.get(key) != want:
@@ -227,7 +209,7 @@ def hand_deploy(stack: Stack, site: Site, release: str, context: str = "stacks")
     script = "infrastructure/analytics/deploy.sh" if stack is INFRASTRUCTURE else "analytics-api/deploy.sh"
     return (
         f"from a cms-platform checkout at {release}: {env} "
-        f"PERMISSIONS_BOUNDARY_ARN=<{BOUNDARY_NAME} ARN> bash {script} --role-arn <{SERVICE_ROLE_NAME} ARN>"
+        f"PERMISSIONS_BOUNDARY_ARN=<{own_boundary(stack, site.prefix)} ARN> bash {script} --role-arn <{site_role(site.prefix)} ARN>"
     )
 
 
@@ -357,7 +339,7 @@ def run_all(
             if not wanted:
                 continue
         checked.append(stack)
-        findings += evaluate_stack(stack, desc, stack_digest(root, stack), site, context)
+        findings += evaluate_stack(stack, desc, stack_digest(root, stack), site)
     return overall(findings), site, findings, checked
 
 

@@ -348,8 +348,9 @@ media archive role (bootstrap), the RUM guest role, the OAuth proxy's function
 role, and the analytics roles. A deploy can then run as a CloudFormation
 service role that may create or change a role only when it carries that
 boundary, so the person deploying never needs IAM rights of their own. The
-account that has one (aws-estate's `site-deploy-bootstrap` stack) names it
-`cfn-site-stacks`, with the boundary `boundary-site-stacks`.
+account that has them (aws-estate's `site-deploy-bootstrap` stack) makes one
+pair per site: `cfn-site-<prefix>`, with the boundary
+`boundary-site-<prefix>`.
 
 Each `deploy.sh` (bootstrap, rum, oauth-proxy, analytics, analytics-api)
 reads two environment variables:
@@ -375,7 +376,7 @@ CFN_SERVICE_ROLE_ARN=<service role arn> PERMISSIONS_BOUNDARY_ARN=<boundary arn> 
   bash infrastructure/bootstrap/deploy.sh
 ```
 
-**The RUM guest role takes its own boundary, never the shared one**
+**The RUM guest role takes its own boundary, never the site's**
 (#1343). Anyone on the internet can assume it, through the identity pool's
 unauthenticated identities, so its cap must be what it needs and nothing
 more. aws-estate's `site-deploy-bootstrap` stack makes one per site,
@@ -386,14 +387,14 @@ Move a RUM stack onto it with one redeploy, from a cms-platform checkout
 (a site's own copy of `infrastructure/rum/` predates the boundary parameter):
 
 ```bash
-APEX_DOMAIN=<apex> CFN_SERVICE_ROLE_ARN=<cfn-site-stacks arn> \
+APEX_DOMAIN=<apex> CFN_SERVICE_ROLE_ARN=<cfn-site-<prefix> arn> \
   PERMISSIONS_BOUNDARY_ARN=<boundary-rum-guest-<prefix> arn> \
   bash infrastructure/rum/deploy.sh
 ```
 
 Before it, read what the role carries today (`aws iam get-role --role-name
-<the stack's RumGuestRole> --query Role.PermissionsBoundary`: none, or the
-shared boundary). The change set modifies the guest role's
+<the stack's RumGuestRole> --query Role.PermissionsBoundary`: none, or a
+wider boundary). The change set modifies the guest role's
 `PermissionsBoundary`; `RumIdentityPoolRoleAttachment` and `RumAppMonitor`
 may also show as `Dynamic` modifications because they read
 `RumGuestRole.Arn`. The ARN does not change, so those rows are expected.

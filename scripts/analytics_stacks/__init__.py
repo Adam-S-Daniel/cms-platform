@@ -97,11 +97,9 @@ DIGEST_PARAMETER = "TemplateDigest"
 RELEASE_PARAMETER = "PlatformRelease"
 
 # Fixed names from aws-estate's infrastructure/site-deploy-bootstrap.yml.
-# The shared role and boundary are being retired (cms-platform#1343): each
-# site now has its own, `cfn-site-<prefix>` and `boundary-site-<prefix>`, and
-# the RUM guest role has `boundary-rum-guest-<prefix>`.
-SERVICE_ROLE_NAME = "cfn-site-stacks"
-BOUNDARY_NAME = "boundary-site-stacks"
+# Each site has its own role and boundary, `cfn-site-<prefix>` and
+# `boundary-site-<prefix>`, and the RUM guest role has
+# `boundary-rum-guest-<prefix>` (cms-platform#1343).
 SITE_ROLE_PREFIX = "cfn-site-"
 SITE_BOUNDARY_PREFIX = "boundary-site-"
 RUM_BOUNDARY_PREFIX = "boundary-rum-guest-"

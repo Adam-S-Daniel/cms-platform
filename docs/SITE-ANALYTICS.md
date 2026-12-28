@@ -416,10 +416,8 @@ unattended, the rest at the `aws` environment.
 1. The platform release and the consumer bumps. The bump seeds
    `analytics-rollup.yml` into each site, and it stays a no-op there until a site
    sets `cms.analytics`.
-2. The AWS access strategy's CloudFormation service role (`cfn-site-<prefix>`,
-   formerly the shared `cfn-site-stacks`) and boundary policy
-   (`boundary-site-<prefix>`, formerly `boundary-site-stacks`) exist (aws-estate;
-   The daily five-stack check says which stacks are not on them yet). Both deploy
+2. The AWS access strategy's CloudFormation service role (`cfn-site-<prefix>`)
+   and boundary policy (`boundary-site-<prefix>`) exist (aws-estate). Both deploy
    scripts take them:
    - `CFN_SERVICE_ROLE_ARN` (or `--role-arn`) is passed to CloudFormation's
      `--role-arn` only when it is set.
@@ -428,14 +426,14 @@ unattended, the rest at the `aws` environment.
    run under the `admin` profile, because the site's existing roles carry no
    boundary and the service role can change only roles that do. After that,
    deploys run under `site-operator`, with `CFN_SERVICE_ROLE_ARN` set to the
-   `cfn-site-stacks` role ARN and `PERMISSIONS_BOUNDARY_ARN` set to the
-   `boundary-site-stacks` policy ARN. Both analytics stacks are new, and every
+   `cfn-site-<prefix>` role ARN and `PERMISSIONS_BOUNDARY_ARN` set to the
+   `boundary-site-<prefix>` policy ARN. Both analytics stacks are new, and every
    role in them is created with the boundary.
 4. jodidaniel.com first, then adamdaniel.ai:
 
    ```bash
    GITHUB_REPO=<repo> APEX_DOMAIN=<apex> \
-   CFN_SERVICE_ROLE_ARN=<cfn-site-stacks arn> PERMISSIONS_BOUNDARY_ARN=<boundary-site-stacks arn> \
+   CFN_SERVICE_ROLE_ARN=<cfn-site-<prefix> arn> PERMISSIONS_BOUNDARY_ARN=<boundary-site-<prefix> arn> \
      bash infrastructure/analytics/deploy.sh
    GITHUB_REPO=<repo> APEX_DOMAIN=<apex> ADMIN_DOMAIN=admin.<apex> \
    CFN_SERVICE_ROLE_ARN=<...> PERMISSIONS_BOUNDARY_ARN=<...> \
@@ -508,7 +506,7 @@ with the digest of the platform commit the reusable runs at (resolved from
 |---|---|---|
 | `current` | both stamps match | none |
 | `stale` | a stamp is empty or differs | approve the waiting `Analytics stacks` run, or dispatch it |
-| `blocked` | a stack is missing, not in a settled `*_COMPLETE` status, not deployed through `cfn-site-stacks`, or without `boundary-site-stacks` | the hand-deploy command the run prints |
+| `blocked` | a stack is missing, not in a settled `*_COMPLETE` status, not deployed through `cfn-site-<prefix>`, or without `boundary-site-<prefix>` | the hand-deploy command the run prints |
 | `drift` | a deployed `GitHubOrg`, `GitHubRepo`, `GitHubRepository` or `ResourcePrefix` does not match the repository or the `url` in `_config.yml` | a hand deploy with the right values (a change set keeps them) |
 | `unknown` | the role secret is not set | a notice; nothing is gated |
 
@@ -525,7 +523,7 @@ after it was made, so a longer gap can lose days for good.
 `examples/site/.github/workflows/analytics-stacks.yml` (a push to `main` that
 changes `platform.lock`, and dispatch). When the check reads `stale`,
 `scripts/analytics_stacks/deploy.py` makes one change set per stack, run by
-`cfn-site-stacks`. Every parameter keeps its previous value except the two
+`cfn-site-<prefix>`. Every parameter keeps its previous value except the two
 stamps; a template that adds a parameter with no default stops the run. The
 API is packaged with `aws cloudformation package` under a per-run prefix in
 `<prefix>-cfn-artifacts/analytics-api/`, so a rollback never reads an
@@ -602,18 +600,15 @@ checked.
 
 **Per-site role and boundary.** Each site deploys through its own
 `cfn-site-<prefix>` role under `boundary-site-<prefix>`, and RUM's guest role
-under `boundary-rum-guest-<prefix>`, replacing the shared `cfn-site-stacks` and
-`boundary-site-stacks`. While the old names are still deployed, `rollup` and
-`stacks` accept either; `daily` reports a stack still on the shared names as
-`stale` ("not yet on its site's service role/boundary"), which is the
-migration list. `deploy.py` passes a stack's current RoleARN to CloudFormation
-only when it is `cfn-site-stacks` or the site's own `cfn-site-<prefix>`;
-any other role stops the deploy.
+under `boundary-rum-guest-<prefix>`. A stack on any other role or boundary
+reads `blocked`, and `deploy.py` refuses to deploy it. (One shared pair,
+`cfn-site-stacks` and `boundary-site-stacks`, covered both sites until
+December 28, 2026; it no longer exists.)
 
 | State | Meaning |
 |---|---|
 | `current` | every expected stack matches |
-| `stale` | a stamp is empty or differs, or the stack is still on the shared role or boundary |
+| `stale` | a stamp is empty or differs |
 | `drift` | an identity parameter differs: bootstrap `GitHubOrg`, `GitHubRepo`, `ResourcePrefix`, `ProductionDomainName`; OAuth proxy `SiteApex`, `FunctionName`; RUM `AppMonitorName`, `Domain` |
 | `blocked` | a stack is missing, unsettled, or on an unexpected role or boundary |
 | `unreadable` | the check role cannot assume or read the stacks (aws-estate's `site-deploy-bootstrap` is not yet deployed with the five-stack role) |
@@ -638,17 +633,17 @@ stops the deploy with nothing deployed. `ADMIN_DOMAIN=` (set, empty) still
 removes the admin host, which is not the same as unset.
 
 The roles are aws-estate's, per site, named outside the site prefix so
-`cfn-site-stacks` cannot change them:
+`cfn-site-<prefix>` cannot change them:
 
 | Role | Trust | May |
 |---|---|---|
 | `gha-analytics-check-<prefix>` | `sub` `repo:<owner>/<repo>:ref:refs/heads/main`; `ref` `refs/heads/main`; the repository and owner ids; `job_workflow_ref` `analytics-rollup.yml`, `analytics-stacks.yml` or `site-stacks-check.yml` `@refs/tags/v*` | `cloudformation:DescribeStacks` on the site's five stacks (`<prefix>-bootstrap`, `-oauth-proxy`, `-rum`, `-analytics`, `-analytics-api`) |
-| `gha-analytics-deploy-<prefix>` | `sub` the main branch or `environment:aws`; `ref` `refs/heads/main`; the ids; `job_workflow_ref` `analytics-stacks.yml@refs/tags/v*` | create change sets on the two stacks only with `cfn-site-stacks` as the role (plus the Serverless transform); describe, run and delete them; describe the stacks; pass `cfn-site-stacks`; `s3:PutObject` on `<prefix>-cfn-artifacts/analytics-api/*` |
+| `gha-analytics-deploy-<prefix>` | `sub` the main branch or `environment:aws`; `ref` `refs/heads/main`; the ids; `job_workflow_ref` `analytics-stacks.yml@refs/tags/v*` | create change sets on the two stacks only with the site's `cfn-site-<prefix>` as the role (plus the Serverless transform); describe, run and delete them; describe the stacks; pass `cfn-site-<prefix>`; `s3:PutObject` on `<prefix>-cfn-artifacts/analytics-api/*` |
 
 The unattended path relaxes aws-estate's per-change approval for routine
 analytics deploys (aws-estate `docs/access-strategy.md`, principle 3's
-exception). `boundary-site-stacks` caps any grant, but it spans **both**
-sites, so its cap is not per site. Set up a site as
+exception). `boundary-site-<prefix>` caps any grant to that site's
+resources. Set up a site as
 `docs/CONSUMER-PROVISIONING.md` "Analytics stack roles and the `aws`
 environment" says.
 

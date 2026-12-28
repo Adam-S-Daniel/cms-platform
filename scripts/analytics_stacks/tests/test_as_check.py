@@ -164,7 +164,9 @@ def test_blocked_fix_is_the_hand_deploy_command(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert "from a cms-platform checkout at v1.2.3" in out
     assert "GITHUB_ORG=Owner GITHUB_REPO=example.com APEX_DOMAIN=example.com ADMIN_DOMAIN=admin.example.com" in out
-    assert "bash analytics-api/deploy.sh --role-arn <cfn-site-stacks ARN>" in out
+    assert (
+        "PERMISSIONS_BOUNDARY_ARN=<boundary-site-example-com ARN> bash analytics-api/deploy.sh --role-arn <cfn-site-example-com ARN>" in out
+    )
     assert ACCOUNT not in out
 
 

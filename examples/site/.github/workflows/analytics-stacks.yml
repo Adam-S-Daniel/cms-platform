@@ -13,7 +13,7 @@
 #
 # Secrets (aws-estate infrastructure/site-deploy-bootstrap.yml outputs):
 #   - ANALYTICS_STACKS_CHECK_ROLE_ARN  — describe-only.
-#   - ANALYTICS_STACKS_DEPLOY_ROLE_ARN — change sets through cfn-site-stacks.
+#   - ANALYTICS_STACKS_DEPLOY_ROLE_ARN — change sets through cfn-site-<prefix>.
 # Without them the run ends green with a notice. Set the deploy secret only
 # once the `aws` environment exists with its required reviewer and main-only
 # branch policy (repo-settings.yml).
