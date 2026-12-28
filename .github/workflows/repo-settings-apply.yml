@@ -156,6 +156,10 @@ permissions:
 
 # NO WORKFLOW-LEVEL `concurrency` BLOCK — see header note 4. The group lives on
 # the apply jobs, per owner, because those are the only things that write.
+#
+# The next line stops the workflow scheduler's setup check from warning about
+# those groups (aws-estate's docs/scheduler.md, "Turning off a warning").
+# scheduler-audit: ignore[cancel-in-progress] without it, a run waiting for approval blocked every later run for 11 days (#313)
 
 jobs:
   plan:
