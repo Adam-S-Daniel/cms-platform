@@ -120,9 +120,7 @@ A site can have the archive filled for it. Once a day, the `pdf-archive` job in
 `publish-scheduled-posts.yml` saves a private copy of each new media item's
 linked page and opens one pull request that writes the file names back. An
 editor only adds the item and its link; the copy is there within a day. (The
-job's cron is `0 14 * * *`, but GitHub starts scheduled runs late, by 7 to 15
-hours on jodidaniel.com in December 2026, so nothing promises "the next
-morning".)
+job's cron is `2 14 * * *`, in the site's `.github/scheduler.yml`.)
 
 ### Turning it on (per site)
 

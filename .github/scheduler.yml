@@ -2,6 +2,9 @@
 # workflows on time as asd-fleet-workflow-scheduler[bot]. They carry no
 # `on: schedule` of their own, so GitHub never starts a second, late run.
 # Each workflow keeps a workflow_dispatch trigger for the scheduler to call.
+#
+# The scheduler ticks at minutes 2, 7, 12, ... 57. Give every cron minutes that
+# end in 2 or 7: any other minute waits for the next tick.
 
 repo-settings-apply.yml:
   # …and re-converge daily, so a live UI flip is pulled back without waiting for
@@ -11,7 +14,7 @@ repo-settings-apply.yml:
     - cron: "37 10 * * *"
 
 repo-settings-audit.yml:
-  # Daily, off-peak house minute-17 (existing self-crons: 0 7 * * 0,
+  # Daily, off-peak house minute-17 (existing self-crons: 2 7 * * 0,
   # 17 8, 47 8 — this slot is unused). GitHub delivers crons here hours
   # late (measured 2026-12-14: 8 h median, 15 h p90, 21 h max); the
   # compare is STATELESS, so cron lag delays a report but can never lose one.
@@ -32,4 +35,4 @@ self-scheduled-run-health.yml:
 
 self-secrets-scan.yml:
   schedules:
-    - cron: "0 7 * * 0"
+    - cron: "2 7 * * 0"

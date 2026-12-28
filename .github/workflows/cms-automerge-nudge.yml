@@ -96,7 +96,7 @@
 #   fresh check state, not the cached merge snapshot.
 #
 # The intersection above is exactly the #1812/#1815 stuck pattern. The
-# site's `.github/scheduler.yml` declares a `*/5` cron. GitHub's own cron
+# site's `.github/scheduler.yml` declares a 5-minute cron. GitHub's own cron
 # throttled it far harder than that: on both sites, 2026-11-25 to
 # 2026-12-09, runs came 4 to 26 HOURS apart. Since 2026-12-16 the fleet
 # scheduler dispatches it instead, so that measurement is of the old

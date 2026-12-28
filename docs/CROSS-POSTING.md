@@ -91,7 +91,7 @@ and fires nothing.
 ## The thin caller's trigger shape
 
 `examples/site/.github/workflows/cross-post.yml` owns the triggers. It has no
-`on: schedule`: the weekly cron (`23 6 * * 1`, the LinkedIn token-age check only) lives
+`on: schedule`: the weekly cron (`27 6 * * 1`, the LinkedIn token-age check only) lives
 in `examples/site/.github/scheduler.yml`.
 
 ```yaml

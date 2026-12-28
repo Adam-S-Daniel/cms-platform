@@ -676,7 +676,7 @@ class TestCrossPostTemplate:
         sched = yaml.safe_load(
             (Path(__file__).resolve().parents[3] / "examples/site/.github/scheduler.yml").read_text(encoding="utf-8")
         )
-        assert sched["cross-post.yml"]["schedules"] == [{"cron": "23 6 * * 1"}]
+        assert sched["cross-post.yml"]["schedules"] == [{"cron": "27 6 * * 1"}]
 
     def test_run_name_has_a_schedule_branch(self):
         run_name = self.data["run-name"]

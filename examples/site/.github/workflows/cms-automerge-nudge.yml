@@ -38,12 +38,10 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # Single global lane — only one nudge pass at a time. cancel-in-progress
-  # is fine here: if a new pass starts mid-flight, the cancelled pass'
-  # work is recovered by the next pass (the mutation is idempotent and
-  # the next pass re-queries fresh state).
+  # Single global lane: only one nudge pass at a time. A pass takes about a
+  # minute, so a second one waits for it instead of canceling it mid-merge.
   group: cms-automerge-nudge
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   nudge:

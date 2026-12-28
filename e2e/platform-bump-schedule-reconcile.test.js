@@ -251,6 +251,33 @@ test("no examples/site caller carries on.schedule; every scheduler.yml entry nam
   }
 });
 
+// The fleet scheduler ticks at minutes 2, 7, 12, ... 57 (aws-estate
+// docs/scheduler.md); a cron on any other minute waits for the next tick, and
+// the scheduler's audit warns about it every day.
+test("every scheduler.yml cron fires on the scheduler's 5-minute tick", () => {
+  const minutesOf = (field) =>
+    field.split(",").flatMap((part) => {
+      const [base, step] = part.split("/");
+      const [a, b] = base === "*" ? [0, 59] : base.split("-").map(Number);
+      const end = b === undefined ? (step ? 59 : a) : b;
+      const out = [];
+      for (let m = a; m <= end; m += Number(step || 1)) out.push(m);
+      return out;
+    });
+  expect(minutesOf("*/5").slice(0, 3)).toEqual([0, 5, 10]);
+  expect(minutesOf("2-57/5")).toHaveLength(12);
+  for (const file of [path.join(EXAMPLES, "scheduler.yml"), path.join(ROOT, ".github/scheduler.yml")]) {
+    const crons = Object.entries(parseYaml(fs.readFileSync(file, "utf8"))).flatMap(([name, spec]) =>
+      spec.schedules.map((s) => ({ name, cron: s.cron })),
+    );
+    expect(crons.length, file).toBeGreaterThan(0);
+    for (const { name, cron } of crons) {
+      const off = minutesOf(cron.split(" ")[0]).filter((m) => m % 5 !== 2);
+      expect(off, `${file}: ${name} "${cron}" fires between ticks; use minutes ending in 2 or 7`).toEqual([]);
+    }
+  }
+});
+
 test("a dispatch input that defaults to a dry run is overridden for the scheduled run", () => {
   const sched = parseYaml(fs.readFileSync(path.join(EXAMPLES, "scheduler.yml"), "utf8"));
   for (const name of Object.keys(sched)) {
