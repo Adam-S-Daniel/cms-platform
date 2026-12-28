@@ -97,7 +97,7 @@ function patternRegExp(pattern) {
     } else if (pattern[i] === "*") {
       re += "[^/]*";
     } else {
-      re += pattern[i].replace(/[.+?^${}()|[\]\\]/, "\\$&");
+      re += pattern[i].replace(/[.+?^${}()|[\]\\]/g, "\\$&");
     }
   }
   return new RegExp(`^${re}$`);
