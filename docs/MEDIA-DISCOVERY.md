@@ -7,7 +7,7 @@ Publish.
 
 - Reusable: `.github/workflows/media-discovery.yml`; thin caller
   (platform-dictated, every consumer carries it):
-  `examples/site/.github/workflows/media-discovery.yml` (Mondays, `0 13 * * 1`, in the site's
+  `examples/site/.github/workflows/media-discovery.yml` (Mondays, `2 13 * * 1`, in the site's
   `.github/scheduler.yml`).
 - Code: `scripts/media_discovery/`; tests in `scripts/media_discovery/tests/`,
   run by self-ci's `python-unit-tests` lane.

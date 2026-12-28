@@ -251,7 +251,7 @@ def test_caller_schedule_dispatch_and_permissions(caller):
     sched = yaml.safe_load(
         (Path(__file__).resolve().parents[3] / "examples/site/.github/scheduler.yml").read_text(encoding="utf-8")
     )
-    assert sched["media-discovery.yml"]["schedules"] == [{"cron": "0 13 * * 1"}]
+    assert sched["media-discovery.yml"]["schedules"] == [{"cron": "2 13 * * 1"}]
     assert set(on) == {"workflow_dispatch"}
     assert caller["permissions"] == {"contents": "read"}
     assert "run-name" in caller

@@ -447,7 +447,7 @@ test.describe("the posts-only run (`only: posts`)", () => {
     const spec = parseYaml(fs.readFileSync(file, "utf8"))[SCHEDULER_WF];
     const full = spec.schedules.filter((s) => !(s.inputs && s.inputs.only));
     const postsOnly = spec.schedules.filter((s) => s.inputs && s.inputs.only === "posts");
-    expect(full.map((s) => s.cron)).toEqual(["0 14 * * *"]);
+    expect(full.map((s) => s.cron)).toEqual(["2 14 * * *"]);
     // Expand the two posts-only crons (minute and hour lists or ranges only)
     // into the hour:minute slots of one day.
     const expand = (field) =>
@@ -462,6 +462,6 @@ test.describe("the posts-only run (`only: posts`)", () => {
       for (const h of expand(hour)) for (const m of expand(min)) slots.add(h * 60 + m);
     }
     expect(slots.size, "one posts-only check per quarter-hour, less the full run's").toBe(95);
-    expect(slots.has(14 * 60 + 2), "the 14:02 check would overlap the 14:00 full run").toBe(false);
+    expect(slots.has(14 * 60 + 2), "the 14:02 check would overlap the 14:02 full run").toBe(false);
   });
 });
