@@ -53,6 +53,7 @@ jobs:
   preflight:
     if: ${{ inputs.prerelease != true && inputs.candidate_adamdaniel_ai_pr == '' && inputs.candidate_jodidaniel_com_pr == '' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
@@ -165,6 +166,7 @@ jobs:
     # in one-dispatch mode only a passed wait lets this run.
     if: ${{ !cancelled() && (needs.preflight.result == 'skipped' || needs.wait-for-candidates.result == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Holds the release-tag App's key, readable only from `main` (the
     # environment's deployment-branch policy, declared in repo-settings.yml).
     # No reviewer: the dispatch is the decision.

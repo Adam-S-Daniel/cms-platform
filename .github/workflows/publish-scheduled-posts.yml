@@ -108,6 +108,7 @@ jobs:
   # required check, so a superseded pending run ending `cancelled` is harmless.
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency:
       group: scheduled-publish-${{ github.repository }}
       cancel-in-progress: false
@@ -323,6 +324,7 @@ jobs:
   past-events:
     if: inputs.only != 'posts'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

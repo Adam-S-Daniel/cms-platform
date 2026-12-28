@@ -5,7 +5,7 @@ description: Understand and safely change how the Decap /admin config is built â
 
 # Admin config render (gem-shipped admin, v0.1.4+)
 
-The Decap `/admin` UI is the ~400-line invariant-heavy CMS config plus JS/HTML
+The Decap `/admin` UI is the invariant-heavy CMS config plus JS/HTML
 shells and the `reviews/` dashboards. It ships **inside the
 `cms-platform-theme` gem** (`theme/admin/`) and is materialized into a site's
 build output by a render step. A consuming site does not vendor `admin/`; it

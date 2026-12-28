@@ -80,6 +80,7 @@ permissions:
 jobs:
   bump:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Serialise bump runs per consumer repo (#222). Two overlapping runs — a
     # cron firing while someone dispatches, or a retried dispatch — race: the
     # loser force-pushes the same branch, finds `gh pr create` fails because the

@@ -43,9 +43,10 @@ branch prefix (default `cms/`). It is HEALTHY iff it carries exactly one
 - **`.github/workflows/editorial-label-audit.yml`** — reusable `workflow_call`.
   Sparse-checks out just the audit script from the platform and runs it with
   `--fix` whenever `inputs.fix` is true (**default: `true`**) — i.e. self-heal
-  is on by default. A consumer wires a **daily-cron caller** under
-  `examples/site/.github/workflows/` (inputs: `platform_repo`, `platform_ref`,
-  `branch_prefix`, `label_prefix`, `fix`).
+  is on by default. A consumer wires a **thin caller** (template under
+  `examples/site/.github/workflows/`; inputs: `platform_repo`, `platform_ref`,
+  `branch_prefix`, `label_prefix`, `fix`). The caller has only
+  `workflow_dispatch`; its daily cron is in the site's `.github/scheduler.yml`.
 
   > **MUST pass `--repo ${{ github.repository }}`.** The
   > reusable SPARSE-checks-out only the audit script into `.cms-platform/` and
