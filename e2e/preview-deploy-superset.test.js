@@ -11,14 +11,14 @@
 //   - `preview-media` (.github/workflows/preview-media.yml)   runs a
 //                      media gate against the preview.
 // deploy-preview.yml — the workflow that BUILDS the preview — uses a
-// workflow-level `paths-ignore` that includes `e2e/**`. A PR that
-// touches ONLY paths-ignored files (the real incident: a PR editing
+// trigger path filter that leaves out `e2e/**`. A PR that
+// touches ONLY filtered-out files (the real incident: a PR editing
 // only e2e/sitemap.spec.js) deploys NO preview. If a consumer still
 // decides that PR is "salient" and probes a preview that never
 // existed, it hard-fails after a ~20-min timeout and blocks the merge.
 //
 // This test locks both consumers' salience logic to affectsDeployedPreview
-// (derived from deploy-preview.yml's own paths-ignore, so it can't
+// (derived from deploy-preview.yml's own `paths` list, so it can't
 // drift). If anyone re-adds a probe trigger for a non-deployed path,
 // this fails LOUD on every PR until it's removed.
 
@@ -79,7 +79,7 @@ test.describe("preview-deploy-superset — probe ⊆ deploy invariant (#1815)", 
         expect(
           affectsDeployedPreview(file),
           `${file} forces a parity-preview probe but deploy-preview.yml's ` +
-            `paths-ignore would NOT deploy a preview for it (probe ⊄ deploy). ` +
+            `trigger would NOT deploy a preview for it (probe ⊄ deploy). ` +
             `Either drop it from the parity selector or stop path-ignoring it.`,
         ).toBe(true);
       }

@@ -208,18 +208,18 @@ const ACCEPTABLE_MISSING = new Set([404]);
 // (theme/lib/cms-platform-theme/decap_config_hook.rb) and its deploy-time
 // mirror (scripts/render-decap-config.rb) are the AUTHORITY on what is served:
 //
-//   skip = ['collections.site.yml', 'collections.site.yml.example', 'README.md']
+//   skip = ['collections.site.yml', 'collections.site.yml.example', 'field_library.yml', 'README.md']
 //   ...
 //   next if bn.end_with?('.base.yml') || skip.include?(bn)
 //
-// so *.base.yml (rendered, never copied), the site-owned seam + its example,
+// so *.base.yml (rendered, never copied), the site-owned seam + its example, the field library
 // and the directory README are source/doc-only. On TOP of the hook skip, the
 // deploy S3 sync --excludes the dev/test-only shells (index-local/index-test,
 // config-local/config-test) and commit.json is regenerated per deploy. This
 // predicate unions all three so the walk only includes genuinely-served files.
 // admin-bundle-parity.test.js locks the basename list to the Ruby skip arrays
 // (a drift guard) so the two can never silently diverge.
-const HOOK_SKIP_BASENAMES = ["collections.site.yml", "collections.site.yml.example", "README.md"];
+const HOOK_SKIP_BASENAMES = ["collections.site.yml", "collections.site.yml.example", "field_library.yml", "README.md"];
 
 function isExcludedAdminPath(rel) {
   if (typeof rel !== "string") return false;

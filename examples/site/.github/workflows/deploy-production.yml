@@ -1,5 +1,5 @@
 # Thin caller — copied into a site repo as `.github/workflows/deploy-production.yml`.
-# It owns the trigger + paths-ignore; the build/deploy logic lives in the
+# It owns the trigger + its path filter; the build/deploy logic lives in the
 # platform's reusable workflow. Pin `@vX.Y.Z` to a cms-platform release —
 # `platform-bump` opens the bump PR (Dependabot ignores this ref, #244; see
 # docs/SYNC.md).
@@ -12,20 +12,35 @@ run-name: >-
 on:
   push:
     branches: [main]
-    # Customize per site. Skip pushes that can't change what's served from S3
-    # (docs, infra-as-code, tests, dev tooling). Keep this workflow file itself
-    # OUT of the list so caller-only changes still validate via a real run.
-    paths-ignore:
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
-      - 'docs/**'
-      - 'e2e/**'
-      - 'tests/**'
-      - 'infrastructure/**'
-      - 'oauth-proxy/**'
-      - 'scripts/**'
-  # Manual force-deploy (workflow_dispatch ignores paths-ignore).
+    # GENERATED from `_config.yml` `exclude:`, so do not edit it here. Every change
+    # deploys, except to a file Jekyll does not publish and the build does not
+    # read. After changing `exclude:`, run (platform checked out in .cms-platform/)
+    #   node .cms-platform/e2e/deploy-paths.js --write --site .
+    # e2e fails while the two differ. Why and how: cms-platform
+    # docs/OPERATIONS.md, "What makes a site deploy".
+    paths:
+      - '**'
+      - '!.*'
+      - '!.*/**'
+      - '!infrastructure/**'
+      - '!oauth-proxy/**'
+      - '!scripts/**'
+      - '!docs/**'
+      - '!AGENTS.md'
+      - '!CLAUDE.md'
+      - '!README.md'
+      - '!**/*.env'
+      - '!e2e/**'
+      - '!skills.lock'
+      - '!admin/collections.site.yml.example'
+      - 'Gemfile'
+      - 'Gemfile.lock'
+      - 'platform.lock'
+      - '.gitattributes'
+      - '.ruby-version'
+      - '.github/media-discovery.yml'
+      - '.github/workflows/deploy-production.yml'
+  # Manual force-deploy (workflow_dispatch ignores the path filter).
   workflow_dispatch:
     inputs:
       # Read by the reusable from the dispatch event, so no `with:` key. A

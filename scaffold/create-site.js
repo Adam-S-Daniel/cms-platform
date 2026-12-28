@@ -388,6 +388,12 @@ exclude:
   - infrastructure
   - oauth-proxy
   - scripts
+  # Notes for whoever maintains the site, not site content: Jekyll publishes any
+  # file it is not told to exclude. The deploy triggers are generated from this
+  # list (see the comment in .github/workflows/deploy-production.yml).
+  - docs
+  - AGENTS.md
+  - CLAUDE.md
   - README.md
   - "*.env"
   # The e2e lane checks the platform out into .cms-platform/ and (for the
@@ -399,6 +405,7 @@ exclude:
   - e2e
   - .cms-platform
   - platform.lock
+  - skills.lock
   - admin/collections.site.yml.example
 `;
 }
@@ -734,4 +741,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { resolvePlatformVersion, PLATFORM_VERSION, PLATFORM_REPO, substitute };
+module.exports = { resolvePlatformVersion, PLATFORM_VERSION, PLATFORM_REPO, substitute, configYml };

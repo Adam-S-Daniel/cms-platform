@@ -317,7 +317,7 @@ source fix solely because an umbrella box is unchecked. The OAuth row as recorde
 
 Make it `on: workflow_call` with site identity as `inputs`/`secrets`; keep
 `github.repository`/`context.repo` (already portable). The site's `on:` trigger,
-`paths-ignore` and `run-name` live in a **thin caller** under
+path filter and `run-name` live in a **thin caller** under
 `examples/site/.github/workflows/`. Platform scripts are checked out into `.cms-platform/`
 (a dot-dir Jekyll ignores) at `inputs.platform_ref` and run from there (see
 `deploy-preview.yml`).

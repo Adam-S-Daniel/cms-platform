@@ -13,6 +13,7 @@ Contents:
 - [Pre-run the required lint lane locally](#pre-run-the-required-lint-lane-locally)
 - [Install the e2e fixture's gems into the fixture, not the system gem path](#install-the-e2e-fixtures-gems-into-the-fixture-not-the-system-gem-path)
 - [One release at a time, and nothing merges to a site while it validates](#one-release-at-a-time-and-nothing-merges-to-a-site-while-it-validates)
+- [What makes a site deploy](#what-makes-a-site-deploy)
 - [Pages and feeds revalidate; only assets cache for a day](#pages-and-feeds-revalidate-only-assets-cache-for-a-day)
 - [The production 404 page is never cacheable](#the-production-404-page-is-never-cacheable)
 - [CloudFront invalidation budget](#cloudfront-invalidation-budget)
@@ -230,6 +231,43 @@ Set it up once (the owner, in the GitHub UI):
 
 If the App's key or Client ID goes missing, `release.yml` falls back to `github.token`
 with a notice, and the `creation` rule refuses that token's tag: restore step 3.
+
+## What makes a site deploy
+
+A site keeps ONE list: `exclude:` in its `_config.yml`, the files Jekyll does not
+publish. The `paths` filter of both deploy callers (`deploy-production.yml`,
+`deploy-preview.yml`) is generated from it by `e2e/deploy-paths.js`:
+
+- every path deploys, an unknown one included;
+- except dotfiles and `exclude:` entries, which are never published;
+- except that these unpublished files do deploy, because the build reads them:
+  `BUILD_INPUTS` in that file (`Gemfile`, `Gemfile.lock`, `platform.lock`,
+  `.gitattributes`, `.ruby-version`, `.github/media-discovery.yml`), the caller itself,
+  and anything `include:` names.
+
+To stop a file from being published and from deploying, add it to `exclude:`, then run
+`node .cms-platform/e2e/deploy-paths.js --write --site .` and commit both files.
+`platform-bump` runs the same command at the new release, so a changed rule reaches a
+site in its bump commit.
+
+`e2e/consumer-deploy-paths.test.js` fails a site pull request when a caller's list is not
+the generated one, and when a file that triggers no deploy can change the site: it builds
+the site from all its files and from only the deploying ones, and the two outputs must be
+byte-identical. If that second test fails, a plugin or the theme reads an unpublished
+file: add it to `BUILD_INPUTS`.
+
+The filter stays on the trigger on purpose. A run that started and then decided to do
+nothing would replace a queued deploy in the shared `production` concurrency group, and
+that deploy's change would never go live.
+
+After a merge that does not deploy, `/admin` keeps showing the last deployed commit, and
+a publish loop started by that merge waits its grace period for a deploy run, finds none
+and goes on (`.github/actions/await-prod-deploy`).
+
+`exclude:` cannot reach files the theme gem brings (Jekyll copies all of the gem's
+`assets/`). `theme/lib/cms-platform-theme/unpublished_assets.rb` drops those a site does
+not need: the CloudWatch RUM client on a site without RUM, and files only the build or
+this repository reads.
 
 ## Pages and feeds revalidate; only assets cache for a day
 

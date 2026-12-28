@@ -1,7 +1,7 @@
 # Reusable PR-preview deploy + teardown for platform sites.
 #
 # A consuming site calls this from a thin wrapper that owns the
-# `on: pull_request` trigger + paths-ignore + run-name (see
+# `on: pull_request` trigger + path filter + run-name (see
 # examples/site/.github/workflows/deploy-preview.yml). The platform-owned
 # helper scripts (cms-preview-slug.sh, patch-preview-config.sh) are NOT in the
 # site repo, so this workflow checks the platform repo out into `.cms-platform/`

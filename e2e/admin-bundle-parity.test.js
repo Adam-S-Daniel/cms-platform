@@ -459,7 +459,7 @@ test.describe("served-file exclusion mirrors the deploy copy hook", () => {
   };
 
   test("source/doc files the hook SKIPS are excluded (never served → not walked)", () => {
-    expectExcluded(["README.md", "collections.site.yml", "collections.site.yml.example"], true, "must be excluded");
+    expectExcluded(["README.md", "collections.site.yml", "collections.site.yml.example", "field_library.yml"], true, "must be excluded");
   });
 
   test("base templates (*.base.yml) are excluded — the hook renders, never copies them", () => {
@@ -477,7 +477,7 @@ test.describe("served-file exclusion mirrors the deploy copy hook", () => {
 
   test("genuinely-served bundle files are NOT excluded (still parity-checked)", () => {
     expectExcluded(
-      ["index.html", "field_library.yml", "posts-list-enhance.js", "admin-mobile.css", "admin-tokens.css", "admin-chrome.css", "admin-pages.css", "oauth-app-restriction-detector.js", "reviews/health.html"],
+      ["index.html", "posts-list-enhance.js", "admin-mobile.css", "admin-tokens.css", "admin-chrome.css", "admin-pages.css", "oauth-app-restriction-detector.js", "reviews/health.html"],
       false,
       "must be served/walked",
     );

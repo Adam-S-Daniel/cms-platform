@@ -706,6 +706,9 @@ const PLATFORM_META_SPECS = [
   // boundary; reads platform-owned templates and deploy scripts.
   "site-role-permissions-boundary.test.js",
   "preview-deploy-superset.test.js",
+  // The deploy-trigger rule itself, against examples/site and the scaffolder.
+  // A consumer runs consumer-deploy-paths.test.js instead (unregistered).
+  "deploy-paths.test.js",
   "prod-mutate-fixture.test.js",
   "public-content.test.js",
   // Locks the scheduled-publish PR flow: publish-scheduled-posts.yml must
