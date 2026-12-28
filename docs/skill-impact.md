@@ -102,6 +102,12 @@ no backfill is planned; the file adds the fields git does not capture.
 
 ---
 
+## 2026-12-28 — cms-platform/admin-config-render, browser-testing, editorial-label-audit, platform-release-and-bump, post-failure-comment — edit
+- Change: corrected stale facts found by the 2026-12-28 prompt audit: the media and host loops run weekly, the label audit and `canary-prod` crons live in the site's `scheduler.yml`, the fanout list gains `feed.xml` and `e2e-tests.yml`, the config line count is gone, and the bump credential is described as it is now (PR from branch `claude/project-thread-vglrad`)
+- Eval: wording-only: each edit corrects a fact or pointer; no rule, command or trigger changed, and the frontmatter is untouched
+
+---
+
 ## 2026-12-25 — cms-platform/cms-stuck-pr-triage — remove
 - Motivation: its skills-evals verdict is `retire` (no benefit in any cell with headroom; no recorded local use in the four weeks before the verdict), filed as https://github.com/Adam-S-Daniel/skills-evals/issues/1513.
 - Change: the skill directory is deleted; its diagnosis procedure and symptom strings move to `docs/STUCK-PR-TRIAGE.md`, and the pointers to the skill follow (PR #1401).

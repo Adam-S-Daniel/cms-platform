@@ -304,7 +304,7 @@ When a control's region can be occluded only by *content* (e.g. the media grid p
 
 The full matrix is 10 projects (8 public-lane + 2 admin-lane) × every spec file. A content-only edit shouldn't pay for the cross-browser admin-CMS specs, the preview-bridge specs, or the CloudFront router specs — those tests can't possibly be affected. The module's general-purpose `selectSpecs()` reads a diff via `git diff --name-only origin/main...HEAD` and returns one of three scopes:
 
-- **`all`** — fanout file changed (`_layouts/`, `_includes/`, `_config.yml`, `assets/css/`, `_plugins/`, `package*.json`, `Gemfile*`, `e2e/base.js`, `playwright*.config.js`). Run the full matrix.
+- **`all`** — fanout file changed (`_layouts/`, `_includes/`, `_config.yml`, `assets/css/`, `_plugins/`, `feed.xml`, `package*.json`, `Gemfile*`, `e2e/base.js`, `playwright*.config.js`, `.github/workflows/e2e-tests.yml`). Run the full matrix.
 - **`subset`** — match each changed file against `SPEC_RULES` and run only the resulting list, plus the always-run baseline.
 - **`skip`** — only docs (`README.md`, `AGENTS.md`, `docs/`, `.agents/skills/`) changed. Run the baseline only as a smoke check.
 

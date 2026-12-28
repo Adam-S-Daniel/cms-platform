@@ -170,11 +170,10 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
   `pin-consistency` alone. It checks out with a **Workflows: write** credential
   so the workflow-file push is authorized — otherwise GitHub rejects it
   (`refusing to allow ... to update workflow ... without 'workflows' permission`).
-  Since #238 that credential is the CMS automation App's per-run installation
+  That credential is the CMS automation App's per-run installation
   token, minted from `vars.CMS_AUTOMATION_APP_ID` + the `app_private_key`
-  secret (nothing to rotate). The caller-PAT fallback (the `gh_token` input)
-  was REMOVED in v0.1.103, so a consumer without the App fails the bump with
-  an `::error::` naming both knobs.
+  secret (nothing to rotate). There is no caller-PAT fallback: a consumer
+  without the App fails the bump with an `::error::` naming both knobs.
   Locked by `e2e/platform-bump-atomic.test.js` and
   `e2e/app-token-platform-writers.test.js`. It also seeds any workflow
   caller the release newly made platform-dictated (a file
@@ -198,7 +197,7 @@ report BLOCKED rather than describe partial work as progress. See cms-platform
   (shared salient paths) and GitHub then cancel-EVICTED the co-arriving sibling
   (1 running + only the latest pending kept). Fixed by making the three loops'
   push paths disjoint: prod OWNS the shared infra paths on push; media/host
-  cover them via their daily cron. So a consumer bump (a `.github/workflows/**`
+  cover them via their weekly cron. So a consumer bump (a `.github/workflows/**`
   push) now fires at most one loop. The shared group still holds only one
   pending run behind the running one, so a single cron/dispatch overlap waits,
   but a third arrival evicts whichever run is pending. Still: do consumer bumps,

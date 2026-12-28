@@ -282,7 +282,7 @@ that drift piecemeal — a stale `platform_ref` once silently ran a
 
 ### No `actions.lock` here or in either consumer ([ADR 0024](https://github.com/Adam-S-Daniel/_agent-guidance/blob/main/docs/decisions/0024-actions-pin-through-lockfiles.md))
 
-The floor above says every `uses:` goes through an `actions.lock`. **Not in
+The fleet guidance says every `uses:` goes through an `actions.lock`. **Not in
 this repo, adamdaniel.ai or jodidaniel.com**: actionlint (a required lane)
 rejects the lockfile's `$/` local refs, and `gh actions-lock --verify` rejects
 the `./.cms-platform/...` refs into a runtime checkout. They stay on full
@@ -364,8 +364,8 @@ crons to `scheduler.yml`, all in the bump commit, or pin-consistency fails (`wor
 `self-ci.yml` is the merge gate: six REQUIRED lanes (**actionlint**,
 **ruby-theme-specs**, **node-unit-lints**, **plugin-validate** (non-strict on
 purpose), **python-unit-tests**, **cfn-lint**), plus required `agent-checks`,
-`scan / scan`, **`fixture-e2e`** (#527) and **`release-review-gate`** (#526, the
-one PR workflow firing on `edited`). → `docs/CONTRIBUTING.md`.
+`scan / scan`, **`fixture-e2e`** (#527) and **`release-review-gate`** (#526; it
+and `agent-checks` also fire on `edited`). → `docs/CONTRIBUTING.md`.
 
 | PR/push workflow | Salient paths |
 |---|---|
