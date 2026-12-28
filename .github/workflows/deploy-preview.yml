@@ -85,6 +85,7 @@ jobs:
     # for a human reviewer — Dependabot PRs are unattended by design.
     if: github.event.action != 'closed' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       AWS_REGION: ${{ inputs.aws_region }}
       PREVIEW_BUCKET: ${{ inputs.preview_bucket }}
@@ -672,6 +673,7 @@ jobs:
   teardown-preview:
     if: github.event.action == 'closed' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       AWS_REGION: ${{ inputs.aws_region }}
       PREVIEW_BUCKET: ${{ inputs.preview_bucket }}

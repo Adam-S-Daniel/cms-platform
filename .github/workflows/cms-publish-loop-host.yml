@@ -89,6 +89,7 @@ jobs:
   # while a real loop holds the lane.
   recursion-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       run: ${{ steps.gate.outputs.run }}
     steps:

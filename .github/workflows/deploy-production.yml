@@ -104,6 +104,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       AWS_REGION: ${{ inputs.aws_region }}
       PRODUCTION_BUCKET: ${{ inputs.prod_bucket }}
