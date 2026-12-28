@@ -5,7 +5,7 @@ description: >-
   post-merge push the loop workflows fire on the same event as
   deploy-production.yml; without this gate they would validate a stale
   pre-merge site. No-op when no deploy run exists for the SHA (the push
-  only touched deploy-production `paths-ignore` files, e.g. e2e/**) so
+  only touched files deploy-production's trigger filters out) so
   it never hangs on a deploy that was never going to happen. The caller
   gates this to `github.event_name == 'push'` (workflow_dispatch /
   schedule have no associated merge and intentionally run against the
@@ -46,7 +46,7 @@ inputs:
   grace-seconds:
     description: >-
       How long to wait for a deploy run to APPEAR before concluding the
-      push was deploy-irrelevant (paths-ignore) and proceeding.
+      push was deploy-irrelevant (path filter) and proceeding.
     required: false
     default: "150"
   deploy-timeout-seconds:
@@ -108,7 +108,7 @@ runs:
 
         # 1. Wait (bounded) for a Deploy to Production run for this SHA
         #    to exist. None after the grace window ⇒ the push only
-        #    touched deploy-production paths-ignore files (no deploy was
+        #    touched files deploy-production filters out (no deploy was
         #    ever going to run) ⇒ prod is already correct for what this
         #    push changed ⇒ proceed.
         run_id=""
@@ -124,7 +124,7 @@ runs:
           sleep 10
         done
         if [ -z "$run_id" ]; then
-          echo "::notice::No '$AD_WF' run for $AD_SHA after ${AD_GRACE_S}s — deploy-irrelevant push (paths-ignore); proceeding without wait."
+          echo "::notice::No '$AD_WF' run for $AD_SHA after ${AD_GRACE_S}s — deploy-irrelevant push (path filter); proceeding without wait."
           echo "::endgroup::"; exit 0
         fi
         echo "Deploy run for $AD_SHA = $run_id; waiting for it to conclude…"

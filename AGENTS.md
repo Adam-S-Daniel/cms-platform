@@ -381,7 +381,7 @@ and `agent-checks` also fire on `edited`). → `docs/CONTRIBUTING.md`.
 ## Adding / porting a workflow
 
 Make it `on: workflow_call` with site identity as `inputs`/`secrets`; the site's
-trigger + `paths-ignore` + `run-name` live in a **thin caller** under
+trigger, path filter and `run-name` live in a **thin caller** under
 `examples/site/.github/workflows/`, and platform scripts are checked out into
 `.cms-platform/` at `inputs.platform_ref`. **A caller that publishes a REQUIRED
 context carries no `paths` or `paths-ignore`**: it passes the list as an input
@@ -412,6 +412,8 @@ when a named verifier exits 0 (consumer bump: `scripts/verify-consumer-pins.sh`)
 
 ## Operations: the short rules (→ `docs/OPERATIONS.md` for each how-to)
 
+- **What makes a site deploy is generated from its `_config.yml` `exclude:`**
+  (`e2e/deploy-paths.js`); never hand-edit a deploy caller's `paths`.
 - **The local checkout can be STALE/detached** — fetch, then branch off
   `origin/main`. The web GitHub MCP connector can't create repos (403). A live
   `/actions/variables`/`/actions/secrets` read may be IMPOSSIBLE from a session:

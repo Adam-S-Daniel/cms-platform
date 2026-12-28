@@ -725,6 +725,30 @@ jobs:
             fi
           fi
 
+          # REGENERATE both deploy callers' `paths` list from the site's own
+          # `_config.yml` with the rule at $LATEST (e2e/deploy-paths.js).
+          # e2e/consumer-deploy-paths.test.js requires the exact list, and it
+          # runs from the NEW release's harness, so a release that changes the
+          # rule could never pass its own bump PR unless the list moves in this
+          # commit. Fails soft: that test still catches a list left behind.
+          PATHS_NOTE=""
+          PATHS_TOOLS="${RUNNER_TEMP:-/tmp}/deploy-paths"
+          rm -rf "$PATHS_TOOLS"
+          mkdir -p "$PATHS_TOOLS/e2e"
+          if gh api "repos/$PLATFORM/contents/e2e/deploy-paths.js?ref=$LATEST" \
+               -H "Accept: application/vnd.github.raw+json" \
+               > "$PATHS_TOOLS/e2e/deploy-paths.js" 2>/dev/null \
+             && npm install --prefix "$PATHS_TOOLS" --no-save --no-package-lock yaml@2.9.1 >/dev/null 2>&1 \
+             && PATHS_OUT=$(node "$PATHS_TOOLS/e2e/deploy-paths.js" --write --site .); then
+            PATHS_UPDATED=$(sed -n 's/^UPDATED //p' <<<"$PATHS_OUT" | paste -sd ' ' -)
+            if [ -n "$PATHS_UPDATED" ]; then
+              PATHS_NOTE=" Regenerated the deploy trigger paths of ${PATHS_UPDATED} from \`_config.yml\`."
+            fi
+          else
+            echo "::warning::could not regenerate the deploy callers' paths lists at $LATEST"
+            PATHS_NOTE=" :warning: the deploy callers' \`paths\` lists were not regenerated; if e2e's consumer-deploy-paths test fails, run the command it prints."
+          fi
+
           # git diff --quiet alone is blind to a brand-new UNTRACKED file (a
           # seeded caller, or a first-adoption platform.lock) — it only compares
           # tracked content. Fold in `git status --porcelain` so an add-only
@@ -760,7 +784,7 @@ jobs:
           if [ "${#SEEDED_WRAPPERS[@]}" -gt 0 ]; then
             SEED_NOTE="${SEED_NOTE} Seeded missing delegating deploy wrapper(s): ${SEEDED_WRAPPERS[*]}."
           fi
-          SEED_NOTE="${SEED_NOTE}${CONTEXT_NOTE}${SECRETS_NOTE}${SCHED_NOTE}"
+          SEED_NOTE="${SEED_NOTE}${CONTEXT_NOTE}${SECRETS_NOTE}${SCHED_NOTE}${PATHS_NOTE}"
 
           # Candidate mode ends here: a DRAFT PR that release.yml's gate reads and
           # nobody merges. It never gets auto-merge, a label, a ready-for-review

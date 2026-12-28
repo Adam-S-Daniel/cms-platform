@@ -111,6 +111,9 @@ A `MANUAL` result (flow-style job, anchored or aliased map) or a skipped pass
 puts a `:warning:` in the bump PR body; fix it by hand in that PR (this guard
 still fails it). Test: `e2e/platform-bump-secrets-reconcile.test.js`.
 
+`platform-bump` also regenerates both deploy callers' `paths` lists from the site's
+`_config.yml` (`e2e/deploy-paths.js`; `docs/OPERATIONS.md`, "What makes a site deploy").
+
 ### Opt-in `with:` keys are exempt from the key-set compare (media archive, launch preview)
 
 The `withKeys` compare is an exact set match, but the template ships two opt-in

@@ -96,7 +96,7 @@ FileUtils.mkdir_p(admin_out)
 # subdirectory under theme/admin, extend this copy AND its parity sibling
 # theme/lib/cms-platform-theme/decap_config_hook.rb (locked by decap-config-render-parity.test.js).
 if from_gem
-  skip = ['collections.site.yml', 'collections.site.yml.example', 'README.md']
+  skip = ['collections.site.yml', 'collections.site.yml.example', 'field_library.yml', 'README.md']
   Dir.glob(File.join(admin_src, '*')).each do |f|
     next if File.directory?(f)
     bn = File.basename(f)

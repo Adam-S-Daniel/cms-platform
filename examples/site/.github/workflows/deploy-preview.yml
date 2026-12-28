@@ -1,5 +1,5 @@
 # Thin caller — copied into a site repo as `.github/workflows/deploy-preview.yml`.
-# Owns the PR trigger + paths-ignore + run-name; delegates build/deploy/teardown
+# Owns the PR trigger + its path filter + run-name; delegates build/deploy/teardown
 # to the platform's reusable workflow. Keep `platform_ref` equal to the `@vX.Y.Z`
 # pin so the helper scripts match the workflow version.
 name: Deploy Preview
@@ -16,17 +16,34 @@ on:
     # (S3 rm --recursive + the bot comment update).
     types: [opened, synchronize, reopened, closed]
     branches: [main]
-    # Customize per site (mirror deploy-production's list for what can't change
-    # the built site).
-    paths-ignore:
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
-      - 'docs/**'
-      - 'e2e/**'
-      - 'tests/**'
-      - 'infrastructure/**'
-      - 'oauth-proxy/**'
+    # GENERATED from `_config.yml` `exclude:`, so do not edit it here. Every change
+    # deploys, except to a file Jekyll does not publish and the build does not
+    # read. After changing `exclude:`, run (platform checked out in .cms-platform/)
+    #   node .cms-platform/e2e/deploy-paths.js --write --site .
+    # e2e fails while the two differ. Why and how: cms-platform
+    # docs/OPERATIONS.md, "What makes a site deploy".
+    paths:
+      - '**'
+      - '!.*'
+      - '!.*/**'
+      - '!infrastructure/**'
+      - '!oauth-proxy/**'
+      - '!scripts/**'
+      - '!docs/**'
+      - '!AGENTS.md'
+      - '!CLAUDE.md'
+      - '!README.md'
+      - '!**/*.env'
+      - '!e2e/**'
+      - '!skills.lock'
+      - '!admin/collections.site.yml.example'
+      - 'Gemfile'
+      - 'Gemfile.lock'
+      - 'platform.lock'
+      - '.gitattributes'
+      - '.ruby-version'
+      - '.github/media-discovery.yml'
+      - '.github/workflows/deploy-preview.yml'
 
 permissions:
   contents: read

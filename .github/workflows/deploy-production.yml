@@ -1,7 +1,7 @@
 # Reusable production deploy for platform sites.
 #
 # A consuming site calls this from a thin wrapper that owns the `on: push`
-# trigger + paths-ignore (see examples/site/.github/workflows/deploy-production.yml).
+# trigger + its path filter (see examples/site/.github/workflows/deploy-production.yml).
 # Builds Jekyll, syncs `_site/` to the site's production bucket, invalidates
 # CloudFront, and registers a GitHub Deployment so admin/deploy-status-pill.js
 # can surface deploy state in the editor.

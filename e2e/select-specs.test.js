@@ -473,7 +473,7 @@ test.describe("selectParityPreviewSpecs — render-only fanout (#1723 follow-up)
 
   test("a parity-preview spec's OWN file change selects NOTHING (probe-less, #1815)", () => {
     // PROBE-LESS: bare-editing a @parity-preview spec deploys no preview
-    // (e2e/** is in deploy-preview's paths-ignore), so it must NOT demand a
+    // (deploy-preview filters e2e/** out), so it must NOT demand a
     // parity-preview probe — the ~20-min hard-fail this fix removes. The
     // spec still runs in the normal e2e matrix (selectSpecs' direct-edit
     // rule, UNCHANGED); we only drop its *preview* probe.
@@ -483,7 +483,7 @@ test.describe("selectParityPreviewSpecs — render-only fanout (#1723 follow-up)
 
   test("a SPEC_RULES test-helper (e2e/public-content.js) selects NO parity-preview spec (#1815)", () => {
     // A SPEC_RULES trigger for sitemap / console-clean / image-alt-text, but
-    // test code under deploy-preview's e2e/** paths-ignore: it deploys no
+    // test code deploy-preview filters out with e2e/**: it deploys no
     // preview, so it must not force a parity-preview probe.
     expect(selectParityPreviewSpecs(["e2e/public-content.js"])).toEqual([]);
   });

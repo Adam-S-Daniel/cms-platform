@@ -38,25 +38,26 @@ const path = require("node:path");
 // A preview probe (parity-preview.yml's @parity-preview run, or
 // preview-media.yml's media gate) is only meaningful when the PR
 // changes the DEPLOYED preview site. deploy-preview.yml — the workflow
-// that BUILDS preview-pr<N>.<apex> — uses a workflow-level
-// `paths-ignore` (e2e/**, docs/**, package.json, …). A PR that touches
-// ONLY paths-ignored files deploys NO preview, so any consumer that
+// that BUILDS preview-pr<N>.<apex> — filters its trigger by path
+// (e2e/** and docs/** are out). A PR that touches ONLY filtered-out
+// files deploys NO preview, so any consumer that
 // still decides to probe one hard-fails after a ~20-min timeout. That
 // actually happened on a PR editing only e2e/sitemap.spec.js.
 //
 // `affectsDeployedPreview(file)` is the single source of truth for
 // "would deploy-preview build for this file?" It is derived FROM
-// deploy-preview.yml's own paths-ignore list (parsed at require-time)
+// deploy-preview.yml's own `paths` list (parsed at require-time)
 // so it can't drift from the workflow it mirrors.
 const { parseYaml } = require("./workflow-yaml-utils");
+const { pathsMatch, triggerOf } = require("./deploy-paths");
 
 // PLATFORM PORT NOTE: deploy-preview.yml is a `workflow_call` reusable
-// here, so the `on: pull_request` trigger + its `paths-ignore` list live
+// here, so the `on: pull_request` trigger + its `paths` list live
 // on the THIN CALLER a site copies in
 // (examples/site/.github/workflows/deploy-preview.yml). The reusable at
 // .github/workflows/deploy-preview.yml has no `pull_request` trigger of
 // its own, so we read the canonical caller — the file that actually
-// carries the paths-ignore — directly. (Same convention as
+// carries the filter — directly. (Same convention as
 // visual-regression-content-skip.test.js.)
 //
 // CONSUMER PORTABILITY: this harness runs in two layouts. In the PLATFORM
@@ -66,7 +67,7 @@ const { parseYaml } = require("./workflow-yaml-utils");
 // site root (i.e. __dirname/../.github/...). Probe both; the FIRST that
 // exists wins. If neither exists (bare platform fragment with no examples/,
 // or an unexpected layout) we degrade gracefully — see
-// loadDeployPreviewPathsIgnore.
+// deployPreviewPaths.
 const DEPLOY_PREVIEW_CALLER_CANDIDATES = [
   path.join(__dirname, "..", "examples", "site", ".github", "workflows", "deploy-preview.yml"), // platform layout
   path.join(__dirname, "..", ".github", "workflows", "deploy-preview.yml"), // consumer (harness at site root)
@@ -74,66 +75,32 @@ const DEPLOY_PREVIEW_CALLER_CANDIDATES = [
 
 const resolveDeployPreviewCaller = () => DEPLOY_PREVIEW_CALLER_CANDIDATES.find((p) => fs.existsSync(p));
 
-// Read deploy-preview.yml's `on.pull_request.paths-ignore` array: the globs
-// that, when they account for EVERY changed file, make deploy-preview skip.
-// No caller found → [] → affectsDeployedPreview() answers `true` for every
-// file: the documented safe default (a probe might run when it needn't, but
-// we never WRONGLY skip one a real deployed-content change requires).
-function loadDeployPreviewPathsIgnore() {
-  const caller = resolveDeployPreviewCaller();
-  if (!caller) return [];
-  const doc = parseYaml(fs.readFileSync(caller, "utf8"));
-  // `on` is a reserved YAML word; the parser may surface the key as the
-  // boolean `true` OR the string "on" depending on quoting. Check both.
-  const on = (doc && (doc.on ?? doc.true)) || {};
-  const ignore = (on.pull_request || {})["paths-ignore"] || [];
-  return Array.isArray(ignore) ? ignore.slice() : [];
+// deploy-preview's `on.pull_request.paths` list, generated from the site's
+// `_config.yml` by e2e/deploy-paths.js. No caller or no list → null →
+// affectsDeployedPreview() answers `true` for every file: the safe default (a
+// probe might run when it needn't, but we never WRONGLY skip one a real
+// deployed-content change requires).
+//
+// LAZY + memoized. Reading at module scope made `require('./select-specs')` do
+// file I/O at import time, which THREW in the consumer layout where the
+// platform-relative examples/ path is absent, aborting every importer.
+let _deployPreviewPaths;
+function deployPreviewPaths() {
+  if (_deployPreviewPaths === undefined) {
+    const caller = resolveDeployPreviewCaller();
+    const list = caller && triggerOf(parseYaml(fs.readFileSync(caller, "utf8")), "pull_request").paths;
+    _deployPreviewPaths = Array.isArray(list) ? list : null;
+  }
+  return _deployPreviewPaths;
 }
 
-// One GitHub-Actions path glob → predicate, for the subset of fnmatch the
-// paths-ignore uses: a trailing `/` or `/**` is a directory-prefix match;
-// `*` matches within a segment (no `/`); `**` across segments; anything
-// else is an exact path (e.g. `README.md`, a named workflow file).
-function globToMatcher(glob) {
-  const dirPrefix = glob.endsWith("/**") ? glob.slice(0, -3) : glob.endsWith("/") ? glob.slice(0, -1) : null;
-  if (dirPrefix !== null) {
-    return (file) => file === dirPrefix || file.startsWith(`${dirPrefix}/`);
-  }
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === "*") {
-      if (glob[i + 1] === "*") {
-        re += ".*";
-        i++;
-      } else {
-        re += "[^/]*";
-      }
-    } else {
-      re += /[.+?^${}()|[\]\\]/.test(c) ? `\\${c}` : c;
-    }
-  }
-  const rx = new RegExp(`^${re}$`);
-  return (file) => rx.test(file);
-}
-
-// LAZY + memoized. Computing these at module scope made `require(
-// './select-specs')` do eager file I/O at import time — which THREW in the
-// consumer layout where the platform-relative examples/ path is absent,
-// aborting every importer (select-specs.test.js and the three workflow
-// callers). Deferring the read keeps require() side-effect-free.
-let _deployPreviewPathsIgnore;
-let _deployPreviewIgnoreMatchers;
-const getDeployPreviewPathsIgnore = () => (_deployPreviewPathsIgnore ??= loadDeployPreviewPathsIgnore());
-
-// True when deploy-preview.yml WOULD build a preview for a PR touching
-// `file` — i.e. `file` is NOT covered by deploy-preview's paths-ignore.
-// (GitHub's paths-ignore skips a workflow only when *every* changed file
-// matches; per-file this answers "does this one file keep deploy-preview
-// firing?", exactly the granularity the probe selectors need.)
+// True when deploy-preview.yml WOULD build a preview for a PR touching `file`.
+// (GitHub runs the workflow when ANY changed file passes the list; per file
+// this answers "does this one file keep deploy-preview firing?", exactly the
+// granularity the probe selectors need.)
 function affectsDeployedPreview(file) {
-  _deployPreviewIgnoreMatchers ??= getDeployPreviewPathsIgnore().map(globToMatcher);
-  return !_deployPreviewIgnoreMatchers.some((m) => m(file));
+  const patterns = deployPreviewPaths();
+  return patterns === null || pathsMatch(file, patterns);
 }
 
 const ALWAYS_RUN = [
@@ -174,7 +141,7 @@ const HEAVY = new Set([
 // preview-pr<N> surface) apply.
 //
 // A NOTE ON "so a preview will exist": this list is chosen so none of these
-// paths sits in the deploy-preview CALLER's `paths-ignore`, which is true and
+// paths is filtered out by the deploy-preview CALLER, which is true and
 // is the only thing path selection can guarantee. It is NOT a guarantee a
 // preview exists — the deploy-preview REUSABLE also carries an actor guard
 // (`github.actor != 'dependabot[bot]'`: no OIDC role secret for Dependabot,
@@ -906,11 +873,11 @@ const PARITY_PREVIEW_SPECS = [
 // package-lock.json, playwright config, e2e/base.js) changes test
 // execution, not the deployed site. affectsDeployedPreview is the
 // belt-and-braces enforcement: every one of those test-infra files is
-// also paths-ignored by deploy-preview, so the pre-filter drops them
+// also filtered out by deploy-preview, so the pre-filter drops them
 // too.
 function selectParityPreviewSpecs(changedFiles) {
   // Restrict to files deploy-preview would actually build a preview
-  // for. Anything paths-ignored (e2e/**, docs/**, package.json, …)
+  // for. Anything filtered out (e2e/**, docs/**, …)
   // can't make a preview exist, so it can't justify a preview probe.
   const deployAffecting = changedFiles.filter((f) => affectsDeployedPreview(f));
   if (deployAffecting.some((f) => RENDER_FANOUT_PATTERNS.some((p) => p.test(f)))) {
@@ -938,13 +905,6 @@ module.exports = {
   filterByLane,
   pickShardCount,
 };
-
-// The legacy `DEPLOY_PREVIEW_PATHS_IGNORE` export (once an eagerly-computed
-// array) as a LAZY getter, so plain `require()` of this module performs no I/O.
-Object.defineProperty(module.exports, "DEPLOY_PREVIEW_PATHS_IGNORE", {
-  enumerable: true,
-  get: getDeployPreviewPathsIgnore,
-});
 
 if (require.main === module) {
   const args = process.argv.slice(2);
