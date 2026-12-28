@@ -8,8 +8,8 @@ from collections.abc import Callable, Sequence
 from analytics_stacks.aws import Result
 
 ACCOUNT = "123456789012"
-ROLE = f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks"
-BOUNDARY = f"arn:aws:iam::{ACCOUNT}:policy/boundary-site-stacks"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/cfn-site-example-com"
+BOUNDARY = f"arn:aws:iam::{ACCOUNT}:policy/boundary-site-example-com"
 
 
 def ok(body: object = None) -> Result:

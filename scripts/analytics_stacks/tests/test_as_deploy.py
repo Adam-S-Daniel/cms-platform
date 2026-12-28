@@ -37,7 +37,7 @@ def world(*, infra_changes=None, api_changes=None, infra_params_=None, api_param
 
     def describe_stacks(args):
         name = args[args.index("--stack-name") + 1]
-        role = (roles or {}).get(name, f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks")
+        role = (roles or {}).get(name, OWN_ROLE)
         return ok({"Stacks": [stack(name, stacks[name], status=status[name], role=role)]})
 
     def package(args):
@@ -126,7 +126,7 @@ def test_routine_prepare_then_execute(cfg: Path, tmp_path: Path, capsys) -> None
     for key in ("GitHubOrg", "GitHubRepo", "ResourcePrefix", "ProductionDistributionId", "PermissionsBoundaryArn"):
         assert by_key[key] == {"ParameterKey": key, "UsePreviousValue": True}
     args = infra["args"]
-    assert args[args.index("--role-arn") + 1] == f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks"
+    assert args[args.index("--role-arn") + 1] == OWN_ROLE
     assert "CAPABILITY_AUTO_EXPAND" not in args
     api_args = f.created["example-com-analytics-api-42-1"]["args"]  # type: ignore[attr-defined]
     assert "CAPABILITY_AUTO_EXPAND" in api_args and "CAPABILITY_NAMED_IAM" in api_args
@@ -233,7 +233,7 @@ def test_execute_refuses_a_missing_unknown_or_mismatched_stack_key(cfg: Path, en
 def test_a_failed_change_set_prints_its_reason_without_arns(cfg: Path, tmp_path: Path, capsys) -> None:
     f = world(infra_changes=ROUTINE_INFRA)
     f.on("cloudformation", "describe-change-set", answer=ok({
-        "Status": "FAILED", "StatusReason": f"Role arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks is invalid in {ACCOUNT}"}))
+        "Status": "FAILED", "StatusReason": f"Role arn:aws:iam::{ACCOUNT}:role/cfn-site-example-com is invalid in {ACCOUNT}"}))
     rc, _, _ = prepare(f, cfg, tmp_path)
     out = capsys.readouterr().out
     assert rc == 1
@@ -291,17 +291,18 @@ def _role_args(f: FakeAws) -> dict[str, str]:
     return {c[c.index("--stack-name") + 1]: c[c.index("--role-arn") + 1] for c in f.made("cloudformation", "create-change-set")}
 
 
-def test_each_change_set_runs_as_the_stacks_current_role_shared_or_own(cfg: Path, tmp_path: Path) -> None:
-    f = world(infra_changes=ROUTINE_INFRA, api_changes=ROUTINE_API, roles={INFRA: OWN_ROLE})
+def test_each_change_set_runs_as_the_sites_own_role(cfg: Path, tmp_path: Path) -> None:
+    f = world(infra_changes=ROUTINE_INFRA, api_changes=ROUTINE_API)
     rc, out, _ = prepare(f, cfg, tmp_path)
     assert rc == 0 and out["route"] == "routine"
-    assert _role_args(f) == {INFRA: OWN_ROLE, API_STACK: f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks"}
+    assert _role_args(f) == {INFRA: OWN_ROLE, API_STACK: OWN_ROLE}
 
 
 @pytest.mark.parametrize(
     "role",
     [
         f"arn:aws:iam::{ACCOUNT}:role/someone-else",
+        f"arn:aws:iam::{ACCOUNT}:role/cfn-site-stacks",  # the retired shared role
         f"arn:aws:iam::{ACCOUNT}:role/cfn-site-other-com",  # another site's role
         f"arn:aws:iam::{ACCOUNT}:role/cfn-site-example-com-extra",
         f"arn:aws:iam::{ACCOUNT}:role/path/cfn-site-example-com",

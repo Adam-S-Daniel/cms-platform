@@ -7,9 +7,8 @@
     python3 -P -m analytics_stacks.deploy superseded ... # has a newer bump replaced this run?
 
 PREPARE makes one change set per stack, run by the stack's CURRENT service
-role: its RoleARN, when that role is `cfn-site-stacks` (the shared role being
-retired) or `cfn-site-<prefix>` (the site's own, cms-platform#1343); any other
-role stops the run (a hand deploy). Every parameter of the new template keeps its previous value except
+role: its RoleARN, when that role is the site's own `cfn-site-<prefix>`
+(cms-platform#1343); any other role stops the run (a hand deploy). Every parameter of the new template keeps its previous value except
 TemplateDigest and PlatformRelease. A parameter the stack does not have yet
 takes its default; one with no default stops the run (a hand deploy). The API
 is packaged with `aws cloudformation package` under a per-run S3 prefix, so a
@@ -47,7 +46,7 @@ from pathlib import Path
 import yaml
 
 from analytics_rollup.settings import read as read_site_settings
-from analytics_stacks import API, DIGEST_PARAMETER, RELEASE_PARAMETER, SERVICE_ROLE_NAME, STACKS, Stack, site_role
+from analytics_stacks import API, DIGEST_PARAMETER, RELEASE_PARAMETER, STACKS, Stack, site_role
 from analytics_stacks.aws import Aws, AwsError
 from analytics_stacks.changeset import Verdict, classify, summarize
 from analytics_stacks.check import Site, parameters
@@ -109,15 +108,15 @@ def change_set_parameters(template_params: dict[str, dict], deployed: dict[str, 
 def service_role_arn(desc: dict, prefix: str, stack_name: str) -> str:
     """The stack's current CloudFormation service role, for `--role-arn`.
 
-    Only the shared `cfn-site-stacks` or the site's own `cfn-site-<prefix>` may
-    run a change set here: the deploy role is allowed to pass exactly those.
+    Only the site's own `cfn-site-<prefix>` may run a change set here: the
+    deploy role is allowed to pass exactly that one.
     Anything else (no role, another role) is a hand deploy. The message names
     no ARN."""
     arn = str(desc.get("RoleARN") or "")
     match = _ROLE_ARN_RE.match(arn)
-    if not match or match.group(1) not in (SERVICE_ROLE_NAME, site_role(prefix)):
+    if not match or match.group(1) != site_role(prefix):
         raise DeployError(
-            f"{stack_name} was not deployed through {SERVICE_ROLE_NAME} or {site_role(prefix)}; deploy it by hand"
+            f"{stack_name} was not deployed through {site_role(prefix)}; deploy it by hand"
         )
     return arn
 
