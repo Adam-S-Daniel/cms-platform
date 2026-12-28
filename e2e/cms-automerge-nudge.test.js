@@ -360,7 +360,7 @@ test.describe("cms-automerge-nudge caller — wiring lint (#1815)", () => {
     expect(evs, "no on.schedule: the scheduler owns the cron").not.toContain("schedule");
     expect(exampleSchedulerCrons("cms-automerge-nudge.yml").length, "caller must be schedule-driven").toBeGreaterThan(0);
     // pull_request/push would make it pointless (it can't help a PR's own
-    // checks) and trip the workflow-path-audit skill's filter requirement.
+    // checks) and need a salient-path filter.
     expect(evs).not.toContain("pull_request");
     expect(evs).not.toContain("push");
   });
