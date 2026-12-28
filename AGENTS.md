@@ -55,7 +55,7 @@ file you read; only in replies to the user.
 <!-- END MANAGED SECTION -->
 ## Repo-specific additions
 
-- Workflow edits (new workflow, changed steps or triggers, a moved file one depends on): run `/adam-coding-anywhere:workflow-path-audit` first.
+- Workflow edits (new workflow, changed steps or triggers, a moved file one depends on): keep each `pull_request`/`push` workflow's salient-path filter current.
 
 # AGENTS.md — working in cms-platform
 
