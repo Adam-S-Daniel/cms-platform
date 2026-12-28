@@ -4,7 +4,7 @@
 // On `cms/*` PRs (Decap-opened editorial PRs) this spec self-skips at
 // runtime via RUN_HOST_REPO_PUBLISH_LOOP being unset on the standard PR
 // matrix — selecting + bringing it up just to no-op is pure waste. The
-// dedicated cms-publish-loop-host workflow runs it nightly alongside
+// dedicated cms-publish-loop-host workflow runs it weekly alongside
 // cms-publish-loop / cms-delete-published.
 //
 // Closes task #51. End-to-end UI-driven validation of the Tags collection

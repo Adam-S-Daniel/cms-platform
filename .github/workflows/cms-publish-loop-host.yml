@@ -134,7 +134,7 @@ jobs:
       # keys concurrency groups by string ACROSS workflows, so one constant
       # group on these three loop jobs keeps them mutually exclusive: only
       # one real-prod loop runs at a time, whatever the trigger (push /
-      # workflow_dispatch / host's daily cron all converge here). They each
+      # workflow_dispatch / host's weekly cron all converge here). They each
       # mutate prod through Decap → cms-PR → auto-merge → deploy-production
       # and a parallel pair races deploy-production's `group: production`,
       # blowing each other's URL-reflect budgets. cancel-in-progress:false
@@ -338,7 +338,7 @@ jobs:
             cms/media/e2e-publish-loop-
 
       # #689: an e2e tag on main is live on the public site, so a leftover
-      # fails this daily run (scheduled-run-health turns that into an issue)
+      # fails this scheduled run (scheduled-run-health turns that into an issue)
       # even though the self-heal above already opened its removal PR. Runs
       # last and on always() so the loop's own result is still recorded;
       # skipped when the self-heal did not report (no PAT, fail-open exit).

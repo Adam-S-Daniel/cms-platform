@@ -4,7 +4,7 @@
 // On `cms/*` PRs (Decap-opened editorial PRs) this spec self-skips at
 // runtime — RUN_HOST_REPO_PUBLISH_LOOP is unset on the standard PR
 // matrix — so selecting + bringing it up just to no-op is pure waste.
-// The dedicated cms-publish-loop-host workflow runs it nightly.
+// The dedicated cms-publish-loop-host workflow runs it weekly.
 
 /*
  * UI-driven coverage for the "Delete published entry" path. Decap's
@@ -26,7 +26,7 @@
  * RUN_HOST_REPO_PUBLISH_LOOP=1 plus a CMS_E2E_PAT must be set.
  * Runs against the same prod admin (https://adamdaniel.ai/admin/) so
  * a single dedicated workflow can drive both this and the publish
- * loop nightly.
+ * loop weekly.
  *
  * Fixture model: this spec creates and then deletes its own throw-
  * away `_e2e/canary-delete-<runId>.md` file. A crash mid-flow leaves

@@ -1,6 +1,6 @@
 # Reusable scheduled-publish validation loop for platform sites.
 #
-# A consuming site calls this from a thin daily-cron wrapper (see
+# A consuming site calls this from a thin weekly-cron wrapper (see
 # examples/site/.github/workflows/cms-scheduled-publish-loop.yml). The e2e
 # harness and the post-failure-comment composite live in the PLATFORM
 # repo, so the job checks the platform out into `.cms-platform/` and runs
@@ -23,7 +23,7 @@
 #     PUSH-triggered loop from re-firing on its own canary auto-merge
 #     landing on main (see .github/actions/cms-recursion-gate). This
 #     loop's caller triggers ONLY on the scheduler + workflow_dispatch,
-#     so there is no push event to gate. It also means the gate's 24-hour
+#     so there is no push event to gate. It also means the gate's 20-hour
 #     "recent green run" skip does not apply here. If a push trigger is ever added to the caller, port the
 #     recursion-gate job (and a self-churn set) back in first.
 #   - NO await-prod-deploy step, for the same reason: the gate only runs
@@ -125,7 +125,7 @@ jobs:
         run: npm ci
 
       # Single-page sites (cms.base_collections: []) have no posts collection, so
-      # this loop would publish nothing and --require-ran would fail it daily
+      # this loop would publish nothing and --require-ran would fail every run
       # (#1068). Detect it from the site's _config.yml (parsed by a real YAML
       # parser, e2e/site-capabilities.js) and skip the heavy steps below with a
       # notice; the job still reports success. The host loop covers such a site

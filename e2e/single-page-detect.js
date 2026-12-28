@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @lane: local — CLI + pure decision, no browser, no network
 /*
- * "Is the site this loop runs against a single-page bio?" for the daily real
+ * "Is the site this loop runs against a single-page bio?" for the scheduled real
  * publish loops (#1068).
  *
  * `cms-publish-loop-prod`, `cms-scheduled-publish-loop` and `cms-media-roundtrip`

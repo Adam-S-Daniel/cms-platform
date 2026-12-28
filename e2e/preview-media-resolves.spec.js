@@ -3,7 +3,7 @@
 //
 // Lightweight companion to the heavy cms-media-roundtrip loop. Where
 // that spec drives the full Decap upload → publish → delete cycle
-// (slow, dispatch/nightly, NON-required), THIS spec is the fast,
+// (slow, dispatch/weekly, NON-required), THIS spec is the fast,
 // read-only merge gate: it asserts that a committed image under the
 // flat `media_folder` (assets/images/uploads/) actually RESOLVES on
 // the PR's already-deployed preview-pr<N>.adamdaniel.ai surface —

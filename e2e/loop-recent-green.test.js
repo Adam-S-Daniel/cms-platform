@@ -56,7 +56,8 @@ test.describe("scheduled loop skip when already green", () => {
   });
 
   test("yesterday's scheduled pass never stands in for today's run", () => {
-    // A daily scheduler fires about 24h apart, a little early or late. With a
+    // A site may schedule a loop daily (both did until 2026-12-28); those runs
+    // are about 24h apart, a little early or late. With a
     // 24h window every other day skipped on the previous day's pass.
     expect(WINDOW_HOURS).toBe(20);
     for (const hoursAgo of [20.5, 22, 23.5, 24, 25]) {

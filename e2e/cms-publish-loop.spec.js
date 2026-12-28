@@ -4,7 +4,7 @@
 // On `cms/*` PRs (Decap-opened editorial PRs) this spec self-skips at
 // runtime — RUN_HOST_REPO_PUBLISH_LOOP is unset on the standard PR
 // matrix — so selecting + bringing it up just to no-op is pure waste.
-// The dedicated cms-publish-loop-host workflow runs it nightly.
+// The dedicated cms-publish-loop-host workflow runs it weekly.
 
 /*
  * Real-browser, real-HTTP, real-GitHub end-to-end test for the full Decap
