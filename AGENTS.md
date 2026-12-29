@@ -59,11 +59,10 @@ file you read; only in replies to the user.
 
 # AGENTS.md — working in cms-platform
 
-Reusable CMS machinery extracted from **adamdaniel.ai**, so new sites get the
-same Jekyll + Decap + AWS stack and improvements sync **both ways**. Design:
+Reusable CMS machinery from **adamdaniel.ai**, so new sites get the same Jekyll
++ Decap + AWS stack and improvements sync **both ways**. Design:
 `docs/ARCHITECTURE.md`; sync model: `docs/SYNC.md`. Consumers: **adamdaniel.ai**
-(consumer 1) and **jodidaniel.com** (consumer 2, a single-page
-bio).
+(consumer 1) and **jodidaniel.com** (consumer 2).
 
 **Current release: `v0.1.252`** (`v0.1.0`–`v0.1.252` are tagged; cut one with
 `gh workflow run release.yml -f version=vX.Y.Z`). The bump is ONE atomic edit in
@@ -72,17 +71,15 @@ the release PR, before the dispatch: this line, both plugin manifests
 entry, **every platform pin under `examples/site/.github/workflows`** (each
 `uses:@ref` and each `with: platform_ref:`), and **`scaffold/create-site.js`'s
 `PLATFORM_VERSION`**. `release.yml` refuses a tag disagreeing with the
-manifests; `e2e/examples-site-pins-current.test.js` enforces this line and the
-last two in the REQUIRED node-unit-lints lane, from in-repo values only — which
-is what lets the release PR go green *before* the tag exists. **A release-bearing
-PR (a manifest `version` change, or a `release/*` branch) also needs
-`Independent review: CLEAN at <full head sha>` in its body**, written by a
-reviewer independent of the author after reviewing that head (#526 criterion 3,
-owner decision 2026-10-05): the REQUIRED `release-review-gate` check fails
-without it, and a new push makes the stamp stale.
-A stable tag also needs both consumers' draft candidate PRs green against the
-dispatched commit (`scripts/release-candidate-gate.js`; a `release.yml` dispatch
-with no candidate inputs opens them itself, #898); prereleases bypass it. →
+manifests; `e2e/examples-site-pins-current.test.js` (REQUIRED node-unit-lints
+lane) enforces this line and the last two. **A release-bearing PR (a manifest
+`version` change, or a `release/*` branch) also needs `Independent review: CLEAN
+at <full head sha>` in its body**, written by a reviewer independent of the
+author after reviewing that head: the REQUIRED `release-review-gate` check fails
+without it, and a new push makes the stamp stale. A stable tag also needs both
+consumers' draft candidate PRs green against the dispatched commit
+(`scripts/release-candidate-gate.js`; a `release.yml` dispatch with no candidate
+inputs opens them itself); prereleases bypass it. →
 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) § "Releases: the review stamp and the candidate gate".
 
 ## The model
@@ -96,32 +93,32 @@ at all); collection types are opt-in via the SITE-owned seam
 
 ## Deeper references
 
-Each section below keeps the rule and its incident; `docs/` has the long form.
+This file keeps the rules; `docs/` has the long form and the incidents.
 
 | Doc | Read it when… |
 |---|---|
-| `docs/ARCHITECTURE.md` | the two-repo design; what was deliberately never ported. |
-| `docs/SYNC.md` | what syncs to a consumer, or drift. |
-| `docs/ADMIN-DELIVERY.md` | `theme/admin/`, a render path, `base_collections`, `field_library` `$ref`, the logo / `preview.md` / 404 seeds. |
-| `docs/ADMIN-AUTH-SECURITY.md` | sign-in, `oauth-proxy/` (a release does NOT deploy it; each site's daily `oauth-proxy-build` probe goes red until someone does), a `message` listener, the Decap SRI hash. |
+| `docs/ARCHITECTURE.md` | the two-repo design; what was never ported. |
+| `docs/SYNC.md` | what syncs to a consumer; drift. |
+| `docs/ADMIN-DELIVERY.md` | `theme/admin/`, a render path, `base_collections`, `field_library` `$ref`, logo / `preview.md` / 404 seeds. |
+| `docs/ADMIN-AUTH-SECURITY.md` | sign-in, a `message` listener, the Decap SRI hash, `oauth-proxy/` (a release does NOT deploy it; each site's daily `oauth-proxy-build` probe is red until someone does). |
 | `docs/CONSUMER-COMPATIBILITY.md` | an e2e spec, an org OAuth save failure, bundle parity, a nudge's contexts. |
 | `docs/PIN-CONSISTENCY.md` | pin consistency, the pin-comment lint, `platform-bump.yml`. |
-| `docs/CONSUMER-PROVISIONING.md` | the secrets, PATs, App credentials and repo variables a consumer site needs; platform-repo secrets (`REPO_SETTINGS_READ_*`, `BUMP_DISPATCH_*`); a workflow failing on a missing secret. |
-| `docs/FLEET-CALLER-CURRENCY.md` | how a fleet repo's `scheduled-run-health` caller stays current: the self-resolving checkout, the currency lane, a fleet repo's cms-platform Dependabot `ignore`. |
-| `docs/STUCK-PR-TRIAGE.md` | a publish loop or canary that is stuck or repeatedly failing; a `cms/*` PR `BLOCKED` with green checks. |
-| `docs/CI-INVARIANTS.md` | a required check, a scheduled workflow, the label audit, `site-verify.yml`, `site-agent-checks.yml`, the webServer, a loop. |
-| `docs/E2E-PARALLELISM.md` | e2e workers, sharding, the browser install. |
+| `docs/CONSUMER-PROVISIONING.md` | consumer secrets, PATs, App credentials, repo variables; `REPO_SETTINGS_READ_*`, `BUMP_DISPATCH_*`; a missing secret. |
+| `docs/FLEET-CALLER-CURRENCY.md` | a fleet repo's `scheduled-run-health` caller or cms-platform Dependabot `ignore`. |
+| `docs/STUCK-PR-TRIAGE.md` | a stuck or failing publish loop or canary; a green `cms/*` PR that is `BLOCKED`. |
+| `docs/CI-INVARIANTS.md` | a required check, scheduled workflow, the label audit, `site-verify.yml`, `site-agent-checks.yml`, the webServer, a loop. |
+| `docs/E2E-PARALLELISM.md` | e2e workers, sharding, browser install. |
 | `docs/CONTENT-PUBLISH-LATENCY.md` | the content route, a post's time-to-live, an e2e or site-verify job that did no work. |
-| `docs/PUBLISHING-UX.md` | what an editor sees of publish/status, or a spec that publishes. |
-| `docs/CROSS-POSTING.md` | `cross-post.yml`, `scripts/cross_post/cross_post.py`, Mastodon dedupe, the LinkedIn leg and its 60-day token, the Substack paste-by-hand leg. |
-| `docs/CROSS-POST-WATCHER.md` | the cross-post watcher routine: its procedure, its claude.ai settings, the prompt to paste, what the routine may write. |
-| `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`: checks, config, secrets. |
+| `docs/PUBLISHING-UX.md` | publish/status as an editor sees it, or a spec that publishes. |
+| `docs/CROSS-POSTING.md` | `cross-post.yml`, `scripts/cross_post/cross_post.py`, Mastodon dedupe, LinkedIn (60-day token), Substack (pasted by hand). |
+| `docs/CROSS-POST-WATCHER.md` | the cross-post watcher routine. |
+| `docs/MEDIA-DISCOVERY.md` | `media-discovery.yml`. |
 | `docs/MEDIA-ARCHIVE.md` | the private PDF archive, the `pdf_public` gate. |
-| `docs/SITE-ANALYTICS.md` | `/admin/analytics/`, `analytics-api/`, `infrastructure/analytics/`, `analytics-*.yml`: privacy, auth, IAM, rollout, stack currency. |
+| `docs/SITE-ANALYTICS.md` | `/admin/analytics/`, `analytics-api/`, `infrastructure/analytics/`, `analytics-*.yml`. |
 | `docs/HEALTH-AUDIT-CLOSE-RULE.md` | when the health audit closes. |
 | `docs/DECAP-CARET-SELECTION.md` | the editor caret jumping. |
-| `docs/CONTRIBUTING.md` | the definition of done, self-CI lanes, porting a workflow, the AST-lint rule. |
-| `docs/OPERATIONS.md` | approving a gate, dispatching a loop, reading a failed run, verifying and linting locally. |
+| `docs/CONTRIBUTING.md` | definition of done, self-CI lanes, porting a workflow, AST lints. |
+| `docs/OPERATIONS.md` | approving a gate, dispatching a loop, a failed run, local verify and lint. |
 | `docs/VERSION-HISTORY.md` | whether something was already fixed. |
 
 ## Layout
@@ -145,102 +142,87 @@ Self-explanatory by name: `.github/workflows/`, `scripts/`, `infrastructure/`,
   (`cms.*`, `url`), workflow inputs, CFN params (`ResourcePrefix`,
   `ProductionDomainName`), `github.repository`, or injected `window.CMS_*`.
 - **The /admin logo is SITE-OWNED (the gem ships a neutral placeholder), and the
-  scaffolder seeds `preview.md` + `404.html`**, because a site MUST expose `/preview/`
-  and a graceful 404. → `docs/ADMIN-DELIVERY.md`.
+  scaffolder seeds `preview.md` + `404.html`**: a site MUST expose `/preview/`
+  and a graceful 404.
 - **Repo settings/rulesets change ONLY via a `repo-settings.yml` PR plus a human
-  `node scripts/audit-repo-settings.js --fix --yes`** — an emergency flip is
-  ratified (PR it in with a `# why:`) or reverted the same day; the daily
+  `node scripts/audit-repo-settings.js --fix --yes`**; an emergency flip is
+  ratified (PR it in with a `# why:`) or reverted the same day. The daily
   `repo-settings-audit` files a `ci` issue on drift. Its read-only token cannot
-  see ruleset `bypass_actors`, so an `UNVERIFIABLE` result is not empty drift —
-  read `docs/CI-INVARIANTS.md` § "Read-only ruleset plans cannot verify bypass
+  see ruleset `bypass_actors`, so `UNVERIFIABLE` is not empty drift: read
+  `docs/CI-INVARIANTS.md` § "Read-only ruleset plans cannot verify bypass
   actors" before interpreting one or changing planner permissions.
-- **Verify before claiming done** — run both generators against throwaway inputs
-  and syntax-check what you touched (commands: `docs/OPERATIONS.md` §Verify);
+- **Verify before claiming done**: run both generators against throwaway inputs
+  and syntax-check what you touched (`docs/OPERATIONS.md` §Verify);
   **record knowledge in AGENTS.md, `docs/` or `skills/`, not agent memory**.
-- **Two render paths stay in lockstep** — `scripts/render-decap-config.rb`
+- **Two render paths stay in lockstep**: `scripts/render-decap-config.rb`
   (deploy-time) and the gem hook
   `theme/lib/cms-platform-theme/decap_config_hook.rb` (build-time) inject the
   same `window.CMS_*` globals into the same shells (`admin/index*.html`,
   `admin/reviews/*.html`, `admin/media-search.html`);
-  `e2e/decap-config-render-parity.test.js` fails on
-  drift.
+  `e2e/decap-config-render-parity.test.js` fails on drift.
 - **`GITHUB_SCOPE` is lockstepped across `oauth-proxy/lambda.py`,
   `oauth-proxy/template.yaml` and `oauth-proxy/deploy.sh`**
-  (`repo,read:user,workflow`; `test_lambda.py` locks it); de-identified prose uses `<apex>`, `*.<apex>`,
-  `<prefix>`, `<owner>/<repo>`, `<your-site>`.
+  (`repo,read:user,workflow`; `test_lambda.py` locks it). De-identified prose uses
+  `<apex>`, `*.<apex>`, `<prefix>`, `<owner>/<repo>`, `<your-site>`.
 - **`e2e/` deps install via `cd e2e && npm ci`** (`e2e/package-lock.json` is
   tracked); CloudFront-Function specs simulate `Fn::Sub` with a synthetic
-  `example.test` apex. **AST always, never regex, for code-shape lints** —
-  `e2e/spec-ast.js` for JS, `e2e/workflow-yaml-utils.js` for workflows — and
+  `example.test` apex. **AST always, never regex, for code-shape lints**
+  (`e2e/spec-ast.js` for JS, `e2e/workflow-yaml-utils.js` for workflows), and
   **a lint forbidding a token must not read comments**. → `docs/CONTRIBUTING.md`.
 
 ## Admin delivery (gem-shipped, v0.1.4+)
 
-A build-time hook copies `theme/admin/` into `_site/admin`, renders `config.yml`
-from the site-owned seam, and a `base_collections` keep-list can hide the
-built-in collections entirely. Two consumer traps: a `base_collections: []`
+A build-time hook copies `theme/admin/` into `_site/admin` and renders
+`config.yml` from the site-owned seam; a `base_collections` keep-list can hide
+the built-in collections. Two consumer traps: a `base_collections: []`
 single-page consumer has none of the collections most specs assume, so a spec
-reading one (or driving `/admin/index-local.html`) must self-skip precisely or
-it permanently red-fails that consumer (#33); and an unapproved org OAuth App
-lets Decap authenticate and read but silently fails every persist (#26). →
-`docs/ADMIN-DELIVERY.md` (and the `admin-config-render` skill).
+reading one (or driving `/admin/index-local.html`) must self-skip precisely; and
+an unapproved org OAuth App lets Decap sign in and read but silently fails every
+save. → `docs/ADMIN-DELIVERY.md` (and the `admin-config-render` skill).
 
-## Publishing is presented as nine overlapping statuses (#329 follow-on)
+## Publishing is presented as nine overlapping statuses
 
-Nine notions of "published" across four systems, two invisible (the required
-checks and the MANUAL `regression-review` gate); collapsed in **v0.1.96**
-(`entry-status-model.js` is the one derivation). Rules that outlive them: no shim paints a
-`position: fixed` overlay over the toolbar (§2.3); a banner on the editor route
-needs `cms-notice-band` (#412); a re-arm removes the label first; hiding a
-control RETARGETS selectors matching it by ROLE AND NAME; `mergeable` is absent
-from the `/pulls` LIST response (§4); every GitHub GET
-under `theme/admin/` passes `cache: "no-cache"` (#386); a spec publishes ONE
-entry per page (#342). Incidents → `docs/PUBLISHING-UX.md` §2.3, §4.
+`entry-status-model.js` is the one derivation. Rules: no shim paints a
+`position: fixed` overlay over the toolbar; a banner on the editor route needs
+`cms-notice-band`; a re-arm removes the label first; hiding a control RETARGETS
+selectors matching it by ROLE AND NAME; `mergeable` is absent from the `/pulls`
+LIST response; every GitHub GET under `theme/admin/` passes `cache: "no-cache"`;
+a spec publishes ONE entry per page. → `docs/PUBLISHING-UX.md` §2.3, §4.
 
 ### A content-only pull request skips the machinery tests (the content route)
 
-A post is gated by checks about the post. On a same-repository `cms/` pull
-request whose every changed path is CMS content, `e2e / e2e` succeeds without
-running a test, `site-verify` skips only the verifier's self-tests, and a CMS
-edit to a seam file collection skips visual review. **Every doubt routes
-`full`**; the site's coming-soon mode file (`cms.site_gate.path`) and `_tools/` always
-do. A spec that reads served content must not judge an author's value: it fails
-the next bump or candidate, not the publish. **A classifier that can skip
-tests or a review never does `require("<name>")`**: it runs inside the pull
-request's tree, where a committed `node_modules/` wins (`e2e/trusted-yaml.js`).
-Rule: `e2e/content-route.js` (`content-route.test.js`). →
-`docs/CONTENT-PUBLISH-LATENCY.md`.
+On a same-repository `cms/` pull request whose every changed path is CMS
+content, `e2e / e2e` succeeds without running a test, `site-verify` skips only
+the verifier's self-tests, and a CMS edit to a seam file collection skips visual
+review. **Every doubt routes `full`**; the site's coming-soon mode file
+(`cms.site_gate.path`) and `_tools/` always do. A spec that reads served content
+must not judge an author's value (it would fail the next bump or candidate).
+**A classifier that can skip tests or a review never does `require("<name>")`**:
+it runs inside the pull request's tree, where a committed `node_modules/` wins
+(`e2e/trusted-yaml.js`). Rule: `e2e/content-route.js`
+(`content-route.test.js`). → `docs/CONTENT-PUBLISH-LATENCY.md`.
 
-### A post's page frame is checked before and after publish (#1070)
+### A post's page frame is checked before and after publish
 
-`e2e/page-frame.spec.js` fails only on a broken frame (header, footer, share
-row, sideways scroll, off-site menu links, console errors), never on what a
-post says. It blocks in `parity-preview.yml` and runs live after publish and
-daily in `page-frame-live.yml`, which opens a `page-broken` issue and an
-unpublish pull request but retracts nothing itself; `cross-post.yml` posts only
-after that run succeeds. → `docs/PUBLISHING-UX.md` § "The page frame is checked
-before and after publish".
+`e2e/page-frame.spec.js` fails only on a broken frame, never on what a post says;
+`page-frame-live.yml` retracts nothing itself; `cross-post.yml` posts only after
+that run succeeds. → `docs/PUBLISHING-UX.md` § "The page frame is checked before
+and after publish".
 
-### A required status check nobody publishes blocks forever, silently (#371)
+### Required contexts and consumer verifiers
 
-A ruleset requiring `validate-content` where the consumer publishes
-`editorial / validate-content` blocked every feature-branch PR on both
-consumers. **Lock a required context to what would EMIT it**
-(`ruleset-context-publishable.test.js`). → `docs/PUBLISHING-UX.md` §2.10.
+**Lock a required context to what would EMIT it**
+(`ruleset-context-publishable.test.js`; `docs/PUBLISHING-UX.md` §2.10): one that
+nothing publishes blocks forever, silently. A consumer's own post-build verifier
+runs through the `site-verify.yml` reusable plus a dictated thin caller (parity
+forbids a consumer-owned one). → `docs/CI-INVARIANTS.md`.
 
-### A consumer's own post-build verifier runs through `site-verify.yml` (#377)
-
-A verifier cited as a guard and run by nothing let a broken `pdf_public` file
-reach prod. Parity forbids a consumer-owned caller, so it is a platform seam: the
-`site-verify.yml` reusable plus a dictated thin caller. → `docs/CI-INVARIANTS.md`.
-
-## Skills ship as a marketplace bundle, not a file sync (v0.1.83)
+## Skills ship as a marketplace bundle, not a file sync
 
 `skills/` is where a platform skill is authored, and **nothing copies it into a
 consumer**: it is a federated bundle in the `adam-agentskills` marketplace
 (`/cms-platform:<skill>`), reaching an ephemeral surface only through the
-consuming repo's own `skills.lock`. The old `skills-sync.yml` transport was
-deleted in v0.1.83. → `docs/SYNC.md` § Skills, `docs/VERSION-HISTORY.md` v0.1.83.
+consuming repo's own `skills.lock`. → `docs/SYNC.md` § Skills.
 
 ### Skill changes are recorded, and evals gate them
 
@@ -251,49 +233,50 @@ A small wording fix takes the light entry: `Eval: wording-only: …`.
 ## Every cross-post target gets text in ITS format, never raw Markdown
 
 Mastodon statuses, LinkedIn's "little text" and Substack's subtitle are plain
-text, and Substack's editor does not convert pasted Markdown: the 2026-09-28
-LinkedIn post showed `> quote > > quote` verbatim. `cross_post.py` renders
-excerpts from a real Markdown parse (`markdown-it-py`) and the Substack draft
-as HTML. **A new posting target lands only with its text format researched,
-written up in `docs/CROSS-POSTING.md`, and tested on a Markdown-heavy post.**
+text, and Substack's editor does not convert pasted Markdown. `cross_post.py`
+renders excerpts from a real Markdown parse (`markdown-it-py`) and the Substack
+draft as HTML. **A new posting target lands only with its text format
+researched, written up in `docs/CROSS-POSTING.md`, and tested on a
+Markdown-heavy post.**
 
-## Single-version pin consistency guard (anti-skew, #29)
+## Single-version pin consistency guard (anti-skew)
 
 A consumer names the platform version in many places (`uses:@ref` pins,
 `Gemfile`/`Gemfile.lock` tags, `platform.lock`, each caller's `platform_ref:`)
-that drift piecemeal — a stale `platform_ref` once silently ran a
-14-release-old tree. → read `docs/PIN-CONSISTENCY.md` (and the
+that drift piecemeal. → read `docs/PIN-CONSISTENCY.md` (and the
 `platform-release-and-bump` skill) before changing
 `check-platform-pin-consistency.js` or `platform-bump.yml`'s seeding.
 
 ### Pin rules that outlive their incidents
 
-- **A caller naming the version twice names it the same twice** (#283):
+- **A caller naming the version twice names it the same twice**:
   `scheduled-run-health.yml` checks its script out at
-  `job.workflow_repository`@`job.workflow_sha` (#424); never put
-  `inputs.platform_ref` back, nor drop a fleet repo's cms-platform Dependabot
-  `ignore` before its caller deletes `platform_ref`. →
-  `docs/FLEET-CALLER-CURRENCY.md`.
-- **Dependabot bumps NO cms-platform reference** (#242, #244): both consumers
-  and `examples/site` carry an unscoped, lint-locked `ignore` under `bundler`
-  and `github-actions`, since `platform-bump` owns the version. → `docs/SYNC.md`.
+  `job.workflow_repository`@`job.workflow_sha`; never put `inputs.platform_ref`
+  back, nor drop a fleet repo's cms-platform Dependabot `ignore` before its
+  caller deletes `platform_ref`. → `docs/FLEET-CALLER-CURRENCY.md`.
+- **Dependabot bumps NO cms-platform reference**: both consumers and
+  `examples/site` carry an unscoped, lint-locked `ignore` under `bundler` and
+  `github-actions`, since `platform-bump` owns the version. → `docs/SYNC.md`.
 - **A pin carries no version comment**, lint-locked for platform and consumer
   (the consumer lint deliberately unregistered). → `docs/PIN-CONSISTENCY.md`.
+- **`platform-bump` moves more than pins**: it re-pins, SEEDS a newly-dictated
+  caller, RETIRES one that left the canonical set, RECONCILES the nudge's
+  `required_contexts` and MOVES crons to `scheduler.yml`, all in the bump commit,
+  or pin-consistency fails (`workflow-set: EXTRA`/`MISSING`). →
+  `docs/PIN-CONSISTENCY.md`.
 
 ### No `actions.lock` here or in either consumer ([ADR 0024](https://github.com/Adam-S-Daniel/_agent-guidance/blob/main/docs/decisions/0024-actions-pin-through-lockfiles.md))
 
-The fleet guidance says every `uses:` goes through an `actions.lock`. **Not in
-this repo, adamdaniel.ai or jodidaniel.com**: actionlint (a required lane)
-rejects the lockfile's `$/` local refs, and `gh actions-lock --verify` rejects
-the `./.cms-platform/...` refs into a runtime checkout. They stay on full
-SHAs until both tools change (a cross-repo ref to this repo's own reusables or
-composites stays on its release tag, never a SHA: `docs/PIN-CONSISTENCY.md`).
-The flip side (ADR 0024's 2026-10-31 addendum): a reusable is covered
-by its OWN repo's lockfile, so a lockfile repo cannot call a reusable defined
-here. Its health audit calls `_agent-guidance`'s
-`scheduled-run-health-reusable.yml` instead.
+An exception to the fleet's `actions.lock` rule, for this repo, adamdaniel.ai and
+jodidaniel.com: actionlint (a required lane) rejects the lockfile's `$/` local
+refs, and `gh actions-lock --verify` rejects the `./.cms-platform/...` refs into
+a runtime checkout. They stay on full SHAs until both tools change (a cross-repo
+ref to this repo's own reusables or composites stays on its release tag, never a
+SHA: `docs/PIN-CONSISTENCY.md`). A reusable is covered by its OWN repo's
+lockfile, so a lockfile repo cannot call a reusable defined here (its health
+audit calls `_agent-guidance`'s `scheduled-run-health-reusable.yml` instead).
 
-## Consumer-context spec rule (v0.1.5)
+## Consumer-context spec rule
 
 A spec running in CONSUMER mode (`SITE_ROOT` set) must never read `theme/admin`
 or the platform's own workflow definitions: consumers don't have them, so an
@@ -301,70 +284,53 @@ unregistered platform-internal spec ships green here and red-fails on the next
 consumer. → `docs/CONSUMER-COMPATIBILITY.md` before writing an e2e spec or
 touching `PLATFORM_META_SPECS`.
 
-### A consumer's nudge `required_contexts` is bound to its OWN ruleset (#284)
+### A consumer's nudge `required_contexts` is bound to its OWN ruleset
 
-That list is the nudge's entire notion of "green", so one shorter than the
-repo's real required set asks for a merge it has not established. A site absent
-from the lint's `repos:` FAILS. → `docs/CONSUMER-COMPATIBILITY.md`.
+That list is the nudge's entire notion of "green"; a site absent from the lint's
+`repos:` FAILS. → `docs/CONSUMER-COMPATIBILITY.md`.
 
-## Editorial-workflow label audit (v0.1.6; self-heal + label-at-creation v0.1.48)
+## Editorial-workflow label audit
 
 An open `cms/*` PR missing its `decap-cms/<status>` label makes Decap show its
 "adding labels" dialog on every `/admin` load; `scripts/audit-editorial-labels.js
 --fix` self-heals it, and the caller MUST pass `--repo ${{ github.repository }}`
 and `pull-requests: write`. → `docs/CI-INVARIANTS.md`.
 
-## Dependabot batch-strand re-arm sweep (#118-122 postmortem)
+## Read `docs/CI-INVARIANTS.md` before touching these
 
-A batch of Dependabot PRs opened together can strand indefinitely: GitHub
-auto-disables auto-merge once the first merges, and every later merge leaves the
-rest behind `main`, which re-arming alone can't fix. → `docs/CI-INVARIANTS.md`
-before touching `dependabot-rearm-sweep.yml`.
+- **Dependabot batch-strand re-arm sweep** (`dependabot-rearm-sweep.yml`): a
+  batch of Dependabot PRs can strand behind `main`, which re-arming can't fix.
+- **Scheduled-run health audit** (`scheduled-run-health.yml`,
+  `audit-scheduled-runs.js`): scheduled workflows fail silently.
+- **Real-prod loops**: they share a mutual-exclusion lane, a recursion gate and a
+  merge-aware deploy diagnostic.
 
-## Scheduled-run health audit (silent-failure alerting, v0.1.57)
+For one CI job per Playwright project and the default-branch-only apt cache, read
+`docs/E2E-PARALLELISM.md` before changing either.
 
-Scheduled workflows fail silently, so a broken daily audit can run red for
-weeks. → `docs/CI-INVARIANTS.md` before changing `scheduled-run-health.yml` or
-`audit-scheduled-runs.js`.
+## A cancelled required check blocks the merge
 
-## E2E parallelism and the prod loops
+**NO REQUIRED CONTEXT MAY END `cancelled`**: nothing overrides a cancelled run
+shadowing a success. Two routes: a `concurrency` group on a job that fires twice
+per sha, and a `timeout-minutes` wall (**GitHub reports it `cancelled`, not
+`timed_out`**). Put the wall on a work job no ruleset names; publish the context
+from a `needs:` + `if: always()` gate
+(`e2e/required-context-cancellable.test.js`). → `docs/CI-INVARIANTS.md`.
 
-One CI job per Playwright project and a default-branch-only apt cache rest on
-measurements that are easy to undo → `docs/E2E-PARALLELISM.md`. The real-prod
-loops share a mutual-exclusion lane, a recursion gate and a merge-aware deploy
-diagnostic → `docs/CI-INVARIANTS.md`.
+## An unapproved gate holds its concurrency group, silently
 
-## A cancelled required check blocks the merge (#1815, #285, #289)
-
-**The invariant is the OUTCOME: NO REQUIRED CONTEXT MAY END `cancelled`** —
-nothing overrides a cancelled run shadowing a success. Two routes: a
-`concurrency` group on a job that fires twice per sha, and a `timeout-minutes`
-wall (**GitHub reports it `cancelled`, not `timed_out`**). Put the wall on a
-work job no ruleset names; publish the context from a `needs:` + `if: always()`
-gate (`e2e/required-context-cancellable.test.js`). → `docs/CI-INVARIANTS.md`.
-
-## An unapproved gate holds its concurrency group, silently (#313)
-
-A run parked at an unapproved `environment:` gate holds its group
-(`repo-settings-apply.yml` applied nothing for eleven days). **Read the JOBS, not
-the run conclusion. A job that can wait on a human gets no workflow-level
-group**, and a job-level one interpolates the MATRIX axis. The gate fires only
-on protection-REDUCING writes (`scripts/repo-settings-write-risk.js`). →
-`docs/CI-INVARIANTS.md`.
-
-## platform-bump moves files and one dictated input, not just pins (#315)
-
-`platform-bump` re-pins, SEEDS a newly-dictated caller, RETIRES one that
-left the canonical set, RECONCILES the nudge's `required_contexts` and MOVES
-crons to `scheduler.yml`, all in the bump commit, or pin-consistency fails (`workflow-set: EXTRA`/`MISSING`). →
-`docs/PIN-CONSISTENCY.md`.
+A run parked at an unapproved `environment:` gate holds its group. **Read the
+JOBS, not the run conclusion. A job that can wait on a human gets no
+workflow-level group**, and a job-level one interpolates the MATRIX axis. The
+gate fires only on protection-REDUCING writes
+(`scripts/repo-settings-write-risk.js`). → `docs/CI-INVARIANTS.md`.
 
 ## Self-CI lanes
 
 `self-ci.yml` is the merge gate: six REQUIRED lanes (**actionlint**,
 **ruby-theme-specs**, **node-unit-lints**, **plugin-validate** (non-strict on
 purpose), **python-unit-tests**, **cfn-lint**), plus required `agent-checks`,
-`scan / scan`, **`fixture-e2e`** (#527) and **`release-review-gate`** (#526; it
+`scan / scan`, **`fixture-e2e`** and **`release-review-gate`** (it
 and `agent-checks` also fire on `edited`). → `docs/CONTRIBUTING.md`.
 
 | PR/push workflow | Salient paths |
@@ -402,13 +368,12 @@ when a named verifier exits 0 (consumer bump: `scripts/verify-consumer-pins.sh`)
 
 ## Consumers
 
-- **adamdaniel.ai** — consumer 1, user-owned, the dogfood: gem-delivered admin
-  and the daily editorial-label-audit; its trigger history is in
-  `docs/evidence/skill-and-agents-narratives.md`.
-- **jodidaniel.com** — consumer 2, org-owned, a SINGLE-PAGE bio with
+- **adamdaniel.ai**: consumer 1, user-owned, the dogfood: gem-delivered admin
+  and the daily editorial-label-audit.
+- **jodidaniel.com**: consumer 2, org-owned, a SINGLE-PAGE bio with
   `cms.base_collections: []`, held in coming-soon mode by `_data/settings.yml`
-  `site_live` until its go-live (jodidaniel #26); its own `AGENTS.md` has the
-  content model. CMS automation runs on a **`CMS_E2E_PAT` repo secret**.
+  `site_live` until its go-live (jodidaniel #26); its own `AGENTS.md` has the content model. CMS
+  automation runs on a **`CMS_E2E_PAT` repo secret**.
 
 ## Operations: the short rules (→ `docs/OPERATIONS.md` for each how-to)
 
@@ -437,12 +402,8 @@ required lint lane locally".
 
 ## Publish watchdog
 
-A stuck Decap publish (a required check failed on an armed `cms/` PR, a check
-waited over an hour, or every check finished and it has not merged) opens one
-`publish-stuck` issue per pull request and head commit, through
-`publish-watchdog-signal.yml` (a read-only `workflow_run` knock via the CMS
-automation App) and the sweep `publish-watchdog.yml` +
-`scripts/publish-watchdog.js` (every 6 hours). Two hops because no write token
-may run under `workflow_run`. No `pull_request` trigger: the editor counts a
-cancelled or pending check run against a publish. Timing per condition and the
-signal job's rules → `docs/CI-INVARIANTS.md` § "Publish watchdog".
+A stuck publish opens a `publish-stuck` issue (`publish-watchdog-signal.yml`, then
+the `publish-watchdog.yml` sweep). Keep the two hops (no write token may run
+under `workflow_run`) and add no `pull_request` trigger (the editor counts a
+cancelled or pending check run against a publish). →
+`docs/CI-INVARIANTS.md` § "Publish watchdog".
