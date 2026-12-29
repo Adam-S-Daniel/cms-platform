@@ -575,14 +575,37 @@ builds the pull request with a read-only token and no secrets, `build-base`
 builds the merge base from main's own code, and `generate` downloads both as
 artifacts and screenshots, compares and decides without running any file of
 the pull request: its site checkout sits in `site/`, off the platform scripts'
-module path, and it restores no cache (`build-head` can write the pull
-request's cache scope, so a cached browser or bundle could be planted). The
+module path, and it restores no npm, bundle or browser cache (see "No npm cache
+in the pull request harness jobs" below). The
 compute step fails on a missing, empty or malformed `diffs.json` and on a
 capture that compared no page, and `approve-regression` fails when the head
 build failed or `generate` did not run after it. What this does not stop: a
 page's own JavaScript, served in the screenshot browser, can still choose what
 to render; review of the diff is the guard for that. Locked by
 `e2e/visual-regression-step-order.test.js`.
+
+**No npm cache in the pull request harness jobs (owner decision, 2026-12-28).**
+Four jobs run `npm ci` in `.cms-platform/e2e` with no cache, on purpose:
+`e2e-tests.yml` `project`, `visual-regression.yml` `generate`,
+`preview-media.yml` `media-probe` and `parity-preview.yml` `parity-probe`. Do
+not add `cache: npm` or an `actions/cache` step for it.
+
+- `project` runs the pull request's own code: its local lane builds the site
+  with the branch's Gemfile and `_plugins/`.
+- The other three run only platform scripts and read the site's tree as data,
+  but that does not make a cache safe there. Every workflow on one pull request
+  shares one cache scope, and `project` and `build-head` run pull request code
+  in it. A restored cache is unpacked with absolute paths allowed (`tar -P`),
+  so a planted one can overwrite any file the job later runs, and all three
+  feed a required check.
+- There is little to save: `npm ci` takes 7 to 11 seconds at the median (30
+  successful runs of each workflow per site, 2026-12-28), and many runs skip
+  the step.
+
+The one cache these jobs do restore is the apt `.deb` cache in
+`install-playwright-browsers` (`docs/E2E-PARALLELISM.md`), kept because a slow
+mirror once held a lane for 25 minutes. Locked by
+`e2e/pr-harness-no-npm-cache.test.js`.
 
 **The comparison video shows only visually different pages, and new pages are not regressions.**
 A page is "new" only when the before side (the merge-base build, or production in the fallback) confirms absence (HTTP 404/410, recorded in `prod-missing.txt` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Before Version Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. A failed after-side capture leaves no after picture, which also scores `different`. Only a test that dies outright on both sides leaves `no-baseline`.
