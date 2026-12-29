@@ -31,6 +31,16 @@ on:
       - agent-checks
       - Deploy to Production
     types: [completed]
+    # The branch the FINISHED run was on. This only stops GitHub from creating
+    # a run that the reusable's `if` would skip: other branches (Dependabot,
+    # platform bumps, feature work) and the editor specs' fixtures. It must let
+    # through every branch that `if` accepts, `main` included (the production
+    # deploy). Order matters: the last matching pattern wins.
+    branches:
+      - main
+      - 'cms/**'
+      - '!cms/e2e/**'
+      - '!cms/e2e-fixture/**'
 
 permissions:
   contents: read

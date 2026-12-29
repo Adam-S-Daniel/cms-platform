@@ -18,6 +18,7 @@ const acorn = require("acorn");
 const { spawnSync } = require("node:child_process");
 const { test, expect } = require("./base");
 const { parseYaml, runScripts, exampleSchedulerCrons } = require("./workflow-yaml-utils");
+const { pathsMatch } = require("./deploy-paths");
 const { writeStubs, runStep } = require("./workflow-step-harness");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -1592,6 +1593,30 @@ esac`,
       expect(signalFires(ev)).toBe(expected);
     });
   }
+
+  // The caller's `branches` filter only saves GitHub from creating a run the
+  // `if` would skip, so it may never drop an event the `if` accepts.
+  // Branch filters and path filters share one glob syntax and the
+  // last-match-wins rule, hence `pathsMatch`.
+  const triggers = (branch) => pathsMatch(branch, signalCaller.on.workflow_run.branches);
+
+  test("the signal caller's branch filter admits every branch the reusable's if fires on", () => {
+    const firing = FIRE.filter(([, , expected]) => expected);
+    expect(firing.length).toBeGreaterThan(5);
+    for (const [label, { branch = "cms/posts/x" }] of firing) expect(triggers(branch), label).toBe(true);
+    for (const branch of ["main", "cms/ready", "cms/posts/2026-12-09-a-post", "cms/pages/about", "cms/_e2e/publish-loop"]) {
+      expect(triggers(branch), branch).toBe(true);
+    }
+  });
+
+  test("the signal caller's branch filter starts no run for a branch the if always skips", () => {
+    for (const branch of ["feat/x", "dependabot/bundler/jekyll-4.4.2", "platform/bump-v0.1.252", "cms/e2e/some-slug", "cms/e2e-fixture/seed-x-123"]) {
+      expect(triggers(branch), branch).toBe(false);
+      for (const conclusion of ["success", "failure", "cancelled"]) {
+        expect(signalFires({ wf: "editorial", branch, conclusion }), `${branch} ${conclusion}`).toBe(false);
+      }
+    }
+  });
 
   test("the workflow files the signal's if names exist, and they are the two with a dynamic run-name", () => {
     // Each file is named twice, once per object the path is read from.

@@ -1364,6 +1364,18 @@ v0.1.182 caller was renamed `publish-watchdog-signal.yml` →
 **Rule for any thin caller: logic that may ever need fixing belongs in the
 reusable.**
 
+**The caller's `branches:` filter only saves run records.** It keeps `main` and
+`cms/**`, minus `cms/e2e/**` and `cms/e2e-fixture/**`, so GitHub creates no run
+for a branch the `if` always skips. Measured over 2026-12-22 to 28, that is 922
+of adamdaniel.ai's 1,658 skipped runs and 227 of jodidaniel.com's 872. The rest
+stay: a green check on a real `cms/` PR, because `workflow_run` cannot filter on
+the conclusion and dropping a workflow would drop its failure alert; and
+`Secrets scan` on `main`, because one filter covers every listed workflow. A
+release does not carry a trigger change to a site that already has the caller,
+so if the `if` ever accepts another branch, widen the filter in the template and
+in a pull request on each site. `e2e/publish-watchdog.test.js` fails if the
+filter drops a branch the `if` fires on.
+
 **When it alerts**
 
 | Situation | Alert |
