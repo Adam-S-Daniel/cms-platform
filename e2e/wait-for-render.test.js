@@ -9,12 +9,18 @@
 // full incident write-up): the quiet period the MutationObserver waits for
 // must be reachable inside the overall bound, or the wait can never resolve
 // early and always burns its full timeout.
+const fs = require("node:fs");
+const path = require("node:path");
+const acorn = require("acorn");
+const walk = require("acorn-walk");
 const { test, expect } = require("./base");
 const {
   waitForRenderSettled,
   NETWORK_IDLE_TIMEOUT_MS,
   QUIET_PERIOD_MS,
   QUIESCENCE_TIMEOUT_MS,
+  ANIMATION_TIMEOUT_MS,
+  STEADY_SCREENSHOT,
 } = require("./wait-for-render");
 
 test("QUIET_PERIOD_MS is reachable inside QUIESCENCE_TIMEOUT_MS", () => {
@@ -28,8 +34,13 @@ test("QUIET_PERIOD_MS is reachable inside QUIESCENCE_TIMEOUT_MS", () => {
   ).toBeLessThan(QUIESCENCE_TIMEOUT_MS);
 });
 
-test("all three timing constants are positive, finite bounds", () => {
-  for (const ms of [NETWORK_IDLE_TIMEOUT_MS, QUIET_PERIOD_MS, QUIESCENCE_TIMEOUT_MS]) {
+test("all four timing constants are positive, finite bounds", () => {
+  for (const ms of [
+    NETWORK_IDLE_TIMEOUT_MS,
+    QUIET_PERIOD_MS,
+    QUIESCENCE_TIMEOUT_MS,
+    ANIMATION_TIMEOUT_MS,
+  ]) {
     expect(Number.isFinite(ms)).toBe(true);
     expect(ms).toBeGreaterThan(0);
   }
@@ -53,9 +64,10 @@ test("waitForRenderSettled never throws when the page's waits time out", async (
   };
   const logged = [];
   await expect(waitForRenderSettled(page, (msg) => logged.push(msg))).resolves.toBeUndefined();
-  expect(logged.length).toBe(2);
+  expect(logged.length).toBe(3);
   expect(logged[0]).toContain("networkidle timed out");
   expect(logged[1]).toContain("DOM-quiescence wait failed");
+  expect(logged[2]).toContain("animation wait failed");
 });
 
 test("waitForRenderSettled resolves quietly when both waits succeed", async () => {
@@ -69,7 +81,7 @@ test("waitForRenderSettled resolves quietly when both waits succeed", async () =
 });
 
 test("waitForRenderSettled passes the exported constants through to page calls", async () => {
-  const seen = {};
+  const seen = { evaluates: [] };
   const page = {
     waitForLoadState: (state, opts) => {
       seen.state = state;
@@ -77,19 +89,20 @@ test("waitForRenderSettled passes the exported constants through to page calls",
       return Promise.resolve();
     },
     evaluate: (fn, arg) => {
-      seen.quietMs = arg.quietMs;
-      seen.boundMs = arg.boundMs;
+      seen.evaluates.push(arg);
       return Promise.resolve();
     },
   };
   await waitForRenderSettled(page);
   expect(seen.state).toBe("networkidle");
   expect(seen.timeout).toBe(NETWORK_IDLE_TIMEOUT_MS);
-  expect(seen.quietMs).toBe(QUIET_PERIOD_MS);
-  expect(seen.boundMs).toBe(QUIESCENCE_TIMEOUT_MS);
+  expect(seen.evaluates).toEqual([
+    { quietMs: QUIET_PERIOD_MS, boundMs: QUIESCENCE_TIMEOUT_MS },
+    { boundMs: ANIMATION_TIMEOUT_MS },
+  ]);
 });
 
-test("quiescence runs once in EACH frame, not on the page itself", async () => {
+test("each wait runs once in EACH frame, not on the page itself", async () => {
   const calls = [];
   const mkFrame = (name) => ({
     evaluate: (fn, arg) => {
@@ -106,13 +119,18 @@ test("quiescence runs once in EACH frame, not on the page itself", async () => {
   };
   const logged = [];
   await waitForRenderSettled(page, (msg) => logged.push(msg));
-  const expectedArg = { quietMs: QUIET_PERIOD_MS, boundMs: QUIESCENCE_TIMEOUT_MS };
-  expect(calls.map((c) => c.name)).toEqual(["main", "iframe"]);
-  for (const c of calls) expect(c.arg).toEqual(expectedArg);
+  const quiescence = { quietMs: QUIET_PERIOD_MS, boundMs: QUIESCENCE_TIMEOUT_MS };
+  const animations = { boundMs: ANIMATION_TIMEOUT_MS };
+  expect(calls).toEqual([
+    { name: "main", arg: quiescence },
+    { name: "iframe", arg: quiescence },
+    { name: "main", arg: animations },
+    { name: "iframe", arg: animations },
+  ]);
   expect(logged).toEqual([]);
 });
 
-test("one failing frame logs once and never throws", async () => {
+test("one failing frame logs once per wait and never throws", async () => {
   const page = {
     waitForLoadState: () => Promise.resolve(),
     frames: () => [
@@ -122,8 +140,37 @@ test("one failing frame logs once and never throws", async () => {
   };
   const logged = [];
   await expect(waitForRenderSettled(page, (msg) => logged.push(msg))).resolves.toBeUndefined();
-  expect(logged.length).toBe(1);
+  expect(logged.length).toBe(2);
   expect(logged[0]).toContain("DOM-quiescence wait failed");
+  expect(logged[1]).toContain("animation wait failed");
+});
+
+test("an animation wait cut off by its bound is logged", async () => {
+  const page = {
+    waitForLoadState: () => Promise.resolve(),
+    evaluate: (fn, arg) => Promise.resolve("quietMs" in arg ? undefined : false),
+  };
+  const logged = [];
+  await waitForRenderSettled(page, (msg) => logged.push(msg));
+  expect(logged).toEqual([expect.stringContaining("an animation was still running")]);
+});
+
+test("every screenshot the pipeline compares uses STEADY_SCREENSHOT", () => {
+  expect(STEADY_SCREENSHOT.animations).toBe("disabled");
+  const source = fs.readFileSync(path.join(__dirname, "regression-video.spec.js"), "utf8");
+  const options = [];
+  walk.simple(acorn.parse(source, { ecmaVersion: "latest" }), {
+    CallExpression(node) {
+      if (node.callee.property?.name === "screenshot") options.push(node.arguments[0]);
+    },
+  });
+  expect(options.length).toBeGreaterThan(0);
+  for (const arg of options) {
+    const spreads = arg.properties
+      .filter((p) => p.type === "SpreadElement")
+      .map((p) => p.argument.name);
+    expect(spreads).toContain("STEADY_SCREENSHOT");
+  }
 });
 
 test("the regression config's per-test timeout covers the waits plus the goto bound", () => {
@@ -131,6 +178,6 @@ test("the regression config's per-test timeout covers the waits plus the goto bo
   // defineConfig.
   const config = require("./playwright.regression.config.js");
   expect(config.timeout).toBeGreaterThanOrEqual(
-    NETWORK_IDLE_TIMEOUT_MS + QUIESCENCE_TIMEOUT_MS + 30_000,
+    2 * (30_000 + NETWORK_IDLE_TIMEOUT_MS + QUIESCENCE_TIMEOUT_MS + ANIMATION_TIMEOUT_MS),
   );
 });

@@ -476,6 +476,7 @@ const SPEC_RULES = {
   ],
   // Its no-preference control skips on a home page that bypasses the theme
   // default layout (site-capabilities.js homeUsesThemeLayout).
+  "e2e/steady-screenshot.spec.js": [/^e2e\/wait-for-render\.js$/],
   "e2e/reduced-motion.spec.js": [/^(theme\/)?assets\/css\//, /^_layouts\//, /^index\.(html|md|markdown)$/, CAPS],
   "e2e/preview-bridge.spec.js": [/^(theme\/)?admin\/preview-bridge\.js$/, /^_layouts\/preview\.html$/, /^preview\.md$/],
   "e2e/preview-shell.spec.js": [
