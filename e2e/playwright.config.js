@@ -52,6 +52,8 @@ const PLATFORM_META_SPECS = [
   // Publish watchdog: unit tests of scripts/publish-watchdog.js and a parse of its
   // two workflow files; platform-internal, runs in self-ci node-unit-lints.
   "publish-watchdog.test.js",
+  // Reads four reusable workflows: the pull request harness jobs keep no npm cache.
+  "pr-harness-no-npm-cache.test.js",
   // #982: lints the platform's theme/ and scaffold/ browser code for HTML sinks.
   "html-sink-lint.test.js",
   // #755: platform admin SOURCE; the browser spec uses the offline caret config,

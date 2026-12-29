@@ -276,9 +276,10 @@ jobs:
   # merge base is built by `build-base` from main's own reviewed code. So the
   # job that screenshots, compares and decides the required gate's verdict
   # runs no pull request code: a branch's plugin cannot write a clean
-  # diffs.json or a fake "before" side (#1197). Neither build restores a cache
-  # `generate` restores, and `generate` restores none: a job running pull
-  # request code can write the pull request's cache scope.
+  # diffs.json or a fake "before" side (#1197). `generate` restores no npm,
+  # bundle or browser cache: a job running pull request code can write the
+  # pull request's cache scope (docs/CI-INVARIANTS.md, "No npm cache in the
+  # pull request harness jobs").
   build-head:
     needs: detect
     # Build + screenshot only when the diff can shift rendered output
