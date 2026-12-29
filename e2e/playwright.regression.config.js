@@ -17,7 +17,7 @@ const serve = (dir, port) => ({
 module.exports = defineConfig({
   testDir: ".",
   // Each test captures BOTH sides of one page: per side up to goto (30s) +
-  // 0.5s + 20s networkidle + 5s quiescence, which exceeds Playwright's 30s
+  // 0.5s + 20s networkidle + 5s quiescence + 5s animations, which exceeds Playwright's 30s
   // default; a timed-out test would lose its screenshots and be scored
   // "different".
   timeout: 150_000,

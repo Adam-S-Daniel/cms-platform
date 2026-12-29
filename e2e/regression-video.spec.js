@@ -7,7 +7,7 @@ const path = require("path");
 // MUST be called at BOTH capture sites below (PR side + prod side): prod is
 // the slow side over the network, but a wait on only one side just moves the
 // race instead of removing it.
-const { waitForRenderSettled } = require("./wait-for-render");
+const { waitForRenderSettled, STEADY_SCREENSHOT } = require("./wait-for-render");
 
 const { PNG } = require("pngjs");
 const { classifyDiff, pixelDiffRatio, textDiffFor } = require("./compute-visual-diffs");
@@ -228,7 +228,7 @@ test.describe("Regression video screenshots", () => {
         await waitForRenderSettled(page);
         await page.screenshot({
           path: path.join(OUTPUT_DIR, "pr", `${safeName}.png`),
-          fullPage: false,
+          ...STEADY_SCREENSHOT,
         });
         await writeVisibleText(page, "pr", safeName);
       } catch (e) {
@@ -263,7 +263,7 @@ async function captureBefore(page, pagePath, safeName) {
       await page.setContent(NEW_PAGE_PLACEHOLDER(pagePath));
       await page.screenshot({
         path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-        fullPage: false,
+        ...STEADY_SCREENSHOT,
       });
       return true;
     }
@@ -305,7 +305,7 @@ async function captureBefore(page, pagePath, safeName) {
   }
   await page.screenshot({
     path: path.join(OUTPUT_DIR, "prod", `${safeName}.png`),
-    fullPage: false,
+    ...STEADY_SCREENSHOT,
   });
   return false;
 }

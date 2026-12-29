@@ -545,6 +545,16 @@ any error leaves the full list with a warning annotation.
 On jodidaniel.com's last eleven bumps it left 2 pages (the admin shells) and
 added about 5 seconds.
 
+**A capture never depends on how far an animation had got (2026-12-29).**
+jodidaniel.com PR #1133 sent two byte-identical pages to review because their
+load fade was shot part-way on one side. `e2e/wait-for-render.js` now also waits
+for every CSS animation and transition that ends (5 s at most), and both sides
+are shot with `STEADY_SCREENSHOT`, which makes Playwright finish a longer one and
+show an endless one at rest. Rerunning that PR's own two builds, 60 pages: 25
+had some pixel difference before, none after, in the same time. With the site in
+live mode (its first 36 pages), 8 were reported different before, none after.
+Motion drawn by script (a canvas, a `requestAnimationFrame` loop) is not covered.
+
 **The before side is the merge-base build, served on the runner; pages run in
 parallel and stop early (2026-12-08).** `e2e/visreg-sides.js`: once the
 prefilter has written its `ready` marker, the spec compares the
