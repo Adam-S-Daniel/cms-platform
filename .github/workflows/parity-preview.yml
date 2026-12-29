@@ -60,6 +60,7 @@ on:
         type: string
         default: main
     secrets:
+      # Accepted because every site's caller passes it; no job here reads it.
       CMS_E2E_PAT:
         required: false
 
@@ -271,7 +272,11 @@ jobs:
           # gh lookup).
           TARGET: preview
           PR_NUMBER: ${{ inputs.pr_number }}
-          GITHUB_TOKEN: ${{ secrets.CMS_E2E_PAT || secrets.GITHUB_TOKEN }}
+          # The job's own token, never CMS_E2E_PAT: this job restores a cache a
+          # pull request's code could have planted (docs/CI-INVARIANTS.md, "The
+          # apt cache stays on"), and the PAT can push and approve the review
+          # gate. No spec here needs the PAT.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The crawl specs (console-clean, sitemap) build their content-URL
           # list from the CONSUMER's SOURCE tree and resolve it as
           # `SITE_ROOT || __dirname/..`. The harness is checked out into

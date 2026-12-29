@@ -612,10 +612,33 @@ not add `cache: npm` or an `actions/cache` step for it.
   successful runs of each workflow per site, 2026-12-28), and many runs skip
   the step.
 
-The one cache these jobs do restore is the apt `.deb` cache in
-`install-playwright-browsers` (`docs/E2E-PARALLELISM.md`), kept because a slow
-mirror once held a lane for 25 minutes. Locked by
-`e2e/pr-harness-no-npm-cache.test.js`.
+Locked by `e2e/pr-harness-no-npm-cache.test.js`.
+
+**The apt cache stays on (owner decision, 2026-12-29).** The one cache these
+four jobs do restore is the apt `.deb` cache in `install-playwright-browsers`
+(`docs/E2E-PARALLELISM.md`). Pull request code could plant one the same way, and
+an exact hit installs its packages as root. It is kept because a slow mirror
+once held a lane for 25 minutes and the reach of a planted one is small:
+
+- **One pull request.** The planted entry sits in that pull request's cache
+  scope. Other pull requests and `main` read only what the default branch saved.
+- **What it can reach.** In `generate`: a fake clean `diffs.json`, which skips
+  the visual review; the preview role, which can read, write and delete in that
+  site's preview bucket (every open pull request's preview) and nothing else;
+  and a job token with `contents: read` and `pull-requests: write`. In the two
+  probe jobs: a false pass and the same kind of token.
+- **What it cannot reach.** Pushing code, the production bucket and the private
+  PDF archive. This relies on the split deploy roles
+  (`docs/CONSUMER-PROVISIONING.md`, "Deploy roles") and on no job here using
+  `CMS_E2E_PAT` on a pull request, which can push and approve the review gate.
+  `parity-probe` did use it until 2026-12-29;
+  `e2e/e2e-local-lane-no-pat.test.js` keeps it out.
+- **Who could do it.** Someone who can push a branch gains nothing: they can
+  edit a workflow in their own pull request and get more. That leaves a
+  malicious package in a dependency update, and if that merges it runs in the
+  production build, which is the bigger danger.
+
+Revisit this if one of these jobs is ever given a stronger credential.
 
 **The comparison video shows only visually different pages, and new pages are not regressions.**
 A page is "new" only when the before side (the merge-base build, or production in the fallback) confirms absence (HTTP 404/410, recorded in `prod-missing.txt` by `regression-video.spec.js`); `detect-changed-pages.js`'s `new` list just means the source file is absent from `origin/main`, so a renamed file or permalink takeover at a live address is fetched and compared normally (2026-12-06). If that fetch fails for another reason (timeout, 5xx), the spec still writes a "Before Version Unavailable" picture, so the page scores `different` and goes to manual review: the safe direction. A failed after-side capture leaves no after picture, which also scores `different`. Only a test that dies outright on both sides leaves `no-baseline`.
