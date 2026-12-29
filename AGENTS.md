@@ -103,7 +103,7 @@ This file keeps the rules; `docs/` has the long form and the incidents.
 | `docs/ADMIN-AUTH-SECURITY.md` | sign-in, a `message` listener, the Decap SRI hash, `oauth-proxy/` (a release does NOT deploy it; each site's daily `oauth-proxy-build` probe is red until someone does). |
 | `docs/CONSUMER-COMPATIBILITY.md` | an e2e spec, an org OAuth save failure, bundle parity, a nudge's contexts. |
 | `docs/PIN-CONSISTENCY.md` | pin consistency, the pin-comment lint, `platform-bump.yml`. |
-| `docs/CONSUMER-PROVISIONING.md` | consumer secrets, PATs, App credentials, repo variables; `REPO_SETTINGS_READ_*`, `BUMP_DISPATCH_*`; a missing secret. |
+| `docs/CONSUMER-PROVISIONING.md` | consumer secrets, PATs, App credentials, repo variables; platform-repo `REPO_SETTINGS_READ_*`, `BUMP_DISPATCH_*`; a missing secret. |
 | `docs/FLEET-CALLER-CURRENCY.md` | a fleet repo's `scheduled-run-health` caller or cms-platform Dependabot `ignore`. |
 | `docs/STUCK-PR-TRIAGE.md` | a stuck or failing publish loop or canary; a green `cms/*` PR that is `BLOCKED`. |
 | `docs/CI-INVARIANTS.md` | a required check, scheduled workflow, the label audit, `site-verify.yml`, `site-agent-checks.yml`, the webServer, a loop. |
@@ -204,10 +204,12 @@ it runs inside the pull request's tree, where a committed `node_modules/` wins
 
 ### A post's page frame is checked before and after publish
 
-`e2e/page-frame.spec.js` fails only on a broken frame, never on what a post says;
-`page-frame-live.yml` retracts nothing itself; `cross-post.yml` posts only after
-that run succeeds. → `docs/PUBLISHING-UX.md` § "The page frame is checked before
-and after publish".
+`e2e/page-frame.spec.js` fails only on a broken frame, never on what a post
+says. It blocks in `parity-preview.yml` and runs live after publish and daily in
+`page-frame-live.yml`, which opens a `page-broken` issue and an unpublish pull
+request but retracts nothing itself; `cross-post.yml` posts only after that
+commit's live run succeeds. → `docs/PUBLISHING-UX.md` § "The page frame is
+checked before and after publish".
 
 ### Required contexts and consumer verifiers
 
