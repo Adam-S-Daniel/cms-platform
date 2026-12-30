@@ -58,7 +58,10 @@ permissions:
   contents: read
 
 jobs:
-  scan:
+  # NOT `scan`: agent-checks' required-check rule matches a job by its name
+  # alone, so a job named `scan` reads as the secrets scan's required
+  # `scan / scan`, and every pull request touching this file is refused.
+  privacy-comment-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

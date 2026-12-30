@@ -41,7 +41,7 @@ const CALLER_PATH = path.join(EXAMPLES_DIR, "privacy-comment-alert.yml");
 const MANIFEST_PATH = path.join(REPO_ROOT, "repo-settings.yml");
 
 const CALLER_JOB = "privacy-comment-alert";
-const WORK_JOB = "scan";
+const WORK_JOB = "privacy-comment-scan";
 const SCAN_STEP = "Scan the event text for a denylisted term";
 const ROUTE_STEP = "Check the self-alert route";
 const MINT_STEP = "Mint a token for the alert repository";
@@ -257,5 +257,18 @@ test.describe("site-privacy-comment-alert — the dictated thin caller", () => {
     const manifest = parseYaml(fs.readFileSync(MANIFEST_PATH, "utf8")) || {};
     const context = `${CALLER_JOB} / ${WORK_JOB}`;
     expect(requiredContexts(manifest, "consumer-main")).not.toContain(context);
+  });
+
+  test("the work job's own name is not the first part of a required context", () => {
+    // agent-checks' required-check rule sees the reusable alone and matches its
+    // job by name, so `scan` read as `scan / scan` and refused the job's
+    // timeout-minutes on every pull request touching the file.
+    const manifest = parseYaml(fs.readFileSync(MANIFEST_PATH, "utf8")) || {};
+    const jobs = Object.keys(reusable().jobs || {});
+    for (const ruleset of ["platform-main", "consumer-main"]) {
+      const contexts = requiredContexts(manifest, ruleset);
+      expect(contexts.length, `${ruleset} must require something`).toBeGreaterThan(0);
+      expect(contexts.filter((c) => jobs.includes(c.split(" / ")[0]))).toEqual([]);
+    }
   });
 });
