@@ -112,6 +112,7 @@ const EXPECTED_PARAMETERS = [
   "HostedZoneId=Z123EXAMPLE",
   "PreviewDomainName=*.example.test",
   "MediaArchiveBucketName=",
+  "MediaArchiveUploader=false",
   "LaunchPreviewBucketName=",
   "LaunchPreviewSlug=",
   "AdminDomainName=",
@@ -167,6 +168,7 @@ case "$*" in
   "cloudformation describe-stacks "*"ParameterKey=='CreateApexDnsRecords'"*) emit "\${STUB_DEPLOYED_APEX_DNS-}" ;;
   "cloudformation describe-stacks "*"ParameterKey=='CreateOIDCProvider'"*) emit "\${STUB_DEPLOYED_OIDC-}" ;;
   "cloudformation describe-stacks "*"ParameterKey=='GitHubOrg'"*) emit "\${STUB_DEPLOYED_ORG-}" ;;
+  "cloudformation describe-stacks "*"ParameterKey=='MediaArchiveUploader'"*) emit "\${STUB_DEPLOYED_UPLOADER-}" ;;
   "cloudformation describe-stacks "*"ParameterKey=='AdminDomainName'"*) emit "\${STUB_DEPLOYED_ADMIN_DOMAIN-}" ;;
   "cloudformation describe-stacks "*"ParameterKey=='AdminCspMode'"*)
     case "\${STUB_DEPLOYED_CSP-report-only}" in
@@ -1169,6 +1171,7 @@ const KEPT = [
   ["CREATE_APEX_DNS_RECORDS", "CreateApexDnsRecords", "STUB_DEPLOYED_APEX_DNS", "true", "false", "false"],
   ["CREATE_OIDC_PROVIDER", "CreateOIDCProvider", "STUB_DEPLOYED_OIDC", "false", "true", "true"],
   ["GITHUB_ORG", "GitHubOrg", "STUB_DEPLOYED_ORG", "example-org", "other-org", "Adam-S-Daniel"],
+  ["MEDIA_ARCHIVE_UPLOADER", "MediaArchiveUploader", "STUB_DEPLOYED_UPLOADER", "true", "false", "false"],
   ["ADMIN_DOMAIN", "AdminDomainName", "STUB_DEPLOYED_ADMIN_DOMAIN", "admin.example.test", "admin.other.test", ""],
 ];
 
@@ -1223,6 +1226,20 @@ test("a kept deployed value is rejected when it is not what the template takes",
   expect(r.stderr).toContain("not true or false");
   expect(callsOf(r.calls, "deploy")).toEqual([]);
 });
+
+// The archive uploader user is opt-in and kept: an unset variable never
+// deletes it (and the access key made for it), and only true/false go through.
+for (const [name, extra] of [
+  ["MEDIA_ARCHIVE_UPLOADER=yes", { MEDIA_ARCHIVE_UPLOADER: "yes" }],
+  ["a deployed MediaArchiveUploader of maybe", { STUB_DEPLOYED_UPLOADER: "maybe" }],
+]) {
+  test(`${name}: refused, nothing deployed`, () => {
+    const r = runDeploy({ changes: SAFE_CHANGES, ...extra });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("is not true or false");
+    expect(callsOf(r.calls, "deploy")).toEqual([]);
+  });
+}
 
 for (const [name, extra, text] of [
   ["CREATE_APEX_DNS_RECORDS=yes", { CREATE_APEX_DNS_RECORDS: "yes" }, "CREATE_APEX_DNS_RECORDS=yes is not true or false"],

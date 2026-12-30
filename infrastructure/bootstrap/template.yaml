@@ -87,6 +87,22 @@ Parameters:
     # `<prefix>-media-archive`. See docs/MEDIA-ARCHIVE.md.
     Description: "OPTIONAL private bucket for archived media PDFs; empty creates nothing. See docs/MEDIA-ARCHIVE.md."
 
+  MediaArchiveUploader:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    # OPTIONAL IAM user for a person's own computer, with the capture role's
+    # create-only grant and nothing else: it can add a new object under
+    # media-pdfs/ and cannot read, list, overwrite or delete. It is for PDFs a
+    # person saves in their own browser when the daily capture job is turned
+    # away (a bot wall, a sign-in), uploaded by a scheduled job on that
+    # computer that must not depend on an interactive sign-in that expires.
+    # The stack creates NO access key: the operator makes one with
+    # `aws iam create-access-key` and keeps it on that computer only. Only with
+    # MediaArchiveBucketName. See docs/MEDIA-ARCHIVE.md, "Uploads from a
+    # person's own browser".
+    Description: "OPTIONAL create-only archive uploader user"
+
   LaunchPreviewBucketName:
     Type: String
     Default: ""
@@ -261,6 +277,9 @@ Conditions:
   ShouldCreateOIDCProvider: !Equals [!Ref CreateOIDCProvider, "true"]
   ShouldCreateApexDnsRecords: !Equals [!Ref CreateApexDnsRecords, "true"]
   ShouldCreateMediaArchive: !Not [!Equals [!Ref MediaArchiveBucketName, ""]]
+  ShouldCreateMediaArchiveUploader: !And
+    - !Condition ShouldCreateMediaArchive
+    - !Equals [!Ref MediaArchiveUploader, "true"]
   HasLaunchPreviewBucket: !Not [!Equals [!Ref LaunchPreviewBucketName, ""]]
   HasAdminDomain: !Not [!Equals [!Ref AdminDomainName, ""]]
   HstsIncludesSubdomains: !Not [!Equals [!Ref HstsScope, "this-host-only"]]
@@ -1732,25 +1751,47 @@ Resources:
               StringEquals:
                 "token.actions.githubusercontent.com:aud": sts.amazonaws.com
                 "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
-      Policies:
-        - PolicyName: MediaArchiveCreateOnly
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - s3:PutObject
-                Resource:
-                  - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/media-pdfs/*"
-              # No If-None-Match, no write: never an overwrite.
-              - Effect: Deny
-                Action:
-                  - s3:PutObject
-                Resource:
-                  - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
-                Condition:
-                  "Null":
-                    "s3:if-none-match": "true"
+
+  # The create-only grant, one copy for the capture role and the optional
+  # uploader user (the MediaArchiveUploader parameter), so the two can never
+  # drift apart.
+  MediaArchiveCreateOnlyPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: ShouldCreateMediaArchive
+    Properties:
+      Roles:
+        - !Ref MediaArchiveCaptureRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:PutObject
+            Resource:
+              - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/media-pdfs/*"
+          # No If-None-Match, no write: never an overwrite.
+          - Effect: Deny
+            Action:
+              - s3:PutObject
+            Resource:
+              - !Sub "arn:aws:s3:::${MediaArchiveBucketName}/*"
+            Condition:
+              "Null":
+                "s3:if-none-match": "true"
+
+  # Its access key is made by hand (`aws iam create-access-key`) and never
+  # passes through this stack. Its only grant is the policy above.
+  MediaArchiveUploaderUser:
+    Type: AWS::IAM::User
+    Condition: ShouldCreateMediaArchiveUploader
+    Properties:
+      PermissionsBoundary: !If
+        - HasPermissionsBoundary
+        - !Ref PermissionsBoundaryArn
+        - !Ref AWS::NoValue
+      UserName: !Sub "${ResourcePrefix}-media-archive-uploader"
+      ManagedPolicyArns:
+        - !Ref MediaArchiveCreateOnlyPolicy
 
 Outputs:
 

@@ -21,16 +21,16 @@
 #   CREATE_OIDC_PROVIDER=false bash infrastructure/bootstrap/deploy.sh
 #
 # Keep-the-deployed-value rule (cms-platform#1343): for HSTS_MAX_AGE_SECONDS,
-# HSTS_SCOPE, CREATE_APEX_DNS_RECORDS, CREATE_OIDC_PROVIDER, GITHUB_ORG and
-# ADMIN_DOMAIN an explicit value always wins; UNSET keeps the deployed stack's
+# HSTS_SCOPE, CREATE_APEX_DNS_RECORDS, CREATE_OIDC_PROVIDER, GITHUB_ORG,
+# MEDIA_ARCHIVE_UPLOADER and ADMIN_DOMAIN an explicit value always wins; UNSET keeps the deployed stack's
 # value (a redeploy that forgets one never removes a live apex's DNS records or
 # its admin host, or flips an HSTS policy); only a stack that does not exist
 # yet (or has no such parameter) gets the default (HSTS 31536000 and
 # this-host-only, CREATE_APEX_DNS_RECORDS=false, CREATE_OIDC_PROVIDER=true,
-# GITHUB_ORG=Adam-S-Daniel, no admin host). A stack that cannot be read stops
+# GITHUB_ORG=Adam-S-Daniel, MEDIA_ARCHIVE_UPLOADER=false, no admin host). A stack that cannot be read stops
 # the deploy before anything is changed. ADMIN_DOMAIN tells SET-BUT-EMPTY (an
 # explicit removal, the rollback `ADMIN_DOMAIN= bash infrastructure/bootstrap/deploy.sh`)
-# from UNSET (keep); for the other five an empty value counts as unset.
+# from UNSET (keep); for the other six an empty value counts as unset.
 #
 # Stamps: the script passes TemplateDigest (analytics_stacks.digest over
 # template.yaml) and PlatformRelease (this checkout's release tag, else its
@@ -124,6 +124,10 @@ PRODUCTION_BUCKET="${PRODUCTION_BUCKET:-${RESOURCE_PREFIX}-production}"
 # existing site a new bucket on its next bootstrap redeploy, which nobody asked
 # for. Set it to opt in; see docs/MEDIA-ARCHIVE.md.
 MEDIA_ARCHIVE_BUCKET="${MEDIA_ARCHIVE_BUCKET:-}"
+# OPTIONAL create-only IAM user for archive uploads from a person's own
+# computer (true/false). Unset keeps the deployed stack's value (false for a
+# new stack), so a redeploy without it never deletes the user and its key.
+MEDIA_ARCHIVE_UPLOADER="${MEDIA_ARCHIVE_UPLOADER:-}"
 # OPTIONAL editor host on its own origin, e.g. admin.<apex> (#517). Unset keeps
 # the deployed stack's host (none for a new stack); SET to the empty string
 # removes it. Read below with `${ADMIN_DOMAIN+set}`, so do not default it here.
@@ -374,6 +378,11 @@ resolve_kept HSTS_SCOPE HstsScope this-host-only "HSTS scope"
 resolve_kept CREATE_APEX_DNS_RECORDS CreateApexDnsRecords false "Create apex DNS records"
 resolve_kept CREATE_OIDC_PROVIDER CreateOIDCProvider true "Create OIDC provider"
 resolve_kept GITHUB_ORG GitHubOrg Adam-S-Daniel "GitHub org"
+resolve_kept MEDIA_ARCHIVE_UPLOADER MediaArchiveUploader false "Media archive uploader user"
+case "$MEDIA_ARCHIVE_UPLOADER" in
+  true | false) ;;
+  *) error "MEDIA_ARCHIVE_UPLOADER=${MEDIA_ARCHIVE_UPLOADER} is not true or false; nothing was deployed." ;;
+esac
 case "$CREATE_APEX_DNS_RECORDS$CREATE_OIDC_PROVIDER" in
   truetrue | truefalse | falsetrue | falsefalse) ;;
   *) error "Stack ${BOOTSTRAP_STACK_NAME} has a CreateApexDnsRecords or CreateOIDCProvider that is not true or false; nothing was deployed. Set the variable explicitly." ;;
@@ -536,6 +545,7 @@ if ! CHANGESET_OUTPUT="$(aws cloudformation deploy \
   "HostedZoneId=${HOSTED_ZONE_ID}" \
   "PreviewDomainName=${PREVIEW_DOMAIN}" \
   "MediaArchiveBucketName=${MEDIA_ARCHIVE_BUCKET}" \
+  "MediaArchiveUploader=${MEDIA_ARCHIVE_UPLOADER}" \
   "LaunchPreviewBucketName=${LAUNCH_PREVIEW_BUCKET}" \
   "LaunchPreviewSlug=${LAUNCH_PREVIEW_SLUG}" \
   "AdminDomainName=${ADMIN_DOMAIN}" \
