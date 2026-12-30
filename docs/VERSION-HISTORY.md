@@ -10,9 +10,12 @@ single biggest section moved out of AGENTS.md — read it when investigating
 regressions, before re-deriving a root cause AGENTS.md warns not to
 re-derive, or when reconciling a consumer to the latest release.
 
-## Version history (v0.1.0 → v0.1.252)
+## Version history (v0.1.0 → v0.1.253)
 
 All are tagged GitHub releases (release via `gh workflow run release.yml -f version=vX.Y.Z`).
+
+**v0.1.253 — The preview comparison job no longer gets `CMS_E2E_PAT`.**
+[#1423](https://github.com/Adam-S-Daniel/cms-platform/pull/1423). `parity-preview.yml`'s `parity-probe` job restores the apt cache, which a pull request's code could plant, and its last step used `CMS_E2E_PAT`, which can push and approve the review gate. The step now uses the job's own token. `e2e/e2e-local-lane-no-pat.test.js` fails if a job in `parity-preview.yml`, `preview-media.yml` or `visual-regression.yml` names the secret. The decision to keep the apt cache, and what a planted one could reach, is in `docs/CI-INVARIANTS.md`. Also in this release: `markdown-it` 15.2.0 in `e2e/`, a test dependency ([#1425](https://github.com/Adam-S-Daniel/cms-platform/pull/1425)). **Consumer effect:** none to act on. The reusable still accepts the secret, so no caller changes. No new input, secret, variable or permission, and no stack deploy.
 
 **v0.1.252 — The visual check waits for a page's animations to finish before it takes the pictures it compares.**
 [#1421](https://github.com/Adam-S-Daniel/cms-platform/pull/1421). Two byte-identical pages went to review on [jodidaniel.com#1133](https://github.com/jodidaniel/jodidaniel.com/pull/1133) because one side was shot part-way through the load fade. `e2e/wait-for-render.js` now also waits, up to 5 s, for every CSS animation and transition that ends, and both sides are shot with Playwright's `animations: "disabled"`, so an endless animation is shown at rest and one longer than the wait in its final state. `e2e/steady-screenshot.spec.js` covers all four cases. Motion drawn by script is not covered. Also in this release: the site template's `publish-watchdog-knock.yml` starts only for `main` and real `cms/**` branches ([#1420](https://github.com/Adam-S-Daniel/cms-platform/pull/1420)). **Consumer effect:** fewer pages sent to visual review by mistake. A bump does not rewrite an existing caller's trigger, so each site got the watchdog filter in its own pull request ([adamdaniel.ai#6085](https://github.com/Adam-S-Daniel/adamdaniel.ai/pull/6085), [jodidaniel.com#1138](https://github.com/jodidaniel/jodidaniel.com/pull/1138)). No new input, secret, variable or permission, and no stack deploy.
