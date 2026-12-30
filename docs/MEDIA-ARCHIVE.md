@@ -326,6 +326,48 @@ To retry a stopped item, delete its entry from `capture-status.json`; to keep
 one from ever being tried, give it `{"state": "stopped"}` in the status file, or put a
 file name in by hand.
 
+## Uploads from a person's own browser
+
+The daily job runs on a GitHub runner, and some publishers turn it away (a bot
+wall, a sign-in). A person's own browser usually gets through, so a site can
+run a job on that person's computer that saves the page there and uploads the
+file. That job needs to write to the archive without an interactive sign-in
+that expires, so the bootstrap stack can create an IAM user for it with the
+capture role's grant and nothing else:
+
+- **Turn it on** with `MEDIA_ARCHIVE_UPLOADER=true` on a bootstrap redeploy
+  (only with `MEDIA_ARCHIVE_BUCKET`). Unset keeps the deployed stack's value,
+  so a later redeploy without it never deletes the user or its key. The user
+  is `<prefix>-media-archive-uploader`.
+- **Its grant** is the one managed policy the capture role also uses,
+  `MediaArchiveCreateOnlyPolicy`: a new object under `media-pdfs/`, and only
+  with `If-None-Match: *`. It cannot read, list, overwrite or delete, and it
+  has no console password.
+- **Its access key is made by hand**, never by the stack (a key in a stack
+  output would be readable by anyone who can describe the stack). The
+  operator runs, with an admin sign-in, on the computer that will use it:
+
+  ```sh
+  aws iam create-access-key --user-name <prefix>-media-archive-uploader \
+    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text |
+  { read -r id secret
+    aws configure set aws_access_key_id "$id" --profile media-archive-uploader
+    aws configure set aws_secret_access_key "$secret" --profile media-archive-uploader; }
+  ```
+
+  The key goes straight into that computer's AWS credentials file and is
+  never printed. Rotate it by making a second key, switching, and deleting
+  the first (`aws iam delete-access-key`).
+- **An upload** is `aws s3api put-object --profile media-archive-uploader
+  --if-none-match '*' ...`; an object that exists already answers 412, never
+  an overwrite. The site then names the file in the item's `pdf_archive_file`
+  with `pdf_public: false`, as for any copy added by hand, and the daily job
+  leaves the item alone from then on.
+
+The job on the person's computer belongs to the site, not the platform (it
+drives that person's browser): jodidaniel.com's is in its
+`scripts/chrome-pdf-capture/`.
+
 ## What happens at deploy time
 
 `scripts/publish-opted-in-pdfs.sh` runs after AWS credentials are configured

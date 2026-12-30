@@ -192,10 +192,14 @@ test.describe("the bootstrap capture role", () => {
     });
   });
 
+  // One managed policy carries the create-only grant for the role and the
+  // optional uploader user, so the two cannot drift apart.
+  const grant = () => template().Resources.MediaArchiveCreateOnlyPolicy;
+
   test("may only create objects under media-pdfs/, and never without If-None-Match", () => {
-    const policies = role().Properties.Policies;
-    expect(policies).toHaveLength(1);
-    const statements = policies[0].PolicyDocument.Statement;
+    expect(grant().Type).toBe("AWS::IAM::ManagedPolicy");
+    expect(grant().Condition).toBe("ShouldCreateMediaArchive");
+    const statements = grant().Properties.PolicyDocument.Statement;
     const allows = statements.filter((s) => s.Effect === "Allow");
     expect(allows).toEqual([{
       Effect: "Allow",
@@ -209,6 +213,41 @@ test.describe("the bootstrap capture role", () => {
       Resource: [{ "Fn::Sub": "arn:aws:s3:::${MediaArchiveBucketName}/*" }],
       Condition: { Null: { "s3:if-none-match": "true" } },
     }]);
+    expect(statements).toHaveLength(2);
+    // The role gets that grant and nothing else.
+    expect(grant().Properties.Roles).toEqual([{ Ref: "MediaArchiveCaptureRole" }]);
+    expect(role().Properties.Policies).toBeUndefined();
     expect(role().Properties.ManagedPolicyArns).toBeUndefined();
+    // No other policy in the template names the role or the user.
+    const others = Object.entries(template().Resources).filter(([name, r]) =>
+      name !== "MediaArchiveCreateOnlyPolicy" && /Policy$/.test(r.Type || "") &&
+      /MediaArchive(CaptureRole|UploaderUser)/.test(JSON.stringify(r.Properties)));
+    expect(others).toEqual([]);
+  });
+});
+
+test.describe("the bootstrap archive uploader user", () => {
+  const user = () => template().Resources.MediaArchiveUploaderUser;
+
+  test("is opt-in, and only with the archive bucket", () => {
+    const t = template();
+    expect(t.Parameters.MediaArchiveUploader.Default).toBe("false");
+    expect(t.Parameters.MediaArchiveUploader.AllowedValues).toEqual(["true", "false"]);
+    expect(t.Conditions.ShouldCreateMediaArchiveUploader).toEqual({ "Fn::And": [
+      { "Fn::Condition": "ShouldCreateMediaArchive" },
+      { "Fn::Equals": [{ Ref: "MediaArchiveUploader" }, "true"] },
+    ] });
+    expect(user().Condition).toBe("ShouldCreateMediaArchiveUploader");
+    expect(user().Properties.UserName).toEqual({ "Fn::Sub": "${ResourcePrefix}-media-archive-uploader" });
+  });
+
+  test("has only the create-only grant, and the stack makes no access key", () => {
+    const props = user().Properties;
+    expect(props.ManagedPolicyArns).toEqual([{ Ref: "MediaArchiveCreateOnlyPolicy" }]);
+    expect(props.Policies).toBeUndefined();
+    expect(props.Groups).toBeUndefined();
+    expect(props.LoginProfile).toBeUndefined();
+    const keys = Object.values(template().Resources).filter((r) => r.Type === "AWS::IAM::AccessKey");
+    expect(keys).toEqual([]);
   });
 });
