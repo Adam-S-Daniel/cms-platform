@@ -24,7 +24,16 @@
   const TOKEN_KEY = 'gh_reviews_token';
   const DECAP_USER_KEY = 'decap-cms-user';
   const RANGES = [7, 30, 90];
-  const FETCH_CONCURRENCY = 6;
+  // The API refuses bursts: its route throttle answers 429, and a function
+  // with no free capacity 503, without CORS headers, so the browser reports
+  // a bare network error. Each request also costs a preflight. So every
+  // request on the page (trends.js and reports.js too) waits for one of
+  // API_CONCURRENCY slots, and a refused or unanswered one is tried again
+  // after each of RETRY_DELAYS_MS. Before this, one refused request replaced
+  // the whole page with "unavailable" (jodidaniel.com, Dec 2026).
+  const API_CONCURRENCY = 4;
+  const RETRY_DELAYS_MS = [500, 1000, 2000, 4000];
+  const RETRY_STATUSES = new Set([429, 502, 503, 504]);
   const LIST_ROWS = 10;
   const LISTS = ['pages', 'referrers', 'countries', 'devices', 'browsers', 'not_found'];
   const DEVICE_NAMES = { desktop: 'Desktop', mobile: 'Phone', tablet: 'Tablet' };
@@ -116,7 +125,7 @@
 
   // ── API ─────────────────────────────────────────────────────────────────
   class ApiError extends Error {
-    constructor(status) { super('analytics API ' + status); this.status = status; }
+    constructor(status, cause) { super('analytics API ' + status, cause ? { cause } : undefined); this.status = status; }
   }
   function apiGet(name) { return apiFetch(`rollups/${name}.json`, 'json'); }
   // Other scripts on this page (trends.js, reports.js) read the API through this, with
@@ -124,17 +133,50 @@
   // 'reports/index.json'; null means 404. `as` is 'json' or 'text'.
   async function apiFetch(path, as) {
     if (!/^(rollups|reports|trends)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
-    const token = getToken();
-    if (!token) throw new ApiError(401);
-    const res = await fetch(`${API}/${path}`, {
-      headers: { Authorization: 'Bearer ' + token },
-      cache: 'no-cache',
-      credentials: 'omit',
-    });
-    if (res.status === 404) return null;
-    if (res.status === 401) clearToken(token);
-    if (!res.ok) throw new ApiError(res.status);
-    return as === 'text' ? res.text() : res.json();
+    if (!getToken()) throw new ApiError(401);
+    await takeSlot();
+    try {
+      // Read again: a 401 or a new sign-in may have come while this waited.
+      const token = getToken();
+      if (!token) throw new ApiError(401);
+      for (let attempt = 0; ; attempt++) {
+        let res = null;
+        let failure = null;
+        try {
+          res = await fetch(`${API}/${path}`, {
+            headers: { Authorization: 'Bearer ' + token },
+            cache: 'no-cache',
+            credentials: 'omit',
+          });
+        } catch (err) {
+          // A refusal without CORS headers, or no answer at all.
+          failure = err;
+        }
+        if (res && !(RETRY_STATUSES.has(res.status) && attempt < RETRY_DELAYS_MS.length)) {
+          if (res.status === 404) return null;
+          if (res.status === 401) clearToken(token);
+          if (!res.ok) throw new ApiError(res.status);
+          // Awaited here, so the slot is held until the body is in.
+          return await (as === 'text' ? res.text() : res.json());
+        }
+        if (!res && attempt >= RETRY_DELAYS_MS.length) throw new ApiError(0, failure);
+        // The refusal's body is not wanted: free its connection now.
+        if (res && res.body) res.body.cancel().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+      }
+    } finally {
+      giveSlot();
+    }
+  }
+  let slotsInUse = 0;
+  const slotQueue = [];
+  function takeSlot() {
+    if (slotsInUse < API_CONCURRENCY) { slotsInUse++; return Promise.resolve(); }
+    return new Promise((resolve) => slotQueue.push(resolve));
+  }
+  function giveSlot() {
+    const next = slotQueue.shift();
+    if (next) next(); else slotsInUse--;
   }
   function handleApiError(err) {
     const status = err && err.status;
@@ -360,16 +402,31 @@
     }
     return out;
   }
-  async function loadDays(dates) {
+  // A day already on its way is not asked for twice, and a render that a
+  // newer range replaced, or whose first day failed, stops taking the API's
+  // slots.
+  const dayLoads = new Map(); // date -> its pending request
+  async function loadDays(dates, seq) {
     const missing = dates.filter((d) => !dayCache.has(d));
     let next = 0;
+    let failed = false;
     async function worker() {
-      while (next < missing.length) {
+      while (next < missing.length && seq === loadSeq && !failed) {
         const date = missing[next++];
-        dayCache.set(date, await apiGet(date));
+        if (!dayLoads.has(date)) {
+          dayLoads.set(date, apiGet(date)
+            .then((rollup) => { dayCache.set(date, rollup); })
+            .finally(() => dayLoads.delete(date)));
+        }
+        try {
+          await dayLoads.get(date);
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, missing.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(API_CONCURRENCY, missing.length) }, worker));
     return dates.map((d) => dayCache.get(d)).filter(Boolean);
   }
 
@@ -380,11 +437,13 @@
     renderChart(series);
     for (const l of LISTS) document.getElementById('list-' + l).textContent = '';
     try {
-      const rollups = await loadDays(series.filter((d) => d.has).map((d) => d.date));
+      const rollups = await loadDays(series.filter((d) => d.has).map((d) => d.date), seq);
       if (seq !== loadSeq) return; // a newer range was picked meanwhile
       const merged = mergeLists(rollups);
       for (const l of LISTS) renderList(l, merged[l]);
     } catch (err) {
+      // A range picked since then has its own requests and its own outcome.
+      if (seq !== loadSeq && !(err && err.status === 401)) return;
       handleApiError(err);
     }
   }
