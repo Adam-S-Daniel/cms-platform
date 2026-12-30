@@ -366,7 +366,7 @@ capture role's grant and nothing else:
 
 The job on the person's computer belongs to the site, not the platform (it
 drives that person's browser): jodidaniel.com's is in its
-`tools/chrome-pdf-capture/`.
+`scripts/chrome-pdf-capture/`.
 
 ## What happens at deploy time
 
