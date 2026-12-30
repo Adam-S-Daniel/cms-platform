@@ -116,9 +116,11 @@ def test_probe_404s_without_a_client_address_are_not_listed():
         ("/.env", True), ("/.env.local", True), ("/.aws/credentials", True), ("/.git/config", True),
         ("/wp-login.php", True), ("/wp-admin/", True), ("/%2Eenv", True), ("/phpmyadmin/", True),
         ("/xmlrpc.php", True), ("/cgi-bin/luci", True), ("/vendor/phpunit/x", True), ("/actuator/health", True),
+        ("/wp-content/plugins/my-calendar/readme.txt", True), ("/wp-content/themes/twenty/readme.txt", True),
         # A site moved from WordPress or another platform keeps old links
         # like these, and they are the broken links the list is for.
         ("/blog/x.php", False), ("/backup.sql", False), ("/wp-content/uploads/2019/a.jpg", False),
+        ("/wp-content/plugins/gallery/photo.jpg", False), ("/wp-content/uploads/readme.txt", False),
         ("/index.php?p=12", False), ("/old/page.asp", False),
         ("/", False), ("/blog/", False), ("/blog/environment-notes/", False), ("/about/", False),
         ("/.well-known/security.txt", False), ("/assets/app.js", False), ("/blog/github-actions/", False),

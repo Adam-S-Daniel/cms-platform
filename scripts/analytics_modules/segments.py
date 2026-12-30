@@ -10,7 +10,11 @@ wins:
 
   tests     A client that sent any request from a test browser
             (Playwright, Puppeteer, ...), with a referrer on a local
-            development host, or for an e2e canary page. Its other requests
+            development host, or for an e2e canary page or a page a test
+            run names after itself (`/blog/e2e-scheduled-publish-<run>/`:
+            a slug that starts `e2e-` and ends in a run number of 10 or more
+            digits; the runs poll these with Node's fetch, whose user agent
+            is plain `node`). Its other requests
             that day count here too: a test run's WebKit and Firefox
             browsers send ordinary user agents.
   scanners  A client that asked for a probe path (`/.env`, `/.git/`,
@@ -39,7 +43,7 @@ ALL = "all"
 # as crawlers. The platform's own runs are also caught by the canary path.
 _TEST_UA_RE = re.compile(r"Playwright|Puppeteer|Cypress|Selenium|WebDriver", re.IGNORECASE)
 _TEST_REFERRER_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
-_TEST_PATH_RE = re.compile(r"/e2e-[^/]*canary", re.IGNORECASE)
+_TEST_PATH_RE = re.compile(r"/e2e-[^/]*canary|/e2e-[a-z0-9-]*-\d{10,}(?:[/.]|$)", re.IGNORECASE)
 
 
 def _value(record: dict, field: str) -> str:

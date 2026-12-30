@@ -51,10 +51,13 @@ _ASSET_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 # client that asks for one, or gets SCANNER_404S or more 404s in a day, is a
 # scanner for that day: none of its 404s are listed. Deliberately narrow: an
 # old /wp-content/... or /page.php link from a site's previous platform is a
-# real broken link and stays listed.
+# real broken link and stays listed. A WordPress plugin's or theme's own
+# readme.txt is the exception: scanners read it for the version, and no page
+# links to it (the Dec 2026 GoAccess report listed those 404s under people).
 _PROBE_RE = re.compile(
     r"(?:^|/)(?:\.(?:env|git|aws|ssh|svn|hg|docker|vscode|idea|DS_Store|htaccess|htpasswd|npmrc|pypirc)|"
-    r"wp-(?:admin|login)|xmlrpc|phpmyadmin|phpinfo|cgi-bin|vendor/phpunit|"
+    r"wp-(?:admin|login)|wp-content/(?:plugins|themes)/[^/]+/readme\.txt|"
+    r"xmlrpc|phpmyadmin|phpinfo|cgi-bin|vendor/phpunit|"
     r"actuator|server-status|id_rsa)(?:[/._-]|$)",
     re.IGNORECASE,
 )
