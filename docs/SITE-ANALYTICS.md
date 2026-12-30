@@ -134,8 +134,8 @@ call the API with no CSP change. The stack makes the certificate, the API
 domain and the Route 53 record.
 
 The API's route is throttled (burst 20, 10 a second, in
-`analytics-api/template.yaml`), and every request from the page also costs a
-CORS preflight. A throttled request comes back as 429, or 503 when the
+`analytics-api/template.yaml`), and the first request for each file also
+costs a CORS preflight (the answer is kept 10 minutes). A throttled request comes back as 429, or 503 when the
 function has no free capacity, without CORS headers, so the browser reports
 a bare network error. The page therefore keeps at most four API requests
 open at once, across its own day files and the report and trends sections,
@@ -232,7 +232,9 @@ scrambled in memory first with a salt kept only for that run (7, 30 and 60
 days, the longest the 90-day raw logs always cover). Every report is made
 four ways and once for all of them: people, crawlers (known bots and plain
 headless browsers), tests (Playwright and other test drivers, local
-referrers, the e2e canary) and scanners (clients asking for attack paths or many missing pages).
+referrers, the e2e canary, and pages a test run names after itself:
+`e2e-…-<run number>`) and scanners (clients asking for attack paths, a
+WordPress plugin's or theme's own `readme.txt`, or many missing pages).
 Reports end two days back, the newest day whose logs are complete.
 
 - Files: `reports/index.json`, `reports/<N>d-<segment>.json` in a neutral

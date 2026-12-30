@@ -118,4 +118,5 @@ test("the page has at most four API requests open at once", async ({ page }) => 
   expect(api.asked.length).toBeGreaterThan(DAYS.length);
   expect(api.mostInFlight()).toBeLessThanOrEqual(4);
   expect(api.mostInFlight()).toBeGreaterThan(1);
+  api.release();
 });

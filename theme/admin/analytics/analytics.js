@@ -125,7 +125,7 @@
 
   // ── API ─────────────────────────────────────────────────────────────────
   class ApiError extends Error {
-    constructor(status) { super('analytics API ' + status); this.status = status; }
+    constructor(status, cause) { super('analytics API ' + status, cause ? { cause } : undefined); this.status = status; }
   }
   function apiGet(name) { return apiFetch(`rollups/${name}.json`, 'json'); }
   // Other scripts on this page (trends.js, reports.js) read the API through this, with
@@ -133,28 +133,33 @@
   // 'reports/index.json'; null means 404. `as` is 'json' or 'text'.
   async function apiFetch(path, as) {
     if (!/^(rollups|reports|trends)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
-    const token = getToken();
-    if (!token) throw new ApiError(401);
+    if (!getToken()) throw new ApiError(401);
     await takeSlot();
     try {
+      // Read again: a 401 or a new sign-in may have come while this waited.
+      const token = getToken();
+      if (!token) throw new ApiError(401);
       for (let attempt = 0; ; attempt++) {
         let res = null;
+        let failure = null;
         try {
           res = await fetch(`${API}/${path}`, {
             headers: { Authorization: 'Bearer ' + token },
             cache: 'no-cache',
             credentials: 'omit',
           });
-        } catch {
+        } catch (err) {
           // A refusal without CORS headers, or no answer at all.
-          if (attempt >= RETRY_DELAYS_MS.length) throw new ApiError(0);
+          failure = err;
         }
         if (res && !(RETRY_STATUSES.has(res.status) && attempt < RETRY_DELAYS_MS.length)) {
           if (res.status === 404) return null;
           if (res.status === 401) clearToken(token);
           if (!res.ok) throw new ApiError(res.status);
-          return as === 'text' ? res.text() : res.json();
+          // Awaited here, so the slot is held until the body is in.
+          return await (as === 'text' ? res.text() : res.json());
         }
+        if (!res && attempt >= RETRY_DELAYS_MS.length) throw new ApiError(0, failure);
         await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
       }
     } finally {
@@ -395,13 +400,21 @@
     }
     return out;
   }
-  async function loadDays(dates) {
+  // A day already on its way is not asked for twice, and a render that a
+  // newer range replaced stops taking the API's slots.
+  const dayLoads = new Map(); // date -> its pending request
+  async function loadDays(dates, seq) {
     const missing = dates.filter((d) => !dayCache.has(d));
     let next = 0;
     async function worker() {
-      while (next < missing.length) {
+      while (next < missing.length && seq === loadSeq) {
         const date = missing[next++];
-        dayCache.set(date, await apiGet(date));
+        if (!dayLoads.has(date)) {
+          dayLoads.set(date, apiGet(date)
+            .then((rollup) => { dayCache.set(date, rollup); })
+            .finally(() => dayLoads.delete(date)));
+        }
+        await dayLoads.get(date);
       }
     }
     await Promise.all(Array.from({ length: Math.min(API_CONCURRENCY, missing.length) }, worker));
@@ -415,7 +428,7 @@
     renderChart(series);
     for (const l of LISTS) document.getElementById('list-' + l).textContent = '';
     try {
-      const rollups = await loadDays(series.filter((d) => d.has).map((d) => d.date));
+      const rollups = await loadDays(series.filter((d) => d.has).map((d) => d.date), seq);
       if (seq !== loadSeq) return; // a newer range was picked meanwhile
       const merged = mergeLists(rollups);
       for (const l of LISTS) renderList(l, merged[l]);
