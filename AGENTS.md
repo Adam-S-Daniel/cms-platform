@@ -64,7 +64,7 @@ Reusable CMS machinery from **adamdaniel.ai**, so new sites get the same Jekyll
 `docs/ARCHITECTURE.md`; sync model: `docs/SYNC.md`. Consumers: **adamdaniel.ai**
 (consumer 1) and **jodidaniel.com** (consumer 2).
 
-**Current release: `v0.1.252`** (`v0.1.0`–`v0.1.252` are tagged; cut one with
+**Current release: `v0.1.253`** (`v0.1.0`–`v0.1.253` are tagged; cut one with
 `gh workflow run release.yml -f version=vX.Y.Z`). The bump is ONE atomic edit in
 the release PR, before the dispatch: this line, both plugin manifests
 (`plugin.json` + `.claude-plugin/plugin.json`), the `docs/VERSION-HISTORY.md`
