@@ -160,6 +160,8 @@
           return await (as === 'text' ? res.text() : res.json());
         }
         if (!res && attempt >= RETRY_DELAYS_MS.length) throw new ApiError(0, failure);
+        // The refusal's body is not wanted: free its connection now.
+        if (res && res.body) res.body.cancel().catch(() => {});
         await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
       }
     } finally {
@@ -401,20 +403,27 @@
     return out;
   }
   // A day already on its way is not asked for twice, and a render that a
-  // newer range replaced stops taking the API's slots.
+  // newer range replaced, or whose first day failed, stops taking the API's
+  // slots.
   const dayLoads = new Map(); // date -> its pending request
   async function loadDays(dates, seq) {
     const missing = dates.filter((d) => !dayCache.has(d));
     let next = 0;
+    let failed = false;
     async function worker() {
-      while (next < missing.length && seq === loadSeq) {
+      while (next < missing.length && seq === loadSeq && !failed) {
         const date = missing[next++];
         if (!dayLoads.has(date)) {
           dayLoads.set(date, apiGet(date)
             .then((rollup) => { dayCache.set(date, rollup); })
             .finally(() => dayLoads.delete(date)));
         }
-        await dayLoads.get(date);
+        try {
+          await dayLoads.get(date);
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
       }
     }
     await Promise.all(Array.from({ length: Math.min(API_CONCURRENCY, missing.length) }, worker));
@@ -433,6 +442,8 @@
       const merged = mergeLists(rollups);
       for (const l of LISTS) renderList(l, merged[l]);
     } catch (err) {
+      // A range picked since then has its own requests and its own outcome.
+      if (seq !== loadSeq && !(err && err.status === 401)) return;
       handleApiError(err);
     }
   }

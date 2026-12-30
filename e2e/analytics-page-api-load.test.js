@@ -28,8 +28,10 @@ function files() {
 }
 
 // refuse(name, tries): how many of `name`'s first tries to refuse, and how.
-// hold: when set, each answer waits until the test calls release().
+// hold: true, or a test of the file's name; such answers wait until the test
+// calls release().
 async function open(page, { refuse = () => null, hold = false } = {}) {
+  const holds = typeof hold === "function" ? hold : () => hold;
   const all = files();
   const tries = new Map();
   const asked = [];
@@ -48,7 +50,7 @@ async function open(page, { refuse = () => null, hold = false } = {}) {
       asked.push(name);
       inFlight++;
       mostInFlight = Math.max(mostInFlight, inFlight);
-      if (hold) await new Promise((resolve) => held.push(resolve));
+      if (holds(name)) await new Promise((resolve) => held.push(resolve));
       inFlight--;
       const refusal = refuse(name, n);
       if (refusal === "throttle") return route.fulfill({ status: 503, json: { message: "Service Unavailable" } });
@@ -96,7 +98,7 @@ test("refused and unanswered requests are tried again, and the page fills in", a
   const api = await open(page, { refuse });
   await runUntil(page, () => listed(page));
   await expect(page.locator("#dashboard")).toBeVisible();
-  await expect(page.locator("main")).not.toContainText("Analytics are unavailable");
+  await expect(page.locator("body")).not.toContainText("Analytics are unavailable");
   expect(api.tries.get("rollups/2026-12-02.json")).toBe(3);
   expect(api.tries.get("rollups/2026-12-01.json")).toBe(1);
   await expect(page.locator("#list-pages")).toContainText("60"); // 12 days of 5
@@ -118,5 +120,29 @@ test("the page has at most four API requests open at once", async ({ page }) => 
   expect(api.asked.length).toBeGreaterThan(DAYS.length);
   expect(api.mostInFlight()).toBeLessThanOrEqual(4);
   expect(api.mostInFlight()).toBeGreaterThan(1);
+  api.release();
+});
+
+test("a new range reuses the days already asked for, and the old range's failure does not show", async ({ page }) => {
+  // Dec 1 is in the 30-day range only, and refused on every try.
+  const api = await open(page, {
+    hold: (name) => /^rollups\/2026-12-\d\d\.json$/.test(name),
+    refuse: (name) => (name === "rollups/2026-12-01.json" ? "throttle" : null),
+  });
+  await expect(page.locator("#dashboard")).toBeVisible();
+  await expect.poll(() => api.held.length).toBeGreaterThan(0);
+  await page.locator('.an-range [data-days="7"]').click();
+  await runUntil(page, async () => {
+    api.release();
+    return listed(page);
+  });
+  await expect(page.locator("#list-pages")).toContainText("35"); // 7 days of 5
+  // Let the 30-day render's last try on Dec 1 fail, and more.
+  for (let i = 0; i < 4; i++) {
+    api.release();
+    await page.clock.runFor(5000);
+  }
+  await expect(page.locator("body")).not.toContainText("Analytics are unavailable");
+  for (const day of DAYS.slice(5)) expect(api.tries.get(`rollups/${day}.json`)).toBe(1);
   api.release();
 });
