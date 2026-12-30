@@ -646,6 +646,9 @@ const PLATFORM_META_SPECS = [
   // The Trends section of /admin/analytics/: serves theme/admin's own files,
   // which a consumer does not have.
   "analytics-trends-page.test.js",
+  // How /admin/analytics/ reads its API: four requests at a time, and a
+  // refused one tried again. Serves theme/admin's own files, like the above.
+  "analytics-page-api-load.test.js",
   // #518 — runs this repo's oauth-proxy/deploy.sh under stub aws/sam to lock
   // its credential handling (placeholder refusal, keep-on-update). Platform
   // tree only: a consumer ships a delegating wrapper, not this script.

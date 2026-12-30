@@ -24,7 +24,16 @@
   const TOKEN_KEY = 'gh_reviews_token';
   const DECAP_USER_KEY = 'decap-cms-user';
   const RANGES = [7, 30, 90];
-  const FETCH_CONCURRENCY = 6;
+  // The API refuses bursts: its route throttle answers 429, and a function
+  // with no free capacity 503, without CORS headers, so the browser reports
+  // a bare network error. Each request also costs a preflight. So every
+  // request on the page (trends.js and reports.js too) waits for one of
+  // API_CONCURRENCY slots, and a refused or unanswered one is tried again
+  // after each of RETRY_DELAYS_MS. Before this, one refused request replaced
+  // the whole page with "unavailable" (jodidaniel.com, Dec 2026).
+  const API_CONCURRENCY = 4;
+  const RETRY_DELAYS_MS = [500, 1000, 2000, 4000];
+  const RETRY_STATUSES = new Set([429, 502, 503, 504]);
   const LIST_ROWS = 10;
   const LISTS = ['pages', 'referrers', 'countries', 'devices', 'browsers', 'not_found'];
   const DEVICE_NAMES = { desktop: 'Desktop', mobile: 'Phone', tablet: 'Tablet' };
@@ -126,15 +135,41 @@
     if (!/^(rollups|reports|trends)\/[A-Za-z0-9_-]+\.(json|html|link)$/.test(path)) throw new ApiError(404);
     const token = getToken();
     if (!token) throw new ApiError(401);
-    const res = await fetch(`${API}/${path}`, {
-      headers: { Authorization: 'Bearer ' + token },
-      cache: 'no-cache',
-      credentials: 'omit',
-    });
-    if (res.status === 404) return null;
-    if (res.status === 401) clearToken(token);
-    if (!res.ok) throw new ApiError(res.status);
-    return as === 'text' ? res.text() : res.json();
+    await takeSlot();
+    try {
+      for (let attempt = 0; ; attempt++) {
+        let res = null;
+        try {
+          res = await fetch(`${API}/${path}`, {
+            headers: { Authorization: 'Bearer ' + token },
+            cache: 'no-cache',
+            credentials: 'omit',
+          });
+        } catch {
+          // A refusal without CORS headers, or no answer at all.
+          if (attempt >= RETRY_DELAYS_MS.length) throw new ApiError(0);
+        }
+        if (res && !(RETRY_STATUSES.has(res.status) && attempt < RETRY_DELAYS_MS.length)) {
+          if (res.status === 404) return null;
+          if (res.status === 401) clearToken(token);
+          if (!res.ok) throw new ApiError(res.status);
+          return as === 'text' ? res.text() : res.json();
+        }
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+      }
+    } finally {
+      giveSlot();
+    }
+  }
+  let slotsInUse = 0;
+  const slotQueue = [];
+  function takeSlot() {
+    if (slotsInUse < API_CONCURRENCY) { slotsInUse++; return Promise.resolve(); }
+    return new Promise((resolve) => slotQueue.push(resolve));
+  }
+  function giveSlot() {
+    const next = slotQueue.shift();
+    if (next) next(); else slotsInUse--;
   }
   function handleApiError(err) {
     const status = err && err.status;
@@ -369,7 +404,7 @@
         dayCache.set(date, await apiGet(date));
       }
     }
-    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, missing.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(API_CONCURRENCY, missing.length) }, worker));
     return dates.map((d) => dayCache.get(d)).filter(Boolean);
   }
 

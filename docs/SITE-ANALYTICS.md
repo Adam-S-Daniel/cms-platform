@@ -133,6 +133,17 @@ turned off. Both sites enforce the admin Content-Security-Policy (checked
 call the API with no CSP change. The stack makes the certificate, the API
 domain and the Route 53 record.
 
+The API's route is throttled (burst 20, 10 a second, in
+`analytics-api/template.yaml`), and every request from the page also costs a
+CORS preflight. A throttled request comes back as 429, or 503 when the
+function has no free capacity, without CORS headers, so the browser reports
+a bare network error. The page therefore keeps at most four API requests
+open at once, across its own day files and the report and trends sections,
+and tries a refused or unanswered request again after 0.5, 1, 2 and 4
+seconds. Only a request that fails every try shows "Analytics are
+unavailable". Before this (Dec 2026), one refused request out of a page's
+thirty-odd replaced jodidaniel.com's whole page with that notice.
+
 ## Authorization
 
 The page sends the editor's existing GitHub token as
@@ -655,4 +666,5 @@ environment" says.
 | `python3 -m pytest scripts/analytics_rollup -q` | Rollup aggregates on fixture logs, the `other` folding, gzip and array files, the index, settings parsing, a log that holds counts only, and scanner 404s kept out of the broken-links list |
 | `python3 -m pytest scripts/analytics_modules -q` | Module settings, scrambling, segments, the archive's plan and files, the report conversion, the sandbox command, trends (the same numbers as the rollup and the reports, folding, a faked Athena, the table's columns against the archive's fields), and an end-to-end report from GoAccess itself: a local binary when one is installed, and the pinned image when it is pulled (`self-ci` pulls it and sets `ANALYTICS_REQUIRE_GOACCESS_IMAGE=1`, so there a missing image fails the test) |
 | `npx playwright test --project=chromium-light ./analytics-trends-page.test.js` (in `e2e/`) | The Trends section: charts, segments, a path shown as text, a phone width, hidden without trends |
+| `npx playwright test --project=chromium-light ./analytics-page-api-load.test.js` (in `e2e/`) | How the page reads the API: at most four requests open, a refused or unanswered request tried again, and the unavailable notice only once every try failed |
 | `cfn-lint infrastructure/analytics/template.yaml analytics-api/template.yaml` | Both templates, in the `cfn-lint` lane |
