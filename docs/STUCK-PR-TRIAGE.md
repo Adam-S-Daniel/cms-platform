@@ -24,6 +24,10 @@ So when a publish-loop spec times out, that failure-summary comment often alread
 
 ## Procedure
 
+When the owner asks for the status of CI work, also report the open
+auto-generated `cms/*` and canary PRs, not only the PRs you are working on: a
+stale one can be blocking a publish loop.
+
 ### 1. List the open `cms/*` PRs and their merge state
 
 ```bash
